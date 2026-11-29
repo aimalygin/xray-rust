@@ -35,6 +35,24 @@ Nothing is bound to a candidate yet. The shared steps are in the
 - **Not in 0.11.0.** [#383](https://github.com/aimalygin/xray-rust/pull/383)
   skips observatory probes nobody used. It stays a draft because its gain
   with the screen off is not measured (2026-11-27, «Да, так»).
+- **The scope is closed.** On 2026-11-29 the owner approved the scope
+  («Yes, as proposed»).
+  - **What 0.11.0 is.** `main` as of
+    `1494de6ff8870558a86757e19e3f2589e9458877` plus five Dependabot patch
+    updates: #376 to #380, merged together.
+  - **Already done.** Everything planned for 0.11.0 was merged by then:
+    - #290, #279, #308, #306 and #280 from the triage of 2026-11-16;
+    - #310 with the migration;
+    - C ABI 1.18.
+  - **Left for later releases.** Issues
+    [#235](https://github.com/aimalygin/xray-rust/issues/235) (realm
+    `portMapping`), [#141](https://github.com/aimalygin/xray-rust/issues/141)
+    (a configurable TUN MTU) and
+    [#89](https://github.com/aimalygin/xray-rust/issues/89) (an Android
+    network-change coordinator), along with #383.
+  - **Checked by the campaign.**
+    [#236](https://github.com/aimalygin/xray-rust/issues/236) (xicmp on
+    devices) is covered by its `legacy-regression` smoke on both platforms.
 
 ## Scope
 
