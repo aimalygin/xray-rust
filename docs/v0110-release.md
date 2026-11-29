@@ -3,8 +3,13 @@
 Preparation started on 2026-11-27 on the owner's word, with `main` at
 `880c680176199341a7994bb352e503755ae44222`.
 
-**Status: the owner accepted the evidence contract below on 2026-11-28.**
-Nothing is bound to a candidate yet. The shared steps are in the
+**Status: the owner accepted the evidence contract below on 2026-11-28 and
+closed the scope on 2026-11-29.** The candidate is the merge commit of the
+pull request that carries the release commit. Nothing is bound to it until
+it is on `main`.
+On 2026-11-29 the owner had the release driven through to publication
+without further go-aheads. Two steps stay theirs: the iPhone network
+switches, and the approval of the `maven-central` environment. The shared steps are in the
 [release process](release-process.md); this page holds what is specific to
 0.11.0.
 
@@ -35,6 +40,24 @@ Nothing is bound to a candidate yet. The shared steps are in the
 - **Not in 0.11.0.** [#383](https://github.com/aimalygin/xray-rust/pull/383)
   skips observatory probes nobody used. It stays a draft because its gain
   with the screen off is not measured (2026-11-27, «Да, так»).
+- **The scope is closed.** On 2026-11-29 the owner approved the scope
+  («Yes, as proposed»).
+  - **What 0.11.0 is.** `main` as of
+    `1494de6ff8870558a86757e19e3f2589e9458877` plus five Dependabot patch
+    updates: #376 to #380, merged together.
+  - **Already done.** Everything planned for 0.11.0 was merged by then:
+    - #290, #279, #308, #306 and #280 from the triage of 2026-11-16;
+    - #310 with the migration;
+    - C ABI 1.18.
+  - **Left for later releases.** Issues
+    [#235](https://github.com/aimalygin/xray-rust/issues/235) (realm
+    `portMapping`), [#141](https://github.com/aimalygin/xray-rust/issues/141)
+    (a configurable TUN MTU) and
+    [#89](https://github.com/aimalygin/xray-rust/issues/89) (an Android
+    network-change coordinator), along with #383.
+  - **Checked by the campaign.**
+    [#236](https://github.com/aimalygin/xray-rust/issues/236) (xicmp on
+    devices) is covered by its `legacy-regression` smoke on both platforms.
 
 ## Scope
 
@@ -305,9 +328,9 @@ moves to the SDK release.
    on 2026-11-28.
 2. ~~The `v011` profile, the fixtures and the harness work above, with host
    loopback checks.~~ Done on 2026-11-28 in #386.
-3. The release commit:
+3. ~~The release commit~~, made on 2026-11-29 with the Dependabot updates:
    - workspace version 0.11.0;
-   - a dated changelog section;
+   - the changelog section dated 2026-11-29;
    - the regenerated configuration contract.
 
    Then the full release CI on the candidate.

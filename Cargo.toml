@@ -22,7 +22,7 @@ resolver = "2"
 exclude = ["vendor/gotatun", "vendor/smoltcp", "vendor/quinn", "vendor/quinn-proto", "vendor/h2", "vendor/h3", "vendor/h3-quinn", "vendor/tokio-rustls", ".claude"]
 
 [workspace.package]
-version = "0.10.1"
+version = "0.11.0"
 edition = "2021"
 rust-version = "1.96"
 license = "MPL-2.0"
