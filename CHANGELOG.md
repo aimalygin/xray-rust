@@ -10,6 +10,11 @@ long-term supported release series.
 
 ## Unreleased
 
+## 0.11.0 - 2026-11-29
+
+Release candidate preparation; publication and exact-candidate release
+qualification are pending.
+
 - A TUN TCP flow gives back its 32 KiB send buffer once its remote has had
   nothing for it for about five seconds and the app has acknowledged every
   byte, and takes a new one with the remote's next bytes. A quiet flow, such as
