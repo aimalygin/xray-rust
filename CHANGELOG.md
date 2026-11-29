@@ -415,6 +415,13 @@ long-term supported release series.
   longer depends on arrayref, whose crates.io account was taken over to
   publish a malicious 0.3.10 (RUSTSEC-2026-0260); the 0.3.9 this build used is
   not affected.
+- Update ml-dsa to 0.1.2, which verifies REALITY's ML-DSA-65 signatures,
+  with module-lattice 0.2.4 and ctutils 0.4.8 under it, and regex to 1.13.2,
+  num-bigint to 0.4.8, prost to 0.14.6 and serde_json to 1.0.154. regex
+  1.13.2 fixes panics in two of its matching engines, and wrong match
+  offsets for alternations whose branches start with the same repetition.
+  Neither routing rules, which only test for a match, nor the REALITY
+  spider's link pattern had such an alternation.
 - The TUN loop no longer wakes every second. It slept at most a second for
   its statistics, so an idle VPN, with no flows or only idle ones, woke the
   process 45 to 50 times a minute where the same core without TUN woke none
