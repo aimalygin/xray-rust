@@ -2314,8 +2314,10 @@ unsafe fn xray_core_set_tun_collect_tcp_timings_inner(
 }
 
 /// Sets per-outbound Hysteria concurrency before config load (ABI 1.10).
-/// TCP must be 1..=256 and UDP 1..=128. Defaults remain 64/32. Rejection
-/// preserves previous settings; no sockets or sessions are created here.
+/// TCP must be 1..=256 and UDP 1..=128. Defaults are 64/128. A TCP stream past
+/// its limit fails; a UDP session past its limit closes the least recently
+/// active one. Rejection preserves previous settings; no sockets or sessions
+/// are created here.
 ///
 /// # Safety
 /// `handle` must be null or a live handle. This lifecycle call must not race

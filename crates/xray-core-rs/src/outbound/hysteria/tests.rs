@@ -500,7 +500,7 @@ mod rebind_reference;
 
 #[tokio::test]
 #[ignore = "requires pinned Xray/native Hysteria; use the interop scripts"]
-async fn hysteria_stream_budgets_reject_overflow_and_release_slots_without_reconnecting() {
+async fn hysteria_stream_budgets_bound_overflow_and_release_slots_without_reconnecting() {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     tokio::time::timeout(Duration::from_secs(20), async {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -561,12 +561,11 @@ async fn hysteria_stream_budgets_reject_overflow_and_release_slots_without_recon
             for _ in 0..limits.max_udp_sessions() {
                 sessions.push(outbound.open_udp(&dns, &dialer).await.unwrap());
             }
-            assert!(matches!(
-                outbound.open_udp(&dns, &dialer).await,
-                Err(CoreError::Hysteria(HysteriaError::SessionLimit))
-            ));
-            drop(sessions.pop());
+            // A UDP session past the cap takes the place of the least
+            // recently active one, here the oldest, which ends.
             sessions.push(outbound.open_udp(&dns, &dialer).await.unwrap());
+            assert_eq!(sessions[0].recv().await.err(), Some(HysteriaError::Closed));
+            drop(sessions.remove(0));
             streams[0].write_all(b"still live").await.unwrap();
             let mut reply = [0; 10];
             streams[0].read_exact(&mut reply).await.unwrap();
@@ -576,6 +575,7 @@ async fn hysteria_stream_budgets_reject_overflow_and_release_slots_without_recon
                 client.active_udp_sessions(),
                 limits.max_udp_sessions() as usize
             );
+            assert_eq!(client.evicted_udp_sessions(), 1);
             outbound.close();
             assert!(!client.is_live());
         }

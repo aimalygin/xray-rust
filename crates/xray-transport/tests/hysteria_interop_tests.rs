@@ -70,10 +70,6 @@ async fn pinned_reference_tcp_udp_fragmentation_limits_and_reconnect() {
     let first = Arc::new(client.open_udp().unwrap());
     let second = client.open_udp().unwrap();
     assert_ne!(first.session_id(), second.session_id());
-    assert!(matches!(
-        client.open_udp(),
-        Err(HysteriaError::SessionLimit)
-    ));
     let payload = vec![0x42; server.fragmented_udp_payload_len()];
     // Receiving can run concurrently with sending on the same flow.
     let receiver = Arc::clone(&first);
@@ -86,6 +82,27 @@ async fn pinned_reference_tcp_udp_fragmentation_limits_and_reconnect() {
     assert_eq!(first_reply.source, udp_target);
     let second_reply = timeout(DEADLINE, second.recv()).await.unwrap().unwrap();
     assert_eq!(second_reply.payload, b"second UDP flow");
+    second.send(&udp_target, b"second again").await.unwrap();
+    let second_reply = timeout(DEADLINE, second.recv()).await.unwrap().unwrap();
+    assert_eq!(second_reply.payload, b"second again");
+    // At the cap a new flow closes the least recently active one.
+    let overflow = client.open_udp().unwrap();
+    assert_eq!(client.active_udp_sessions(), 2);
+    assert_eq!(client.evicted_udp_sessions(), 1);
+    assert_eq!(first.recv().await.err(), Some(HysteriaError::Closed));
+    assert_eq!(
+        first.send(&udp_target, b"evicted").await.err(),
+        Some(HysteriaError::Closed)
+    );
+    overflow.send(&udp_target, b"overflow").await.unwrap();
+    assert_eq!(
+        timeout(DEADLINE, overflow.recv())
+            .await
+            .unwrap()
+            .unwrap()
+            .payload,
+        b"overflow"
+    );
     let old = second.session_id();
     drop(second);
     assert_eq!(client.active_udp_sessions(), 1);
@@ -111,6 +128,7 @@ async fn pinned_reference_tcp_udp_fragmentation_limits_and_reconnect() {
     assert_eq!(first.recv().await.err(), Some(HysteriaError::Closed));
     assert_eq!(client.active_udp_sessions(), 0);
     drop(first);
+    drop(overflow);
     drop(third);
     drop(client);
 

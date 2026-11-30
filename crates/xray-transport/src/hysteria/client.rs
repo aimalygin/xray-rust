@@ -45,7 +45,10 @@ impl Default for HysteriaLimits {
     fn default() -> Self {
         Self {
             max_tcp_streams: 64,
-            max_udp_sessions: 32,
+            // A full set closes its least recently active session; a flow
+            // that is done keeps its session until the runtime's idle
+            // timeout, so the cap must exceed the flows waiting on a reply.
+            max_udp_sessions: 128,
             // Absorb short QUIC receive bursts while a ready relay is scheduled.
             // Payload storage remains capped by the shared byte budget below.
             udp_queue_packets: 16,
@@ -601,6 +604,11 @@ impl HysteriaClient {
     }
     pub fn active_udp_sessions(&self) -> usize {
         self.shared.udp.len()
+    }
+    /// UDP sessions closed so that a new one could open at
+    /// `max_udp_sessions`.
+    pub fn evicted_udp_sessions(&self) -> u64 {
+        self.shared.udp.evicted()
     }
     /// The congestion controller the connection runs now: `new-reno`,
     /// `quinn-bbr`, `xray-bbr-<profile>` or `brutal`. For diagnostics and

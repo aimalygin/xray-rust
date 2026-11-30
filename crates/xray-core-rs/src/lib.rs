@@ -131,8 +131,9 @@ impl TunMtu {
     }
 }
 
-/// Bounded concurrent streams per Hysteria connection. Existing defaults are
-/// retained; increasing the limits admits more flows, not larger per-flow queues.
+/// Bounded concurrent streams per Hysteria connection. A new TCP stream past
+/// the limit fails; a new UDP session closes the least recently active one.
+/// Increasing the limits admits more flows, not larger per-flow queues.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HysteriaStreamLimits {
     max_tcp_streams: u32,
@@ -143,7 +144,7 @@ impl Default for HysteriaStreamLimits {
     fn default() -> Self {
         Self {
             max_tcp_streams: 64,
-            max_udp_sessions: 32,
+            max_udp_sessions: 128,
         }
     }
 }

@@ -236,6 +236,64 @@ async fn hysteria_runtime_socks_http_udp_share_session_account_and_stop() {
 
 #[tokio::test]
 #[ignore = "requires pinned reference; use check-hysteria-interop.sh or check-native-hysteria-interop.sh"]
+async fn hysteria_runtime_udp_flow_past_the_cap_replaces_the_least_recently_active() {
+    timeout(DEADLINE, async {
+        let server = ReferenceServer::start().await;
+        let mut echoes = Vec::new();
+        for _ in 0..3 {
+            echoes.push(udp_echo().await);
+        }
+        let (mut core, _, _, _) = core_with_options(
+            &server,
+            xray_core_rs::TunRuntimeOptions {
+                hysteria_stream_limits: xray_core_rs::HysteriaStreamLimits::new(64, 2).unwrap(),
+                ..Default::default()
+            },
+        );
+        core.start().await.unwrap();
+        let socks_addr = core.inbound_addr(Some("socks-in")).unwrap();
+        let (_control, relay) = socks(socks_addr, 3, "0.0.0.0", 0).await;
+        let udp = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        // Each exchange leaves a flow that is done but holds its session until
+        // the idle timeout. The third target used to be dropped until then;
+        // now it closes the first, which can open again in turn.
+        for (round, index) in [0, 1, 2, 0].into_iter().enumerate() {
+            let address = echoes[index].0;
+            let target = Target::new(TargetAddr::Ip(address.ip()), address.port(), Network::Udp);
+            let payload = format!("target {index}, round {round}");
+            let request = encode_socks5_udp_datagram(&target, payload.as_bytes()).unwrap();
+            let mut answered = false;
+            // The first's closed flow may still take one datagram while the
+            // relay retires it.
+            for _ in 0..3 {
+                udp.send_to(&request, relay).await.unwrap();
+                let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(1);
+                let mut packet = [0; 2048];
+                while let Ok(received) =
+                    tokio::time::timeout_at(deadline, udp.recv(&mut packet)).await
+                {
+                    let reply = parse_socks5_udp_datagram(&packet[..received.unwrap()]).unwrap();
+                    // Skip a late duplicate of an earlier round's reply.
+                    if reply.payload.as_ref() == payload.as_bytes() {
+                        assert_eq!(reply.target, target);
+                        answered = true;
+                        break;
+                    }
+                }
+                if answered {
+                    break;
+                }
+            }
+            assert!(answered, "no reply from target {index} in round {round}");
+        }
+        core.stop().await.unwrap();
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires pinned reference; use check-hysteria-interop.sh or check-native-hysteria-interop.sh"]
 async fn hysteria_runtime_concurrent_open_isolated_trust_and_socket_policy() {
     use std::sync::Arc;
     use xray_core_rs::{open_tcp_stream_with_resolver_and_dialer, CoreError, OutboundRouter};

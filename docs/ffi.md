@@ -129,8 +129,8 @@ usable-network selection, event coalescing and callback teardown; see the
 
 ABI 1.10 adds `xray_core_set_hysteria_stream_limits(handle, tcp, udp, error)`
 and capability bit 23, `HYSTERIA_STREAM_LIMITS`. Call before config load;
-accepted ranges are TCP 1..256 and UDP 1..128. Defaults stay 64/32 for every
-runtime profile. Invalid values leave the previous policy intact. A loaded
+accepted ranges are TCP 1..256 and UDP 1..128. Defaults are 64/128 for every
+runtime profile (UDP was 32 before 0.11.0). Invalid values leave the previous policy intact. A loaded
 handle rejects changes, including after stop; create a new core to change them.
 
 These are per-outbound concurrent-flow limits shared by SOCKS, HTTP, TUN, DNS
@@ -138,8 +138,12 @@ and probes using that node, not Xray JSON fields or a device-wide guarantee.
 All flows still share one lazy QUIC connection. Queue sizes, byte budgets,
 timeouts and wire protocol are unchanged; admitting more simultaneous flows
 can increase memory use. TUN and peer-advertised QUIC limits independently
-apply. Exhaustion fails the new flow without closing existing flows or opening
-extra carrier connections; closing a flow releases its slot.
+apply. A new TCP stream past its limit fails without closing existing flows or
+opening extra carrier connections. A new UDP session past its limit closes the
+least recently active session instead, and that flow ends as at its idle
+timeout: UDP has no close, so a flow whose client is done holds its session
+until the runtime's idle timeout, and refusing new sessions meanwhile stalled
+bursts of short exchanges. Closing a flow releases its slot.
 
 Swift and Kotlin constructors accept optional `XrayHysteriaStreamLimits`.
 Omission preserves the existing defaults. An explicit value
