@@ -247,11 +247,10 @@ class WireguardIdleTests(unittest.TestCase):
         value = config(case)
         self.assertEqual([o["tag"] for o in value["outbounds"]], ["proxy", "block"])
         self.assertEqual(value["routing"]["rules"][-1], {"type": "field", "network": "tcp,udp", "outboundTag": "block"})
-        # A lookup no domains match goes to the first server (Xray-core's
-        # sortClients); that server's address must fall to the blocking rule.
-        self.assertEqual(value["dns"]["servers"], [{"address": device.IDLE_BLOCKED_DNS, "port": 53},
-                                                   {"address": "198.51.100.53", "port": 41003,
-                                                    "domains": [f"full:{PROBE}"], "skipFallback": True}])
+        # The probe name comes from hosts; any other lookup goes to the only
+        # server (Xray-core's sortClients), whose address the last rule blocks.
+        self.assertEqual(value["dns"], {"hosts": {PROBE: ["198.51.100.7", "2001:db8::7"]},
+                                        "servers": [{"address": device.IDLE_BLOCKED_DNS, "port": 53}]})
         blocked = ipaddress.ip_address(device.IDLE_BLOCKED_DNS)
         for rule in value["routing"]["rules"]:
             if rule.get("outboundTag") == "proxy":

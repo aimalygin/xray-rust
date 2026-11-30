@@ -66,14 +66,23 @@ the candidate failed this way, with `XrayPacketTunnelProviderError` 2.
 - **No `keepAlive`**, since a peer with one keeps its device open. Its
   wg-quick text has no `PersistentKeepalive` either.
 - **Nothing else reaches the device while it idles.** Every flow but the
-  probe's goes to a blackhole. The fixture's DNS server takes the probe name
-  only (`domains` with `skipFallback`). As in Xray-core, a lookup that matches
-  no server's `domains` goes to the first server whatever `skipFallback` says,
-  so the first server is `203.0.113.53`, an address that only the blocking
-  rule matches. A phone's background lookups fail there instead of opening a
-  WireGuard flow. On 2026-11-30 the first Android run of the candidate, which
-  had only the fixture's server, sent a pair of lookups through WireGuard
-  every 20 to 70 seconds while it idled, and the device never closed.
+  probe's goes to a blackhole.
+  - The probe name is answered from `dns.hosts`, so looking it up opens no
+    WireGuard flow, whoever on the phone does it.
+  - Every other lookup goes to the case's only DNS server, `203.0.113.53`,
+    which only the blocking rule matches.
+  - The case's `routed-dns` therefore never routes a query through WireGuard.
+    The scenario takes that transition from the keepAlive case.
+- **Why DNS is set up this way.** The first two Android runs of the candidate
+  on 2026-11-30 used the fixture's DNS server through WireGuard, and both
+  failed.
+  - The first run's server took only the probe name (`domains` with
+    `skipFallback`). But Xray-core sends a lookup that matches no server's
+    `domains` to the first server whatever `skipFallback` says. So the phone's
+    background lookups went through WireGuard every 20 to 70 seconds, and the
+    device never closed.
+  - In the second run a blocked server came first, and one lookup of the probe
+    name itself, 3.5 minutes into the idle time, reopened the timer.
 - **The idle time is seven minutes**: 420 s in `idleRestartSeconds`, where the
   contract said six. A TUN UDP flow lingers up to a minute after its last
   datagram, and the device then waits out five minutes without a flow.

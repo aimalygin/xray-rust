@@ -60,7 +60,7 @@ GROUPS = {"v08": V08_PROTOCOLS, "v09": V09_PROTOCOLS, "v010": V010_FULL, "smoke-
 # v0.11 (docs/v0110-release.md): the TUN sniffing scenario, the import changes
 # since 0.10.1, and WireGuard without keepAlive for the idle device restart.
 V011_SNIFF, V011_IMPORT, WIREGUARD_IDLE = "sniff-v011", "import-v011", "wireguard-idle"
-# The idle case's first DNS server: outside every range its rules send to the
+# The idle case's only DNS server: outside every range its rules send to the
 # proxy, so the last rule blocks what reaches it.
 IDLE_BLOCKED_DNS = "203.0.113.53"
 V011_PROTOCOLS = (V011_SNIFF, V011_IMPORT, WIREGUARD_IDLE)
@@ -325,15 +325,16 @@ def write_fixtures(root, bind, tcp_port, udp_port, dns_port, protocol="both", po
     if idle:
         # keepAlive keeps a device open, so the idle case has none. Nothing but
         # the probe's own traffic may reach the device while it idles: every
-        # other flow is blocked. A lookup no server's domains match goes to the
-        # first server, as in Xray-core whatever skipFallback says, so the first
-        # is an address the last rule blocks: a phone's background lookups take
-        # no WireGuard flow, and only the probe name reaches the fixture's DNS.
+        # other flow is blocked. The probe name is answered from hosts, so a
+        # lookup of it, from the probe or from anything else on the phone,
+        # opens no WireGuard flow. Any other lookup goes to the only server, as
+        # in Xray-core whatever skipFallback would say, and that address only
+        # the last rule matches. The case's routed-dns therefore never routes a
+        # query through WireGuard; the keepAlive case's does.
         del wg["settings"]["peers"][0]["keepAlive"]
         wg_text = wg_text.replace("PersistentKeepalive = 1\n", "")
-        common["dns"] = {"servers": [{"address": IDLE_BLOCKED_DNS, "port": 53},
-                                     {"address": "198.51.100.53", "port": dns_port,
-                                      "domains": [f"full:{probe_host}"], "skipFallback": True}]}
+        common["dns"] = {"hosts": {probe_host: ["198.51.100.7", "2001:db8::7"]},
+                         "servers": [{"address": IDLE_BLOCKED_DNS, "port": 53}]}
         common["routing"]["rules"].append({"type": "field", "network": "tcp,udp", "outboundTag": "block"})
         outbounds = [{"tag": "block", "protocol": "blackhole"}]
     profiles = [("wireguard", wg, wg_text),
