@@ -216,7 +216,13 @@ interface addresses `10.44.0.3` and `fd44::3`.
 - With one shared key, a repeat in which the candidate ran first left the
   reference unable to handshake. The first measured run on 2026-11-30 failed
   this way in 25 of 50 reference runs: "client warmup exceeded 15 seconds".
-No measured run has been made.
+
+A reference run that times out is run again, at most twice, on the same
+server and in the same order position. A candidate run never is. Each
+superseded attempt stays in the manifest's `reference_timeout_retries`. In
+three complete runs on 2026-11-30, Xray-core v26.11.9's client hung past 120
+seconds on Hysteria2 with eight UDP flows in one repeat of five. Every
+candidate run passed.
 
 ### The comparison against 0.10.1
 
