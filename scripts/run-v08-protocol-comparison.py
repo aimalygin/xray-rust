@@ -150,6 +150,31 @@ def carrier_configs(carrier, directory, port):
     return client, server
 
 
+# A config key the driver removes before any client sees the config: the
+# reference engines' own outbounds, where they must differ from the candidate's.
+REFERENCE_OUTBOUNDS = "referenceOutbounds"
+REFERENCE_WIREGUARD_ADDRESSES = ["10.44.0.3/32", "fd44::3/128"]
+
+
+def wireguard_keypair(pem):
+    """A fresh X25519 key pair as WireGuard's base64 private and public keys."""
+    subprocess.run(["openssl", "genpkey", "-algorithm", "X25519", "-out", str(pem)], check=True,
+                   capture_output=True)
+    raw = lambda *extra: base64.b64encode(subprocess.check_output(
+        ["openssl", "pkey", "-in", str(pem), *extra, "-outform", "DER"])[-32:]).decode()
+    return raw(), raw("-pubout")
+
+
+def client_config(config, version):
+    """The config one engine runs: the reference engines take their own
+    outbounds when the profile names them; nobody sees the extra key."""
+    config = copy.deepcopy(config)
+    reference = config.pop(REFERENCE_OUTBOUNDS, None)
+    if reference and version != "candidate":
+        config["outbounds"] = reference
+    return config
+
+
 def full_set_configs(protocol, directory, port):
     """The device fixture's own full-set case, on the loopback: VLESS over
     REALITY with Vision (its decoy is www.google.com:443), Hysteria2 with
@@ -164,10 +189,23 @@ def full_set_configs(protocol, directory, port):
     for name in ("server.json", "v07-probe.json"):
         (directory / name).unlink()
     outbound = json.loads(case["configJSON"])["outbounds"][0]
+    client = {"log": {"loglevel": "error"}, "outbounds": [outbound]}
     if protocol == "wireguard":
         # The driver's origin and targets are this host's own addresses.
         outbound["settings"]["peers"][0]["allowedIPs"] = ["0.0.0.0/0", "::/0"]
-    client = {"log": {"loglevel": "error"}, "outbounds": [outbound]}
+        # The reference client has its own key, peer and interface addresses.
+        # A WireGuard server refuses an initiation whose TAI64N timestamp is not
+        # newer than the last one from that peer, and the candidate's stack
+        # (boringtun's base, 2^62 + 37) stamps 27 s ahead of wireguard-go
+        # (2^62 + 10): with one shared key the reference could not handshake
+        # for 27 s after the candidate had, which a rotating order hits.
+        secret, public = wireguard_keypair(directory / "reference-wg.pem")
+        inbound = next(i for i in fixture_server["inbounds"] if i["protocol"] == "wireguard")
+        peers = inbound["settings"]["peers"]
+        peers.append({**peers[0], "publicKey": public, "allowedIPs": REFERENCE_WIREGUARD_ADDRESSES})
+        reference = copy.deepcopy(outbound)
+        reference["settings"].update(secretKey=secret, address=REFERENCE_WIREGUARD_ADDRESSES)
+        client[REFERENCE_OUTBOUNDS] = [reference]
     server = {"log": {"loglevel": "error"}, "inbounds": fixture_server["inbounds"],
               "outbounds": [{"protocol": "freedom", "settings": {"finalRules": [{"action": "allow"}]}}]}
     return client, server
@@ -366,7 +404,7 @@ def main():
                 for version in order:
                     name = f"{case['id']}-{version}-{repeat}"
                     request = {k: case[k] for k in ("path", "traffic", "connections", "iterations", "payload_size")}
-                    request.update(binary=str(launchers.get(version, paths[version])), config=copy.deepcopy(config),
+                    request.update(binary=str(launchers.get(version, paths[version])), config=client_config(config, version),
                                    output=str(out / name), warmup=True, prepare_client=version != "candidate",
                                    client_preface=case["traffic"] not in ("tcp-latency", "udp"))
                     request_path = out / (name + ".json")

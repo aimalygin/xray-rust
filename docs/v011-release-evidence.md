@@ -206,6 +206,16 @@ client.
 On 2026-11-28 each profile, with Xray-core as client and server, carried a
 TCP echo to a target on the host's own address. That is where the driver
 places its targets: WireGuard's user-space stack keeps loopback for itself.
+
+The WireGuard reference client has its own key, its own server peer and the
+interface addresses `10.44.0.3` and `fd44::3`.
+- A WireGuard server refuses a handshake initiation whose TAI64N timestamp is
+  not newer than the last one from that peer.
+- The candidate's stack keeps boringtun's TAI64 base, 2^62 + 37, so its
+  timestamps run 27 seconds ahead of wireguard-go's, whose base is 2^62 + 10.
+- With one shared key, a repeat in which the candidate ran first left the
+  reference unable to handshake. The first measured run on 2026-11-30 failed
+  this way in 25 of 30 reference runs: "client warmup exceeded 15 seconds".
 No measured run has been made.
 
 ### The comparison against 0.10.1
