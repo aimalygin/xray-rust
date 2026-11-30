@@ -247,8 +247,16 @@ class WireguardIdleTests(unittest.TestCase):
         value = config(case)
         self.assertEqual([o["tag"] for o in value["outbounds"]], ["proxy", "block"])
         self.assertEqual(value["routing"]["rules"][-1], {"type": "field", "network": "tcp,udp", "outboundTag": "block"})
-        self.assertEqual(value["dns"]["servers"], [{"address": "198.51.100.53", "port": 41003,
+        # A lookup no domains match goes to the first server (Xray-core's
+        # sortClients); that server's address must fall to the blocking rule.
+        self.assertEqual(value["dns"]["servers"], [{"address": device.IDLE_BLOCKED_DNS, "port": 53},
+                                                   {"address": "198.51.100.53", "port": 41003,
                                                     "domains": [f"full:{PROBE}"], "skipFallback": True}])
+        blocked = ipaddress.ip_address(device.IDLE_BLOCKED_DNS)
+        for rule in value["routing"]["rules"]:
+            if rule.get("outboundTag") == "proxy":
+                self.assertFalse(any(blocked in ipaddress.ip_network(net, strict=False) for net in rule.get("ip", [])))
+                self.assertNotIn("network", rule)
         # Five minutes of IDLE_CLOSE after a UDP flow's minute, with margin.
         self.assertGreaterEqual(case["idleRestartSeconds"], 360)
 

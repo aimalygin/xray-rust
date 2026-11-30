@@ -66,9 +66,14 @@ the candidate failed this way, with `XrayPacketTunnelProviderError` 2.
 - **No `keepAlive`**, since a peer with one keeps its device open. Its
   wg-quick text has no `PersistentKeepalive` either.
 - **Nothing else reaches the device while it idles.** Every flow but the
-  probe's goes to a blackhole. The fixture's DNS server answers the probe
-  name only (`domains` with `skipFallback`), so a phone's background lookups
-  fail instead of opening a WireGuard flow.
+  probe's goes to a blackhole. The fixture's DNS server takes the probe name
+  only (`domains` with `skipFallback`). As in Xray-core, a lookup that matches
+  no server's `domains` goes to the first server whatever `skipFallback` says,
+  so the first server is `203.0.113.53`, an address that only the blocking
+  rule matches. A phone's background lookups fail there instead of opening a
+  WireGuard flow. On 2026-11-30 the first Android run of the candidate, which
+  had only the fixture's server, sent a pair of lookups through WireGuard
+  every 20 to 70 seconds while it idled, and the device never closed.
 - **The idle time is seven minutes**: 420 s in `idleRestartSeconds`, where the
   contract said six. A TUN UDP flow lingers up to a minute after its last
   datagram, and the device then waits out five minutes without a flow.
