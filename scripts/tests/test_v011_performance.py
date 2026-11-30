@@ -67,7 +67,9 @@ class FullSetSuiteTests(unittest.TestCase):
         self.assertEqual(peer["endpoint"], "127.0.0.1:41500")
         for profile in comparison.V011_PROFILES:
             client, server = generated(profile)
-            self.assertEqual(set(client), {"log", "outbounds"})
+            # Xray-core's WireGuard client brings its own key and address.
+            reference = {comparison.REFERENCE_OUTBOUNDS} if profile == "wireguard" else set()
+            self.assertEqual(set(client), {"log", "outbounds"} | reference)
             self.assertEqual(server["outbounds"], [{"protocol": "freedom", "settings": {"finalRules": [{"action": "allow"}]}}])
         self.assertEqual(comparison.SERVER_WARMUP_SECONDS, {"vless-reality": 8})
 
