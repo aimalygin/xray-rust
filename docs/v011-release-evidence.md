@@ -215,7 +215,7 @@ interface addresses `10.44.0.3` and `fd44::3`.
   timestamps run 27 seconds ahead of wireguard-go's, whose base is 2^62 + 10.
 - With one shared key, a repeat in which the candidate ran first left the
   reference unable to handshake. The first measured run on 2026-11-30 failed
-  this way in 25 of 30 reference runs: "client warmup exceeded 15 seconds".
+  this way in 25 of 50 reference runs: "client warmup exceeded 15 seconds".
 No measured run has been made.
 
 ### The comparison against 0.10.1
