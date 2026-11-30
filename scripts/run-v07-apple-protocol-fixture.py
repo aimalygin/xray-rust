@@ -213,7 +213,7 @@ def loopback_outbound():
 
 def write_fixtures(root, bind, tcp_port, udp_port, dns_port, protocol="both", port=None, mode="smoke", probe_host="v07-probe.test", direct_targets=False, services=None):
     if protocol == V011_SNIFF:
-        return write_sniff_fixtures(root, bind, tcp_port, udp_port, mode, probe_host)
+        return write_sniff_fixtures(root, bind, tcp_port, udp_port, dns_port, mode, probe_host)
     idle = protocol == WIREGUARD_IDLE
     if idle:
         if direct_targets:
@@ -567,7 +567,7 @@ def sniff_payloads(probe_host):
     return http, hello
 
 
-def write_sniff_fixtures(root, bind, tcp_port, udp_port, mode, probe_host):
+def write_sniff_fixtures(root, bind, tcp_port, udp_port, dns_port, mode, probe_host):
     """The TUN sniffing scenario of docs/v0110-release.md: three client cases
     over one plain VLESS server, each with the importers' TUN inbound and its
     own sniffing, and the probes each must pass.
@@ -576,7 +576,9 @@ def write_sniff_fixtures(root, bind, tcp_port, udp_port, mode, probe_host):
     and refuses everything else, so a flow the client dials by a decoy name or
     by an address outside the ranges is refused there. The client's own rules
     refuse what its routing should not carry. No case resolves a name: every
-    probe connects to an address and sends a name in its first bytes.
+    probe connects to an address and sends a name in its first bytes. Each
+    still names the fixture's DNS server, as an importer's profile does: the
+    Apple tunnel provider refuses to start a profile without DNS servers.
     """
     user, carrier = str(uuid.uuid4()), reserve_carrier(bind, set())
     name = lambda label: f"{label}.{probe_host}"
@@ -608,6 +610,7 @@ def write_sniff_fixtures(root, bind, tcp_port, udp_port, mode, probe_host):
         inbound = copy.deepcopy(IMPORTED_TUN_INBOUND)
         inbound["sniffing"].update(extra)
         config = {"inbounds": [inbound], "outbounds": [proxy, {"tag": "block", "protocol": "blackhole"}],
+                  "dns": {"servers": [f"198.51.100.53:{dns_port}"]},
                   "routing": {"domainStrategy": "AsIs", "rules": rules}}
         cases.append({"format": "config", "label": label, "serverAddress": bind, "configJSON": json.dumps(config),
                       "sniffProbes": probes})

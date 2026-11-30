@@ -184,8 +184,17 @@ class SniffFixtureTests(unittest.TestCase):
                              {"type": "field", "network": "tcp,udp", "outboundTag": "block"})
 
     def test_no_case_resolves_a_name(self):
+        # Each case names the fixture's DNS server only because the Apple
+        # tunnel provider refuses a profile without DNS servers. No rule
+        # carries that server's address, so the last rule blocks any query.
         for case in self.cases.values():
-            self.assertNotIn("dns", config(case))
+            servers = config(case)["dns"]["servers"]
+            self.assertEqual(len(servers), 1)
+            self.assertTrue(servers[0].startswith("198.51.100.53:"), servers)
+            for rule in config(case)["routing"]["rules"]:
+                if rule.get("outboundTag") == "proxy":
+                    self.assertNotIn("198.51.100.53", rule.get("ip", []))
+                    self.assertNotIn("network", rule)
 
     def test_the_cli_refuses_the_imported_decoy_without_the_sdk_start_path(self):
         self.assertEqual(loopback.CLI_EXPECTATIONS, {"saved-profile-migration": "refused"})

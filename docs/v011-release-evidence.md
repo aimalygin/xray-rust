@@ -55,6 +55,12 @@ The table of probes and what each shows is in
 expectation follows from its case, and that each would fail if what it
 checks were broken.
 
+Each case also names the fixture's DNS server, as an importer's profile does.
+No case resolves a name, and no rule carries that server's address, so a query
+is blocked. The DNS server is there because the Apple tunnel provider refuses
+to start a profile without DNS servers. On 2026-11-30 the first iPhone run of
+the candidate failed this way, with `XrayPacketTunnelProviderError` 2.
+
 ### WireGuard's idle case
 
 - **No `keepAlive`**, since a peer with one keeps its device open. Its
