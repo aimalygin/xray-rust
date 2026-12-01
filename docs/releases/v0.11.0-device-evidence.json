@@ -5,8 +5,8 @@
   "archiveSHA256": "ad11b810422ea46659fc9800d1e40ad0d9842d31d51e3b15356291c79ed7bf09",
   "schemaVersion": 5,
   "localValidation": "passed with the candidate's unchanged check-v011-release-evidence.py",
-  "workflowValidation": "pending",
+  "workflowValidation": "passed",
   "publication": "authorized; pending validation and canonical artifacts",
   "scope": "Physical iPhone and Samsung runs under the v0.11 profile, every run on the 0.11.0 candidate's build: the LAN runs of both phones, the iPhone's four owner-driven WAN runs (VLESS+REALITY, Hysteria2, WireGuard with its idle restart, XHTTP H3) and both phones' xicmp runs against the owner's VPS; the schema-5 performance metrics and the comparison against 0.10.1; all failed attempts retained.",
-  "workflowRun": "pending"
+  "workflowRun": "https://github.com/aimalygin/xray-rust/actions/runs/46708774210"
 }
