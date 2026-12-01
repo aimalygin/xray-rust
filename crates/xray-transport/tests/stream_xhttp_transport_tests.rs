@@ -20,7 +20,7 @@ use tokio::time::{timeout, Instant};
 
 use xray_transport::stream::xhttp_composer_test_only::{
     NormalizedRange, XhttpConfig, XhttpConfigInput, XhttpEndpoint, XhttpMetadataPlacement,
-    XhttpModeSelection, XhttpRange, XhttpScheme,
+    XhttpModeSelection, XhttpRange, XhttpScheme, XhttpUplinkDataPlacement,
 };
 use xray_transport::stream::xhttp_transport_test_only::{
     XhttpClock, XhttpDial, XhttpHttpVersion, XhttpTransport, XhttpXmuxPolicy,
@@ -2642,4 +2642,202 @@ async fn wait_until(predicate: impl Fn() -> bool) {
     })
     .await
     .expect("condition did not become true");
+}
+
+#[tokio::test]
+async fn h2_packet_up_delivers_multiple_posts_while_responses_are_stalled() {
+    const MAX_PACKET: usize = 500_000;
+
+    let (client_io, server_io) = tokio::io::duplex(1024 * 1024);
+    let (client_io, settings_ack, _ping_ack) = FrameObservedStream::new(client_io);
+    let (posts_received_tx, mut posts_received_rx) = tokio::sync::mpsc::channel(8);
+    let (release_responses_tx, release_responses_rx) = tokio::sync::watch::channel(false);
+
+    let server_task = tokio::spawn(async move {
+        let mut connection = server::handshake::<_>(server_io)
+            .await
+            .expect("stalled packet server HTTP/2 handshake");
+        let mut held_downlinks = Vec::new();
+        while let Some(exchange) = connection.accept().await {
+            let (request, mut respond) = exchange.expect("stalled packet H2 exchange");
+            if request.method() == Method::GET {
+                let downlink = respond
+                    .send_response(ok_response(), false)
+                    .expect("send persistent downlink headers");
+                held_downlinks.push(downlink);
+                continue;
+            }
+            let posts_received_tx = posts_received_tx.clone();
+            let mut release_rx = release_responses_rx.clone();
+            tokio::spawn(async move {
+                let body = drain_h2_request(request.into_body()).await;
+                posts_received_tx.send(body).await.unwrap();
+                while !*release_rx.borrow() {
+                    if release_rx.changed().await.is_err() {
+                        return;
+                    }
+                }
+                respond
+                    .send_response(ok_response(), true)
+                    .expect("send delayed packet response");
+            });
+        }
+    });
+
+    let (unused_client, unused_server_io) = tokio::io::duplex(1024 * 1024);
+    let unused_server = tokio::spawn(async move {
+        let _ = server::handshake::<_>(unused_server_io).await;
+    });
+    let (dial, _dials) = scripted_h2_dial([
+        (Box::new(client_io) as BoxedTransportStream, server_task),
+        (
+            Box::new(unused_client) as BoxedTransportStream,
+            unused_server,
+        ),
+    ]);
+    let transport = transport(
+        XhttpModeSelection::PacketUp,
+        XhttpHttpVersion::Http2,
+        unlimited_xmux(),
+        MAX_PACKET as i32,
+    );
+    let mut stream = transport.open_stream_with_dial(dial).await.unwrap();
+    timeout(DEADLINE, settings_ack)
+        .await
+        .expect("client did not acknowledge H2 settings")
+        .expect("settings observer");
+
+    let first = b"small-vless-header";
+    stream.write_all(first).await.unwrap();
+    let got_first = timeout(DEADLINE, posts_received_rx.recv())
+        .await
+        .expect("first POST did not reach server while responses were held")
+        .expect("post channel closed");
+    assert_eq!(got_first, first);
+
+    let second = vec![0x3c_u8; 4096];
+    stream.write_all(&second).await.unwrap();
+    let got_second = timeout(DEADLINE, posts_received_rx.recv())
+        .await
+        .expect("second POST did not complete while first response was stalled")
+        .expect("post channel closed");
+    assert_eq!(got_second, second);
+
+    let third = vec![0x9e_u8; 64 * 1024];
+    stream.write_all(&third).await.unwrap();
+    let got_third = timeout(DEADLINE, posts_received_rx.recv())
+        .await
+        .expect("third POST did not complete while earlier responses were stalled")
+        .expect("post channel closed");
+    assert_eq!(got_third, third);
+
+    release_responses_tx.send(true).unwrap();
+    timeout(DEADLINE, stream.shutdown())
+        .await
+        .expect("packet-up shutdown timed out after releasing stalled responses")
+        .unwrap();
+}
+
+#[tokio::test]
+async fn h2_packet_up_header_placement_closes_empty_body_before_awaiting_response() {
+    let (client_io, server_io) = tokio::io::duplex(1024 * 1024);
+    let (client_io, settings_ack, _ping_ack, mut resets) =
+        FrameObservedStream::new_with_reset_observation(client_io);
+    let (post_done_tx, post_done_rx) = oneshot::channel();
+    let (release_resp_tx, release_resp_rx) = oneshot::channel();
+
+    let server_task = tokio::spawn(async move {
+        let mut connection = server::handshake::<_>(server_io)
+            .await
+            .expect("header-placement server HTTP/2 handshake");
+        let mut held_downlinks = Vec::new();
+        let mut post_tx = Some(post_done_tx);
+        let mut release_rx = Some(release_resp_rx);
+        while let Some(exchange) = connection.accept().await {
+            let (request, mut respond) = exchange.expect("header-placement H2 exchange");
+            if request.method() == Method::GET {
+                let downlink = respond
+                    .send_response(ok_response(), false)
+                    .expect("send persistent downlink");
+                held_downlinks.push(downlink);
+                continue;
+            }
+            let header_val = request
+                .headers()
+                .get("x-data-0")
+                .expect("expected uplink data chunk in X-Data-0 header")
+                .to_str()
+                .unwrap()
+                .to_owned();
+            let tx = post_tx.take().unwrap();
+            let rx = release_rx.take().unwrap();
+            tokio::spawn(async move {
+                let body = drain_h2_request(request.into_body()).await;
+                assert!(body.is_empty());
+                let _ = tx.send(header_val);
+                let _ = rx.await;
+                respond
+                    .send_response(ok_response(), true)
+                    .expect("send delayed response");
+            });
+        }
+    });
+
+    let (unused_client, unused_server_io) = tokio::io::duplex(1024 * 1024);
+    let unused_server = tokio::spawn(async move {
+        let _ = server::handshake::<_>(unused_server_io).await;
+    });
+    let (dial, _dials) = scripted_h2_dial([
+        (Box::new(client_io) as BoxedTransportStream, server_task),
+        (
+            Box::new(unused_client) as BoxedTransportStream,
+            unused_server,
+        ),
+    ]);
+
+    let mut input = XhttpConfigInput {
+        mode: XhttpModeSelection::PacketUp,
+        path: "/api".to_owned(),
+        x_padding_bytes: XhttpRange::exact(1),
+        sc_max_each_post_bytes: XhttpRange::exact(4096),
+        sc_min_posts_interval_ms: XhttpRange::exact(1),
+        sc_max_buffered_posts: 4,
+        uplink_data_placement: XhttpUplinkDataPlacement::Header,
+        uplink_data_key: "X-Data".to_owned(),
+        ..XhttpConfigInput::default()
+    };
+    input.is_reality = false;
+    let mut config = XhttpConfig::normalize(input).unwrap();
+    config.min_posts_interval_ms = NormalizedRange::exact(0);
+    let endpoint = XhttpEndpoint::new(XhttpScheme::Http, "example.com").unwrap();
+    let transport =
+        XhttpTransport::new(config, endpoint, XhttpHttpVersion::Http2, unlimited_xmux())
+            .unwrap()
+            .with_rng(Box::new(StepRng::new(0x0102_0304_0506_0708, 1)))
+            .unwrap();
+
+    let mut stream = transport.open_stream_with_dial(dial).await.unwrap();
+    timeout(DEADLINE, settings_ack)
+        .await
+        .expect("client did not acknowledge H2 settings")
+        .expect("settings observer");
+
+    stream.write_all(b"header-payload").await.unwrap();
+    let received_header = timeout(DEADLINE, post_done_rx)
+        .await
+        .expect("POST with header placement did not reach END_STREAM while response held")
+        .expect("post channel closed");
+    assert!(!received_header.is_empty());
+
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(
+        resets.try_recv().is_err(),
+        "empty-body H2 upload must not emit RST_STREAM(CANCEL) before awaiting response"
+    );
+
+    let _ = release_resp_tx.send(());
+    timeout(DEADLINE, stream.shutdown())
+        .await
+        .expect("stream shutdown failed after delayed header-placement response")
+        .unwrap();
 }

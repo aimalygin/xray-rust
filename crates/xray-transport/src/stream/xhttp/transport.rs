@@ -27,7 +27,7 @@ use futures_util::task::AtomicWaker;
 use http::{header, HeaderName, HeaderValue, Method, Request, Version};
 use rand::{rngs::OsRng, RngCore};
 use thiserror::Error;
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader, ReadBuf};
+use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt, BufReader, ReadBuf};
 use tokio::sync::{oneshot, watch, Mutex as AsyncMutex};
 use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::Instant;
@@ -52,10 +52,10 @@ use crate::{
 };
 
 const PACKET_RESPONSE_CAP_FALLBACK: usize = 1;
-// Xray's packet-up pipe is made from pooled 8 KiB buffers. Grow the H1 body
-// only while bytes are actually available instead of materializing the
+// Xray's packet-up pipe is made from pooled 8 KiB buffers. Grow the body
+// buffer only while bytes are actually available instead of materializing the
 // configured (potentially multi-megabyte) POST ceiling for every flow.
-const H1_PACKET_READ_CHUNK_BYTES: usize = 8 * 1024;
+const PACKET_READ_CHUNK_BYTES: usize = 8 * 1024;
 const MAX_PACKET_RESPONSE_TASKS: usize = 256;
 const MAX_H1_IDLE_UPLOAD_STREAMS: usize = 256;
 const HTTP_MULTIPLEXED_IDLE_TIMEOUT: Duration = Duration::from_secs(300);
@@ -1024,7 +1024,7 @@ impl XhttpTransport {
             usize::try_from(max_packet).map_err(|_| XhttpTransportError::PacketSizeTooLarge)?;
         let mut buffer = match self.http_version {
             XhttpHttpVersion::Http1 => h1_packet_buffer(max_packet)?,
-            XhttpHttpVersion::Http2 | XhttpHttpVersion::Http3 => fixed_packet_buffer(max_packet)?,
+            XhttpHttpVersion::Http2 | XhttpHttpVersion::Http3 => Vec::new(),
         };
 
         let mut sequence = 0_i64;
@@ -1036,7 +1036,7 @@ impl XhttpTransport {
         let mut rotated_upload_usage = None;
         match self.http_version {
             XhttpHttpVersion::Http1 => loop {
-                let read = read_h1_packet_input(&mut input, &mut buffer, max_packet).await?;
+                let read = read_chunked_packet_input(&mut input, &mut buffer, max_packet).await?;
                 if read == 0 {
                     return Ok(());
                 }
@@ -1071,7 +1071,9 @@ impl XhttpTransport {
                         packet_response_result(completed)?;
                     }
 
-                    let read = read_packet_input(&mut input, &mut buffer, &mut responses).await?;
+                    let read =
+                        read_packet_input(&mut input, &mut buffer, max_packet, &mut responses)
+                            .await?;
                     if read == 0 {
                         while !responses.is_empty() {
                             join_packet_response(&mut responses).await?;
@@ -1088,7 +1090,7 @@ impl XhttpTransport {
                     let request = self.compose_packet(
                         &session,
                         &sequence.to_string(),
-                        buffer[..read].to_vec(),
+                        std::mem::take(&mut buffer),
                     )?;
                     sequence = sequence.wrapping_add(1);
                     let (uploaded, uploaded_rx) = oneshot::channel();
@@ -1273,10 +1275,10 @@ impl XhttpTransport {
         &self,
         client: Arc<XmuxClient>,
         dial: XhttpDial,
-        prepared: PreparedRequest,
+        mut prepared: PreparedRequest,
         uploaded: oneshot::Sender<Result<(), StoredFailure>>,
     ) -> Result<(), XhttpTransportError> {
-        let body = Bytes::copy_from_slice(fixed_packet_body(&prepared.request)?);
+        let body = take_fixed_packet_body(&mut prepared.request)?;
         let auto_gzip = prepared.auto_gzip;
         let exchange = async {
             let mut force_fresh = false;
@@ -1309,14 +1311,21 @@ impl XhttpTransport {
                 return Err(error);
             }
         };
+        // Headers and any header/cookie padding in `prepared` are no longer
+        // needed once the request head has been handed to H2.
+        drop(prepared);
         let _activity = checkout.activity;
 
         let mut uploaded = Some(uploaded);
         let mut upload_future = Box::pin(async move {
-            upload
-                .send_owned(body)
-                .await
-                .map_err(XhttpTransportError::Http2)
+            if body.is_empty() {
+                upload.shutdown().await.map_err(XhttpTransportError::Io)
+            } else {
+                upload
+                    .send_owned(body)
+                    .await
+                    .map_err(XhttpTransportError::Http2)
+            }
         });
         let mut response_future = Box::pin(pending.open());
         let mut response = None;
@@ -1353,6 +1362,7 @@ impl XhttpTransport {
                 }
             }
         }
+        drop(upload_future);
 
         let response = match response {
             Some(response) => response,
@@ -1384,10 +1394,10 @@ impl XhttpTransport {
         &self,
         client: Arc<XmuxClient>,
         dial: XhttpH3Dial,
-        prepared: PreparedRequest,
+        mut prepared: PreparedRequest,
         uploaded: oneshot::Sender<Result<(), StoredFailure>>,
     ) -> Result<(), XhttpTransportError> {
-        let body = Bytes::copy_from_slice(fixed_packet_body(&prepared.request)?);
+        let body = take_fixed_packet_body(&mut prepared.request)?;
         let auto_gzip = prepared.auto_gzip;
         let checkout = match client.h3_client(dial).await {
             Ok(checkout) => checkout,
@@ -1403,6 +1413,7 @@ impl XhttpTransport {
                 return Err(error);
             }
         };
+        drop(prepared);
         let (mut upload, pending) = match checkout.client.start_streaming(request).await {
             Ok(exchange) => exchange,
             Err(error) => {
@@ -1418,6 +1429,7 @@ impl XhttpTransport {
                 .write_all(&body)
                 .await
                 .map_err(XhttpTransportError::Io)?;
+            drop(body);
             upload.shutdown().await.map_err(XhttpTransportError::Io)
         });
         let mut response_future = Box::pin(pending.open());
@@ -1455,6 +1467,7 @@ impl XhttpTransport {
                 }
             }
         }
+        drop(upload_future);
 
         let response = match response {
             Some(response) => response,
@@ -1606,16 +1619,22 @@ fn fixed_packet_body(request: &XhttpRequest) -> Result<&[u8], XhttpTransportErro
     }
 }
 
+fn take_fixed_packet_body(request: &mut XhttpRequest) -> Result<Bytes, XhttpTransportError> {
+    match std::mem::replace(&mut request.body, XhttpRequestBody::None) {
+        XhttpRequestBody::None => Ok(Bytes::new()),
+        XhttpRequestBody::Bytes(body) => Ok(Bytes::from(body)),
+        XhttpRequestBody::Streaming => Err(XhttpTransportError::BackgroundTask(
+            "packet composer returned a streaming body".to_owned(),
+        )),
+    }
+}
+
 fn h1_packet_buffer(max_packet: usize) -> Result<Vec<u8>, XhttpTransportError> {
     let mut buffer = Vec::new();
     buffer
-        .try_reserve_exact(max_packet.min(H1_PACKET_READ_CHUNK_BYTES))
+        .try_reserve_exact(max_packet.min(PACKET_READ_CHUNK_BYTES))
         .map_err(|error| XhttpTransportError::BackgroundTask(error.to_string()))?;
     Ok(buffer)
-}
-
-fn fixed_packet_buffer(max_packet: usize) -> Result<Vec<u8>, XhttpTransportError> {
-    resize_fixed_packet_buffer(Vec::new(), max_packet)
 }
 
 async fn reclaim_after_h1_packet_send<F>(
@@ -1645,47 +1664,40 @@ fn reclaim_packet_buffer(
     Ok(buffer)
 }
 
-fn resize_fixed_packet_buffer(
-    mut buffer: Vec<u8>,
-    max_packet: usize,
-) -> Result<Vec<u8>, XhttpTransportError> {
-    if buffer.capacity() < max_packet {
-        buffer
-            .try_reserve_exact(max_packet.saturating_sub(buffer.len()))
-            .map_err(|error| XhttpTransportError::BackgroundTask(error.to_string()))?;
-    }
-    buffer.resize(max_packet, 0);
-    Ok(buffer)
-}
-
-/// Drains the bytes currently available from the packet pipe into one H1
-/// request, up to the configured ceiling. The vector grows in the same 8 KiB
-/// units used by Xray's pooled MultiBuffer implementation, so an idle flow
-/// that has sent only its small VLESS header does not pin 500 KiB merely
-/// because `scMaxEachPostBytes` allows a future request that large.
-async fn read_h1_packet_input(
+/// Drains the bytes currently available from the packet pipe into one packet
+/// request, up to the configured ceiling. Starts from an 8 KiB chunk and grows
+/// geometrically only while more bytes are immediately readable, so idle or
+/// small flows do not pin `scMaxEachPostBytes`.
+async fn read_chunked_packet_input(
     input: &mut tokio::io::DuplexStream,
     buffer: &mut Vec<u8>,
     max_packet: usize,
 ) -> Result<usize, XhttpTransportError> {
     buffer.clear();
     poll_fn(|cx| loop {
-        if buffer.len() == max_packet {
-            return Poll::Ready(Ok(buffer.len()));
+        let filled = buffer.len();
+        if filled == max_packet {
+            return Poll::Ready(Ok(filled));
         }
 
-        let filled = buffer.len();
-        let next = filled
-            .saturating_add(H1_PACKET_READ_CHUNK_BYTES)
-            .min(max_packet);
-        if buffer.capacity() < next {
-            if let Err(error) = buffer.try_reserve_exact(next - buffer.len()) {
+        let next_chunk = filled.saturating_add(PACKET_READ_CHUNK_BYTES);
+        let target = if buffer.capacity() == 0 {
+            PACKET_READ_CHUNK_BYTES
+        } else if filled == buffer.capacity() {
+            buffer.capacity().saturating_mul(2)
+        } else {
+            buffer.capacity().min(next_chunk)
+        }
+        .min(max_packet)
+        .max(filled.saturating_add(1).min(max_packet));
+        if buffer.capacity() < target {
+            if let Err(error) = buffer.try_reserve_exact(target - buffer.len()) {
                 return Poll::Ready(Err(XhttpTransportError::BackgroundTask(error.to_string())));
             }
         }
-        buffer.resize(next, 0);
+        buffer.resize(target, 0);
 
-        let mut read_buf = ReadBuf::new(&mut buffer[filled..next]);
+        let mut read_buf = ReadBuf::new(&mut buffer[filled..target]);
         match Pin::new(&mut *input).poll_read(cx, &mut read_buf) {
             Poll::Pending => {
                 buffer.truncate(filled);
@@ -2050,12 +2062,13 @@ async fn join_packet_response(
 
 async fn read_packet_input(
     input: &mut tokio::io::DuplexStream,
-    buffer: &mut [u8],
+    buffer: &mut Vec<u8>,
+    max_packet: usize,
     responses: &mut JoinSet<Result<(), StoredFailure>>,
 ) -> Result<usize, XhttpTransportError> {
     loop {
         if responses.is_empty() {
-            return input.read(buffer).await.map_err(XhttpTransportError::Io);
+            return read_chunked_packet_input(input, buffer, max_packet).await;
         }
         tokio::select! {
             response = responses.join_next() => {
@@ -2066,8 +2079,8 @@ async fn read_packet_input(
                 })?;
                 packet_response_result(response)?;
             }
-            read = input.read(buffer) => {
-                return read.map_err(XhttpTransportError::Io);
+            read = read_chunked_packet_input(input, buffer, max_packet) => {
+                return read;
             }
         }
     }
@@ -3128,7 +3141,7 @@ impl H3DialAttempt {
 
 #[cfg(test)]
 mod packet_buffer_tests {
-    use tokio::io::AsyncWriteExt;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::sync::oneshot::error::TryRecvError;
 
     use super::*;
@@ -3180,13 +3193,56 @@ mod packet_buffer_tests {
         writer.write_all(b"vless-header").await.unwrap();
 
         let mut buffer = h1_packet_buffer(MAX_PACKET).unwrap();
-        let read = read_h1_packet_input(&mut input, &mut buffer, MAX_PACKET)
+        let read = read_chunked_packet_input(&mut input, &mut buffer, MAX_PACKET)
             .await
             .unwrap();
 
         assert_eq!(read, b"vless-header".len());
         assert_eq!(buffer, b"vless-header");
         assert!(buffer.capacity() < MAX_PACKET);
+    }
+
+    #[tokio::test]
+    async fn multiplexed_packet_input_grows_with_available_bytes_not_the_ceiling() {
+        const MAX_PACKET: usize = 500_000;
+        let (mut writer, mut input) = tokio::io::duplex(MAX_PACKET);
+        let mut responses = JoinSet::new();
+
+        writer.write_all(b"vless-header").await.unwrap();
+        let mut buffer = Vec::new();
+        let read = read_packet_input(&mut input, &mut buffer, MAX_PACKET, &mut responses)
+            .await
+            .unwrap();
+        assert_eq!(read, b"vless-header".len());
+        assert_eq!(buffer, b"vless-header");
+        assert_eq!(buffer.capacity(), PACKET_READ_CHUNK_BYTES);
+
+        let full = vec![0x42_u8; MAX_PACKET];
+        writer.write_all(&full).await.unwrap();
+        buffer.clear();
+        let read_full = read_packet_input(&mut input, &mut buffer, MAX_PACKET, &mut responses)
+            .await
+            .unwrap();
+        assert_eq!(read_full, MAX_PACKET);
+        assert_eq!(buffer.len(), MAX_PACKET);
+        assert_eq!(buffer.capacity(), MAX_PACKET);
+    }
+
+    #[test]
+    fn take_fixed_packet_body_transfers_vec_without_copying_and_clears_request() {
+        let payload = vec![0x7a_u8; 256];
+        let ptr = payload.as_ptr();
+        let mut request = XhttpRequest {
+            method: "POST".to_owned(),
+            target: "/upload".to_owned(),
+            headers: XhttpHeaderMap::new(),
+            body: XhttpRequestBody::Bytes(payload),
+        };
+
+        let taken = take_fixed_packet_body(&mut request).unwrap();
+        assert_eq!(taken.as_ptr(), ptr);
+        assert_eq!(taken.len(), 256);
+        assert!(matches!(request.body, XhttpRequestBody::None));
     }
 
     #[test]
@@ -3209,7 +3265,7 @@ mod packet_buffer_tests {
         let reclaimed = reclaim_packet_buffer(request, MAX_PACKET).unwrap();
         assert_eq!(reclaimed.as_ptr(), allocation);
         assert!(reclaimed.is_empty());
-        assert_eq!(reclaimed.capacity(), H1_PACKET_READ_CHUNK_BYTES);
+        assert_eq!(reclaimed.capacity(), PACKET_READ_CHUNK_BYTES);
     }
 
     #[tokio::test]
