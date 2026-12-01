@@ -184,8 +184,17 @@ class SniffFixtureTests(unittest.TestCase):
                              {"type": "field", "network": "tcp,udp", "outboundTag": "block"})
 
     def test_no_case_resolves_a_name(self):
+        # Each case names the fixture's DNS server only because the Apple
+        # tunnel provider refuses a profile without DNS servers. No rule
+        # carries that server's address, so the last rule blocks any query.
         for case in self.cases.values():
-            self.assertNotIn("dns", config(case))
+            servers = config(case)["dns"]["servers"]
+            self.assertEqual(len(servers), 1)
+            self.assertTrue(servers[0].startswith("198.51.100.53:"), servers)
+            for rule in config(case)["routing"]["rules"]:
+                if rule.get("outboundTag") == "proxy":
+                    self.assertNotIn("198.51.100.53", rule.get("ip", []))
+                    self.assertNotIn("network", rule)
 
     def test_the_cli_refuses_the_imported_decoy_without_the_sdk_start_path(self):
         self.assertEqual(loopback.CLI_EXPECTATIONS, {"saved-profile-migration": "refused"})
@@ -238,8 +247,15 @@ class WireguardIdleTests(unittest.TestCase):
         value = config(case)
         self.assertEqual([o["tag"] for o in value["outbounds"]], ["proxy", "block"])
         self.assertEqual(value["routing"]["rules"][-1], {"type": "field", "network": "tcp,udp", "outboundTag": "block"})
-        self.assertEqual(value["dns"]["servers"], [{"address": "198.51.100.53", "port": 41003,
-                                                    "domains": [f"full:{PROBE}"], "skipFallback": True}])
+        # The probe name comes from hosts; any other lookup goes to the only
+        # server (Xray-core's sortClients), whose address the last rule blocks.
+        self.assertEqual(value["dns"], {"hosts": {PROBE: ["198.51.100.7", "2001:db8::7"]},
+                                        "servers": [{"address": device.IDLE_BLOCKED_DNS, "port": 53}]})
+        blocked = ipaddress.ip_address(device.IDLE_BLOCKED_DNS)
+        for rule in value["routing"]["rules"]:
+            if rule.get("outboundTag") == "proxy":
+                self.assertFalse(any(blocked in ipaddress.ip_network(net, strict=False) for net in rule.get("ip", [])))
+                self.assertNotIn("network", rule)
         # Five minutes of IDLE_CLOSE after a UDP flow's minute, with margin.
         self.assertGreaterEqual(case["idleRestartSeconds"], 360)
 

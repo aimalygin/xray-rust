@@ -60,6 +60,9 @@ GROUPS = {"v08": V08_PROTOCOLS, "v09": V09_PROTOCOLS, "v010": V010_FULL, "smoke-
 # v0.11 (docs/v0110-release.md): the TUN sniffing scenario, the import changes
 # since 0.10.1, and WireGuard without keepAlive for the idle device restart.
 V011_SNIFF, V011_IMPORT, WIREGUARD_IDLE = "sniff-v011", "import-v011", "wireguard-idle"
+# The idle case's only DNS server: outside every range its rules send to the
+# proxy, so the last rule blocks what reaches it.
+IDLE_BLOCKED_DNS = "203.0.113.53"
 V011_PROTOCOLS = (V011_SNIFF, V011_IMPORT, WIREGUARD_IDLE)
 # The TUN inbound every SDK importer release from 0.7.0 to 0.10.1 wrote, on
 # Apple and on Android, sniffing included. 0.11's start paths add routeOnly
@@ -213,7 +216,7 @@ def loopback_outbound():
 
 def write_fixtures(root, bind, tcp_port, udp_port, dns_port, protocol="both", port=None, mode="smoke", probe_host="v07-probe.test", direct_targets=False, services=None):
     if protocol == V011_SNIFF:
-        return write_sniff_fixtures(root, bind, tcp_port, udp_port, mode, probe_host)
+        return write_sniff_fixtures(root, bind, tcp_port, udp_port, dns_port, mode, probe_host)
     idle = protocol == WIREGUARD_IDLE
     if idle:
         if direct_targets:
@@ -322,12 +325,16 @@ def write_fixtures(root, bind, tcp_port, udp_port, dns_port, protocol="both", po
     if idle:
         # keepAlive keeps a device open, so the idle case has none. Nothing but
         # the probe's own traffic may reach the device while it idles: every
-        # other flow is blocked, and the fixture's DNS answers the probe name
-        # alone, so a phone's background lookups take no WireGuard flow.
+        # other flow is blocked. The probe name is answered from hosts, so a
+        # lookup of it, from the probe or from anything else on the phone,
+        # opens no WireGuard flow. Any other lookup goes to the only server, as
+        # in Xray-core whatever skipFallback would say, and that address only
+        # the last rule matches. The case's routed-dns therefore never routes a
+        # query through WireGuard; the keepAlive case's does.
         del wg["settings"]["peers"][0]["keepAlive"]
         wg_text = wg_text.replace("PersistentKeepalive = 1\n", "")
-        common["dns"] = {"servers": [{"address": "198.51.100.53", "port": dns_port,
-                                      "domains": [f"full:{probe_host}"], "skipFallback": True}]}
+        common["dns"] = {"hosts": {probe_host: ["198.51.100.7", "2001:db8::7"]},
+                         "servers": [{"address": IDLE_BLOCKED_DNS, "port": 53}]}
         common["routing"]["rules"].append({"type": "field", "network": "tcp,udp", "outboundTag": "block"})
         outbounds = [{"tag": "block", "protocol": "blackhole"}]
     profiles = [("wireguard", wg, wg_text),
@@ -567,7 +574,7 @@ def sniff_payloads(probe_host):
     return http, hello
 
 
-def write_sniff_fixtures(root, bind, tcp_port, udp_port, mode, probe_host):
+def write_sniff_fixtures(root, bind, tcp_port, udp_port, dns_port, mode, probe_host):
     """The TUN sniffing scenario of docs/v0110-release.md: three client cases
     over one plain VLESS server, each with the importers' TUN inbound and its
     own sniffing, and the probes each must pass.
@@ -576,7 +583,9 @@ def write_sniff_fixtures(root, bind, tcp_port, udp_port, mode, probe_host):
     and refuses everything else, so a flow the client dials by a decoy name or
     by an address outside the ranges is refused there. The client's own rules
     refuse what its routing should not carry. No case resolves a name: every
-    probe connects to an address and sends a name in its first bytes.
+    probe connects to an address and sends a name in its first bytes. Each
+    still names the fixture's DNS server, as an importer's profile does: the
+    Apple tunnel provider refuses to start a profile without DNS servers.
     """
     user, carrier = str(uuid.uuid4()), reserve_carrier(bind, set())
     name = lambda label: f"{label}.{probe_host}"
@@ -608,6 +617,7 @@ def write_sniff_fixtures(root, bind, tcp_port, udp_port, mode, probe_host):
         inbound = copy.deepcopy(IMPORTED_TUN_INBOUND)
         inbound["sniffing"].update(extra)
         config = {"inbounds": [inbound], "outbounds": [proxy, {"tag": "block", "protocol": "blackhole"}],
+                  "dns": {"servers": [f"198.51.100.53:{dns_port}"]},
                   "routing": {"domainStrategy": "AsIs", "rules": rules}}
         cases.append({"format": "config", "label": label, "serverAddress": bind, "configJSON": json.dumps(config),
                       "sniffProbes": probes})

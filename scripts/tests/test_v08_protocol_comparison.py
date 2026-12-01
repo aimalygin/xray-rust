@@ -154,5 +154,32 @@ class ComparisonTests(unittest.TestCase):
                     launcher.translate(client, "singbox", "")
 
 
+class WireguardReferenceKeyTests(unittest.TestCase):
+    def test_the_reference_client_has_its_own_key_peer_and_addresses(self):
+        with tempfile.TemporaryDirectory() as temp:
+            client, server = collector.full_set_configs("wireguard", Path(temp), 47000)
+        inbound = next(i for i in server["inbounds"] if i["protocol"] == "wireguard")
+        first, second = inbound["settings"]["peers"]
+        candidate = collector.client_config(client, "candidate")
+        reference = collector.client_config(client, "xray")
+        for config in (candidate, reference):
+            self.assertNotIn(collector.REFERENCE_OUTBOUNDS, config)
+        mine, theirs = candidate["outbounds"][0]["settings"], reference["outbounds"][0]["settings"]
+        self.assertNotEqual(mine["secretKey"], theirs["secretKey"])
+        self.assertNotEqual(first["publicKey"], second["publicKey"])
+        self.assertEqual(first["preSharedKey"], second["preSharedKey"])
+        self.assertEqual(second["allowedIPs"], collector.REFERENCE_WIREGUARD_ADDRESSES)
+        self.assertEqual(theirs["address"], collector.REFERENCE_WIREGUARD_ADDRESSES)
+        self.assertEqual(mine["address"], first["allowedIPs"])
+        self.assertEqual(mine["peers"], theirs["peers"])
+        self.assertEqual(theirs["peers"][0]["allowedIPs"], ["0.0.0.0/0", "::/0"])
+
+    def test_other_profiles_give_every_engine_the_same_config(self):
+        with tempfile.TemporaryDirectory() as temp:
+            client, _ = collector.full_set_configs("hysteria2", Path(temp), 47001)
+        self.assertNotIn(collector.REFERENCE_OUTBOUNDS, client)
+        self.assertEqual(collector.client_config(client, "xray"), collector.client_config(client, "candidate"))
+
+
 if __name__ == "__main__":
     unittest.main()

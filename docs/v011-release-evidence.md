@@ -55,14 +55,34 @@ The table of probes and what each shows is in
 expectation follows from its case, and that each would fail if what it
 checks were broken.
 
+Each case also names the fixture's DNS server, as an importer's profile does.
+No case resolves a name, and no rule carries that server's address, so a query
+is blocked. The DNS server is there because the Apple tunnel provider refuses
+to start a profile without DNS servers. On 2026-11-30 the first iPhone run of
+the candidate failed this way, with `XrayPacketTunnelProviderError` 2.
+
 ### WireGuard's idle case
 
 - **No `keepAlive`**, since a peer with one keeps its device open. Its
   wg-quick text has no `PersistentKeepalive` either.
 - **Nothing else reaches the device while it idles.** Every flow but the
-  probe's goes to a blackhole. The fixture's DNS server answers the probe
-  name only (`domains` with `skipFallback`), so a phone's background lookups
-  fail instead of opening a WireGuard flow.
+  probe's goes to a blackhole.
+  - The probe name is answered from `dns.hosts`, so looking it up opens no
+    WireGuard flow, whoever on the phone does it.
+  - Every other lookup goes to the case's only DNS server, `203.0.113.53`,
+    which only the blocking rule matches.
+  - The case's `routed-dns` therefore never routes a query through WireGuard.
+    The scenario takes that transition from the keepAlive case.
+- **Why DNS is set up this way.** The first two Android runs of the candidate
+  on 2026-11-30 used the fixture's DNS server through WireGuard, and both
+  failed.
+  - The first run's server took only the probe name (`domains` with
+    `skipFallback`). But Xray-core sends a lookup that matches no server's
+    `domains` to the first server whatever `skipFallback` says. So the phone's
+    background lookups went through WireGuard every 20 to 70 seconds, and the
+    device never closed.
+  - In the second run a blocked server came first, and one lookup of the probe
+    name itself, 3.5 minutes into the idle time, reopened the timer.
 - **The idle time is seven minutes**: 420 s in `idleRestartSeconds`, where the
   contract said six. A TUN UDP flow lingers up to a minute after its last
   datagram, and the device then waits out five minutes without a flow.
@@ -186,7 +206,23 @@ client.
 On 2026-11-28 each profile, with Xray-core as client and server, carried a
 TCP echo to a target on the host's own address. That is where the driver
 places its targets: WireGuard's user-space stack keeps loopback for itself.
-No measured run has been made.
+
+The WireGuard reference client has its own key, its own server peer and the
+interface addresses `10.44.0.3` and `fd44::3`.
+- A WireGuard server refuses a handshake initiation whose TAI64N timestamp is
+  not newer than the last one from that peer.
+- The candidate's stack keeps boringtun's TAI64 base, 2^62 + 37, so its
+  timestamps run 27 seconds ahead of wireguard-go's, whose base is 2^62 + 10.
+- With one shared key, a repeat in which the candidate ran first left the
+  reference unable to handshake. The first measured run on 2026-11-30 failed
+  this way in 25 of 50 reference runs: "client warmup exceeded 15 seconds".
+
+A reference run that times out is run again, at most twice, on the same
+server and in the same order position. A candidate run never is. Each
+superseded attempt stays in the manifest's `reference_timeout_retries`. In
+three complete runs on 2026-11-30, Xray-core v26.11.9's client hung past 120
+seconds on Hysteria2 with eight UDP flows in one repeat of five. Every
+candidate run passed.
 
 ### The comparison against 0.10.1
 
