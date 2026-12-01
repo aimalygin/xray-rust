@@ -4634,7 +4634,7 @@ mod tests {
             assert!(!handle.is_null());
             assert_eq!(
                 (*handle).tun_runtime_options.hysteria_stream_limits,
-                xray_core_rs::HysteriaStreamLimits::new(64, 32).unwrap()
+                xray_core_rs::HysteriaStreamLimits::new(64, 128).unwrap()
             );
             assert_eq!(set(handle, 256, 128, &mut error), XrayStatus::Ok);
             let selected = (*handle).tun_runtime_options.hysteria_stream_limits;
