@@ -482,9 +482,11 @@ offline/recovery and rapid stop/restart, recording API level, configuration,
 actual binding/routing, request outcomes and independently measured traffic.
 
 To increase Hysteria concurrency, pass
-`hysteriaStreamLimits = XrayHysteriaStreamLimits(maxTcpStreams = 128, maxUdpSessions = 64)`
+`hysteriaStreamLimits = XrayHysteriaStreamLimits(maxTcpStreams = 128)`
 to `XrayCore.create`. This requires ABI 1.10 plus `HysteriaStreamLimits` capability.
-The defaults remain 64/32; bounds are 1..256 and 1..128. Limits are shared by
+The defaults are 64/128 (UDP 32 before 0.11.0); bounds are 1..256 and 1..128.
+A new TCP stream past its limit fails; a new UDP session past its limit closes
+the least recently active one. Limits are shared by
 all inbounds using one outbound. TUN admission limits remain separate: choose
 an appropriate runtime profile for large simultaneous connection bursts.
 Higher concurrency can consume more memory; per-flow queues and the Xray wire

@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -31,6 +32,7 @@ struct RetryDelivery {
 struct Sink {
     sender: mpsc::Sender<Queued>,
     reassembly: Reassembler,
+    activity: Arc<Activity>,
 }
 struct Entries {
     closed: bool,
@@ -38,10 +40,35 @@ struct Entries {
     sessions: HashMap<u32, Sink>,
 }
 
+/// A session's last send or receive, in milliseconds since its registry's
+/// epoch, or `EVICTED` once the registry closed it to admit a new flow.
+struct Activity(AtomicU64);
+
+impl Activity {
+    const EVICTED: u64 = u64::MAX;
+
+    fn at(&self) -> u64 {
+        self.0.load(Ordering::Relaxed)
+    }
+    /// Records activity; false once the session is evicted.
+    fn touch(&self, now: u64) -> bool {
+        self.0
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |at| {
+                (at != Self::EVICTED).then_some(now)
+            })
+            .is_ok()
+    }
+    fn evict(&self) {
+        self.0.store(Self::EVICTED, Ordering::Relaxed);
+    }
+}
+
 pub(super) struct Registry {
     entries: Mutex<Entries>,
     queued_bytes: Arc<Semaphore>,
     limits: HysteriaLimits,
+    epoch: Instant,
+    evicted: AtomicU64,
 }
 
 impl Registry {
@@ -54,7 +81,19 @@ impl Registry {
             }),
             queued_bytes: Arc::new(Semaphore::new(limits.udp_queue_bytes)),
             limits,
+            epoch: Instant::now(),
+            evicted: AtomicU64::new(0),
         }
+    }
+    fn tick(&self, now: Instant) -> u64 {
+        // Saturates far below `Activity::EVICTED` for any real connection.
+        u64::try_from(now.saturating_duration_since(self.epoch).as_millis())
+            .unwrap_or(Activity::EVICTED - 1)
+            .min(Activity::EVICTED - 1)
+    }
+    /// Sessions closed so that a new flow could open.
+    pub fn evicted(&self) -> u64 {
+        self.evicted.load(Ordering::Relaxed)
     }
     pub fn len(&self) -> usize {
         self.entries
@@ -69,18 +108,14 @@ impl Registry {
         entries.sessions.clear();
         self.queued_bytes.close();
     }
-    fn register(&self) -> Result<(u32, mpsc::Receiver<Queued>), HysteriaError> {
+    fn register(&self) -> Result<(u32, mpsc::Receiver<Queued>, Arc<Activity>), HysteriaError> {
         let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
         if entries.closed {
             return Err(HysteriaError::Closed);
         }
-        if entries.sessions.len() >= self.limits.max_udp_sessions {
-            return Err(HysteriaError::SessionLimit);
-        }
         // Never reuse IDs on a connection: delayed server packets must not be
         // delivered to a different flow. Reconnect on exhaustion.
         let id = u32::try_from(entries.next_id).map_err(|_| HysteriaError::SessionLimit)?;
-        entries.next_id += 1;
         let (sender, receiver) = mpsc::channel(self.limits.udp_queue_packets);
         let reassembly = Reassembler::new(
             id,
@@ -88,8 +123,33 @@ impl Registry {
             self.limits.fragment_timeout,
         )
         .map_err(|_| HysteriaError::Configuration)?;
-        entries.sessions.insert(id, Sink { sender, reassembly });
-        Ok((id, receiver))
+        if entries.sessions.len() >= self.limits.max_udp_sessions {
+            // UDP has no close: a flow whose client is done keeps its session
+            // until the runtime's idle timeout. Xray-core's client keeps no
+            // cap; this one closes the least recently active session, as a
+            // NAT table does, instead of refusing every new flow until then.
+            // Its receiver ends, so the runtime closes that flow.
+            let oldest = entries
+                .sessions
+                .iter()
+                .min_by_key(|(id, sink)| (sink.activity.at(), **id))
+                .map(|(id, _)| *id);
+            if let Some(sink) = oldest.and_then(|id| entries.sessions.remove(&id)) {
+                sink.activity.evict();
+                self.evicted.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+        entries.next_id += 1;
+        let activity = Arc::new(Activity(AtomicU64::new(self.tick(Instant::now()))));
+        entries.sessions.insert(
+            id,
+            Sink {
+                sender,
+                reassembly,
+                activity: Arc::clone(&activity),
+            },
+        );
+        Ok((id, receiver, activity))
     }
     fn remove(&self, id: u32) {
         self.entries
@@ -113,8 +173,10 @@ impl Registry {
         let Ok(message) = decode_udp_message(bytes) else {
             return None;
         };
+        let tick = self.tick(now);
         let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
         let sink = entries.sessions.get_mut(&message.session_id)?;
+        sink.activity.touch(tick);
         let Ok(Some(packet)) = sink.reassembly.feed(&message, now) else {
             return None;
         };
@@ -178,9 +240,12 @@ pub struct HysteriaUdpSession {
     id: u32,
     receiver: AsyncMutex<mpsc::Receiver<Queued>>,
     packet_id: AsyncMutex<u16>,
+    activity: Arc<Activity>,
 }
 
 impl HysteriaClient {
+    /// Opens a UDP session. At `max_udp_sessions` this closes the least
+    /// recently active session, whose `recv` then returns `Closed`.
     pub fn open_udp(&self) -> Result<HysteriaUdpSession, HysteriaError> {
         if !self.is_live() {
             return Err(HysteriaError::Closed);
@@ -188,12 +253,13 @@ impl HysteriaClient {
         if !self.shared.udp_enabled || self.shared.connection()?.max_datagram_size().is_none() {
             return Err(HysteriaError::UdpUnsupported);
         }
-        let (id, receiver) = self.shared.udp.register()?;
+        let (id, receiver, activity) = self.shared.udp.register()?;
         Ok(HysteriaUdpSession {
             shared: Arc::clone(&self.shared),
             id,
             receiver: AsyncMutex::new(receiver),
             packet_id: AsyncMutex::new(0),
+            activity,
         })
     }
 }
@@ -214,7 +280,7 @@ impl HysteriaUdpSession {
         if payload.len() > self.shared.limits.udp_payload_bytes {
             return Err(HysteriaError::DatagramSize);
         }
-        if !self.shared.is_live() {
+        if !self.shared.is_live() || !self.activity.touch(self.shared.udp.tick(Instant::now())) {
             return Err(HysteriaError::Closed);
         }
         timeout(self.shared.limits.operation_timeout, async {
@@ -295,7 +361,7 @@ mod tests {
         assert_eq!(limits.udp_queue_packets, 16);
         assert_eq!(limits.udp_queue_bytes, 1024 * 1024);
         let registry = Registry::new(limits);
-        let (id, mut receiver) = registry.register().unwrap();
+        let (id, mut receiver, _) = registry.register().unwrap();
         // A receive burst may finish before the ready relay is scheduled.
         for sequence in 0..16 {
             drop(registry.feed(&wire(id, &[sequence]), Instant::now()));
@@ -317,7 +383,7 @@ mod tests {
             udp_queue_packets: 4,
             ..HysteriaLimits::default()
         });
-        let (id, mut receiver) = registry.register().unwrap();
+        let (id, mut receiver, _) = registry.register().unwrap();
         let consumer = tokio::spawn(async move {
             let mut received = Vec::new();
             while let Some(packet) = receiver.recv().await {
@@ -343,8 +409,8 @@ mod tests {
             udp_queue_bytes: 8,
             ..HysteriaLimits::default()
         });
-        let (slow, mut slow_rx) = registry.register().unwrap();
-        let (fast, mut fast_rx) = registry.register().unwrap();
+        let (slow, mut slow_rx, _) = registry.register().unwrap();
+        let (fast, mut fast_rx, _) = registry.register().unwrap();
         timeout(Duration::from_secs(2), async {
             registry.deliver(&wire(slow, b"one"), Instant::now()).await;
             for _ in 0..32 {
@@ -368,8 +434,8 @@ mod tests {
             udp_queue_bytes: 8,
             ..HysteriaLimits::default()
         });
-        let (a, mut rx_a) = registry.register().unwrap();
-        let (b, mut rx_b) = registry.register().unwrap();
+        let (a, mut rx_a, _) = registry.register().unwrap();
+        let (b, mut rx_b, _) = registry.register().unwrap();
         drop(registry.feed(&wire(999, b"xxxx"), Instant::now()));
         drop(registry.feed(&wire(a, b"12345678"), Instant::now()));
         drop(registry.feed(&wire(b, b"xxxx"), Instant::now()));
@@ -387,19 +453,115 @@ mod tests {
             udp_queue_packets: 1,
             ..HysteriaLimits::default()
         });
-        let (id, mut rx) = registry.register().unwrap();
-        assert!(matches!(
-            registry.register(),
-            Err(HysteriaError::SessionLimit)
-        ));
+        let (id, mut rx, _) = registry.register().unwrap();
         drop(registry.feed(&wire(id, b"one"), Instant::now()));
         drop(registry.feed(&wire(id, b"two"), Instant::now()));
         assert_eq!(rx.try_recv().unwrap().packet.payload, b"one");
         assert!(rx.try_recv().is_err());
         registry.remove(id);
-        let (next, _) = registry.register().unwrap();
+        let (next, _, _) = registry.register().unwrap();
         assert_ne!(id, next);
+        // At the cap the new session takes the old one's place, never its ID.
+        let (third, _, _) = registry.register().unwrap();
+        assert!(third > next);
+        assert_eq!(registry.len(), 1);
         registry.close();
         assert!(matches!(registry.register(), Err(HysteriaError::Closed)));
+    }
+
+    fn at(registry: &Registry, millis: u64) -> Instant {
+        registry.epoch + Duration::from_millis(millis)
+    }
+
+    #[test]
+    fn a_full_registry_closes_the_least_recently_active_session() {
+        let registry = Registry::new(HysteriaLimits {
+            max_udp_sessions: 3,
+            ..HysteriaLimits::default()
+        });
+        let (a, mut rx_a, activity_a) = registry.register().unwrap();
+        let (b, mut rx_b, activity_b) = registry.register().unwrap();
+        let (c, _rx_c, activity_c) = registry.register().unwrap();
+        // A send touches its session; so does a server datagram.
+        assert!(activity_a.touch(30));
+        assert!(activity_b.touch(10));
+        drop(registry.feed(&wire(b, b"queued"), at(&registry, 15)));
+        assert!(activity_c.touch(20));
+
+        let (d, _rx_d, activity_d) = registry.register().unwrap();
+        assert!(activity_d.touch(40));
+        assert_eq!(registry.len(), 3);
+        assert_eq!(registry.evicted(), 1);
+        // b was the least recently active: it keeps what was queued, then ends.
+        assert_eq!(rx_b.try_recv().unwrap().packet.payload, b"queued");
+        assert!(matches!(
+            rx_b.try_recv(),
+            Err(mpsc::error::TryRecvError::Disconnected)
+        ));
+        assert!(!activity_b.touch(50));
+        // Its late server datagrams reach no one.
+        drop(registry.feed(&wire(b, b"late"), at(&registry, 50)));
+        assert!(rx_b.try_recv().is_err());
+
+        // A received datagram keeps c; a, idle since 30, goes next.
+        drop(registry.feed(&wire(c, b"keep"), at(&registry, 100)));
+        let (e, _rx_e, _) = registry.register().unwrap();
+        assert!(matches!(
+            rx_a.try_recv(),
+            Err(mpsc::error::TryRecvError::Disconnected)
+        ));
+        assert!(!activity_a.touch(110));
+        assert!(activity_c.touch(110));
+        assert_eq!(registry.evicted(), 2);
+        assert_eq!(registry.len(), 3);
+        assert!(a < b && b < c && c < d && d < e);
+    }
+
+    #[test]
+    fn equally_idle_sessions_go_oldest_first() {
+        let registry = Registry::new(HysteriaLimits {
+            max_udp_sessions: 2,
+            ..HysteriaLimits::default()
+        });
+        let (_, mut first, activity_first) = registry.register().unwrap();
+        let (_, mut second, activity_second) = registry.register().unwrap();
+        assert!(activity_first.touch(5));
+        assert!(activity_second.touch(5));
+        let _third = registry.register().unwrap();
+        assert!(matches!(
+            first.try_recv(),
+            Err(mpsc::error::TryRecvError::Disconnected)
+        ));
+        assert!(matches!(
+            second.try_recv(),
+            Err(mpsc::error::TryRecvError::Empty)
+        ));
+    }
+
+    #[test]
+    fn evicting_is_bounded_by_the_cap_however_many_flows_churn() {
+        let limits = HysteriaLimits::default();
+        assert_eq!(limits.max_udp_sessions, 128);
+        let registry = Registry::new(limits);
+        let mut receivers = Vec::new();
+        for flow in 0..1000_u64 {
+            let (_, receiver, activity) = registry.register().unwrap();
+            assert!(activity.touch(flow));
+            receivers.push(receiver);
+        }
+        assert_eq!(registry.len(), 128);
+        assert_eq!(registry.evicted(), 1000 - 128);
+        let open = receivers
+            .iter_mut()
+            .map(|receiver| {
+                !matches!(
+                    receiver.try_recv(),
+                    Err(mpsc::error::TryRecvError::Disconnected)
+                )
+            })
+            .collect::<Vec<_>>();
+        // Exactly the 128 most recent flows remain.
+        assert!(open[..1000 - 128].iter().all(|open| !open));
+        assert!(open[1000 - 128..].iter().all(|open| *open));
     }
 }

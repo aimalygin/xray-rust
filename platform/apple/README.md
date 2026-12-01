@@ -118,7 +118,7 @@ import XrayMobileAdapter
 
 final class PacketTunnelProvider: XrayPacketTunnelProvider {
     override func hysteriaStreamLimits() throws -> XrayHysteriaStreamLimits? {
-        try .init(maxTcpStreams: 128, maxUdpSessions: 64)
+        try .init(maxTcpStreams: 128)
     }
 
     override func tunAdmissionOptions() throws -> XrayTunAdmissionOptions? {
@@ -130,8 +130,9 @@ final class PacketTunnelProvider: XrayPacketTunnelProvider {
 }
 ```
 
-The default hooks return `nil`: Hysteria2 retains 64 TCP streams / 32 UDP
-sessions per QUIC session, and admission remains disabled with no callbacks or
+The default hooks return `nil`: Hysteria2 retains 64 TCP streams / 128 UDP
+sessions per QUIC session, a new UDP session past the limit closing the least
+recently active one, and admission remains disabled with no callbacks or
 additional packet-loop work. Explicit Hysteria2 limits accept 1...256 TCP and
 1...128 UDP (ABI 1.10+); admission requires ABI 1.11+. Neither changes the wire
 protocol or creates extra QUIC sessions.

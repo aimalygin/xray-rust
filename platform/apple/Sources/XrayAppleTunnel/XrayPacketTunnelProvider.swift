@@ -674,7 +674,7 @@ open class XrayPacketTunnelProvider: NEPacketTunnelProvider {
 
     /// Override to bound concurrent streams on each Hysteria2 QUIC session.
     /// Called once per configured start, before DNS bootstrap and network settings.
-    /// Returning nil preserves the core defaults (64 TCP streams / 32 UDP sessions).
+    /// Returning nil preserves the core defaults (64 TCP streams / 128 UDP sessions).
     /// Throwing fails startup; settings are immutable for the running tunnel.
     open func hysteriaStreamLimits() throws -> XrayHysteriaStreamLimits? { nil }
 

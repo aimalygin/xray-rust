@@ -15,6 +15,18 @@ long-term supported release series.
 Release candidate preparation; publication and exact-candidate release
 qualification are pending.
 
+- A Hysteria2 outbound no longer refuses a new UDP flow once its UDP sessions
+  are all taken. UDP has no close, so a flow whose app is done keeps its
+  session until the runtime's 60-second idle timeout, and more than 32 new UDP
+  flows a minute through one outbound, such as QUIC to many hosts or a burst
+  of short exchanges, failed until those timed out: in the 0.11.0 candidate's
+  Android resource run, 32 parallel workers got 62 to 64 of 480 UDP exchanges
+  through. A new session past the cap now closes the least recently active
+  one, whose flow ends as at its idle timeout, and the default cap is 128
+  sessions instead of 32, so that flows still waiting on a reply are not the
+  ones closed. Xray-core's client keeps no cap. A TCP stream past its cap
+  still fails. `xray_core_set_hysteria_stream_limits` and the Swift and Kotlin
+  `XrayHysteriaStreamLimits` keep the range 1 to 128 and default to 128.
 - A TUN TCP flow gives back its 32 KiB send buffer once its remote has had
   nothing for it for about five seconds and the app has acknowledged every
   byte, and takes a new one with the remote's next bytes. A quiet flow, such as

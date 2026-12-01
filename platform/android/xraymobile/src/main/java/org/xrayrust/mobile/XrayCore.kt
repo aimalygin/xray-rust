@@ -50,8 +50,11 @@ enum class XrayFfiCapability(val mask: Long) {
     RuntimeWorkerThreads(1L shl 31),
 }
 
-/** Concurrent flows per Hysteria outbound; all inbounds share one bounded session. */
-data class XrayHysteriaStreamLimits(val maxTcpStreams: Int = 64, val maxUdpSessions: Int = 32) {
+/**
+ * Concurrent flows per Hysteria outbound; all inbounds share one bounded session.
+ * A UDP session past [maxUdpSessions] closes the least recently active one.
+ */
+data class XrayHysteriaStreamLimits(val maxTcpStreams: Int = 64, val maxUdpSessions: Int = 128) {
     init {
         require(maxTcpStreams in 1..256) { "Hysteria TCP limit must be in 1..256" }
         require(maxUdpSessions in 1..128) { "Hysteria UDP limit must be in 1..128" }
