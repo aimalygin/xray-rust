@@ -163,6 +163,20 @@ impl<'p> RelayBuffer<'p> {
         cx: &mut Context<'_>,
         reader: Pin<&mut R>,
     ) -> Poll<io::Result<usize>> {
+        let mut prefix = None;
+        let mut hit_eof = false;
+        self.poll_read_prefixed(cx, reader, &mut prefix, &mut hit_eof)
+    }
+
+    /// Reads once, optionally prepending a previously peeked `prefix` byte so
+    /// lookahead monitoring never drops or reorders payload bytes.
+    pub(super) fn poll_read_prefixed<R: AsyncRead + ?Sized>(
+        &mut self,
+        cx: &mut Context<'_>,
+        reader: Pin<&mut R>,
+        prefix: &mut Option<u8>,
+        hit_eof: &mut bool,
+    ) -> Poll<io::Result<usize>> {
         let limit = self.limit;
         let into_large = limit > self.small.len();
         let target = if into_large {
@@ -186,18 +200,37 @@ impl<'p> RelayBuffer<'p> {
         } else {
             &mut self.small[..]
         };
-        let mut read = ReadBuf::new(target);
+        let start = if let Some(byte) = *prefix {
+            target[0] = byte;
+            1
+        } else {
+            0
+        };
+        let mut read = ReadBuf::new(&mut target[start..]);
         match reader.poll_read(cx, &mut read) {
             Poll::Ready(Ok(())) => {
-                let len = read.filled().len();
+                *prefix = None;
+                let n = read.filled().len();
+                if n == 0 {
+                    *hit_eof = true;
+                }
+                let len = start + n;
                 self.read_into_large = into_large;
                 if len == limit && limit < self.cap {
                     self.limit = (limit * 2).min(self.cap);
                 }
                 Poll::Ready(Ok(len))
             }
-            Poll::Ready(Err(error)) => Poll::Ready(Err(error)),
+            Poll::Ready(Err(error)) => {
+                *prefix = None;
+                Poll::Ready(Err(error))
+            }
             Poll::Pending => {
+                if start > 0 {
+                    *prefix = None;
+                    self.read_into_large = into_large;
+                    return Poll::Ready(Ok(start));
+                }
                 self.give_back();
                 Poll::Pending
             }

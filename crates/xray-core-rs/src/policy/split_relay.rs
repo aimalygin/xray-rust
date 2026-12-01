@@ -14,6 +14,7 @@ struct IdleActivity {
     elapsed_ns: std::sync::atomic::AtomicU64,
     bulk_elapsed_ns: std::sync::atomic::AtomicU64,
     bulk: std::sync::atomic::AtomicBool,
+    eof: std::sync::atomic::AtomicBool,
 }
 impl IdleActivity {
     fn new() -> Self {
@@ -22,7 +23,11 @@ impl IdleActivity {
             elapsed_ns: std::sync::atomic::AtomicU64::new(0),
             bulk_elapsed_ns: std::sync::atomic::AtomicU64::new(0),
             bulk: std::sync::atomic::AtomicBool::new(false),
+            eof: std::sync::atomic::AtomicBool::new(false),
         }
+    }
+    fn is_eof(&self) -> bool {
+        self.eof.load(std::sync::atomic::Ordering::Acquire)
     }
     fn last(&self) -> tokio::time::Instant {
         self.origin
@@ -73,6 +78,14 @@ impl CopyActivity for BurstActivity {
             self.clock.bulk.store(true, Release);
             self.changed.notify_one();
         }
+    }
+
+    #[inline]
+    fn reader_eof(&mut self) {
+        self.clock
+            .eof
+            .store(true, std::sync::atomic::Ordering::Release);
+        self.changed.notify_one();
     }
 }
 
@@ -187,20 +200,27 @@ where
         if let (Some(up), Some(down)) = (up_total, down_total) {
             break Ok((up, down));
         }
-        let finished = (up_total.is_some(), down_total.is_some());
+        let finished = (
+            up_total.is_some() || up.is_eof(),
+            down_total.is_some() || down.is_eof(),
+        );
         if finished != phase {
             phase = finished;
-            // Exactly one direction is done here; both done returned above.
-            idle = if finished.0 {
-                timeouts.downlink_only
-            } else {
-                timeouts.uplink_only
+            idle = match finished {
+                (true, true) => timeouts.downlink_only.min(timeouts.uplink_only),
+                (true, false) => timeouts.downlink_only,
+                (false, true) => timeouts.uplink_only,
+                (false, false) => timeouts.conn_idle,
             };
             phase_start = tokio::time::Instant::now();
             deadline.as_mut().reset(phase_start + idle);
         }
-        let eligible =
-            allow_parallel && upload.is_some() && down_total.is_none() && recent_duplex(&up, &down);
+        let eligible = allow_parallel
+            && upload.is_some()
+            && !up.is_eof()
+            && !down.is_eof()
+            && down_total.is_none()
+            && recent_duplex(&up, &down);
         if !eligible {
             admission = None;
         } else if admission.is_none() {
@@ -227,7 +247,11 @@ where
             result = async { admission.as_mut().unwrap().await }, if admission.is_some() => {
                 admission = None;
                 if let Ok(permit) = result {
-                    if recent_duplex(&up, &down) && down_total.is_none() {
+                    if recent_duplex(&up, &down)
+                        && !up.is_eof()
+                        && !down.is_eof()
+                        && down_total.is_none()
+                    {
                         tasks.spawn(run_parallel_uplink(upload.take().unwrap(), permit, up.clone(), down.clone()));
                     }
                 } else {
@@ -729,5 +753,42 @@ mod tests {
         .unwrap();
         relay.abort();
         assert!(relay.await.unwrap_err().is_cancelled());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn parallel_stalled_write_switches_to_downlink_only_on_client_half_close() {
+        let (mut client, inbound) = tokio::io::duplex(64);
+        let (outbound, _server) = tokio::io::duplex(1);
+        let (out_read, out_write) = split(outbound);
+        let timeouts = RelayTimeouts {
+            conn_idle: Duration::from_secs(300),
+            uplink_only: Duration::from_secs(2),
+            downlink_only: Duration::from_secs(2),
+        };
+
+        client.write_all(&[0xcd; 64]).await.unwrap();
+        client.shutdown().await.unwrap();
+
+        let relay = tokio::spawn(copy_split_with_idle_timeout(
+            test_budget(),
+            split(inbound),
+            (Box::new(out_read), Box::new(out_write)),
+            timeouts,
+            4 * 1024,
+            Arc::default(),
+            std::future::pending(),
+        ));
+        tokio::task::yield_now().await;
+
+        tokio::time::advance(Duration::from_millis(1900)).await;
+        tokio::task::yield_now().await;
+        assert!(!relay.is_finished());
+
+        tokio::time::advance(Duration::from_millis(101)).await;
+        let result = tokio::time::timeout(Duration::from_millis(1), relay)
+            .await
+            .expect("split relay did not switch to downlink_only on stalled write")
+            .unwrap();
+        assert_eq!(result.unwrap_err().kind(), std::io::ErrorKind::TimedOut);
     }
 }

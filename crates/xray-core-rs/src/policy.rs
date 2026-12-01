@@ -200,49 +200,88 @@ where
     let (mut a_read, mut a_write) = split(a);
     let (mut b_read, mut b_write) = split(b);
     let (activity_tx, activity_rx) = mpsc::channel(1);
+    let a_to_b_eof = std::sync::atomic::AtomicBool::new(false);
+    let b_to_a_eof = std::sync::atomic::AtomicBool::new(false);
     let a_to_b = copy_direction_with_counter(
         &mut a_read,
         &mut b_write,
-        activity_tx.clone(),
+        SignalActivity {
+            tx: activity_tx.clone(),
+            eof: &a_to_b_eof,
+        },
         buffer_size,
         traffic.map(|traffic| &traffic.uplink_bytes),
     );
     let b_to_a = copy_direction_with_counter(
         &mut b_read,
         &mut a_write,
-        activity_tx,
+        SignalActivity {
+            tx: activity_tx,
+            eof: &b_to_a_eof,
+        },
         buffer_size,
         traffic.map(|traffic| &traffic.downlink_bytes),
     );
-    relay_until_done_or_idle(a_to_b, b_to_a, activity_rx, timeouts).await
+    relay_until_done_or_idle(
+        a_to_b,
+        b_to_a,
+        activity_rx,
+        &a_to_b_eof,
+        &b_to_a_eof,
+        timeouts,
+    )
+    .await
 }
 
 /// Runs the two directions of a relay to their ends under its inactivity
-/// bounds. Each direction reports what it moved on `activity_rx`.
-async fn relay_until_done_or_idle(
+/// bounds. Each direction reports what it moved on `activity_rx` and records
+/// reader EOF flags so a backpressure-stalled writer does not mask a half-close.
+pub(super) async fn relay_until_done_or_idle(
     a_to_b: impl std::future::Future<Output = io::Result<u64>>,
     b_to_a: impl std::future::Future<Output = io::Result<u64>>,
     mut activity_rx: mpsc::Receiver<()>,
+    a_to_b_eof: &std::sync::atomic::AtomicBool,
+    b_to_a_eof: &std::sync::atomic::AtomicBool,
     timeouts: RelayTimeouts,
 ) -> io::Result<(u64, u64)> {
+    use std::sync::atomic::Ordering::Acquire;
+
     tokio::pin!(a_to_b, b_to_a);
     let mut a_to_b_result = None;
     let mut b_to_a_result = None;
     let mut idle = timeouts.conn_idle;
+    let mut phase = (false, false);
     let idle_sleep = tokio::time::sleep(idle);
     tokio::pin!(idle_sleep);
 
     loop {
+        if let (Some(a_to_b), Some(b_to_a)) = (a_to_b_result, b_to_a_result) {
+            return Ok((a_to_b, b_to_a));
+        }
+
+        let half_closed = (
+            a_to_b_result.is_some() || a_to_b_eof.load(Acquire),
+            b_to_a_result.is_some() || b_to_a_eof.load(Acquire),
+        );
+        if half_closed != phase {
+            phase = half_closed;
+            idle = match phase {
+                (true, true) => timeouts.downlink_only.min(timeouts.uplink_only),
+                (true, false) => timeouts.downlink_only,
+                (false, true) => timeouts.uplink_only,
+                (false, false) => timeouts.conn_idle,
+            };
+            idle_sleep
+                .as_mut()
+                .reset(tokio::time::Instant::now() + idle);
+        }
+
         tokio::select! {
             result = &mut a_to_b, if a_to_b_result.is_none() => {
                 a_to_b_result = Some(result?);
-                idle = timeouts.downlink_only;
-                idle_sleep.as_mut().reset(tokio::time::Instant::now() + idle);
             }
             result = &mut b_to_a, if b_to_a_result.is_none() => {
                 b_to_a_result = Some(result?);
-                idle = timeouts.uplink_only;
-                idle_sleep.as_mut().reset(tokio::time::Instant::now() + idle);
             }
             activity = activity_rx.recv() => {
                 if activity.is_some() {
@@ -254,10 +293,6 @@ async fn relay_until_done_or_idle(
             () = &mut idle_sleep => {
                 return Err(io::Error::new(io::ErrorKind::TimedOut, "connection idle timeout"));
             }
-        }
-
-        if let (Some(a_to_b), Some(b_to_a)) = (a_to_b_result, b_to_a_result) {
-            return Ok((a_to_b, b_to_a));
         }
     }
 }
@@ -278,12 +313,129 @@ where
 
 trait CopyActivity {
     fn record(&mut self, bytes: usize);
+    fn reader_eof(&mut self) {}
 }
+
+pub(super) struct SignalActivity<'a> {
+    pub(super) tx: mpsc::Sender<()>,
+    pub(super) eof: &'a std::sync::atomic::AtomicBool,
+}
+
+impl CopyActivity for SignalActivity<'_> {
+    #[inline]
+    fn record(&mut self, _: usize) {
+        let _ = self.tx.try_send(());
+    }
+
+    #[inline]
+    fn reader_eof(&mut self) {
+        self.eof.store(true, std::sync::atomic::Ordering::Release);
+        let _ = self.tx.try_send(());
+    }
+}
+
 impl CopyActivity for mpsc::Sender<()> {
     #[inline]
     fn record(&mut self, _: usize) {
         let _ = self.try_send(());
     }
+}
+
+#[derive(Default)]
+struct ReaderWatch {
+    lookahead: Option<u8>,
+    eof: bool,
+}
+
+fn poll_watch_reader<R, A>(
+    cx: &mut std::task::Context<'_>,
+    reader: &mut R,
+    watch: &mut ReaderWatch,
+    activity: &mut A,
+) -> io::Result<()>
+where
+    R: AsyncRead + Unpin,
+    A: CopyActivity,
+{
+    if watch.eof || watch.lookahead.is_some() {
+        return Ok(());
+    }
+    let mut byte = [0u8; 1];
+    let mut read_buf = tokio::io::ReadBuf::new(&mut byte);
+    if let std::task::Poll::Ready(result) =
+        std::pin::Pin::new(&mut *reader).poll_read(cx, &mut read_buf)
+    {
+        match result {
+            Ok(()) if read_buf.filled().is_empty() => {
+                watch.eof = true;
+                activity.reader_eof();
+            }
+            Ok(()) => {
+                watch.lookahead = Some(byte[0]);
+            }
+            Err(error) => {
+                activity.reader_eof();
+                return Err(error);
+            }
+        }
+    }
+    Ok(())
+}
+
+async fn write_all_watching_reader<R, W, A>(
+    reader: &mut R,
+    writer: &mut W,
+    data: &[u8],
+    watch: &mut ReaderWatch,
+    activity: &mut A,
+) -> io::Result<()>
+where
+    R: AsyncRead + Unpin,
+    W: AsyncWrite + Unpin,
+    A: CopyActivity,
+{
+    let mut written = 0usize;
+    std::future::poll_fn(|cx| {
+        while written < data.len() {
+            match std::pin::Pin::new(&mut *writer).poll_write(cx, &data[written..]) {
+                std::task::Poll::Ready(Ok(0)) => {
+                    return std::task::Poll::Ready(Err(io::Error::from(io::ErrorKind::WriteZero)));
+                }
+                std::task::Poll::Ready(Ok(n)) => {
+                    written += n;
+                    activity.record(n);
+                }
+                std::task::Poll::Ready(Err(error)) => return std::task::Poll::Ready(Err(error)),
+                std::task::Poll::Pending => {
+                    poll_watch_reader(cx, reader, watch, activity)?;
+                    return std::task::Poll::Pending;
+                }
+            }
+        }
+        std::task::Poll::Ready(Ok(()))
+    })
+    .await
+}
+
+async fn flush_watching_reader<R, W, A>(
+    reader: &mut R,
+    writer: &mut W,
+    watch: &mut ReaderWatch,
+    activity: &mut A,
+) -> io::Result<()>
+where
+    R: AsyncRead + Unpin,
+    W: AsyncWrite + Unpin,
+    A: CopyActivity,
+{
+    std::future::poll_fn(|cx| match std::pin::Pin::new(&mut *writer).poll_flush(cx) {
+        std::task::Poll::Ready(result) => std::task::Poll::Ready(result),
+        std::task::Poll::Pending => {
+            poll_watch_reader(cx, reader, watch, activity)?;
+            std::task::Poll::Pending
+        }
+    })
+    .await
 }
 
 async fn copy_direction_with_counter<R, W>(
@@ -304,14 +456,40 @@ where
     // process lends for as long as data keeps coming (`relay_buffer`).
     let buffer_cap = buffer_size.clamp(MIN_COPY_BUFFER_SIZE, MAX_COPY_BUFFER_SIZE);
     let mut buffer = relay_buffer::RelayBuffer::new(buffer_cap, &relay_buffer::PROCESS_POOL);
+    let mut watch = ReaderWatch::default();
     let flush_deadline = tokio::time::sleep(COPY_FLUSH_INTERVAL);
     tokio::pin!(flush_deadline);
 
     loop {
+        if watch.eof && watch.lookahead.is_none() {
+            if unflushed > 0 {
+                writer.flush().await?;
+            }
+            writer.shutdown().await?;
+            return Ok(total);
+        }
+
         tokio::select! {
-            read = std::future::poll_fn(|cx| buffer.poll_read(cx, std::pin::Pin::new(&mut *reader))) => {
+            read = async {
+                let mut hit_eof = false;
+                let len = std::future::poll_fn(|cx| {
+                    buffer.poll_read_prefixed(
+                        cx,
+                        std::pin::Pin::new(&mut *reader),
+                        &mut watch.lookahead,
+                        &mut hit_eof,
+                    )
+                })
+                .await?;
+                if hit_eof && len > 0 {
+                    watch.eof = true;
+                    activity.reader_eof();
+                }
+                Ok::<usize, io::Error>(len)
+            } => {
                 let len = read?;
                 if len == 0 {
+                    activity.reader_eof();
                     if unflushed > 0 {
                         writer.flush().await?;
                     }
@@ -319,17 +497,23 @@ where
                     return Ok(total);
                 }
 
-                writer.write_all(buffer.filled(len)).await?;
+                write_all_watching_reader(
+                    reader,
+                    writer,
+                    buffer.filled(len),
+                    &mut watch,
+                    &mut activity,
+                )
+                .await?;
                 total = total.saturating_add(len as u64);
                 if let Some(counter) = counter {
                     counter.fetch_add(len as u64, std::sync::atomic::Ordering::Relaxed);
                 }
                 let was_clean = unflushed == 0;
                 unflushed = unflushed.saturating_add(len);
-                activity.record(len);
 
                 if unflushed >= COPY_FLUSH_THRESHOLD {
-                    writer.flush().await?;
+                    flush_watching_reader(reader, writer, &mut watch, &mut activity).await?;
                     unflushed = 0;
                 } else if was_clean {
                     flush_deadline
@@ -338,7 +522,7 @@ where
                 }
             }
             () = &mut flush_deadline, if unflushed > 0 => {
-                writer.flush().await?;
+                flush_watching_reader(reader, writer, &mut watch, &mut activity).await?;
                 unflushed = 0;
             }
         }
@@ -936,5 +1120,239 @@ mod tests {
         };
 
         assert_eq!(policy.relay_buffer_size(), 1024 * 1024);
+    }
+
+    struct ErrorAfterInitReader {
+        sent_init: bool,
+    }
+
+    impl AsyncRead for ErrorAfterInitReader {
+        fn poll_read(
+            mut self: Pin<&mut Self>,
+            _cx: &mut Context<'_>,
+            buf: &mut ReadBuf<'_>,
+        ) -> Poll<std::io::Result<()>> {
+            if !self.sent_init {
+                self.sent_init = true;
+                buf.put_slice(b"init");
+                return Poll::Ready(Ok(()));
+            }
+            Poll::Ready(Err(std::io::Error::from(
+                std::io::ErrorKind::ConnectionReset,
+            )))
+        }
+    }
+
+    impl AsyncWrite for ErrorAfterInitReader {
+        fn poll_write(
+            self: Pin<&mut Self>,
+            _cx: &mut Context<'_>,
+            buf: &[u8],
+        ) -> Poll<std::io::Result<usize>> {
+            Poll::Ready(Ok(buf.len()))
+        }
+
+        fn poll_flush(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+            Poll::Ready(Ok(()))
+        }
+
+        fn poll_shutdown(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+            Poll::Ready(Ok(()))
+        }
+    }
+
+    struct PendingWriteIo {
+        write_attempts: Arc<std::sync::atomic::AtomicU64>,
+    }
+
+    impl AsyncRead for PendingWriteIo {
+        fn poll_read(
+            self: Pin<&mut Self>,
+            _cx: &mut Context<'_>,
+            _buf: &mut ReadBuf<'_>,
+        ) -> Poll<std::io::Result<()>> {
+            Poll::Pending
+        }
+    }
+
+    impl AsyncWrite for PendingWriteIo {
+        fn poll_write(
+            self: Pin<&mut Self>,
+            _cx: &mut Context<'_>,
+            _buf: &[u8],
+        ) -> Poll<std::io::Result<usize>> {
+            self.write_attempts.fetch_add(1, Ordering::Relaxed);
+            Poll::Pending
+        }
+
+        fn poll_flush(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+            Poll::Pending
+        }
+
+        fn poll_shutdown(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+            Poll::Ready(Ok(()))
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn relay_stalled_write_switches_to_downlink_only_when_client_half_closes() {
+        let (mut client, mut inbound) = tokio::io::duplex(64);
+        let (mut outbound, _server) = tokio::io::duplex(1);
+        let timeouts = half_close_timeouts();
+
+        client.write_all(&[0xab; 64]).await.unwrap();
+        client.shutdown().await.unwrap();
+
+        let relay = tokio::spawn(async move {
+            copy_bidirectional_with_idle_timeout(&mut inbound, &mut outbound, timeouts, 4 * 1024)
+                .await
+        });
+        tokio::task::yield_now().await;
+
+        tokio::time::advance(Duration::from_millis(1900)).await;
+        tokio::task::yield_now().await;
+        assert!(
+            !relay.is_finished(),
+            "relay must stay alive until downlink_only (2s) elapses"
+        );
+
+        tokio::time::advance(Duration::from_millis(101)).await;
+        let result = tokio::time::timeout(Duration::from_millis(1), relay)
+            .await
+            .expect("relay did not switch from 300s conn_idle to 2s downlink_only")
+            .unwrap();
+        assert_eq!(result.unwrap_err().kind(), std::io::ErrorKind::TimedOut);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn relay_stalled_write_preserves_buffered_data_when_server_drains_before_downlink_only() {
+        let (mut client, mut inbound) = tokio::io::duplex(64);
+        let (mut outbound, server) = tokio::io::duplex(1);
+        let timeouts = half_close_timeouts();
+
+        let payload: Vec<u8> = (0u8..64).collect();
+        client.write_all(&payload).await.unwrap();
+        client.shutdown().await.unwrap();
+
+        let relay = tokio::spawn(async move {
+            copy_bidirectional_with_idle_timeout(&mut inbound, &mut outbound, timeouts, 4 * 1024)
+                .await
+        });
+        tokio::time::advance(Duration::from_millis(500)).await;
+        tokio::task::yield_now().await;
+        assert!(!relay.is_finished());
+
+        let (mut srv_read, mut srv_write) = tokio::io::split(server);
+        let (received, _) = tokio::join!(
+            async {
+                let mut buf = Vec::new();
+                srv_read.read_to_end(&mut buf).await.unwrap();
+                buf
+            },
+            async {
+                srv_write.write_all(b"ok").await.unwrap();
+                srv_write.shutdown().await.unwrap();
+            }
+        );
+        assert_eq!(received, payload);
+
+        let mut client_resp = Vec::new();
+        client.read_to_end(&mut client_resp).await.unwrap();
+        assert_eq!(client_resp, b"ok");
+        assert_eq!(relay.await.unwrap().unwrap(), (64, 2));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn relay_stalled_write_preserves_lookahead_byte_order_under_backpressure() {
+        let (mut client, mut inbound) = tokio::io::duplex(256);
+        let (mut outbound, mut server) = tokio::io::duplex(1);
+        let timeouts = half_close_timeouts();
+
+        let first: Vec<u8> = (0u8..64).collect();
+        let second: Vec<u8> = (64u8..74).collect();
+        client.write_all(&first).await.unwrap();
+
+        let relay = tokio::spawn(async move {
+            copy_bidirectional_with_idle_timeout(&mut inbound, &mut outbound, timeouts, 4 * 1024)
+                .await
+        });
+        tokio::task::yield_now().await;
+
+        // Write follow-up bytes while writer is stalled so lookahead captures a byte.
+        client.write_all(&second).await.unwrap();
+        client.shutdown().await.unwrap();
+        tokio::task::yield_now().await;
+
+        let mut received = Vec::new();
+        let drain_srv = async {
+            server.read_to_end(&mut received).await.unwrap();
+            server.shutdown().await.unwrap();
+        };
+        drain_srv.await;
+        let expected: Vec<u8> = (0u8..74).collect();
+        assert_eq!(received, expected);
+        assert_eq!(relay.await.unwrap().unwrap(), (74, 0));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn relay_stalled_write_aborts_immediately_on_reader_error() {
+        let mut reader_io = ErrorAfterInitReader { sent_init: false };
+        let write_attempts = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let mut stalled_writer = PendingWriteIo {
+            write_attempts: Arc::clone(&write_attempts),
+        };
+        let timeouts = half_close_timeouts();
+
+        let err = tokio::time::timeout(
+            Duration::from_millis(50),
+            copy_bidirectional_with_idle_timeout(
+                &mut reader_io,
+                &mut stalled_writer,
+                timeouts,
+                4 * 1024,
+            ),
+        )
+        .await
+        .expect("stalled writer did not abort on reader reset")
+        .unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::ConnectionReset);
+        assert!(
+            write_attempts.load(Ordering::Relaxed) >= 1,
+            "stalled writer path must be entered before catching reader reset"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn relay_stalled_write_completes_when_slow_drain_exceeds_downlink_only() {
+        let (mut client, mut inbound) = tokio::io::duplex(256);
+        let (mut outbound, mut server) = tokio::io::duplex(16);
+        let timeouts = half_close_timeouts();
+
+        let payload = vec![0x5a; 80];
+        client.write_all(&payload).await.unwrap();
+        client.shutdown().await.unwrap();
+
+        let relay = tokio::spawn(async move {
+            copy_bidirectional_with_idle_timeout(&mut inbound, &mut outbound, timeouts, 4 * 1024)
+                .await
+        });
+        tokio::task::yield_now().await;
+
+        let mut received = Vec::new();
+        for _ in 0..5 {
+            tokio::time::advance(Duration::from_millis(750)).await;
+            tokio::task::yield_now().await;
+            assert!(
+                !relay.is_finished(),
+                "relay prematurely timed out while outbound write was still making progress"
+            );
+            let mut chunk = [0u8; 16];
+            server.read_exact(&mut chunk).await.unwrap();
+            received.extend_from_slice(&chunk);
+        }
+        assert_eq!(server.read_to_end(&mut received).await.unwrap(), 0);
+        server.shutdown().await.unwrap();
+        assert_eq!(received, payload);
+        assert_eq!(relay.await.unwrap().unwrap(), (80, 0));
     }
 }

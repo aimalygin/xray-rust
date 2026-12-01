@@ -26,7 +26,7 @@ use std::future::poll_fn;
 use std::io::{self, IoSlice, Read};
 use std::os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd, RawFd};
 use std::pin::Pin;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 use std::task::{ready, Context, Poll};
 
@@ -39,7 +39,7 @@ use xray_transport::{BoxedTransportStream, RawRead};
 use super::relay_buffer::{RelayBuffer, PROCESS_POOL};
 use super::{
     copy_direction_with_counter, relay_until_done_or_idle, CopyActivity, RelayTimeouts,
-    MAX_COPY_BUFFER_SIZE, MIN_COPY_BUFFER_SIZE,
+    SignalActivity, MAX_COPY_BUFFER_SIZE, MIN_COPY_BUFFER_SIZE,
 };
 use crate::connection::ConnectionTraffic;
 
@@ -94,7 +94,16 @@ pub(crate) async fn copy_bidirectional_with_splice(
     let (mut inbound_read, mut inbound_write) = inbound.split();
     let outbound = SharedStream(Mutex::new(outbound));
     let (activity_tx, activity_rx) = mpsc::channel(1);
-    let upload_activity = activity_tx.clone();
+    let upload_eof = AtomicBool::new(false);
+    let download_eof = AtomicBool::new(false);
+    let upload_activity = SignalActivity {
+        tx: activity_tx.clone(),
+        eof: &upload_eof,
+    };
+    let download_activity = SignalActivity {
+        tx: activity_tx,
+        eof: &download_eof,
+    };
     let upload = async {
         copy_direction_with_counter(
             &mut inbound_read,
@@ -108,11 +117,19 @@ pub(crate) async fn copy_bidirectional_with_splice(
     let download = copy_download(
         &outbound,
         &mut inbound_write,
-        activity_tx,
+        download_activity,
         buffer_size,
         &traffic.downlink_bytes,
     );
-    relay_until_done_or_idle(upload, download, activity_rx, timeouts).await
+    relay_until_done_or_idle(
+        upload,
+        download,
+        activity_rx,
+        &upload_eof,
+        &download_eof,
+        timeouts,
+    )
+    .await
 }
 
 /// The outbound stream, which both directions of the one relay task use.
@@ -251,6 +268,7 @@ async fn copy_download(
         }
         let len = poll_fn(|cx| buffer.poll_read(cx, Pin::new(&mut reader))).await?;
         if len == 0 {
+            delivered.activity.reader_eof();
             inbound.shutdown().await?;
             return Ok(delivered.total);
         }
@@ -264,18 +282,32 @@ async fn copy_download(
     let Ok(pipe) = Pipe::new() else {
         return delivered.copy_rest(&mut reader, inbound, buffer_size).await;
     };
-    let mut in_pipe = 0;
+    let mut state = SpliceState::default();
     loop {
-        let step = poll_fn(|cx| poll_move(cx, outbound, inbound.as_ref(), &pipe, &mut in_pipe));
+        let step = poll_fn(|cx| {
+            poll_move(
+                cx,
+                outbound,
+                inbound.as_ref(),
+                &pipe,
+                &mut state,
+                &mut delivered.activity,
+            )
+        });
         match step.await? {
-            Step::Moved(bytes) => delivered.add(bytes),
+            Step::Moved(bytes) => {
+                state.peer_has_data = false;
+                delivered.add(bytes);
+            }
             Step::End => {
+                delivered.activity.reader_eof();
                 inbound.shutdown().await?;
                 return Ok(delivered.total);
             }
             Step::Refused => break,
         }
     }
+    let mut in_pipe = state.in_pipe;
     // The kernel would not splice these sockets. What the pipe still holds
     // was taken from the outbound socket already, so it goes out ahead of
     // the copying that takes over.
@@ -303,6 +335,13 @@ enum Step {
     Refused,
 }
 
+#[derive(Default)]
+struct SpliceState {
+    in_pipe: usize,
+    peer_eof: bool,
+    peer_has_data: bool,
+}
+
 /// Fills the pipe from the outbound socket when it is empty, then moves what
 /// it holds into the inbound socket. The pipe is drained before it is filled
 /// again, so a fill that finds nothing means the socket has nothing.
@@ -311,10 +350,11 @@ fn poll_move(
     outbound: &SharedStream<'_>,
     inbound: &TcpStream,
     pipe: &Pipe,
-    in_pipe: &mut usize,
+    state: &mut SpliceState,
+    activity: &mut impl CopyActivity,
 ) -> Poll<io::Result<Step>> {
     loop {
-        if *in_pipe == 0 {
+        if state.in_pipe == 0 {
             let mut outbound = outbound.lock();
             let RawRead::Socket(source) = outbound.raw_read() else {
                 return Poll::Ready(Ok(Step::Refused));
@@ -323,18 +363,41 @@ fn poll_move(
             let fill = || splice(source.as_fd(), pipe.write.as_fd(), PIPE_CAPACITY);
             match source.try_io(Interest::READABLE, fill) {
                 Ok(0) => return Poll::Ready(Ok(Step::End)),
-                Ok(filled) => *in_pipe = filled,
+                Ok(filled) => state.in_pipe = filled,
                 Err(error) if error.kind() == io::ErrorKind::WouldBlock => continue,
                 Err(error) if refused(&error) => return Poll::Ready(Ok(Step::Refused)),
                 Err(error) => return Poll::Ready(Err(error)),
             }
         }
-        ready!(inbound.poll_write_ready(cx))?;
-        let drain = || splice(pipe.read.as_fd(), inbound.as_fd(), *in_pipe);
+        match inbound.poll_write_ready(cx)? {
+            Poll::Ready(()) => {}
+            Poll::Pending => {
+                while !state.peer_eof && !state.peer_has_data {
+                    let mut outbound = outbound.lock();
+                    let RawRead::Socket(source) = outbound.raw_read() else {
+                        break;
+                    };
+                    if source.poll_read_ready(cx)?.is_pending() {
+                        break;
+                    }
+                    match source.try_io(Interest::READABLE, || peek_eof(source.as_fd())) {
+                        Ok(true) => {
+                            state.peer_eof = true;
+                            activity.reader_eof();
+                        }
+                        Ok(false) => state.peer_has_data = true,
+                        Err(error) if error.kind() == io::ErrorKind::WouldBlock => continue,
+                        Err(error) => return Poll::Ready(Err(error)),
+                    }
+                }
+                return Poll::Pending;
+            }
+        }
+        let drain = || splice(pipe.read.as_fd(), inbound.as_fd(), state.in_pipe);
         match inbound.try_io(Interest::WRITABLE, drain) {
             Ok(0) => return Poll::Ready(Err(io::ErrorKind::WriteZero.into())),
             Ok(moved) => {
-                *in_pipe -= moved;
+                state.in_pipe -= moved;
                 #[cfg(test)]
                 tests::SPLICED.with(|spliced| spliced.set(spliced.get() + moved as u64));
                 return Poll::Ready(Ok(Step::Moved(moved)));
@@ -343,6 +406,29 @@ fn poll_move(
             Err(error) if refused(&error) => return Poll::Ready(Ok(Step::Refused)),
             Err(error) => return Poll::Ready(Err(error)),
         }
+    }
+}
+
+fn peek_eof(fd: BorrowedFd<'_>) -> io::Result<bool> {
+    let mut byte = [0u8; 1];
+    loop {
+        // SAFETY: `byte` points to 1 writable byte for a non-consuming peek.
+        let len = unsafe {
+            libc::recv(
+                fd.as_raw_fd(),
+                byte.as_mut_ptr().cast(),
+                1,
+                libc::MSG_PEEK | libc::MSG_DONTWAIT,
+            )
+        };
+        if len < 0 {
+            let err = io::Error::last_os_error();
+            if err.kind() == io::ErrorKind::Interrupted {
+                continue;
+            }
+            return Err(err);
+        }
+        return Ok(len == 0);
     }
 }
 
@@ -792,5 +878,57 @@ mod tests {
             .await
             .expect("idle relay must end");
         assert_eq!(ended.unwrap().unwrap_err().kind(), io::ErrorKind::TimedOut);
+    }
+
+    #[tokio::test]
+    async fn spliced_stalled_download_detects_server_eof_via_peek() {
+        let (outbound_tcp, mut server) = tcp_pair().await;
+        let (_client, inbound) = tcp_pair().await;
+
+        // Fill inbound socket send buffer so poll_write_ready returns Poll::Pending
+        // while pipe still holds unsent bytes (`in_pipe > 0`).
+        let pad = vec![0x5a_u8; 64 * 1024];
+        while inbound.try_write(&pad).is_ok() {}
+
+        let pipe = Pipe::new().unwrap();
+        let mut outbound_boxed: BoxedTransportStream = Box::new(outbound_tcp);
+        let shared = SharedStream(Mutex::new(&mut outbound_boxed));
+        let (tx, _rx) = mpsc::channel(1);
+        let eof_flag = AtomicBool::new(false);
+        let mut activity = SignalActivity { tx, eof: &eof_flag };
+        let mut state = SpliceState {
+            in_pipe: 128,
+            peer_eof: false,
+            peer_has_data: false,
+        };
+
+        // Spawn poll_move driving until inbound write stalls and waker is registered,
+        // then server sends FIN while `in_pipe > 0` remains undrained.
+        let waiter = std::future::poll_fn(|cx| {
+            let poll = poll_move(cx, &shared, &inbound, &pipe, &mut state, &mut activity);
+            if eof_flag.load(Ordering::Acquire) {
+                return Poll::Ready(());
+            }
+            assert!(poll.is_pending());
+            Poll::Pending
+        });
+
+        let (res, ()) = tokio::join!(
+            tokio::time::timeout(Duration::from_secs(2), waiter),
+            async {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+                server.shutdown().await.unwrap();
+            }
+        );
+        res.expect("poll_move timed out waiting for server EOF via MSG_PEEK");
+        shut_check(&eof_flag, &state);
+    }
+
+    fn shut_check(eof_flag: &AtomicBool, state: &SpliceState) {
+        assert!(state.peer_eof, "poll_move must set peer_eof via MSG_PEEK");
+        assert!(
+            eof_flag.load(Ordering::Acquire),
+            "activity.reader_eof must signal relay_until_done_or_idle"
+        );
     }
 }
