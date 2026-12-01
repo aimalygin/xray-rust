@@ -1,0 +1,5 @@
+xray-apple-device-probe-server.service active
+xray-xhttp-device-test.service active
+udp   UNCONN 0      0                  0.0.0.0:53053      0.0.0.0:*    users:(("python3",pid=4018814,fd=4))                      
+tcp   LISTEN 0      4096                     *:53053            *:*    users:(("xray-linux-amd6",pid=4018816,fd=4))              
+active

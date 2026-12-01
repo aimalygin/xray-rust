@@ -1,0 +1,318 @@
+[
+  {
+    "event" : "abi",
+    "major" : 1,
+    "minor" : 18,
+    "protocol" : "setup",
+    "time" : "2026-12-01T16:33:22Z"
+  },
+  {
+    "event" : "import",
+    "protocol" : "xhttp-h3",
+    "result" : "passed",
+    "time" : "2026-12-01T16:33:22Z"
+  },
+  {
+    "event" : "access-network",
+    "interface" : "wifi",
+    "protocol" : "xhttp-h3",
+    "time" : "2026-12-01T16:33:22Z"
+  },
+  {
+    "availableInterfaces" : [
+      "cellular",
+      "wifi",
+      "wifi"
+    ],
+    "event" : "system-path",
+    "protocol" : "xhttp-h3",
+    "status" : "satisfied",
+    "supportsIPv4" : true,
+    "supportsIPv6" : true,
+    "time" : "2026-12-01T16:33:22Z",
+    "unsatisfiedReason" : "notAvailable"
+  },
+  {
+    "availableInterfaces" : [
+      "wifi",
+      "wifi"
+    ],
+    "event" : "carrier-path-detail",
+    "interface" : "wifi",
+    "protocol" : "xhttp-h3",
+    "time" : "2026-12-01T16:33:22Z",
+    "unsatisfiedReason" : "notAvailable"
+  },
+  {
+    "event" : "app-active",
+    "protocol" : "xhttp-h3",
+    "time" : "2026-12-01T16:33:22Z"
+  },
+  {
+    "cycle" : 1,
+    "event" : "connected",
+    "protocol" : "xhttp-h3",
+    "time" : "2026-12-01T16:33:25Z"
+  },
+  {
+    "availableInterfaces" : [
+      "wifi"
+    ],
+    "event" : "carrier-path-detail",
+    "interface" : "wifi",
+    "protocol" : "xhttp-h3",
+    "time" : "2026-12-01T16:33:25Z",
+    "unsatisfiedReason" : "notAvailable"
+  },
+  {
+    "availableInterfaces" : [
+      "cellular",
+      "other",
+      "other",
+      "wifi"
+    ],
+    "event" : "system-path",
+    "protocol" : "xhttp-h3",
+    "status" : "satisfied",
+    "supportsIPv4" : true,
+    "supportsIPv6" : true,
+    "time" : "2026-12-01T16:33:25Z",
+    "unsatisfiedReason" : "notAvailable"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "xhttp-h3",
+    "time" : "2026-12-01T16:33:26Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.46594450005795807,
+    "host" : "198.51.100.7",
+    "protocol" : "xhttp-h3",
+    "result" : "passed",
+    "time" : "2026-12-01T16:33:26Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "xhttp-h3",
+    "time" : "2026-12-01T16:33:26Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.45635395834688097,
+    "host" : "2001:db8::7",
+    "protocol" : "xhttp-h3",
+    "result" : "passed",
+    "time" : "2026-12-01T16:33:26Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "v07-probe-f0a28455a34b.test",
+    "protocol" : "xhttp-h3",
+    "time" : "2026-12-01T16:33:27Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.55250862496905029,
+    "host" : "v07-probe-f0a28455a34b.test",
+    "protocol" : "xhttp-h3",
+    "result" : "passed",
+    "time" : "2026-12-01T16:33:27Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "xhttp-h3",
+    "time" : "2026-12-01T16:33:27Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp",
+    "exchangeSeconds" : 0.25484554166905582,
+    "host" : "198.51.100.7",
+    "protocol" : "xhttp-h3",
+    "result" : "passed",
+    "time" : "2026-12-01T16:33:27Z",
+    "transition" : "ipv4-udp"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "xhttp-h3",
+    "time" : "2026-12-01T16:33:27Z"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp",
+    "exchangeSeconds" : 0.19571445835754275,
+    "host" : "2001:db8::7",
+    "protocol" : "xhttp-h3",
+    "result" : "passed",
+    "time" : "2026-12-01T16:33:28Z",
+    "transition" : "ipv6-udp"
+  },
+  {
+    "event" : "dns-anchor",
+    "protocol" : "xhttp-h3",
+    "result" : "passed",
+    "time" : "2026-12-01T16:33:28Z"
+  },
+  {
+    "activeRecoverySeconds" : 2.2099965000525117,
+    "event" : "transition-recovered",
+    "protocol" : "xhttp-h3",
+    "result" : "passed",
+    "retries" : 0,
+    "secondsSincePathOrUnlock" : 5.6864361249608919,
+    "stage" : "wifi-baseline",
+    "time" : "2026-12-01T16:33:28Z"
+  },
+  {
+    "event" : "network-observer",
+    "events" : [
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "831432.1339734584"
+      }
+    ],
+    "protocol" : "xhttp-h3",
+    "stage" : "wifi-baseline",
+    "time" : "2026-12-01T16:33:28Z"
+  },
+  {
+    "cycle" : 1,
+    "droppedPackets" : 0,
+    "event" : "sample",
+    "footprint" : 5588616,
+    "inboundPackets" : 307,
+    "outboundPackets" : 217,
+    "protocol" : "xhttp-h3",
+    "rss" : 37945344,
+    "runtime" : "f309fa97-015e-492c-bdd8-fdff50ef8e5c",
+    "stage" : "wifi-baseline",
+    "tcp" : 1,
+    "threads" : 10,
+    "time" : "2026-12-01T16:33:28Z",
+    "tunFDReadLoopExits" : 0,
+    "tunFDWriteLoopExits" : 0,
+    "udp" : 2
+  },
+  {
+    "action" : "cellular",
+    "event" : "action-required",
+    "protocol" : "xhttp-h3",
+    "time" : "2026-12-01T16:33:28Z"
+  },
+  {
+    "availableInterfaces" : [
+      "cellular",
+      "other",
+      "other",
+      "wifi"
+    ],
+    "event" : "system-path",
+    "protocol" : "xhttp-h3",
+    "status" : "satisfied",
+    "supportsIPv4" : true,
+    "supportsIPv6" : true,
+    "time" : "2026-12-01T16:34:33Z",
+    "unsatisfiedReason" : "notAvailable"
+  },
+  {
+    "availableInterfaces" : [
+      "cellular",
+      "other",
+      "other",
+      "wifi"
+    ],
+    "event" : "system-path",
+    "protocol" : "xhttp-h3",
+    "status" : "satisfied",
+    "supportsIPv4" : true,
+    "supportsIPv6" : true,
+    "time" : "2026-12-01T16:35:33Z",
+    "unsatisfiedReason" : "notAvailable"
+  },
+  {
+    "availableInterfaces" : [
+      "cellular",
+      "other",
+      "other",
+      "wifi"
+    ],
+    "event" : "system-path",
+    "protocol" : "xhttp-h3",
+    "status" : "satisfied",
+    "supportsIPv4" : true,
+    "supportsIPv6" : true,
+    "time" : "2026-12-01T16:35:40Z",
+    "unsatisfiedReason" : "notAvailable"
+  },
+  {
+    "code" : 6,
+    "domain" : "XrayProtocolDeviceProbe",
+    "event" : "failure",
+    "protocol" : "xhttp-h3",
+    "time" : "2026-12-01T16:36:28Z"
+  },
+  {
+    "event" : "network-observer",
+    "events" : [
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "831432.1339734584"
+      },
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "831499.2986489583"
+      },
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "831559.325545875"
+      },
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "831566.4949351667"
+      }
+    ],
+    "protocol" : "xhttp-h3",
+    "stage" : "failure",
+    "time" : "2026-12-01T16:36:28Z"
+  },
+  {
+    "cycle" : 0,
+    "droppedPackets" : 0,
+    "event" : "sample",
+    "footprint" : 5539464,
+    "inboundPackets" : 393,
+    "outboundPackets" : 298,
+    "protocol" : "xhttp-h3",
+    "rss" : 38273024,
+    "runtime" : "f309fa97-015e-492c-bdd8-fdff50ef8e5c",
+    "stage" : "failure",
+    "tcp" : 0,
+    "threads" : 9,
+    "time" : "2026-12-01T16:36:28Z",
+    "tunFDReadLoopExits" : 0,
+    "tunFDWriteLoopExits" : 0,
+    "udp" : 2
+  },
+  {
+    "event" : "complete",
+    "protocol" : "xhttp-h3",
+    "result" : "failed",
+    "time" : "2026-12-01T16:36:29Z"
+  }
+]

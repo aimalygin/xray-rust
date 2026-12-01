@@ -1,0 +1,146 @@
+{
+  "release": "0.11.0",
+  "recordedDate": "2026-12-01",
+  "ownerQuestion": "Выпускать 0.11.0 с этими ограничениями и публиковать свидетельства?",
+  "ownerInstruction": "Да, публикуй и вливай",
+  "publicationRequested": true,
+  "status": "accepted by the owner on 2026-12-01 with the decisions and known limitations below",
+  "candidateCommit": "fbe58be6056c8ab8417e651dd7fef9e4ffdfbbbb",
+  "candidateTree": "5fe9cb7f17b93ada2caaea4a497fc09f1b98d35b",
+  "decisions": [
+    {
+      "id": "v0110-version",
+      "recordedDate": "2026-11-27",
+      "ownerWords": "0.11.0",
+      "releaseRequirement": "scope",
+      "scope": "The release that brings C ABI 1.18 to the SDK and the KMP library is 0.11.0, not a 0.10.2 patch (docs/v0110-release.md, \"Decisions so far\")."
+    },
+    {
+      "id": "v0110-scope-tun-tcp-sniffing",
+      "recordedDate": "2026-11-27",
+      "ownerWords": "сделаем это в 0.11.0",
+      "releaseRequirement": "scope",
+      "scope": "TUN TCP sniffing (#310), moved out of 0.10.1 on 2026-11-16, is in 0.11.0 with routeOnly in both SDK importers and a migration at start for profiles they saved before 0.11.0, and with a device scenario of its own (tun-sniffing). Merged by #385."
+    },
+    {
+      "id": "v0110-sniff-wait",
+      "recordedDate": "2026-11-27",
+      "ownerWords": "Да, выровнять",
+      "releaseRequirement": "scope",
+      "scope": "The TCP sniff wait is 200 ms, as in Xray-core (it was 250 ms), and the migration of saved profiles is recorded as a deliberate difference from Xray-core (#387)."
+    },
+    {
+      "id": "v0110-383-deferred",
+      "recordedDate": "2026-11-27",
+      "ownerWords": "Да, так",
+      "releaseRequirement": "scope",
+      "scope": "#383 (skipping observatory probes nobody uses) is not in 0.11.0. It stays a draft until its gain with the screen off is measured, after this release."
+    },
+    {
+      "id": "v0110-evidence-contract",
+      "recordedDate": "2026-11-28",
+      "ownerWords": "Принимаю; Да, добавить",
+      "releaseRequirement": "evidence-contract",
+      "scope": "The v0.11 evidence contract of docs/v0110-release.md: VLESS+REALITY, Hysteria2 and WireGuard take the full device transition set (WireGuard also idle-device-restart), tun-sniffing on both platforms, one smoke pass of everything 0.10.x shipped as legacy-regression, profile import of what changed since 0.10.1, the common scenarios, the three carriers against Xray-core v26.11.9 and a release-comparison against 0.10.1 with 0.10's budgets. «Да, добавить»: Android tests lock-wake for the three full-set scenarios on both backends, unlike 0.10."
+    },
+    {
+      "id": "v0110-scope-closed",
+      "recordedDate": "2026-11-29",
+      "ownerWords": "Yes, as proposed",
+      "releaseRequirement": "scope",
+      "scope": "The scope is closed: main as of 1494de6f plus Dependabot #376 to #380. Issues #235, #141 and #89 and draft #383 are left for later releases."
+    },
+    {
+      "id": "v0110-autonomy",
+      "recordedDate": "2026-11-29",
+      "ownerWords": "А ты можешь все до релиза довести в автоматическом режиме? Я буду нужен только для тестов на iphone когда надо переключать, на все остальное у тебя есть доступы и разрешения",
+      "releaseRequirement": "process",
+      "scope": "The owner had the release driven through to publication. The decisions below are the owner's own answers to questions put along the way. Each pull-request merge with administrator rights was asked for separately, as are this record's publication question and the maven-central approval."
+    },
+    {
+      "id": "v0110-hysteria2-udp-fix-before-release",
+      "recordedDate": "2026-11-30",
+      "question": "Как поступить с лимитом Hysteria2 в 32 UDP-сессии?",
+      "ownerWords": "Чинить до релиза",
+      "releaseRequirement": "scope",
+      "scope": "The first candidate, 602501cb (the merge of #388), failed Android's Hysteria2 resource stress: 32 parallel workers got 62 to 64 of 480 UDP exchanges per burst through, because the outbound refused a new UDP session once its 32 were taken and UDP sessions end only at the 60-second idle timeout. Its collector had exited 0 regardless; this campaign checks every resource case's traffic on its own. The owner had it fixed before the release instead of listing it: #394 makes a new session past the cap close the least recently active one and raises the default cap to 128. The candidate became fbe58be6, the merge of #394."
+    },
+    {
+      "id": "v0110-full-rerun",
+      "recordedDate": "2026-12-01",
+      "question": "Новый кандидат прогоняем целиком заново или переносим часть прогонов?",
+      "ownerWords": "Целиком заново",
+      "releaseRequirement": "carried-over-evidence",
+      "scope": "Nothing is carried over from 602501cb: every device run (both phones' LAN runs, the iPhone's four WAN runs, both xicmp runs against the VPS), full CI, the SDK pin and every host measurement were made again on fbe58be6's build."
+    },
+    {
+      "id": "v0110-merges",
+      "recordedDate": "2026-12-01",
+      "question": "Разрешаете влить #393 сейчас и #394 после зелёного CI?",
+      "ownerWords": "Разрешаю влить",
+      "releaseRequirement": "process",
+      "scope": "#393 (the sniffing cases' DNS server and the WireGuard idle case's blocked first DNS server in the candidate's fixtures, found on 602501cb) and #394 (the Hysteria2 UDP session fix) were merged with administrator rights after green CI."
+    },
+    {
+      "id": "v0110-test-bed",
+      "recordedDate": "2026-12-01",
+      "ownerWords": "подключил оба девайса, iphone 17 pro max и android samsung (2026-11-30); Готово, дальше (Samsung reconnected); Готов, запускай (before each WAN session)",
+      "releaseRequirement": "test-bed",
+      "scope": "Both phones were attached over USB; the fixture Mac stayed on Wi-Fi, and the iPhone LAN queue ran with the Mac pinging the router ten times a second, as in 0.10.1. Before the iPhone WAN runs the owner was told that Wi-Fi Assist must be off and answered «Готов, запускай», once before the four runs and again before XHTTP H3's second attempt. The VPS's two test services on the test port were stopped for the WAN runs and started again afterwards; x-ui was not touched."
+    },
+    {
+      "id": "v0110-wireguard-limitations",
+      "recordedDate": "2026-12-01",
+      "question": "Записать обе особенности WireGuard в известные ограничения 0.11.0?",
+      "ownerWords": "Записать обе",
+      "releaseRequirement": "known-limitations",
+      "scope": "The two WireGuard properties below, wireguard-tai64n-lead and wireguard-tunnel-stop-remote-close, are known limitations of 0.11.0. Both predate 0.11.0; work on them follows the release."
+    },
+    {
+      "id": "v0110-publication",
+      "recordedDate": "2026-12-01",
+      "question": "Выпускать 0.11.0 с этими ограничениями и публиковать свидетельства?",
+      "ownerWords": "Да, публикуй и вливай",
+      "releaseRequirement": "publication",
+      "scope": "The owner accepted the release with the known limitations below and had the evidence published. «вливай» covers the merges of this release's pull requests, named with the question: the core evidence pull request, xray-rust-mobile#65, the SDK's tag pin and lock pull requests, xray-rust-kmp#4 and the publication-record pull requests. The maven-central approval stays the owner's. Offered with the question as a further limitation, and not taken: on the phone runtime profiles one WireGuard or MASQUE TCP flow's receive window is at most 256 KiB (#314), which bounds a single download to about 21 Mbit/s at 100 ms; the changelog describes it."
+    }
+  ],
+  "standingDecisions": {
+    "source": "docs/releases/v0.10.0-owner-decisions.json",
+    "ids": [
+      "v010-proposals-as-implemented",
+      "v010-mkcp-cancel-criterion",
+      "v010-android-network-change",
+      "v010-apple-resource-bound"
+    ],
+    "scope": "The 0.10.0 decisions this archive still applies: the comparison budgets (at least 90% of the baseline's throughput, at most 110% of its latency and memory), here against 0.10.1; mKCP's cancellation criterion; Android without wifi-cellular-wifi and xhttp-h3-network-change (its lock-wake is now tested, v0110-evidence-contract); and Apple RSS growth bounded per protocol by max(8 MiB, 25% of the RSS after the first cycle's recovery), in force before this measurement."
+  },
+  "knownLimitations": [
+    {
+      "id": "android-network-change-not-tested",
+      "scope": "Android: wifi-cellular-wifi and xhttp-h3-network-change were not tested, because the Android test device has no cellular data (owner decision of 2026-11-15, standing). Not tested is not passed. The iPhone ran the network change for VLESS+REALITY, Hysteria2, WireGuard and XHTTP H3. Android's lock-wake was tested this time: 8 of 8 passed on the same runtime."
+    },
+    {
+      "id": "server-first-flow-sniff-wait",
+      "scope": "A TUN TCP flow to a real address whose server speaks first, such as SSH or SMTP, waits out the 200 ms sniff window before it is dialed, as in Xray-core. No fixture listener speaks first, so no device run measures it (docs/v0110-release.md, \"Not on devices\")."
+    },
+    {
+      "id": "wireguard-tai64n-lead",
+      "scope": "The WireGuard stack keeps boringtun's TAI64N base, 2^62 + 37, so its handshake timestamps run 27 seconds ahead of wireguard-go's, 2^62 + 10, which the official WireGuard apps and Xray-core use. A WireGuard server accepts an initiation only with a timestamp newer than the last one from that peer, so a wireguard-go client that takes over a key just after this client used it is refused for about 27 seconds. The other way round there is no delay. It predates 0.11.0. It surfaced in the host comparison on 2026-11-30: with one key for both clients, 25 of 30 reference runs failed after a candidate run, and the harness now gives Xray-core's client its own key."
+    },
+    {
+      "id": "wireguard-tunnel-stop-remote-close",
+      "scope": "When a WireGuard tunnel stops, the server does not learn that the TCP flows it carried are closed: in android-cancel-v07, stopping the tunnel left the remote end without EOF for the 20 seconds the collector waits (its bound is 3 s), on both TUN backends, so those flows stay open at the server until its own timeout. Closing the flows with the tunnel up delivers EOF in 0.14 to 0.15 s, and local cancellation passed 8 of 8. Hysteria2 delivers EOF in 0.13 to 0.22 s either way, VLESS+REALITY in 1.14 to 1.23 s. The first candidate, 602501cb, behaved the same; Xray-core's client was not compared."
+    },
+    {
+      "id": "standing-0101-limitations",
+      "scope": "Four limitations accepted for 0.10.1 (docs/releases/v0.10.1-owner-decisions.json) still apply; 0.11.0 does not change them: masque-udp-datagram-size (MASQUE drops UDP datagrams above 1252 bytes over IPv4 or 1232 over IPv6), mkcp-remote-close (an mKCP server learns of a cancelled flow about six seconds late, as with Xray-core's client), utls-non-aead-suite-handshake (a server that picks a CBC or RSA key exchange suite fails the handshake) and masque-one-flow-download (one download-only MASQUE flow was 21.0% of Xray-core's throughput; not measured again for 0.11.0). 0.10.1's masque-wireguard-16-tcp-flows no longer applies: #314 sizes the flow limit by runtime profile and queues a flow past it."
+    }
+  ],
+  "unchangedRequirements": [
+    "Preserve all original measurements, failures, fixture conditions and exact build identities.",
+    "Unchanged schema-5 validation with the candidate's check-v011-release-evidence.py and all unrelated CI and interoperability checks.",
+    "Verified immutable annotated tags, exact SDK/core pins and canonical artifact checksums.",
+    "Clean consumers of published Apple and Android packages."
+  ]
+}

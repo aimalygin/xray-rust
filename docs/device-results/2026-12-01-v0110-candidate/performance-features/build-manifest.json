@@ -1,0 +1,22 @@
+{
+  "binarySha256": {
+    "bridge": "6c54ae118899fb9a05e8006469d90acf364f4845182e071ab342c3ff7acdb58a",
+    "keys": "06b1c0e40bd90ceb6cca864b260a41d54d9459fd323e0d8b3ba4c6d7cb75f942",
+    "xray-core": "6336f01bb94105a13d70af6b3cdf3d166788ba26c029545ececf7f48174dbcf9",
+    "xray-rust": "d9784ca258cc94b340e3f45d72a13efeb15a7fe3ae49b31fcf6c6637d2284ae3"
+  },
+  "candidate": {
+    "commit": "fbe58be6056c8ab8417e651dd7fef9e4ffdfbbbb",
+    "dirty": false,
+    "tree": "5fe9cb7f17b93ada2caaea4a497fc09f1b98d35b"
+  },
+  "cargoLockSha256": "2c73428d528461d5feb94d0ff2ddeb5aaa87d314c8b56e452044c1147d7bf77f",
+  "clean": true,
+  "go": "go version go1.27.3 darwin/arm64",
+  "harnessSha256": "01cac8a451f36288bb73b44a71009b998c7b8df4eb6f699fb095e68a5cd9c0a6",
+  "machine": "arm64",
+  "oracleCommit": "676eaf66f8f05d4d558ee7a74b4736623d3feeb9",
+  "platform": "macOS-27.2.1-arm64-arm-64bit",
+  "profile": "release",
+  "rustc": "rustc 1.96.0 (ac68faa20 2026-05-25)\nbinary: rustc\ncommit-hash: ac68faa20c58cbccd01ee7208bf3b6e93a7d7f96\ncommit-date: 2026-05-25\nhost: aarch64-apple-darwin\nrelease: 1.96.0\nLLVM version: 22.1.2"
+}

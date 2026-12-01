@@ -1,0 +1,38 @@
+{"hostTime": 1796102212.114049, "kind": "matrix-start", "caseCount": 3, "backends": ["file-descriptor", "packet-pump"], "warmupSeconds": 8.7, "networkChange": false, "lockWake": false}
+{"hostTime": 1796102212.115092, "kind": "case-start", "case": "sniff-route-only", "backend": "file-descriptor", "sniffing": true}
+{"hostTime": 1796102212.495379, "kind": "share-link-import-not-supported", "case": "sniff-route-only", "backend": "file-descriptor", "scope": "the case has no share link; canonical JSON follows"}
+{"hostTime": 1796102213.205267, "kind": "running", "case": "sniff-route-only", "backend": "file-descriptor", "status": {"network-rebinds": "0", "state": "running", "detail": null, "runtime-generation": "1", "fatal-tun-errors": "0", "network-change-errors": "0"}}
+{"hostTime": 1796102214.14588, "kind": "sniff", "case": "sniff-route-only", "backend": "file-descriptor", "transitions": ["http-host-route"], "expected": "echo", "result": "echo", "failure": "none", "passed": true}
+{"hostTime": 1796102214.3622882, "kind": "sniff", "case": "sniff-route-only", "backend": "file-descriptor", "transitions": ["tls-sni-route"], "expected": "echo", "result": "echo", "failure": "none", "passed": true}
+{"hostTime": 1796102214.575113, "kind": "sniff", "case": "sniff-route-only", "backend": "file-descriptor", "transitions": ["domain-rule-refusal"], "expected": "refused", "result": "refused", "failure": "none", "passed": true}
+{"hostTime": 1796102214.800551, "kind": "sniff", "case": "sniff-route-only", "backend": "file-descriptor", "transitions": ["decoy-sni-address"], "expected": "echo", "result": "echo", "failure": "none", "passed": true}
+{"hostTime": 1796102215.1977448, "kind": "case-pass", "case": "sniff-route-only", "backend": "file-descriptor", "sniffing": true}
+{"hostTime": 1796102218.400048, "kind": "case-start", "case": "sniff-route-only", "backend": "packet-pump", "sniffing": true}
+{"hostTime": 1796102218.667242, "kind": "share-link-import-not-supported", "case": "sniff-route-only", "backend": "packet-pump", "scope": "the case has no share link; canonical JSON follows"}
+{"hostTime": 1796102220.014139, "kind": "running", "case": "sniff-route-only", "backend": "packet-pump", "status": {"network-rebinds": "0", "state": "running", "detail": null, "runtime-generation": "1", "fatal-tun-errors": "0", "network-change-errors": "0"}}
+{"hostTime": 1796102220.311111, "kind": "sniff", "case": "sniff-route-only", "backend": "packet-pump", "transitions": ["http-host-route"], "expected": "echo", "result": "echo", "failure": "none", "passed": true}
+{"hostTime": 1796102220.515878, "kind": "sniff", "case": "sniff-route-only", "backend": "packet-pump", "transitions": ["tls-sni-route"], "expected": "echo", "result": "echo", "failure": "none", "passed": true}
+{"hostTime": 1796102220.7215328, "kind": "sniff", "case": "sniff-route-only", "backend": "packet-pump", "transitions": ["domain-rule-refusal"], "expected": "refused", "result": "refused", "failure": "none", "passed": true}
+{"hostTime": 1796102220.931147, "kind": "sniff", "case": "sniff-route-only", "backend": "packet-pump", "transitions": ["decoy-sni-address"], "expected": "echo", "result": "echo", "failure": "none", "passed": true}
+{"hostTime": 1796102221.392726, "kind": "case-pass", "case": "sniff-route-only", "backend": "packet-pump", "sniffing": true}
+{"hostTime": 1796102224.6097841, "kind": "case-start", "case": "sniff-imported", "backend": "file-descriptor", "sniffing": true}
+{"hostTime": 1796102224.9350479, "kind": "share-link-import-not-supported", "case": "sniff-imported", "backend": "file-descriptor", "scope": "the case has no share link; canonical JSON follows"}
+{"hostTime": 1796102226.286071, "kind": "running", "case": "sniff-imported", "backend": "file-descriptor", "status": {"network-rebinds": "0", "state": "running", "detail": null, "runtime-generation": "1", "fatal-tun-errors": "0", "network-change-errors": "0"}}
+{"hostTime": 1796102226.583325, "kind": "sniff", "case": "sniff-imported", "backend": "file-descriptor", "transitions": ["saved-profile-migration"], "expected": "echo", "result": "echo", "failure": "none", "passed": true}
+{"hostTime": 1796102226.969609, "kind": "case-pass", "case": "sniff-imported", "backend": "file-descriptor", "sniffing": true}
+{"hostTime": 1796102230.0745192, "kind": "case-start", "case": "sniff-imported", "backend": "packet-pump", "sniffing": true}
+{"hostTime": 1796102230.377672, "kind": "share-link-import-not-supported", "case": "sniff-imported", "backend": "packet-pump", "scope": "the case has no share link; canonical JSON follows"}
+{"hostTime": 1796102231.099664, "kind": "running", "case": "sniff-imported", "backend": "packet-pump", "status": {"network-rebinds": "0", "state": "running", "detail": null, "runtime-generation": "1", "fatal-tun-errors": "0", "network-change-errors": "0"}}
+{"hostTime": 1796102231.434456, "kind": "sniff", "case": "sniff-imported", "backend": "packet-pump", "transitions": ["saved-profile-migration"], "expected": "echo", "result": "echo", "failure": "none", "passed": true}
+{"hostTime": 1796102231.853497, "kind": "case-pass", "case": "sniff-imported", "backend": "packet-pump", "sniffing": true}
+{"hostTime": 1796102235.017401, "kind": "case-start", "case": "sniff-name-dial", "backend": "file-descriptor", "sniffing": true}
+{"hostTime": 1796102235.348767, "kind": "share-link-import-not-supported", "case": "sniff-name-dial", "backend": "file-descriptor", "scope": "the case has no share link; canonical JSON follows"}
+{"hostTime": 1796102236.1049862, "kind": "running", "case": "sniff-name-dial", "backend": "file-descriptor", "status": {"network-rebinds": "0", "state": "running", "detail": null, "runtime-generation": "1", "fatal-tun-errors": "0", "network-change-errors": "0"}}
+{"hostTime": 1796102236.465019, "kind": "sniff", "case": "sniff-name-dial", "backend": "file-descriptor", "transitions": ["sniffed-name-dial"], "expected": "echo", "result": "echo", "failure": "none", "passed": true}
+{"hostTime": 1796102236.887763, "kind": "case-pass", "case": "sniff-name-dial", "backend": "file-descriptor", "sniffing": true}
+{"hostTime": 1796102240.1123369, "kind": "case-start", "case": "sniff-name-dial", "backend": "packet-pump", "sniffing": true}
+{"hostTime": 1796102240.432543, "kind": "share-link-import-not-supported", "case": "sniff-name-dial", "backend": "packet-pump", "scope": "the case has no share link; canonical JSON follows"}
+{"hostTime": 1796102241.201028, "kind": "running", "case": "sniff-name-dial", "backend": "packet-pump", "status": {"network-rebinds": "0", "state": "running", "detail": null, "runtime-generation": "1", "fatal-tun-errors": "0", "network-change-errors": "0"}}
+{"hostTime": 1796102241.583423, "kind": "sniff", "case": "sniff-name-dial", "backend": "packet-pump", "transitions": ["sniffed-name-dial"], "expected": "echo", "result": "echo", "failure": "none", "passed": true}
+{"hostTime": 1796102242.078922, "kind": "case-pass", "case": "sniff-name-dial", "backend": "packet-pump", "sniffing": true}
+{"hostTime": 1796102245.246412, "kind": "matrix-pass"}

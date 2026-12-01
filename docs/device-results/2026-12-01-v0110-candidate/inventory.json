@@ -1,0 +1,706 @@
+{
+  "candidate": "fbe58be6056c8ab8417e651dd7fef9e4ffdfbbbb",
+  "files": [
+    {
+      "path": "README.md",
+      "sourcePath": "(generated)",
+      "encoding": "redacted UTF-8",
+      "sourceSHA256": "ae4334e6efef9eb0a8b3e2662ff95ea6a5a944c2e419967169814b399adea85e",
+      "publishedSHA256": "ae4334e6efef9eb0a8b3e2662ff95ea6a5a944c2e419967169814b399adea85e"
+    },
+    {
+      "path": "android/android-cancel-reality/events.jsonl",
+      "sourcePath": "<stand>/results/android/android-cancel-reality/attempt-1/device/events.jsonl",
+      "encoding": "redacted UTF-8",
+      "sourceSHA256": "c745b3b33e824dcf6c7d48edef8a39d17a1bdbf08d61897271030972d7238939",
+      "publishedSHA256": "c745b3b33e824dcf6c7d48edef8a39d17a1bdbf08d61897271030972d7238939"
+    },
+    {
+      "path": "android/android-cancel-tcp-v09/events.jsonl",
+      "sourcePath": "<stand>/results/android/android-cancel-tcp-v09/attempt-1/device/events.jsonl",
+      "encoding": "redacted UTF-8",
+      "sourceSHA256": "c81c986ac8e5516275c90bee2c19c3dcb142d8a5e797397372f05aec3abd0256",
+      "publishedSHA256": "c81c986ac8e5516275c90bee2c19c3dcb142d8a5e797397372f05aec3abd0256"
+    },
+    {
+      "path": "android/android-cancel-udp-v09/events.jsonl",
+      "sourcePath": "<stand>/results/android/android-cancel-udp-v09/attempt-1/device/events.jsonl",
+      "encoding": "redacted UTF-8",
+      "sourceSHA256": "d61a9ccce1ed0639276a62b0dc26c859704e46e75cc6f45c610ad4df56fd975d",
+      "publishedSHA256": "d61a9ccce1ed0639276a62b0dc26c859704e46e75cc6f45c610ad4df56fd975d"
+    },
+    {
+      "path": "android/android-cancel-v07/events.jsonl",
+      "sourcePath": "<stand>/results/android/android-cancel-v07/attempt-2/device/events.jsonl",
+      "encoding": "redacted UTF-8",
+      "sourceSHA256": "4007be73531d1bb98f07eec86ab7bd08eb552707e0c049dba4cdf3e3622473b0",
+      "publishedSHA256": "4007be73531d1bb98f07eec86ab7bd08eb552707e0c049dba4cdf3e3622473b0"
+    },
+    {
+      "path": "android/android-import/events.jsonl",
+      "sourcePath": "<stand>/results/android/android-import/attempt-1/device/events.jsonl",
+      "encoding": "redacted UTF-8",
+      "sourceSHA256": "0fb710545ebf134365d19ae2d3eb6e8fea27579a3c5700d0fabd8c95b68557b4",
+      "publishedSHA256": "0fb710545ebf134365d19ae2d3eb6e8fea27579a3c5700d0fabd8c95b68557b4"
+    },
+    {
+      "path": "android/android-legacy-v010/events.jsonl",
+      "sourcePath": "<stand>/results/android/android-legacy-v010/attempt-1/device/events.jsonl",
+      "encoding": "redacted UTF-8",
+      "sourceSHA256": "7e15e6ae0c39f1f13abb57dfc6311e047e32e487a8cabe4e9d4597244cf05ac4",
+      "publishedSHA256": "7e15e6ae0c39f1f13abb57dfc6311e047e32e487a8cabe4e9d4597244cf05ac4"
+    },
+    {
+      "path": "android/android-reality/events.jsonl",
+      "sourcePath": "<stand>/results/android/android-reality/attempt-1/device/events.jsonl",
+      "encoding": "redacted UTF-8",
+      "sourceSHA256": "11de04dad8e6ef0935007b05984655276179e38259d4980fff1407e5466dfb23",
+      "publishedSHA256": "11de04dad8e6ef0935007b05984655276179e38259d4980fff1407e5466dfb23"
+    },
+    {
+      "path": "android/android-resources-reality/events.jsonl",
+      "sourcePath": "<stand>/results/android/android-resources-reality/attempt-1/device/events.jsonl",
+      "encoding": "redacted UTF-8",
+      "sourceSHA256": "ba8da35fe50a45c3f0a25f8c719a2dcb5002283f2c1b8a23e43b98fa7efdd1b3",
+      "publishedSHA256": "ba8da35fe50a45c3f0a25f8c719a2dcb5002283f2c1b8a23e43b98fa7efdd1b3"
+    },
+    {
+      "path": "android/android-resources-v07/events.jsonl",
+      "sourcePath": "<stand>/results/android/android-resources-v07/attempt-1/device/events.jsonl",
+      "encoding": "redacted UTF-8",
+      "sourceSHA256": "d579ccd52a1205618b08d03f0301773135c34ab31a03096ab91ff826f87ec3fa",
+      "publishedSHA256": "d579ccd52a1205618b08d03f0301773135c34ab31a03096ab91ff826f87ec3fa"
+    },
+    {
+      "path": "android/android-shared/events.jsonl",
+      "sourcePath": "<stand>/results/android/android-shared/attempt-1/device/events.jsonl",
+      "encoding": "redacted UTF-8",
+      "sourceSHA256": "36632d5b8bdc407379e65bb39381e3fca09c77507616a43fbd8143b4cebcc182",
+      "publishedSHA256": "36632d5b8bdc407379e65bb39381e3fca09c77507616a43fbd8143b4cebcc182"
+    },
+    {
+      "path": "android/android-smoke-v010/events.jsonl",
+      "sourcePath": "<stand>/results/android/android-smoke-v010/attempt-1/device/events.jsonl",
+      "encoding": "redacted UTF-8",
+      "sourceSHA256": "a00c2f4a82dc2b4c924493becf4b8280d26384ed635205831dae5934fc4b84e8",
+      "publishedSHA256": "a00c2f4a82dc2b4c924493becf4b8280d26384ed635205831dae5934fc4b84e8"
+    },
+    {
+      "path": "android/android-sniff/events.jsonl",
+      "sourcePath": "<stand>/results/android/android-sniff/attempt-1/device/events.jsonl",
+      "encoding": "redacted UTF-8",
+      "sourceSHA256": "e45b4362922dce243f8020a9163b16732329044693675a3df3fea2ce616c9baf",
+      "publishedSHA256": "e45b4362922dce243f8020a9163b16732329044693675a3df3fea2ce616c9baf"
+    },
+    {
+      "path": "android/android-v010/events.jsonl",
+      "sourcePath": "<stand>/results/android/android-v010/attempt-1/device/events.jsonl",
+      "encoding": "redacted UTF-8",
+      "sourceSHA256": "a2871bc1a58194e3b5775371261f5d701274eda5e9aefd7128540b7d660478e9",
+      "publishedSHA256": "a2871bc1a58194e3b5775371261f5d701274eda5e9aefd7128540b7d660478e9"
+    },
+    {
+      "path": "android/android-v07/events.jsonl",
+      "sourcePath": "<stand>/results/android/android-v07/attempt-1/device/events.jsonl",
+      "encoding": "redacted UTF-8",
+      "sourceSHA256": "fb46a649495c277b4bd1f3a47fd0ab745472834f5699f58b43719b26660f783f",
+      "publishedSHA256": "fb46a649495c277b4bd1f3a47fd0ab745472834f5699f58b43719b26660f783f"
+    },
+    {
+      "path": "android/android-wg-idle/events.jsonl",
+      "sourcePath": "<stand>/results/android/android-wg-idle/attempt-1/device/events.jsonl",
+      "encoding": "redacted UTF-8",
+      "sourceSHA256": "f008bc1ee213c24b16ec6bf8a463d15574cf66ea8d3b138b7fc43d928fb62b88",
+      "publishedSHA256": "f008bc1ee213c24b16ec6bf8a463d15574cf66ea8d3b138b7fc43d928fb62b88"
+    },
+    {
+      "path": "android/android-xicmp/events.jsonl",
+      "sourcePath": "<stand>/results/android/android-xicmp/attempt-1/device/events.jsonl",
+      "encoding": "redacted UTF-8",
+      "sourceSHA256": "0af562a9bbc378dbd04677034eb29664b2e7f47c8132a1398130656a807d8df5",
+      "publishedSHA256": "0af562a9bbc378dbd04677034eb29664b2e7f47c8132a1398130656a807d8df5"
+    },
+    {
+      "path": "failed/README.md",
+      "sourcePath": "<evidence>/report/failed-README.md",
+      "encoding": "redacted UTF-8",
+      "sourceSHA256": "834d44b8c8bafbfa8c38f262a8bfd476f5ac502fd08927952df1b968abd1d1bd",
+      "publishedSHA256": "834d44b8c8bafbfa8c38f262a8bfd476f5ac502fd08927952df1b968abd1d1bd"
+    },
+    {
+      "path": "failed/android/android-cancel-v07-attempt-1/events.jsonl",
+      "sourcePath": "<stand>/results/android/android-cancel-v07/attempt-1/device/events.jsonl",
+      "encoding": "redacted UTF-8",
+      "sourceSHA256": "48d2676d7b8c8caba518071cf2686c0fd80d27fbcc963c875c5bca71cc12efa8",
+      "publishedSHA256": "48d2676d7b8c8caba518071cf2686c0fd80d27fbcc963c875c5bca71cc12efa8"
+    },
+    {
+      "path": "failed/ios/ios-wan-xhttp-h3-attempt-1-result.json",
+      "sourcePath": "<stand>/results/ios/ios-wan-xhttp-h3/attempt-1/result.json",
+      "encoding": "redacted UTF-8",
+      "sourceSHA256": "05c7988e66bfc11dcf2c338f9a73fc7a5acf925aabc9b3ef1eef5fedecc8a2c7",
+      "publishedSHA256": "05c7988e66bfc11dcf2c338f9a73fc7a5acf925aabc9b3ef1eef5fedecc8a2c7"
+    },
+    {
+      "path": "ios/ios-fakedns-negative-result.json",
+      "sourcePath": "<stand>/results/ios/ios-fakedns-negative/attempt-1/result.json",
+      "encoding": "redacted UTF-8",
+      "sourceSHA256": "d18a53316afcd86ad31eae0c0a1667b45c8b309554120de43b358ba597d4bf01",
+      "publishedSHA256": "d18a53316afcd86ad31eae0c0a1667b45c8b309554120de43b358ba597d4bf01"
+    },
+    {
+      "path": "ios/ios-fakedns-recovery-result.json",
+      "sourcePath": "<stand>/results/ios/ios-fakedns-recovery/attempt-1/result.json",
+      "encoding": "redacted UTF-8",
+      "sourceSHA256": "aceac03821f77828e00f52e77b86b38a37800294e5da53e8d9b9f9e9dc1dc392",
+      "publishedSHA256": "aceac03821f77828e00f52e77b86b38a37800294e5da53e8d9b9f9e9dc1dc392"
+    },
+    {
+      "path": "ios/ios-full-lifecycle-result.json",
+      "sourcePath": "<stand>/results/ios/ios-full-lifecycle/attempt-1/result.json",
+      "encoding": "redacted UTF-8",
+      "sourceSHA256": "9cd5f1a9b7b522e5a6e186ea4ca85b0b55907ae92e88df717f9dcb6fe2d1a3db",
+      "publishedSHA256": "9cd5f1a9b7b522e5a6e186ea4ca85b0b55907ae92e88df717f9dcb6fe2d1a3db"
+    },
+    {
+      "path": "ios/ios-full-resources-result.json",
+      "sourcePath": "<stand>/results/ios/ios-full-resources/attempt-1/result.json",
+      "encoding": "redacted UTF-8",
+      "sourceSHA256": "d30545bbf02d9666dccebf04a9346953486fefcd88b8c406bd548e509d64add7",
+      "publishedSHA256": "d30545bbf02d9666dccebf04a9346953486fefcd88b8c406bd548e509d64add7"
+    },
+    {
+      "path": "ios/ios-full-smoke-result.json",
+      "sourcePath": "<stand>/results/ios/ios-full-smoke/attempt-1/result.json",
+      "encoding": "redacted UTF-8",
+      "sourceSHA256": "795ef28ba4a91d451c501e72980f5f383dcc55ff6f83ff702b00dee6d3adaacd",
+      "publishedSHA256": "795ef28ba4a91d451c501e72980f5f383dcc55ff6f83ff702b00dee6d3adaacd"
+    },
+    {
+      "path": "ios/ios-import-result.json",
+      "sourcePath": "<stand>/results/ios/ios-import/attempt-1/result.json",
+      "encoding": "redacted UTF-8",
+      "sourceSHA256": "74c21cce6a7a676b31a413ec70a36d54fa1571c9e9625a8f705233d631077124",
+      "publishedSHA256": "74c21cce6a7a676b31a413ec70a36d54fa1571c9e9625a8f705233d631077124"
+    },
+    {
+      "path": "ios/ios-legacy-v010-result.json",
+      "sourcePath": "<stand>/results/ios/ios-legacy-v010/attempt-1/result.json",
+      "encoding": "redacted UTF-8",
+      "sourceSHA256": "20cb45538727222777b8e4dc262b4824607080d47e7ae3f09f0307de7c6a6aad",
+      "publishedSHA256": "20cb45538727222777b8e4dc262b4824607080d47e7ae3f09f0307de7c6a6aad"
+    },
+    {
+      "path": "ios/ios-projection-file-descriptor-result.json",
+      "sourcePath": "<stand>/results/ios/ios-projection-file-descriptor/attempt-1/result.json",
+      "encoding": "redacted UTF-8",
+      "sourceSHA256": "75ec77c4210411710095d0fd7b425b4fac45454e452aa59b0526a2372bbd7697",
+      "publishedSHA256": "75ec77c4210411710095d0fd7b425b4fac45454e452aa59b0526a2372bbd7697"
+    },
+    {
+      "path": "ios/ios-projection-packet-pump-result.json",
+      "sourcePath": "<stand>/results/ios/ios-projection-packet-pump/attempt-1/result.json",
+      "encoding": "redacted UTF-8",
+      "sourceSHA256": "585929ec5ad305562e1e11d2cdb160a34c8410cd5b23b6ee5c4a9a8ce9b16a98",
+      "publishedSHA256": "585929ec5ad305562e1e11d2cdb160a34c8410cd5b23b6ee5c4a9a8ce9b16a98"
+    },
+    {
+      "path": "ios/ios-reality-lifecycle-result.json",
+      "sourcePath": "<stand>/results/ios/ios-reality-lifecycle/attempt-1/result.json",
+      "encoding": "redacted UTF-8",
+      "sourceSHA256": "26b59534e8996e7128ea64fd4f7a19ef696c103470c1c3cc73ce9748380886a8",
+      "publishedSHA256": "26b59534e8996e7128ea64fd4f7a19ef696c103470c1c3cc73ce9748380886a8"
+    },
+    {
+      "path": "ios/ios-reality-resources-result.json",
+      "sourcePath": "<stand>/results/ios/ios-reality-resources/attempt-1/result.json",
+      "encoding": "redacted UTF-8",
+      "sourceSHA256": "82b9a4a992fed8326447a7e73268bb556f560c949aa3791cfbca638d6197f5a2",
+      "publishedSHA256": "82b9a4a992fed8326447a7e73268bb556f560c949aa3791cfbca638d6197f5a2"
+    },
+    {
+      "path": "ios/ios-reality-smoke-result.json",
+      "sourcePath": "<stand>/results/ios/ios-reality-smoke/attempt-1/result.json",
+      "encoding": "redacted UTF-8",
+      "sourceSHA256": "6e07ea823ed54c3e25d11e2d0b24c45ee42471d822ae5555c46630a31d2fb5f3",
+      "publishedSHA256": "6e07ea823ed54c3e25d11e2d0b24c45ee42471d822ae5555c46630a31d2fb5f3"
+    },
+    {
+      "path": "ios/ios-shared-result.json",
+      "sourcePath": "<stand>/results/ios/ios-shared/attempt-1/result.json",
+      "encoding": "redacted UTF-8",
+      "sourceSHA256": "3d09640f61e4771534c5857edc574a5a87bb0642ce01d8b8da15a5f77417e773",
+      "publishedSHA256": "3d09640f61e4771534c5857edc574a5a87bb0642ce01d8b8da15a5f77417e773"
+    },
+    {
+      "path": "ios/ios-smoke-v010-result.json",
+      "sourcePath": "<stand>/results/ios/ios-smoke-v010/attempt-1/result.json",
+      "encoding": "redacted UTF-8",
+      "sourceSHA256": "6303c146aa66bc48014810165c0d6aec53db1d6a801736d31892fcc1d3b33f85",
+      "publishedSHA256": "6303c146aa66bc48014810165c0d6aec53db1d6a801736d31892fcc1d3b33f85"
+    },
+    {
+      "path": "ios/ios-sniff-result.json",
+      "sourcePath": "<stand>/results/ios/ios-sniff/attempt-1/result.json",
+      "encoding": "redacted UTF-8",
+      "sourceSHA256": "4c4d6ccea8d8bbdce53d7b35836147f6abe35b0b94504310f3eb233720225a40",
+      "publishedSHA256": "4c4d6ccea8d8bbdce53d7b35836147f6abe35b0b94504310f3eb233720225a40"
+    },
+    {
+      "path": "ios/ios-v010-smoke-result.json",
+      "sourcePath": "<stand>/results/ios/ios-v010-smoke/attempt-1/result.json",
+      "encoding": "redacted UTF-8",
+      "sourceSHA256": "5a555ee49fe0a4c4994fab8790db9f90095d1ed3eaee7f4f7d4c5c323c653a71",
+      "publishedSHA256": "5a555ee49fe0a4c4994fab8790db9f90095d1ed3eaee7f4f7d4c5c323c653a71"
+    },
+    {
+      "path": "ios/ios-wan-hysteria2-result.json",
+      "sourcePath": "<stand>/results/ios/ios-wan-hysteria2/attempt-1/result.json",
+      "encoding": "redacted UTF-8",
+      "sourceSHA256": "0a1f98f417e50190f699089ae8a0fa8ddaf1429a3bff74df1f116b8e4e70db62",
+      "publishedSHA256": "0a1f98f417e50190f699089ae8a0fa8ddaf1429a3bff74df1f116b8e4e70db62"
+    },
+    {
+      "path": "ios/ios-wan-reality-result.json",
+      "sourcePath": "<stand>/results/ios/ios-wan-reality/attempt-1/result.json",
+      "encoding": "redacted UTF-8",
+      "sourceSHA256": "916f2ec52d36ebc3bb3052f3e48f2324f8c73cb1b566c7fe15900da0a34d1e9e",
+      "publishedSHA256": "916f2ec52d36ebc3bb3052f3e48f2324f8c73cb1b566c7fe15900da0a34d1e9e"
+    },
+    {
+      "path": "ios/ios-wan-wireguard-idle-result.json",
+      "sourcePath": "<stand>/results/ios/ios-wan-wireguard-idle/attempt-1/result.json",
+      "encoding": "redacted UTF-8",
+      "sourceSHA256": "cf15525533c8a75b4572523943fb10a5ea587a3e69ad2de7a6c100780cdc4a52",
+      "publishedSHA256": "cf15525533c8a75b4572523943fb10a5ea587a3e69ad2de7a6c100780cdc4a52"
+    },
+    {
+      "path": "ios/ios-wan-xhttp-h3-result.json",
+      "sourcePath": "<stand>/results/ios/ios-wan-xhttp-h3/attempt-2/result.json",
+      "encoding": "redacted UTF-8",
+      "sourceSHA256": "42ce3cfda38a1f55fa3b8ab9bf9de9c7840c4b8a1f5081422792c727238a59de",
+      "publishedSHA256": "42ce3cfda38a1f55fa3b8ab9bf9de9c7840c4b8a1f5081422792c727238a59de"
+    },
+    {
+      "path": "ios/ios-xicmp-result.json",
+      "sourcePath": "<stand>/results/ios/ios-xicmp/attempt-2/result.json",
+      "encoding": "redacted UTF-8",
+      "sourceSHA256": "5041b9d6f95a6f80c00c7e4642aceb41bfce52e3964ab8a91a1c3470cd372b81",
+      "publishedSHA256": "5041b9d6f95a6f80c00c7e4642aceb41bfce52e3964ab8a91a1c3470cd372b81"
+    },
+    {
+      "path": "performance-builds/baseline.json",
+      "sourcePath": "<perf>/build/baseline.json",
+      "encoding": "redacted UTF-8",
+      "sourceSHA256": "4e2092c73f9ad8d53c34baf4094e5fcd2fcd8b7d2395648dfcc0c16808839dcb",
+      "publishedSHA256": "868db3a5ca694de2c9b04475b9d058dacf132d0cbf60081418e97f120d8a8053"
+    },
+    {
+      "path": "performance-builds/candidate.json",
+      "sourcePath": "<perf>/build/candidate.json",
+      "encoding": "redacted UTF-8",
+      "sourceSHA256": "cd59041c61d01c173a8e1f68b0c69c544e257cee2ee37dfdce0547786b624710",
+      "publishedSHA256": "9ccc6448591618253cdb5b0be43af6d9b94407a3eb8a4a5de30a84b4bc58e79c"
+    },
+    {
+      "path": "performance-builds/harness.json",
+      "sourcePath": "<perf>/build/harness.json",
+      "encoding": "redacted UTF-8",
+      "sourceSHA256": "7d79f025fbdfbb4f1343f07baf68075e5f16a855ceb08b1bc446eb2bfa32dc3a",
+      "publishedSHA256": "4d63f615a3e77e25a28181d6623fa38226a6d4f9a219b40a1127f58e7a4ce0f5"
+    },
+    {
+      "path": "performance-features/benchmark-raw.json",
+      "sourcePath": "<perf>/features/benchmark-raw.json",
+      "encoding": "redacted UTF-8",
+      "sourceSHA256": "b683b601f77560907d0c91328d324d123c38fec2a658c9693a272dc7f4ae3c5c",
+      "publishedSHA256": "b683b601f77560907d0c91328d324d123c38fec2a658c9693a272dc7f4ae3c5c"
+    },
+    {
+      "path": "performance-features/build-manifest.json",
+      "sourcePath": "<perf>/features/build-manifest.json",
+      "encoding": "redacted UTF-8",
+      "sourceSHA256": "6d265fa67f3ee942d21550f447d26fbbce612b59dbd303969d9d77c15fe7722c",
+      "publishedSHA256": "6d265fa67f3ee942d21550f447d26fbbce612b59dbd303969d9d77c15fe7722c"
+    },
+    {
+      "path": "performance-features/performance.json",
+      "sourcePath": "<perf>/features/performance.json",
+      "encoding": "redacted UTF-8",
+      "sourceSHA256": "ab7761a9d65903403dc335330e0a74cbc69552c1157fab3399d793799f5d5483",
+      "publishedSHA256": "ab7761a9d65903403dc335330e0a74cbc69552c1157fab3399d793799f5d5483"
+    },
+    {
+      "path": "performance-protocols/benchmark-raw.json",
+      "sourcePath": "<evidence>/performance-protocols/benchmark-raw.json",
+      "encoding": "redacted UTF-8",
+      "sourceSHA256": "66add73d53e1c6a3ae744c92decbee38a21081f3f2b8c344c43f2279a04ee4f4",
+      "publishedSHA256": "8f56c2ee846de6ad210fd89594daea5c81afc22251548466d8660973f713d5ec"
+    },
+    {
+      "path": "performance-protocols/manifest.json",
+      "sourcePath": "<perf>/v011/manifest.json",
+      "encoding": "redacted UTF-8",
+      "sourceSHA256": "67a60e0d8e8970d6fccc5b326b1e8d1698f0c7a819b9b1b4e377577a4344f632",
+      "publishedSHA256": "729a1e71ffcf35f469add19e4e03b216ff74feb1d47568fd26179e7216c4f2bd"
+    },
+    {
+      "path": "performance-protocols/protocol-comparisons.json",
+      "sourcePath": "<evidence>/performance-protocols/protocol-comparisons.json",
+      "encoding": "redacted UTF-8",
+      "sourceSHA256": "32352bbd44c3ed9c1a8f3bf2698b99e23569ee4af3b7488f9c7b89ad0751096d",
+      "publishedSHA256": "32352bbd44c3ed9c1a8f3bf2698b99e23569ee4af3b7488f9c7b89ad0751096d"
+    },
+    {
+      "path": "release-comparison/manifest.json",
+      "sourcePath": "<perf>/release-comparison/manifest.json",
+      "encoding": "redacted UTF-8",
+      "sourceSHA256": "48f54b6c33a0e789ed615012b05d84aa724d1ebb3422e85d3d798505651c1af9",
+      "publishedSHA256": "f7f053803c378ff6c4f5db624940557313c1c7714e78ed5779d25cfe7ff8f824"
+    },
+    {
+      "path": "release-comparison/release-comparison.json",
+      "sourcePath": "<perf>/release-comparison/release-comparison.json",
+      "encoding": "redacted UTF-8",
+      "sourceSHA256": "023edd83a4f03a700506eef147f4bc37a8facfa6e79d458acb5d8764be24520b",
+      "publishedSHA256": "023edd83a4f03a700506eef147f4bc37a8facfa6e79d458acb5d8764be24520b"
+    },
+    {
+      "path": "tools/assemble_v011.py",
+      "sourcePath": "<evidence>/tools/assemble_v011.py",
+      "encoding": "redacted UTF-8",
+      "sourceSHA256": "3ccbe74c07590244a3c842b3084d2792b14ce908834466f8845570d8a0cf7edb",
+      "publishedSHA256": "9dea7629fd27d6f4443fd3b9c0a77c85caecb432ed519b637664431f79e454a7"
+    },
+    {
+      "path": "tools/campaign/attempt.sh",
+      "sourcePath": "<stand>/tools/attempt.sh",
+      "encoding": "redacted UTF-8",
+      "sourceSHA256": "bdb58cd4613a7f509ba4f923a6c8d5f16250f8a5edf0e0df45dad9fc998ef8cd",
+      "publishedSHA256": "53b087df67f2bc038402536b2297bc483fb5666ae6501b0b8b313ec626185ff7"
+    },
+    {
+      "path": "tools/campaign/build-all.sh",
+      "sourcePath": "<stand>/tools/build-all.sh",
+      "encoding": "redacted UTF-8",
+      "sourceSHA256": "18e9627dfa8b4afda869f31cedcd7afaba4f579e21bc89b4a57d29b101d1c951",
+      "publishedSHA256": "5fb89fa8642e49468cdb8cb50610098c377ab8d4eef92befbe039841bede1b55"
+    },
+    {
+      "path": "tools/campaign/build-android.sh",
+      "sourcePath": "<stand>/tools/build-android.sh",
+      "encoding": "redacted UTF-8",
+      "sourceSHA256": "b5a3af3de79e256d94a8fcb60270fbbac1e8dcbd4dd05c5347aa1ac293235e7c",
+      "publishedSHA256": "6f261378c575f2172070b250d19cf7f6103da0c09b09a96eee2a12547a158cf2"
+    },
+    {
+      "path": "tools/campaign/build-ios.sh",
+      "sourcePath": "<stand>/tools/build-ios.sh",
+      "encoding": "redacted UTF-8",
+      "sourceSHA256": "acb96880830c6f312c427a2d2d47ab3ea9dc75b9041f924277648f9da6167a96",
+      "publishedSHA256": "f7515ce60869c22700301e7ea70c7e4c07f5c5abea2c62c70fed55897ca057bf"
+    },
+    {
+      "path": "tools/campaign/device_clock.py",
+      "sourcePath": "<stand>/tools/device_clock.py",
+      "encoding": "redacted UTF-8",
+      "sourceSHA256": "a97b61e2a5209deed7e7dfb9b9d1f2a694da263094b009405071e9ce3e0b6b09",
+      "publishedSHA256": "a97b61e2a5209deed7e7dfb9b9d1f2a694da263094b009405071e9ce3e0b6b09"
+    },
+    {
+      "path": "tools/campaign/drive.py",
+      "sourcePath": "<stand>/tools/drive.py",
+      "encoding": "redacted UTF-8",
+      "sourceSHA256": "c077bb24adc25155fc0ad8132988a1afcdc6f44d90c8989afabfa6eafd2af7d2",
+      "publishedSHA256": "36dc3e5aa6a8a628246ed1d9d1aad138d07626551a1ad2d4319817e5f53ddc0e"
+    },
+    {
+      "path": "tools/campaign/first_exchange.py",
+      "sourcePath": "<stand>/tools/first_exchange.py",
+      "encoding": "redacted UTF-8",
+      "sourceSHA256": "19c3984669f36ba8806016372937f5f84cf9195bd733f2a66cda384000665b0f",
+      "publishedSHA256": "19c3984669f36ba8806016372937f5f84cf9195bd733f2a66cda384000665b0f"
+    },
+    {
+      "path": "tools/campaign/fixture_blocked.sh",
+      "sourcePath": "<stand>/tools/fixture_blocked.sh",
+      "encoding": "redacted UTF-8",
+      "sourceSHA256": "fcee7cd44235c786b870d642ee133fdb1a08ae1132503212636e83259a508b22",
+      "publishedSHA256": "fcee7cd44235c786b870d642ee133fdb1a08ae1132503212636e83259a508b22"
+    },
+    {
+      "path": "tools/campaign/ios-projection-build-v011.patch",
+      "sourcePath": "<stand>/tools/ios-projection-build-v011.patch",
+      "encoding": "redacted UTF-8",
+      "sourceSHA256": "7702d306eadc9b1f2f408e97335ba9a699f6089d9a600c74320485588d0b5f28",
+      "publishedSHA256": "7702d306eadc9b1f2f408e97335ba9a699f6089d9a600c74320485588d0b5f28"
+    },
+    {
+      "path": "tools/campaign/ios_result_summary.py",
+      "sourcePath": "<stand>/tools/ios_result_summary.py",
+      "encoding": "redacted UTF-8",
+      "sourceSHA256": "6a3f86ab95c528cf7d187e951f9b65195ea5eee3aeb134075f768722f9ad5a2a",
+      "publishedSHA256": "6a3f86ab95c528cf7d187e951f9b65195ea5eee3aeb134075f768722f9ad5a2a"
+    },
+    {
+      "path": "tools/campaign/local_cancel_v010.py",
+      "sourcePath": "<stand>/tools/local_cancel_v010.py",
+      "encoding": "redacted UTF-8",
+      "sourceSHA256": "58ecd25e3d9eff514ae504c6a6c08be90b0ba46895cba656a0ff55fe5940f838",
+      "publishedSHA256": "58ecd25e3d9eff514ae504c6a6c08be90b0ba46895cba656a0ff55fe5940f838"
+    },
+    {
+      "path": "tools/campaign/local_cancel_v011.py",
+      "sourcePath": "<stand>/tools/local_cancel_v011.py",
+      "encoding": "redacted UTF-8",
+      "sourceSHA256": "9daa1ed634cfb0936d8cf1d2327d32d5a655e7a5c2c0b06e4a0deceee640cc68",
+      "publishedSHA256": "9daa1ed634cfb0936d8cf1d2327d32d5a655e7a5c2c0b06e4a0deceee640cc68"
+    },
+    {
+      "path": "tools/campaign/prime_vpn_consent.py",
+      "sourcePath": "<stand>/tools/prime_vpn_consent.py",
+      "encoding": "redacted UTF-8",
+      "sourceSHA256": "75256ce8ba781edc29b388ea10c5795bd910b24753b1f77d29e9e8f3dd586923",
+      "publishedSHA256": "19b6881a352a04c77240aa0b0cd9674db4cd1957673abeaf91a5b09fb773188b"
+    },
+    {
+      "path": "tools/campaign/queue-android-lan.sh",
+      "sourcePath": "<stand>/tools/queue-android-lan.sh",
+      "encoding": "redacted UTF-8",
+      "sourceSHA256": "d8acab3a4b6d9863dc85891b4513cdbc8bd99c502a6cfd8ff72dbe9119b45006",
+      "publishedSHA256": "7c96a06132dfb4a265c2a9a3ae0a97125c1456d039b5261b572a15f93b7126e3"
+    },
+    {
+      "path": "tools/campaign/queue-ios-lan-keepawake.sh",
+      "sourcePath": "<stand>/tools/queue-ios-lan-keepawake.sh",
+      "encoding": "redacted UTF-8",
+      "sourceSHA256": "15c04eebe2fc23d333c7614587a3f584802374aa2e6a883a7aee85504e8ebd3f",
+      "publishedSHA256": "db63722804fb47590d47c79aa976eb61a5f9e6a6fbb7f81955a06cc93bfd43bb"
+    },
+    {
+      "path": "tools/campaign/queue-ios-lan.sh",
+      "sourcePath": "<stand>/tools/queue-ios-lan.sh",
+      "encoding": "redacted UTF-8",
+      "sourceSHA256": "afea319576ee7e80286f2ec4b7b38c4d99ae2d616326446c96a59b0a721d6cf7",
+      "publishedSHA256": "1a820b8ab10e607afe2eb0e1b6c9e422fce66d746f0eb48d5e3c01a725873b43"
+    },
+    {
+      "path": "tools/campaign/queue-ios-projection.sh",
+      "sourcePath": "<stand>/tools/queue-ios-projection.sh",
+      "encoding": "redacted UTF-8",
+      "sourceSHA256": "1cd2e8091fa33e971ce560a1c731f9a86a2b4c5fbfe9908bac4b9f210464ce19",
+      "publishedSHA256": "5e8759b2cc0f0ed8c4f9f64c4e8ac7641a97b7a31a67657d1f32056b2813c555"
+    },
+    {
+      "path": "tools/campaign/resources_v010.py",
+      "sourcePath": "<stand>/tools/resources_v010.py",
+      "encoding": "redacted UTF-8",
+      "sourceSHA256": "43b650026a06d395a937225daf1ea90c95b7c061431154c3ea306dc2072dcfcc",
+      "publishedSHA256": "43b650026a06d395a937225daf1ea90c95b7c061431154c3ea306dc2072dcfcc"
+    },
+    {
+      "path": "tools/campaign/resources_v010_masque8.py",
+      "sourcePath": "<stand>/tools/resources_v010_masque8.py",
+      "encoding": "redacted UTF-8",
+      "sourceSHA256": "4b5271a9265ab252376239cd018bf391757206aceb712283c4faaca708e19386",
+      "publishedSHA256": "4b5271a9265ab252376239cd018bf391757206aceb712283c4faaca708e19386"
+    },
+    {
+      "path": "tools/campaign/resources_v011.py",
+      "sourcePath": "<stand>/tools/resources_v011.py",
+      "encoding": "redacted UTF-8",
+      "sourceSHA256": "a93417ff25c9a6a1efd5c606765fd07def6bdffef0e9915843953dc327d07e0a",
+      "publishedSHA256": "a93417ff25c9a6a1efd5c606765fd07def6bdffef0e9915843953dc327d07e0a"
+    },
+    {
+      "path": "tools/campaign/run_android_v010.sh",
+      "sourcePath": "<stand>/tools/run_android_v010.sh",
+      "encoding": "redacted UTF-8",
+      "sourceSHA256": "16f5f0151dcf58cba582257269edffa5c4647c3bd58581f0028903d855ee1cc0",
+      "publishedSHA256": "e24d2b6131d982afecd60bbeb1f5eafce611184eb3c4ca15eeeda28573dfc921"
+    },
+    {
+      "path": "tools/campaign/run_android_v011.sh",
+      "sourcePath": "<stand>/tools/run_android_v011.sh",
+      "encoding": "redacted UTF-8",
+      "sourceSHA256": "391d980a5c48f053cebdc6f45ed80ed8722be523dc54af155443e5b5c2bf1f98",
+      "publishedSHA256": "cde0cab0aa3024ef9705b4c9df76bfabfd6e5120676761d564712e675e0e05b0"
+    },
+    {
+      "path": "tools/campaign/run_apple_v010.sh",
+      "sourcePath": "<stand>/tools/run_apple_v010.sh",
+      "encoding": "redacted UTF-8",
+      "sourceSHA256": "cfb1c5130ffb606425d4652a27772a9bdf0016e36e6d9976a7f8527c730de50f",
+      "publishedSHA256": "133735aba0413a268caffe0244be6038208c7af418486fec000722daad079f15"
+    },
+    {
+      "path": "tools/campaign/run_apple_v011.sh",
+      "sourcePath": "<stand>/tools/run_apple_v011.sh",
+      "encoding": "redacted UTF-8",
+      "sourceSHA256": "190412c46828833004ea31a4fd27993e3d6b150d3eb269f1e358f671818b0a37",
+      "publishedSHA256": "db902d436316649746896ab830348a7419000ac35f3910c0b42b8a3ec9d2bbc0"
+    },
+    {
+      "path": "tools/campaign/run_collector_v010.sh",
+      "sourcePath": "<stand>/tools/run_collector_v010.sh",
+      "encoding": "redacted UTF-8",
+      "sourceSHA256": "551c5675aa65898ab1fa86fb8efea9ae5fddb0249472e7e87e46922451651df9",
+      "publishedSHA256": "df0fe7c569aa4d3e36cfc4ad5942e45b3f69dc7e8179c80cc0e49bb15537dfcd"
+    },
+    {
+      "path": "tools/campaign/run_collector_v011.sh",
+      "sourcePath": "<stand>/tools/run_collector_v011.sh",
+      "encoding": "redacted UTF-8",
+      "sourceSHA256": "551c5675aa65898ab1fa86fb8efea9ae5fddb0249472e7e87e46922451651df9",
+      "publishedSHA256": "df0fe7c569aa4d3e36cfc4ad5942e45b3f69dc7e8179c80cc0e49bb15537dfcd"
+    },
+    {
+      "path": "tools/campaign/shared/CHANGES.md",
+      "sourcePath": "<stand>/tools/shared/CHANGES.md",
+      "encoding": "redacted UTF-8",
+      "sourceSHA256": "116f77cd2195376d86811ffb9c9579ed7e4f623589f9da52ff2ead7950f9f44b",
+      "publishedSHA256": "116f77cd2195376d86811ffb9c9579ed7e4f623589f9da52ff2ead7950f9f44b"
+    },
+    {
+      "path": "tools/campaign/shared/apply_ios_projection.py",
+      "sourcePath": "<stand>/tools/shared/apply_ios_projection.py",
+      "encoding": "redacted UTF-8",
+      "sourceSHA256": "88fe83b41cddb5765efe7da04b5e20d6672b1f7326f10456ce1425319cf49361",
+      "publishedSHA256": "88fe83b41cddb5765efe7da04b5e20d6672b1f7326f10456ce1425319cf49361"
+    },
+    {
+      "path": "tools/campaign/shared/build-shared-bins.sh",
+      "sourcePath": "<stand>/tools/shared/build-shared-bins.sh",
+      "encoding": "redacted UTF-8",
+      "sourceSHA256": "d70f740e4ca84184fd4ac2e267cf6892713d99c53a25607d992557d169241089",
+      "publishedSHA256": "aa0562d9f9a29b70407134d6d2729d87b4cdf2790a9624ae5fbbbcfd800e984d"
+    },
+    {
+      "path": "tools/campaign/shared/check_hold_close_loopback.py",
+      "sourcePath": "<stand>/tools/shared/check_hold_close_loopback.py",
+      "encoding": "redacted UTF-8",
+      "sourceSHA256": "19b7dd9592a263281c8bde15f8f07fc49d1fb71edf90af490d5ace150fc9475b",
+      "publishedSHA256": "972c4466aafd7301153b7e5e7e3211fa1cea0bdedb7b83d31cd538ed3a62b458"
+    },
+    {
+      "path": "tools/campaign/shared/check_shared_loopback.py",
+      "sourcePath": "<stand>/tools/shared/check_shared_loopback.py",
+      "encoding": "redacted UTF-8",
+      "sourceSHA256": "a6c0dc6dc0b2ee2ab983b0d9ee4f30fa2bde5d66fd8417fdd833db11bb2a8694",
+      "publishedSHA256": "3dee49fc95736cf30e8328ef83098693ee0c9a86254e531f7c185291eb2ee351"
+    },
+    {
+      "path": "tools/campaign/shared/device_clock.py",
+      "sourcePath": "<stand>/tools/shared/device_clock.py",
+      "encoding": "redacted UTF-8",
+      "sourceSHA256": "a97b61e2a5209deed7e7dfb9b9d1f2a694da263094b009405071e9ce3e0b6b09",
+      "publishedSHA256": "a97b61e2a5209deed7e7dfb9b9d1f2a694da263094b009405071e9ce3e0b6b09"
+    },
+    {
+      "path": "tools/campaign/shared/drive.py",
+      "sourcePath": "<stand>/tools/shared/drive.py",
+      "encoding": "redacted UTF-8",
+      "sourceSHA256": "c077bb24adc25155fc0ad8132988a1afcdc6f44d90c8989afabfa6eafd2af7d2",
+      "publishedSHA256": "36dc3e5aa6a8a628246ed1d9d1aad138d07626551a1ad2d4319817e5f53ddc0e"
+    },
+    {
+      "path": "tools/campaign/shared/local_cancel_v09.py",
+      "sourcePath": "<stand>/tools/shared/local_cancel_v09.py",
+      "encoding": "redacted UTF-8",
+      "sourceSHA256": "ba3c4283eda5b804b40976687101f3b6755fc5ddcc3ade6321ebda25757a60be",
+      "publishedSHA256": "ba3c4283eda5b804b40976687101f3b6755fc5ddcc3ade6321ebda25757a60be"
+    },
+    {
+      "path": "tools/campaign/shared/run_android_shared.sh",
+      "sourcePath": "<stand>/tools/shared/run_android_shared.sh",
+      "encoding": "redacted UTF-8",
+      "sourceSHA256": "4fe1d3a6df077527a897816f37d9b3a5621c90beea55a83bc4aa4be61f97591a",
+      "publishedSHA256": "216e16b6d6d1e129f292b1d06613041e723e805f5ce492511812b8b443f0934d"
+    },
+    {
+      "path": "tools/campaign/shared/shared_android_v09.py",
+      "sourcePath": "<stand>/tools/shared/shared_android_v09.py",
+      "encoding": "redacted UTF-8",
+      "sourceSHA256": "586d05cf57ffb8fc81298e1a01a8e15e1958e1d955c04f45eb54e2b3d9011ec9",
+      "publishedSHA256": "586d05cf57ffb8fc81298e1a01a8e15e1958e1d955c04f45eb54e2b3d9011ec9"
+    },
+    {
+      "path": "tools/campaign/shared/shared_fixture_v09.py",
+      "sourcePath": "<stand>/tools/shared/shared_fixture_v09.py",
+      "encoding": "redacted UTF-8",
+      "sourceSHA256": "23f987ac7d9f46eaac12b7006824d83b325c5ecf8d7988d61560d44e58862d9e",
+      "publishedSHA256": "ef8c229cb6cbaf536e2e5e6544d3887ebef5992be6805594bf7afa071cd79da6"
+    },
+    {
+      "path": "tools/campaign/shared/udp_cancel_v09.py",
+      "sourcePath": "<stand>/tools/shared/udp_cancel_v09.py",
+      "encoding": "redacted UTF-8",
+      "sourceSHA256": "5d5e65b31e8633eadf483db5b3b0697d4b26ab97e855e1fad34ddf2eb4179df3",
+      "publishedSHA256": "5d5e65b31e8633eadf483db5b3b0697d4b26ab97e855e1fad34ddf2eb4179df3"
+    },
+    {
+      "path": "tools/campaign/udp_cancel_v010.py",
+      "sourcePath": "<stand>/tools/udp_cancel_v010.py",
+      "encoding": "redacted UTF-8",
+      "sourceSHA256": "247f539f2d31853bb72a2f99fc41f34764d6ecf7b998747f0fcbe193cd93f806",
+      "publishedSHA256": "247f539f2d31853bb72a2f99fc41f34764d6ecf7b998747f0fcbe193cd93f806"
+    },
+    {
+      "path": "tools/campaign/wan_run.sh",
+      "sourcePath": "<stand>/tools/wan_run.sh",
+      "encoding": "redacted UTF-8",
+      "sourceSHA256": "edcb1b9c041c57e8e30d29bcc00f8a754915363e6eec83156a5e7d827d4902c7",
+      "publishedSHA256": "d04a8d2ce16a0ad5383b306b56544c711a65bf0ecc24c6ab3949c695b700b82a"
+    },
+    {
+      "path": "tools/campaign/wan_run_v011.sh",
+      "sourcePath": "<stand>/tools/wan_run_v011.sh",
+      "encoding": "redacted UTF-8",
+      "sourceSHA256": "f1d1b7db136d75c1668f98440be1118d9d7abfe48b9687211772b11339685f36",
+      "publishedSHA256": "259c395566490e5bb31f092eceaa2678329d8505ebff5e202ad17d9d0f231851"
+    },
+    {
+      "path": "tools/campaign/wan_services.sh",
+      "sourcePath": "<stand>/tools/wan_services.sh",
+      "encoding": "redacted UTF-8",
+      "sourceSHA256": "f9fa813c6106e5d4b87c48c112412b258884cb798d93f298a9a4a7ab72cffb67",
+      "publishedSHA256": "3489e03ffa617c174f1892cfc85a20edd265be7b9b183becc755ebbf5965b9b5"
+    },
+    {
+      "path": "tools/campaign/wan_stage_summary.py",
+      "sourcePath": "<stand>/tools/wan_stage_summary.py",
+      "encoding": "redacted UTF-8",
+      "sourceSHA256": "a9e5272d6a447805ff492ad377a2b389e48abb57e8445a603dd8902d65498ca6",
+      "publishedSHA256": "a9e5272d6a447805ff492ad377a2b389e48abb57e8445a603dd8902d65498ca6"
+    },
+    {
+      "path": "tools/summarize_protocols_v011.py",
+      "sourcePath": "<evidence>/tools/summarize_protocols_v011.py",
+      "encoding": "redacted UTF-8",
+      "sourceSHA256": "712a31d88015f49d754d6bc669c6114105c1ba5e2de72ebf796e99bf7a62e261",
+      "publishedSHA256": "712a31d88015f49d754d6bc669c6114105c1ba5e2de72ebf796e99bf7a62e261"
+    },
+    {
+      "path": "wan/wan-services-20261201T053136Z-before.txt",
+      "sourcePath": "<stand>/results/wan-services-20261201T053136Z-before.txt",
+      "encoding": "redacted UTF-8",
+      "sourceSHA256": "f1e1b90d733b4423345bd2c569dda16f8ff68d883929bac4524da08ecd5915cb",
+      "publishedSHA256": "f1e1b90d733b4423345bd2c569dda16f8ff68d883929bac4524da08ecd5915cb"
+    },
+    {
+      "path": "wan/wan-services-20261201T163954Z-after.txt",
+      "sourcePath": "<stand>/results/wan-services-20261201T163954Z-after.txt",
+      "encoding": "redacted UTF-8",
+      "sourceSHA256": "8ae11d09c4464b162b1009566b10ec084375fa77375e9b8fa2322949ca17cc67",
+      "publishedSHA256": "8ae11d09c4464b162b1009566b10ec084375fa77375e9b8fa2322949ca17cc67"
+    },
+    {
+      "path": "wireguard-idle-restart.json",
+      "sourcePath": "(generated)",
+      "encoding": "redacted UTF-8",
+      "sourceSHA256": "d7eb5b0bd5234ee4de2085d9d29ac56244770cbf22ee9ae8024be474c66977de",
+      "publishedSHA256": "d7eb5b0bd5234ee4de2085d9d29ac56244770cbf22ee9ae8024be474c66977de"
+    }
+  ],
+  "scope": "sanitized records of the 0.11.0 candidate's campaign, every device run on this candidate's build; every failed attempt of a counted run retained"
+}

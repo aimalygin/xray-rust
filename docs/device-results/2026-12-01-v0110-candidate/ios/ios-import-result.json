@@ -1,0 +1,1010 @@
+[
+  {
+    "event" : "abi",
+    "major" : 1,
+    "minor" : 18,
+    "protocol" : "setup",
+    "time" : "2026-12-01T05:15:26Z"
+  },
+  {
+    "event" : "invalid-import-redaction",
+    "format" : "vless",
+    "protocol" : "vless-link",
+    "result" : "passed",
+    "time" : "2026-12-01T05:15:26Z"
+  },
+  {
+    "event" : "invalid-import-redaction",
+    "format" : "trojan",
+    "protocol" : "trojan-link",
+    "result" : "passed",
+    "time" : "2026-12-01T05:15:26Z"
+  },
+  {
+    "event" : "invalid-import-redaction",
+    "format" : "vmess",
+    "protocol" : "vmess-link",
+    "result" : "passed",
+    "time" : "2026-12-01T05:15:26Z"
+  },
+  {
+    "event" : "invalid-import-redaction",
+    "format" : "hysteria2",
+    "protocol" : "hysteria2-link",
+    "result" : "passed",
+    "time" : "2026-12-01T05:15:27Z"
+  },
+  {
+    "event" : "invalid-import-redaction",
+    "format" : "vmess",
+    "protocol" : "vmess-link-plain",
+    "result" : "passed",
+    "time" : "2026-12-01T05:15:27Z"
+  },
+  {
+    "event" : "link-import",
+    "format" : "vmess",
+    "protocol" : "vmess-link-plain",
+    "result" : "passed",
+    "time" : "2026-12-01T05:15:27Z",
+    "transition" : "vmess-link-plain"
+  },
+  {
+    "event" : "import",
+    "protocol" : "xray-json-subscription",
+    "result" : "not-applicable",
+    "time" : "2026-12-01T05:15:27Z"
+  },
+  {
+    "cycle" : 1,
+    "event" : "connected",
+    "protocol" : "xray-json-subscription",
+    "seconds" : 0.25626301765441895,
+    "time" : "2026-12-01T05:15:27Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "xray-json-subscription",
+    "time" : "2026-12-01T05:15:27Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.27716120833065361,
+    "host" : "198.51.100.7",
+    "protocol" : "xray-json-subscription",
+    "result" : "passed",
+    "time" : "2026-12-01T05:15:27Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "xray-json-subscription",
+    "time" : "2026-12-01T05:15:27Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.11551341658923775,
+    "host" : "2001:db8::7",
+    "protocol" : "xray-json-subscription",
+    "result" : "passed",
+    "time" : "2026-12-01T05:15:27Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "v07-probe-82d31247b043.test",
+    "protocol" : "xray-json-subscription",
+    "time" : "2026-12-01T05:15:27Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.28849720826838166,
+    "host" : "v07-probe-82d31247b043.test",
+    "protocol" : "xray-json-subscription",
+    "result" : "passed",
+    "time" : "2026-12-01T05:15:28Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "xray-json-subscription",
+    "time" : "2026-12-01T05:15:28Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp",
+    "exchangeSeconds" : 0.074052083306014538,
+    "host" : "198.51.100.7",
+    "protocol" : "xray-json-subscription",
+    "result" : "passed",
+    "time" : "2026-12-01T05:15:28Z",
+    "transition" : "ipv4-udp"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "xray-json-subscription",
+    "time" : "2026-12-01T05:15:28Z"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp",
+    "exchangeSeconds" : 0.15840958326589316,
+    "host" : "2001:db8::7",
+    "protocol" : "xray-json-subscription",
+    "result" : "passed",
+    "time" : "2026-12-01T05:15:28Z",
+    "transition" : "ipv6-udp"
+  },
+  {
+    "event" : "dns-anchor",
+    "protocol" : "xray-json-subscription",
+    "result" : "passed",
+    "time" : "2026-12-01T05:15:28Z"
+  },
+  {
+    "event" : "network-observer",
+    "events" : [
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "810170.0954710417"
+      }
+    ],
+    "protocol" : "xray-json-subscription",
+    "stage" : "after-traffic",
+    "time" : "2026-12-01T05:15:28Z"
+  },
+  {
+    "cycle" : 1,
+    "droppedPackets" : 0,
+    "event" : "sample",
+    "footprint" : 4884128,
+    "inboundPackets" : 192,
+    "outboundPackets" : 172,
+    "protocol" : "xray-json-subscription",
+    "rss" : 34570240,
+    "runtime" : "161ca107-6a11-4c4b-a4df-82e0d0510acc",
+    "stage" : "after-traffic",
+    "tcp" : 3,
+    "threads" : 10,
+    "time" : "2026-12-01T05:15:28Z",
+    "tunFDReadLoopExits" : 0,
+    "tunFDWriteLoopExits" : 0,
+    "udp" : 3
+  },
+  {
+    "cycle" : 1,
+    "event" : "connection-close-request",
+    "ids" : [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6
+    ],
+    "protocol" : "xray-json-subscription",
+    "time" : "2026-12-01T05:15:28Z"
+  },
+  {
+    "closedIDs" : [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6
+    ],
+    "cycle" : 1,
+    "event" : "connection-close-verified",
+    "newIDs" : [
+      7
+    ],
+    "protocol" : "xray-json-subscription",
+    "seconds" : 2.0497587083373219,
+    "time" : "2026-12-01T05:15:30Z"
+  },
+  {
+    "event" : "network-observer",
+    "events" : [
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "810170.0954710417"
+      }
+    ],
+    "protocol" : "xray-json-subscription",
+    "stage" : "after-close",
+    "time" : "2026-12-01T05:15:30Z"
+  },
+  {
+    "cycle" : 1,
+    "droppedPackets" : 0,
+    "event" : "sample",
+    "footprint" : 4458144,
+    "inboundPackets" : 197,
+    "outboundPackets" : 179,
+    "protocol" : "xray-json-subscription",
+    "rss" : 34881536,
+    "runtime" : "161ca107-6a11-4c4b-a4df-82e0d0510acc",
+    "stage" : "after-close",
+    "tcp" : 0,
+    "threads" : 10,
+    "time" : "2026-12-01T05:15:30Z",
+    "tunFDReadLoopExits" : 0,
+    "tunFDWriteLoopExits" : 0,
+    "udp" : 1
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "xray-json-subscription",
+    "time" : "2026-12-01T05:15:30Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.1252612917451188,
+    "host" : "198.51.100.7",
+    "protocol" : "xray-json-subscription",
+    "result" : "passed",
+    "time" : "2026-12-01T05:15:31Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "xray-json-subscription",
+    "time" : "2026-12-01T05:15:31Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.17133520822972059,
+    "host" : "2001:db8::7",
+    "protocol" : "xray-json-subscription",
+    "result" : "passed",
+    "time" : "2026-12-01T05:15:31Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "v07-probe-82d31247b043.test",
+    "protocol" : "xray-json-subscription",
+    "time" : "2026-12-01T05:15:31Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.1327782915905118,
+    "host" : "v07-probe-82d31247b043.test",
+    "protocol" : "xray-json-subscription",
+    "result" : "passed",
+    "time" : "2026-12-01T05:15:31Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "xray-json-subscription",
+    "time" : "2026-12-01T05:15:31Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp",
+    "exchangeSeconds" : 0.078761666663922369,
+    "host" : "198.51.100.7",
+    "protocol" : "xray-json-subscription",
+    "result" : "passed",
+    "time" : "2026-12-01T05:15:31Z",
+    "transition" : "ipv4-udp"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "xray-json-subscription",
+    "time" : "2026-12-01T05:15:31Z"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp",
+    "exchangeSeconds" : 0.14229683333542198,
+    "host" : "2001:db8::7",
+    "protocol" : "xray-json-subscription",
+    "result" : "passed",
+    "time" : "2026-12-01T05:15:31Z",
+    "transition" : "ipv6-udp"
+  },
+  {
+    "event" : "dns-anchor",
+    "protocol" : "xray-json-subscription",
+    "result" : "passed",
+    "time" : "2026-12-01T05:15:31Z"
+  },
+  {
+    "cycle" : 1,
+    "event" : "traffic-after-close",
+    "protocol" : "xray-json-subscription",
+    "result" : "passed",
+    "time" : "2026-12-01T05:15:31Z"
+  },
+  {
+    "event" : "network-observer",
+    "events" : [
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "810170.0954710417"
+      }
+    ],
+    "protocol" : "xray-json-subscription",
+    "stage" : "after-recovery",
+    "time" : "2026-12-01T05:15:31Z"
+  },
+  {
+    "cycle" : 1,
+    "droppedPackets" : 0,
+    "event" : "sample",
+    "footprint" : 4638368,
+    "inboundPackets" : 384,
+    "outboundPackets" : 349,
+    "protocol" : "xray-json-subscription",
+    "rss" : 35078144,
+    "runtime" : "161ca107-6a11-4c4b-a4df-82e0d0510acc",
+    "stage" : "after-recovery",
+    "tcp" : 3,
+    "threads" : 10,
+    "time" : "2026-12-01T05:15:31Z",
+    "tunFDReadLoopExits" : 0,
+    "tunFDWriteLoopExits" : 0,
+    "udp" : 3
+  },
+  {
+    "cycle" : 1,
+    "event" : "disconnected",
+    "protocol" : "xray-json-subscription",
+    "result" : "passed",
+    "time" : "2026-12-01T05:15:32Z"
+  },
+  {
+    "cycle" : 2,
+    "event" : "connected",
+    "protocol" : "xray-json-subscription",
+    "seconds" : 0.22285997867584229,
+    "time" : "2026-12-01T05:15:32Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "xray-json-subscription",
+    "time" : "2026-12-01T05:15:32Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 2.3060298749478534,
+    "host" : "198.51.100.7",
+    "protocol" : "xray-json-subscription",
+    "result" : "passed",
+    "time" : "2026-12-01T05:15:35Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "xray-json-subscription",
+    "time" : "2026-12-01T05:15:35Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.11373833334073424,
+    "host" : "2001:db8::7",
+    "protocol" : "xray-json-subscription",
+    "result" : "passed",
+    "time" : "2026-12-01T05:15:35Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "v07-probe-82d31247b043.test",
+    "protocol" : "xray-json-subscription",
+    "time" : "2026-12-01T05:15:35Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.24066362495068461,
+    "host" : "v07-probe-82d31247b043.test",
+    "protocol" : "xray-json-subscription",
+    "result" : "passed",
+    "time" : "2026-12-01T05:15:35Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "xray-json-subscription",
+    "time" : "2026-12-01T05:15:35Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp",
+    "exchangeSeconds" : 0.080269708414562047,
+    "host" : "198.51.100.7",
+    "protocol" : "xray-json-subscription",
+    "result" : "passed",
+    "time" : "2026-12-01T05:15:35Z",
+    "transition" : "ipv4-udp"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "xray-json-subscription",
+    "time" : "2026-12-01T05:15:35Z"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp",
+    "exchangeSeconds" : 0.075951249920763075,
+    "host" : "2001:db8::7",
+    "protocol" : "xray-json-subscription",
+    "result" : "passed",
+    "time" : "2026-12-01T05:15:35Z",
+    "transition" : "ipv6-udp"
+  },
+  {
+    "event" : "dns-anchor",
+    "protocol" : "xray-json-subscription",
+    "result" : "passed",
+    "time" : "2026-12-01T05:15:35Z"
+  },
+  {
+    "event" : "network-observer",
+    "events" : [
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "810175.3178416251"
+      }
+    ],
+    "protocol" : "xray-json-subscription",
+    "stage" : "after-traffic",
+    "time" : "2026-12-01T05:15:35Z"
+  },
+  {
+    "cycle" : 2,
+    "droppedPackets" : 0,
+    "event" : "sample",
+    "footprint" : 4818592,
+    "inboundPackets" : 204,
+    "outboundPackets" : 183,
+    "protocol" : "xray-json-subscription",
+    "rss" : 34881536,
+    "runtime" : "7661dfda-2188-4d25-bb2c-eaa8698cb9b9",
+    "stage" : "after-traffic",
+    "tcp" : 3,
+    "threads" : 10,
+    "time" : "2026-12-01T05:15:35Z",
+    "tunFDReadLoopExits" : 0,
+    "tunFDWriteLoopExits" : 0,
+    "udp" : 2
+  },
+  {
+    "cycle" : 2,
+    "event" : "connection-close-request",
+    "ids" : [
+      1,
+      2,
+      3,
+      4,
+      5
+    ],
+    "protocol" : "xray-json-subscription",
+    "time" : "2026-12-01T05:15:35Z"
+  },
+  {
+    "closedIDs" : [
+      1,
+      2,
+      3,
+      4,
+      5
+    ],
+    "cycle" : 2,
+    "event" : "connection-close-verified",
+    "newIDs" : [
+
+    ],
+    "protocol" : "xray-json-subscription",
+    "seconds" : 2.1448249999666587,
+    "time" : "2026-12-01T05:15:38Z"
+  },
+  {
+    "event" : "network-observer",
+    "events" : [
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "810175.3178416251"
+      }
+    ],
+    "protocol" : "xray-json-subscription",
+    "stage" : "after-close",
+    "time" : "2026-12-01T05:15:38Z"
+  },
+  {
+    "cycle" : 2,
+    "droppedPackets" : 0,
+    "event" : "sample",
+    "footprint" : 4474528,
+    "inboundPackets" : 207,
+    "outboundPackets" : 189,
+    "protocol" : "xray-json-subscription",
+    "rss" : 35127296,
+    "runtime" : "7661dfda-2188-4d25-bb2c-eaa8698cb9b9",
+    "stage" : "after-close",
+    "tcp" : 0,
+    "threads" : 9,
+    "time" : "2026-12-01T05:15:38Z",
+    "tunFDReadLoopExits" : 0,
+    "tunFDWriteLoopExits" : 0,
+    "udp" : 0
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "xray-json-subscription",
+    "time" : "2026-12-01T05:15:38Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.13275145832449198,
+    "host" : "198.51.100.7",
+    "protocol" : "xray-json-subscription",
+    "result" : "passed",
+    "time" : "2026-12-01T05:15:38Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "xray-json-subscription",
+    "time" : "2026-12-01T05:15:38Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.10995687497779727,
+    "host" : "2001:db8::7",
+    "protocol" : "xray-json-subscription",
+    "result" : "passed",
+    "time" : "2026-12-01T05:15:38Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "v07-probe-82d31247b043.test",
+    "protocol" : "xray-json-subscription",
+    "time" : "2026-12-01T05:15:38Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.12872504163533449,
+    "host" : "v07-probe-82d31247b043.test",
+    "protocol" : "xray-json-subscription",
+    "result" : "passed",
+    "time" : "2026-12-01T05:15:38Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "xray-json-subscription",
+    "time" : "2026-12-01T05:15:38Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp",
+    "exchangeSeconds" : 0.075679749948903918,
+    "host" : "198.51.100.7",
+    "protocol" : "xray-json-subscription",
+    "result" : "passed",
+    "time" : "2026-12-01T05:15:38Z",
+    "transition" : "ipv4-udp"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "xray-json-subscription",
+    "time" : "2026-12-01T05:15:38Z"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp",
+    "exchangeSeconds" : 0.07439708337187767,
+    "host" : "2001:db8::7",
+    "protocol" : "xray-json-subscription",
+    "result" : "passed",
+    "time" : "2026-12-01T05:15:38Z",
+    "transition" : "ipv6-udp"
+  },
+  {
+    "event" : "dns-anchor",
+    "protocol" : "xray-json-subscription",
+    "result" : "passed",
+    "time" : "2026-12-01T05:15:38Z"
+  },
+  {
+    "cycle" : 2,
+    "event" : "traffic-after-close",
+    "protocol" : "xray-json-subscription",
+    "result" : "passed",
+    "time" : "2026-12-01T05:15:38Z"
+  },
+  {
+    "event" : "network-observer",
+    "events" : [
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "810175.3178416251"
+      }
+    ],
+    "protocol" : "xray-json-subscription",
+    "stage" : "after-recovery",
+    "time" : "2026-12-01T05:15:38Z"
+  },
+  {
+    "cycle" : 2,
+    "droppedPackets" : 0,
+    "event" : "sample",
+    "footprint" : 4589216,
+    "inboundPackets" : 396,
+    "outboundPackets" : 358,
+    "protocol" : "xray-json-subscription",
+    "rss" : 35258368,
+    "runtime" : "7661dfda-2188-4d25-bb2c-eaa8698cb9b9",
+    "stage" : "after-recovery",
+    "tcp" : 3,
+    "threads" : 9,
+    "time" : "2026-12-01T05:15:39Z",
+    "tunFDReadLoopExits" : 0,
+    "tunFDWriteLoopExits" : 0,
+    "udp" : 2
+  },
+  {
+    "cycle" : 2,
+    "event" : "disconnected",
+    "protocol" : "xray-json-subscription",
+    "result" : "passed",
+    "time" : "2026-12-01T05:15:39Z"
+  },
+  {
+    "cycle" : 3,
+    "event" : "connected",
+    "protocol" : "xray-json-subscription",
+    "seconds" : 0.2391970157623291,
+    "time" : "2026-12-01T05:15:39Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "xray-json-subscription",
+    "time" : "2026-12-01T05:15:39Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.3144547917181626,
+    "host" : "198.51.100.7",
+    "protocol" : "xray-json-subscription",
+    "result" : "passed",
+    "time" : "2026-12-01T05:15:40Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "xray-json-subscription",
+    "time" : "2026-12-01T05:15:40Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.11945741658564657,
+    "host" : "2001:db8::7",
+    "protocol" : "xray-json-subscription",
+    "result" : "passed",
+    "time" : "2026-12-01T05:15:40Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "v07-probe-82d31247b043.test",
+    "protocol" : "xray-json-subscription",
+    "time" : "2026-12-01T05:15:40Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.18917541671544313,
+    "host" : "v07-probe-82d31247b043.test",
+    "protocol" : "xray-json-subscription",
+    "result" : "passed",
+    "time" : "2026-12-01T05:15:40Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "xray-json-subscription",
+    "time" : "2026-12-01T05:15:40Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp",
+    "exchangeSeconds" : 0.073977583320811391,
+    "host" : "198.51.100.7",
+    "protocol" : "xray-json-subscription",
+    "result" : "passed",
+    "time" : "2026-12-01T05:15:40Z",
+    "transition" : "ipv4-udp"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "xray-json-subscription",
+    "time" : "2026-12-01T05:15:40Z"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp",
+    "exchangeSeconds" : 0.069047458237037063,
+    "host" : "2001:db8::7",
+    "protocol" : "xray-json-subscription",
+    "result" : "passed",
+    "time" : "2026-12-01T05:15:40Z",
+    "transition" : "ipv6-udp"
+  },
+  {
+    "event" : "dns-anchor",
+    "protocol" : "xray-json-subscription",
+    "result" : "passed",
+    "time" : "2026-12-01T05:15:40Z"
+  },
+  {
+    "event" : "network-observer",
+    "events" : [
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "810182.430551"
+      }
+    ],
+    "protocol" : "xray-json-subscription",
+    "stage" : "after-traffic",
+    "time" : "2026-12-01T05:15:40Z"
+  },
+  {
+    "cycle" : 3,
+    "droppedPackets" : 0,
+    "event" : "sample",
+    "footprint" : 4998816,
+    "inboundPackets" : 205,
+    "outboundPackets" : 181,
+    "protocol" : "xray-json-subscription",
+    "rss" : 34979840,
+    "runtime" : "7bfceef8-1760-4780-9aa4-88f93972bd06",
+    "stage" : "after-traffic",
+    "tcp" : 3,
+    "threads" : 11,
+    "time" : "2026-12-01T05:15:40Z",
+    "tunFDReadLoopExits" : 0,
+    "tunFDWriteLoopExits" : 0,
+    "udp" : 3
+  },
+  {
+    "cycle" : 3,
+    "event" : "connection-close-request",
+    "ids" : [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6
+    ],
+    "protocol" : "xray-json-subscription",
+    "time" : "2026-12-01T05:15:40Z"
+  },
+  {
+    "closedIDs" : [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6
+    ],
+    "cycle" : 3,
+    "event" : "connection-close-verified",
+    "newIDs" : [
+      7
+    ],
+    "protocol" : "xray-json-subscription",
+    "seconds" : 2.1163815415930003,
+    "time" : "2026-12-01T05:15:43Z"
+  },
+  {
+    "event" : "network-observer",
+    "events" : [
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "810182.430551"
+      }
+    ],
+    "protocol" : "xray-json-subscription",
+    "stage" : "after-close",
+    "time" : "2026-12-01T05:15:43Z"
+  },
+  {
+    "cycle" : 3,
+    "droppedPackets" : 0,
+    "event" : "sample",
+    "footprint" : 4523680,
+    "inboundPackets" : 213,
+    "outboundPackets" : 191,
+    "protocol" : "xray-json-subscription",
+    "rss" : 35274752,
+    "runtime" : "7bfceef8-1760-4780-9aa4-88f93972bd06",
+    "stage" : "after-close",
+    "tcp" : 0,
+    "threads" : 11,
+    "time" : "2026-12-01T05:15:43Z",
+    "tunFDReadLoopExits" : 0,
+    "tunFDWriteLoopExits" : 0,
+    "udp" : 1
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "xray-json-subscription",
+    "time" : "2026-12-01T05:15:43Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.10774791659787297,
+    "host" : "198.51.100.7",
+    "protocol" : "xray-json-subscription",
+    "result" : "passed",
+    "time" : "2026-12-01T05:15:43Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "xray-json-subscription",
+    "time" : "2026-12-01T05:15:43Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.10192570835351944,
+    "host" : "2001:db8::7",
+    "protocol" : "xray-json-subscription",
+    "result" : "passed",
+    "time" : "2026-12-01T05:15:43Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "v07-probe-82d31247b043.test",
+    "protocol" : "xray-json-subscription",
+    "time" : "2026-12-01T05:15:43Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.098136541666463017,
+    "host" : "v07-probe-82d31247b043.test",
+    "protocol" : "xray-json-subscription",
+    "result" : "passed",
+    "time" : "2026-12-01T05:15:43Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "xray-json-subscription",
+    "time" : "2026-12-01T05:15:43Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp",
+    "exchangeSeconds" : 0.14328316668979824,
+    "host" : "198.51.100.7",
+    "protocol" : "xray-json-subscription",
+    "result" : "passed",
+    "time" : "2026-12-01T05:15:43Z",
+    "transition" : "ipv4-udp"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "xray-json-subscription",
+    "time" : "2026-12-01T05:15:43Z"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp",
+    "exchangeSeconds" : 0.068639708333648741,
+    "host" : "2001:db8::7",
+    "protocol" : "xray-json-subscription",
+    "result" : "passed",
+    "time" : "2026-12-01T05:15:43Z",
+    "transition" : "ipv6-udp"
+  },
+  {
+    "event" : "dns-anchor",
+    "protocol" : "xray-json-subscription",
+    "result" : "passed",
+    "time" : "2026-12-01T05:15:43Z"
+  },
+  {
+    "cycle" : 3,
+    "event" : "traffic-after-close",
+    "protocol" : "xray-json-subscription",
+    "result" : "passed",
+    "time" : "2026-12-01T05:15:43Z"
+  },
+  {
+    "event" : "network-observer",
+    "events" : [
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "810182.430551"
+      }
+    ],
+    "protocol" : "xray-json-subscription",
+    "stage" : "after-recovery",
+    "time" : "2026-12-01T05:15:44Z"
+  },
+  {
+    "cycle" : 3,
+    "droppedPackets" : 0,
+    "event" : "sample",
+    "footprint" : 4523680,
+    "inboundPackets" : 391,
+    "outboundPackets" : 357,
+    "protocol" : "xray-json-subscription",
+    "rss" : 35340288,
+    "runtime" : "7bfceef8-1760-4780-9aa4-88f93972bd06",
+    "stage" : "after-recovery",
+    "tcp" : 3,
+    "threads" : 11,
+    "time" : "2026-12-01T05:15:44Z",
+    "tunFDReadLoopExits" : 0,
+    "tunFDWriteLoopExits" : 0,
+    "udp" : 3
+  },
+  {
+    "cycle" : 3,
+    "event" : "disconnected",
+    "protocol" : "xray-json-subscription",
+    "result" : "passed",
+    "time" : "2026-12-01T05:15:44Z"
+  },
+  {
+    "event" : "complete",
+    "protocol" : "xray-json-subscription",
+    "result" : "passed",
+    "time" : "2026-12-01T05:15:44Z"
+  }
+]
