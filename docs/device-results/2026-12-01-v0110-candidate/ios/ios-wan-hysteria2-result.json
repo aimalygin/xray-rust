@@ -1,0 +1,1401 @@
+[
+  {
+    "event" : "abi",
+    "major" : 1,
+    "minor" : 18,
+    "protocol" : "setup",
+    "time" : "2026-12-01T16:18:38Z"
+  },
+  {
+    "event" : "import",
+    "protocol" : "hysteria2",
+    "result" : "passed",
+    "time" : "2026-12-01T16:18:38Z"
+  },
+  {
+    "event" : "access-network",
+    "interface" : "wifi",
+    "protocol" : "hysteria2",
+    "time" : "2026-12-01T16:18:38Z"
+  },
+  {
+    "availableInterfaces" : [
+      "cellular",
+      "wifi",
+      "wifi"
+    ],
+    "event" : "system-path",
+    "protocol" : "hysteria2",
+    "status" : "satisfied",
+    "supportsIPv4" : true,
+    "supportsIPv6" : true,
+    "time" : "2026-12-01T16:18:38Z",
+    "unsatisfiedReason" : "notAvailable"
+  },
+  {
+    "availableInterfaces" : [
+      "wifi",
+      "wifi"
+    ],
+    "event" : "carrier-path-detail",
+    "interface" : "wifi",
+    "protocol" : "hysteria2",
+    "time" : "2026-12-01T16:18:38Z",
+    "unsatisfiedReason" : "notAvailable"
+  },
+  {
+    "event" : "app-active",
+    "protocol" : "hysteria2",
+    "time" : "2026-12-01T16:18:39Z"
+  },
+  {
+    "cycle" : 1,
+    "event" : "connected",
+    "protocol" : "hysteria2",
+    "time" : "2026-12-01T16:18:42Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "hysteria2",
+    "time" : "2026-12-01T16:18:42Z"
+  },
+  {
+    "availableInterfaces" : [
+      "wifi"
+    ],
+    "event" : "carrier-path-detail",
+    "interface" : "wifi",
+    "protocol" : "hysteria2",
+    "time" : "2026-12-01T16:18:42Z",
+    "unsatisfiedReason" : "notAvailable"
+  },
+  {
+    "availableInterfaces" : [
+      "cellular",
+      "other",
+      "other",
+      "wifi"
+    ],
+    "event" : "system-path",
+    "protocol" : "hysteria2",
+    "status" : "satisfied",
+    "supportsIPv4" : true,
+    "supportsIPv6" : true,
+    "time" : "2026-12-01T16:18:42Z",
+    "unsatisfiedReason" : "notAvailable"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 1.3231556250248104,
+    "host" : "198.51.100.7",
+    "protocol" : "hysteria2",
+    "result" : "passed",
+    "time" : "2026-12-01T16:18:43Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "hysteria2",
+    "time" : "2026-12-01T16:18:43Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.49695054162293673,
+    "host" : "2001:db8::7",
+    "protocol" : "hysteria2",
+    "result" : "passed",
+    "time" : "2026-12-01T16:18:44Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "v07-probe-07d4ba3a69a0.test",
+    "protocol" : "hysteria2",
+    "time" : "2026-12-01T16:18:44Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.79558475001249462,
+    "host" : "v07-probe-07d4ba3a69a0.test",
+    "protocol" : "hysteria2",
+    "result" : "passed",
+    "time" : "2026-12-01T16:18:44Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "hysteria2",
+    "time" : "2026-12-01T16:18:45Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp",
+    "exchangeSeconds" : 0.19907662505283952,
+    "host" : "198.51.100.7",
+    "protocol" : "hysteria2",
+    "result" : "passed",
+    "time" : "2026-12-01T16:18:45Z",
+    "transition" : "ipv4-udp"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "hysteria2",
+    "time" : "2026-12-01T16:18:45Z"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp",
+    "exchangeSeconds" : 0.23596550000365824,
+    "host" : "2001:db8::7",
+    "protocol" : "hysteria2",
+    "result" : "passed",
+    "time" : "2026-12-01T16:18:45Z",
+    "transition" : "ipv6-udp"
+  },
+  {
+    "event" : "dns-anchor",
+    "protocol" : "hysteria2",
+    "result" : "passed",
+    "time" : "2026-12-01T16:18:45Z"
+  },
+  {
+    "activeRecoverySeconds" : 3.3119651665911078,
+    "event" : "transition-recovered",
+    "protocol" : "hysteria2",
+    "result" : "passed",
+    "retries" : 0,
+    "secondsSincePathOrUnlock" : 6.7399715000065044,
+    "stage" : "wifi-baseline",
+    "time" : "2026-12-01T16:18:45Z"
+  },
+  {
+    "event" : "network-observer",
+    "events" : [
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "830548.4702132917"
+      },
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "830551.6615888334"
+      }
+    ],
+    "protocol" : "hysteria2",
+    "stage" : "wifi-baseline",
+    "time" : "2026-12-01T16:18:45Z"
+  },
+  {
+    "cycle" : 1,
+    "droppedPackets" : 0,
+    "event" : "sample",
+    "footprint" : 4998816,
+    "inboundPackets" : 499,
+    "outboundPackets" : 338,
+    "protocol" : "hysteria2",
+    "rss" : 38223872,
+    "runtime" : "0465f896-c9f0-4173-a555-da1cb610ca55",
+    "stage" : "wifi-baseline",
+    "tcp" : 1,
+    "threads" : 10,
+    "time" : "2026-12-01T16:18:45Z",
+    "tunFDReadLoopExits" : 0,
+    "tunFDWriteLoopExits" : 0,
+    "udp" : 3
+  },
+  {
+    "action" : "cellular",
+    "event" : "action-required",
+    "protocol" : "hysteria2",
+    "time" : "2026-12-01T16:18:45Z"
+  },
+  {
+    "availableInterfaces" : [
+      "cellular",
+      "other",
+      "other",
+      "wifi"
+    ],
+    "event" : "system-path",
+    "protocol" : "hysteria2",
+    "status" : "satisfied",
+    "supportsIPv4" : true,
+    "supportsIPv6" : true,
+    "time" : "2026-12-01T16:19:15Z",
+    "unsatisfiedReason" : "notAvailable"
+  },
+  {
+    "availableInterfaces" : [
+      "wifi"
+    ],
+    "event" : "carrier-path-detail",
+    "interface" : "unavailable",
+    "protocol" : "hysteria2",
+    "time" : "2026-12-01T16:19:15Z",
+    "unsatisfiedReason" : "notAvailable"
+  },
+  {
+    "event" : "access-network",
+    "interface" : "cellular",
+    "protocol" : "hysteria2",
+    "time" : "2026-12-01T16:19:15Z"
+  },
+  {
+    "availableInterfaces" : [
+      "cellular",
+      "other",
+      "other"
+    ],
+    "event" : "system-path",
+    "protocol" : "hysteria2",
+    "status" : "satisfied",
+    "supportsIPv4" : true,
+    "supportsIPv6" : true,
+    "time" : "2026-12-01T16:19:15Z",
+    "unsatisfiedReason" : "notAvailable"
+  },
+  {
+    "availableInterfaces" : [
+      "cellular",
+      "other",
+      "other"
+    ],
+    "event" : "system-path",
+    "protocol" : "hysteria2",
+    "status" : "satisfied",
+    "supportsIPv4" : true,
+    "supportsIPv6" : true,
+    "time" : "2026-12-01T16:19:16Z",
+    "unsatisfiedReason" : "notAvailable"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "hysteria2",
+    "time" : "2026-12-01T16:19:16Z"
+  },
+  {
+    "event" : "app-active",
+    "protocol" : "hysteria2",
+    "time" : "2026-12-01T16:19:17Z"
+  },
+  {
+    "availableInterfaces" : [
+      "cellular",
+      "other",
+      "other"
+    ],
+    "event" : "system-path",
+    "protocol" : "hysteria2",
+    "status" : "satisfied",
+    "supportsIPv4" : true,
+    "supportsIPv6" : true,
+    "time" : "2026-12-01T16:19:17Z",
+    "unsatisfiedReason" : "notAvailable"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 2.0163399166194722,
+    "host" : "198.51.100.7",
+    "protocol" : "hysteria2",
+    "result" : "passed",
+    "time" : "2026-12-01T16:19:18Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "hysteria2",
+    "time" : "2026-12-01T16:19:18Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.69611262495163828,
+    "host" : "2001:db8::7",
+    "protocol" : "hysteria2",
+    "result" : "passed",
+    "time" : "2026-12-01T16:19:18Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "v07-probe-07d4ba3a69a0.test",
+    "protocol" : "hysteria2",
+    "time" : "2026-12-01T16:19:18Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.76951808331068605,
+    "host" : "v07-probe-07d4ba3a69a0.test",
+    "protocol" : "hysteria2",
+    "result" : "passed",
+    "time" : "2026-12-01T16:19:19Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "hysteria2",
+    "time" : "2026-12-01T16:19:19Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp",
+    "exchangeSeconds" : 0.22395041666459292,
+    "host" : "198.51.100.7",
+    "protocol" : "hysteria2",
+    "result" : "passed",
+    "time" : "2026-12-01T16:19:19Z",
+    "transition" : "ipv4-udp"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "hysteria2",
+    "time" : "2026-12-01T16:19:19Z"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp",
+    "exchangeSeconds" : 0.20897325000260025,
+    "host" : "2001:db8::7",
+    "protocol" : "hysteria2",
+    "result" : "passed",
+    "time" : "2026-12-01T16:19:20Z",
+    "transition" : "ipv6-udp"
+  },
+  {
+    "event" : "dns-anchor",
+    "protocol" : "hysteria2",
+    "result" : "passed",
+    "time" : "2026-12-01T16:19:20Z"
+  },
+  {
+    "activeRecoverySeconds" : 4.2079125000163913,
+    "event" : "transition-recovered",
+    "protocol" : "hysteria2",
+    "result" : "passed",
+    "retries" : 0,
+    "secondsSincePathOrUnlock" : 4.3546280417358503,
+    "stage" : "cellular",
+    "time" : "2026-12-01T16:19:20Z"
+  },
+  {
+    "event" : "network-observer",
+    "events" : [
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "830548.4702132917"
+      },
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "830551.6615888334"
+      },
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "830565.6719146251"
+      },
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "830581.9390621667"
+      },
+      {
+        "interface" : "",
+        "kind" : "offline",
+        "uptime" : "830582.1245892084"
+      },
+      {
+        "interface" : "pdp_ip0",
+        "kind" : "scheduled",
+        "uptime" : "830582.2743629167"
+      },
+      {
+        "interface" : "",
+        "kind" : "applied",
+        "uptime" : "830582.8071475001"
+      },
+      {
+        "interface" : "pdp_ip0",
+        "kind" : "unchanged",
+        "uptime" : "830583.4361218334"
+      }
+    ],
+    "protocol" : "hysteria2",
+    "stage" : "cellular",
+    "time" : "2026-12-01T16:19:20Z"
+  },
+  {
+    "cycle" : 1,
+    "droppedPackets" : 0,
+    "event" : "sample",
+    "footprint" : 5047968,
+    "inboundPackets" : 838,
+    "outboundPackets" : 564,
+    "protocol" : "hysteria2",
+    "rss" : 38436864,
+    "runtime" : "0465f896-c9f0-4173-a555-da1cb610ca55",
+    "stage" : "cellular",
+    "tcp" : 1,
+    "threads" : 9,
+    "time" : "2026-12-01T16:19:20Z",
+    "tunFDReadLoopExits" : 0,
+    "tunFDWriteLoopExits" : 0,
+    "udp" : 5
+  },
+  {
+    "action" : "wifi",
+    "event" : "action-required",
+    "protocol" : "hysteria2",
+    "time" : "2026-12-01T16:19:20Z"
+  },
+  {
+    "availableInterfaces" : [
+      "cellular",
+      "other",
+      "other"
+    ],
+    "event" : "system-path",
+    "protocol" : "hysteria2",
+    "status" : "satisfied",
+    "supportsIPv4" : true,
+    "supportsIPv6" : true,
+    "time" : "2026-12-01T16:19:23Z",
+    "unsatisfiedReason" : "notAvailable"
+  },
+  {
+    "availableInterfaces" : [
+      "cellular",
+      "other",
+      "other"
+    ],
+    "event" : "system-path",
+    "protocol" : "hysteria2",
+    "status" : "satisfied",
+    "supportsIPv4" : true,
+    "supportsIPv6" : true,
+    "time" : "2026-12-01T16:19:31Z",
+    "unsatisfiedReason" : "notAvailable"
+  },
+  {
+    "event" : "app-active",
+    "protocol" : "hysteria2",
+    "time" : "2026-12-01T16:20:14Z"
+  },
+  {
+    "availableInterfaces" : [
+      "wifi",
+      "wifi"
+    ],
+    "event" : "carrier-path-detail",
+    "interface" : "wifi",
+    "protocol" : "hysteria2",
+    "time" : "2026-12-01T16:20:15Z",
+    "unsatisfiedReason" : "notAvailable"
+  },
+  {
+    "event" : "access-network",
+    "interface" : "wifi",
+    "protocol" : "hysteria2",
+    "time" : "2026-12-01T16:20:15Z"
+  },
+  {
+    "availableInterfaces" : [
+      "cellular",
+      "other",
+      "other",
+      "wifi"
+    ],
+    "event" : "system-path",
+    "protocol" : "hysteria2",
+    "status" : "satisfied",
+    "supportsIPv4" : true,
+    "supportsIPv6" : true,
+    "time" : "2026-12-01T16:20:15Z",
+    "unsatisfiedReason" : "notAvailable"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "hysteria2",
+    "time" : "2026-12-01T16:20:15Z"
+  },
+  {
+    "availableInterfaces" : [
+      "wifi"
+    ],
+    "event" : "carrier-path-detail",
+    "interface" : "wifi",
+    "protocol" : "hysteria2",
+    "time" : "2026-12-01T16:20:15Z",
+    "unsatisfiedReason" : "notAvailable"
+  },
+  {
+    "availableInterfaces" : [
+      "cellular",
+      "other",
+      "other",
+      "wifi"
+    ],
+    "event" : "system-path",
+    "protocol" : "hysteria2",
+    "status" : "satisfied",
+    "supportsIPv4" : true,
+    "supportsIPv6" : true,
+    "time" : "2026-12-01T16:20:15Z",
+    "unsatisfiedReason" : "notAvailable"
+  },
+  {
+    "availableInterfaces" : [
+      "cellular",
+      "other",
+      "other",
+      "wifi"
+    ],
+    "event" : "system-path",
+    "protocol" : "hysteria2",
+    "status" : "satisfied",
+    "supportsIPv4" : true,
+    "supportsIPv6" : true,
+    "time" : "2026-12-01T16:20:15Z",
+    "unsatisfiedReason" : "notAvailable"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.60304262500721961,
+    "host" : "198.51.100.7",
+    "protocol" : "hysteria2",
+    "result" : "passed",
+    "time" : "2026-12-01T16:20:16Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "hysteria2",
+    "time" : "2026-12-01T16:20:16Z"
+  },
+  {
+    "availableInterfaces" : [
+      "cellular",
+      "other",
+      "other",
+      "wifi"
+    ],
+    "event" : "system-path",
+    "protocol" : "hysteria2",
+    "status" : "satisfied",
+    "supportsIPv4" : true,
+    "supportsIPv6" : true,
+    "time" : "2026-12-01T16:20:16Z",
+    "unsatisfiedReason" : "notAvailable"
+  },
+  {
+    "availableInterfaces" : [
+      "cellular",
+      "other",
+      "other",
+      "wifi"
+    ],
+    "event" : "system-path",
+    "protocol" : "hysteria2",
+    "status" : "satisfied",
+    "supportsIPv4" : true,
+    "supportsIPv6" : true,
+    "time" : "2026-12-01T16:20:16Z",
+    "unsatisfiedReason" : "notAvailable"
+  },
+  {
+    "availableInterfaces" : [
+      "cellular",
+      "other",
+      "other",
+      "wifi"
+    ],
+    "event" : "system-path",
+    "protocol" : "hysteria2",
+    "status" : "satisfied",
+    "supportsIPv4" : true,
+    "supportsIPv6" : true,
+    "time" : "2026-12-01T16:20:16Z",
+    "unsatisfiedReason" : "notAvailable"
+  },
+  {
+    "availableInterfaces" : [
+      "cellular",
+      "other",
+      "other",
+      "wifi"
+    ],
+    "event" : "system-path",
+    "protocol" : "hysteria2",
+    "status" : "satisfied",
+    "supportsIPv4" : true,
+    "supportsIPv6" : true,
+    "time" : "2026-12-01T16:20:16Z",
+    "unsatisfiedReason" : "notAvailable"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.98757987492717803,
+    "host" : "2001:db8::7",
+    "protocol" : "hysteria2",
+    "result" : "passed",
+    "time" : "2026-12-01T16:20:17Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "v07-probe-07d4ba3a69a0.test",
+    "protocol" : "hysteria2",
+    "time" : "2026-12-01T16:20:17Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.42922600009478629,
+    "host" : "v07-probe-07d4ba3a69a0.test",
+    "protocol" : "hysteria2",
+    "result" : "passed",
+    "time" : "2026-12-01T16:20:17Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "hysteria2",
+    "time" : "2026-12-01T16:20:17Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp",
+    "exchangeSeconds" : 0.22573783330153674,
+    "host" : "198.51.100.7",
+    "protocol" : "hysteria2",
+    "result" : "passed",
+    "time" : "2026-12-01T16:20:17Z",
+    "transition" : "ipv4-udp"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "hysteria2",
+    "time" : "2026-12-01T16:20:17Z"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp",
+    "exchangeSeconds" : 0.20489024999551475,
+    "host" : "2001:db8::7",
+    "protocol" : "hysteria2",
+    "result" : "passed",
+    "time" : "2026-12-01T16:20:18Z",
+    "transition" : "ipv6-udp"
+  },
+  {
+    "event" : "dns-anchor",
+    "protocol" : "hysteria2",
+    "result" : "passed",
+    "time" : "2026-12-01T16:20:18Z"
+  },
+  {
+    "activeRecoverySeconds" : 2.7387570416321978,
+    "event" : "transition-recovered",
+    "protocol" : "hysteria2",
+    "result" : "passed",
+    "retries" : 0,
+    "secondsSincePathOrUnlock" : 2.8564422499621287,
+    "stage" : "wifi",
+    "time" : "2026-12-01T16:20:18Z"
+  },
+  {
+    "event" : "network-observer",
+    "events" : [
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "830548.4702132917"
+      },
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "830551.6615888334"
+      },
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "830565.6719146251"
+      },
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "830581.9390621667"
+      },
+      {
+        "interface" : "",
+        "kind" : "offline",
+        "uptime" : "830582.1245892084"
+      },
+      {
+        "interface" : "pdp_ip0",
+        "kind" : "scheduled",
+        "uptime" : "830582.2743629167"
+      },
+      {
+        "interface" : "",
+        "kind" : "applied",
+        "uptime" : "830582.8071475001"
+      },
+      {
+        "interface" : "pdp_ip0",
+        "kind" : "unchanged",
+        "uptime" : "830583.4361218334"
+      },
+      {
+        "interface" : "pdp_ip0",
+        "kind" : "unchanged",
+        "uptime" : "830589.4936440417"
+      },
+      {
+        "interface" : "pdp_ip0",
+        "kind" : "unchanged",
+        "uptime" : "830597.9764075833"
+      },
+      {
+        "interface" : "pdp_ip0",
+        "kind" : "unchanged",
+        "uptime" : "830641.4957615418"
+      },
+      {
+        "interface" : "pdp_ip0",
+        "kind" : "unchanged",
+        "uptime" : "830641.6638869167"
+      },
+      {
+        "interface" : "pdp_ip0",
+        "kind" : "unchanged",
+        "uptime" : "830642.1538818751"
+      },
+      {
+        "interface" : "en0",
+        "kind" : "scheduled",
+        "uptime" : "830642.4359099584"
+      },
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "830642.6027202083"
+      },
+      {
+        "interface" : "",
+        "kind" : "applied",
+        "uptime" : "830642.9666955834"
+      },
+      {
+        "interface" : "en0",
+        "kind" : "scheduled",
+        "uptime" : "830643.1101914584"
+      },
+      {
+        "interface" : "",
+        "kind" : "applied",
+        "uptime" : "830643.6412304167"
+      }
+    ],
+    "protocol" : "hysteria2",
+    "stage" : "wifi",
+    "time" : "2026-12-01T16:20:18Z"
+  },
+  {
+    "cycle" : 1,
+    "droppedPackets" : 0,
+    "event" : "sample",
+    "footprint" : 4654752,
+    "inboundPackets" : 1139,
+    "outboundPackets" : 777,
+    "protocol" : "hysteria2",
+    "rss" : 38617088,
+    "runtime" : "0465f896-c9f0-4173-a555-da1cb610ca55",
+    "stage" : "wifi",
+    "tcp" : 1,
+    "threads" : 9,
+    "time" : "2026-12-01T16:20:18Z",
+    "tunFDReadLoopExits" : 0,
+    "tunFDWriteLoopExits" : 0,
+    "udp" : 3
+  },
+  {
+    "action" : "lock-30-seconds",
+    "event" : "action-required",
+    "protocol" : "hysteria2",
+    "time" : "2026-12-01T16:20:18Z"
+  },
+  {
+    "availableInterfaces" : [
+      "cellular",
+      "other",
+      "other",
+      "wifi"
+    ],
+    "event" : "system-path",
+    "protocol" : "hysteria2",
+    "status" : "satisfied",
+    "supportsIPv4" : true,
+    "supportsIPv6" : true,
+    "time" : "2026-12-01T16:20:20Z",
+    "unsatisfiedReason" : "notAvailable"
+  },
+  {
+    "availableInterfaces" : [
+      "cellular",
+      "other",
+      "other",
+      "wifi"
+    ],
+    "event" : "system-path",
+    "protocol" : "hysteria2",
+    "status" : "satisfied",
+    "supportsIPv4" : true,
+    "supportsIPv6" : true,
+    "time" : "2026-12-01T16:20:24Z",
+    "unsatisfiedReason" : "notAvailable"
+  },
+  {
+    "availableInterfaces" : [
+      "cellular",
+      "other",
+      "other",
+      "wifi"
+    ],
+    "event" : "system-path",
+    "protocol" : "hysteria2",
+    "status" : "satisfied",
+    "supportsIPv4" : true,
+    "supportsIPv6" : true,
+    "time" : "2026-12-01T16:20:28Z",
+    "unsatisfiedReason" : "notAvailable"
+  },
+  {
+    "availableInterfaces" : [
+      "cellular",
+      "other",
+      "other",
+      "wifi"
+    ],
+    "event" : "system-path",
+    "protocol" : "hysteria2",
+    "status" : "satisfied",
+    "supportsIPv4" : true,
+    "supportsIPv6" : true,
+    "time" : "2026-12-01T16:20:31Z",
+    "unsatisfiedReason" : "notAvailable"
+  },
+  {
+    "event" : "protected-data-unavailable",
+    "protocol" : "hysteria2",
+    "time" : "2026-12-01T16:20:32Z"
+  },
+  {
+    "event" : "app-active",
+    "protocol" : "hysteria2",
+    "time" : "2026-12-01T16:20:33Z"
+  },
+  {
+    "event" : "app-background",
+    "protocol" : "hysteria2",
+    "time" : "2026-12-01T16:20:33Z"
+  },
+  {
+    "event" : "protected-data-available",
+    "protocol" : "hysteria2",
+    "time" : "2026-12-01T16:21:06Z"
+  },
+  {
+    "availableInterfaces" : [
+      "cellular",
+      "other",
+      "other",
+      "wifi"
+    ],
+    "event" : "system-path",
+    "protocol" : "hysteria2",
+    "status" : "satisfied",
+    "supportsIPv4" : true,
+    "supportsIPv6" : true,
+    "time" : "2026-12-01T16:21:06Z",
+    "unsatisfiedReason" : "notAvailable"
+  },
+  {
+    "event" : "app-active",
+    "protocol" : "hysteria2",
+    "time" : "2026-12-01T16:21:07Z"
+  },
+  {
+    "event" : "lock-interval",
+    "protocol" : "hysteria2",
+    "seconds" : 34.155425624921918,
+    "time" : "2026-12-01T16:21:07Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "hysteria2",
+    "time" : "2026-12-01T16:21:07Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 1.3624933750834316,
+    "host" : "198.51.100.7",
+    "protocol" : "hysteria2",
+    "result" : "passed",
+    "time" : "2026-12-01T16:21:08Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "hysteria2",
+    "time" : "2026-12-01T16:21:08Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.73858304170425981,
+    "host" : "2001:db8::7",
+    "protocol" : "hysteria2",
+    "result" : "passed",
+    "time" : "2026-12-01T16:21:09Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "v07-probe-07d4ba3a69a0.test",
+    "protocol" : "hysteria2",
+    "time" : "2026-12-01T16:21:09Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.6034221249865368,
+    "host" : "v07-probe-07d4ba3a69a0.test",
+    "protocol" : "hysteria2",
+    "result" : "passed",
+    "time" : "2026-12-01T16:21:10Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "hysteria2",
+    "time" : "2026-12-01T16:21:10Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp",
+    "exchangeSeconds" : 0.19372612505685538,
+    "host" : "198.51.100.7",
+    "protocol" : "hysteria2",
+    "result" : "passed",
+    "time" : "2026-12-01T16:21:10Z",
+    "transition" : "ipv4-udp"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "hysteria2",
+    "time" : "2026-12-01T16:21:10Z"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp",
+    "exchangeSeconds" : 0.29031487496104091,
+    "host" : "2001:db8::7",
+    "protocol" : "hysteria2",
+    "result" : "passed",
+    "time" : "2026-12-01T16:21:10Z",
+    "transition" : "ipv6-udp"
+  },
+  {
+    "event" : "dns-anchor",
+    "protocol" : "hysteria2",
+    "result" : "passed",
+    "time" : "2026-12-01T16:21:10Z"
+  },
+  {
+    "activeRecoverySeconds" : 3.4738157499814406,
+    "event" : "transition-recovered",
+    "protocol" : "hysteria2",
+    "result" : "passed",
+    "retries" : 0,
+    "secondsSincePathOrUnlock" : 4.5342785416869447,
+    "stage" : "after-unlock",
+    "time" : "2026-12-01T16:21:10Z"
+  },
+  {
+    "event" : "network-observer",
+    "events" : [
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "830548.4702132917"
+      },
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "830551.6615888334"
+      },
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "830565.6719146251"
+      },
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "830581.9390621667"
+      },
+      {
+        "interface" : "",
+        "kind" : "offline",
+        "uptime" : "830582.1245892084"
+      },
+      {
+        "interface" : "pdp_ip0",
+        "kind" : "scheduled",
+        "uptime" : "830582.2743629167"
+      },
+      {
+        "interface" : "",
+        "kind" : "applied",
+        "uptime" : "830582.8071475001"
+      },
+      {
+        "interface" : "pdp_ip0",
+        "kind" : "unchanged",
+        "uptime" : "830583.4361218334"
+      },
+      {
+        "interface" : "pdp_ip0",
+        "kind" : "unchanged",
+        "uptime" : "830589.4936440417"
+      },
+      {
+        "interface" : "pdp_ip0",
+        "kind" : "unchanged",
+        "uptime" : "830597.9764075833"
+      },
+      {
+        "interface" : "pdp_ip0",
+        "kind" : "unchanged",
+        "uptime" : "830641.4957615418"
+      },
+      {
+        "interface" : "pdp_ip0",
+        "kind" : "unchanged",
+        "uptime" : "830641.6638869167"
+      },
+      {
+        "interface" : "pdp_ip0",
+        "kind" : "unchanged",
+        "uptime" : "830642.1538818751"
+      },
+      {
+        "interface" : "en0",
+        "kind" : "scheduled",
+        "uptime" : "830642.4359099584"
+      },
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "830642.6027202083"
+      },
+      {
+        "interface" : "",
+        "kind" : "applied",
+        "uptime" : "830642.9666955834"
+      },
+      {
+        "interface" : "en0",
+        "kind" : "scheduled",
+        "uptime" : "830643.1101914584"
+      },
+      {
+        "interface" : "",
+        "kind" : "applied",
+        "uptime" : "830643.6412304167"
+      },
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "830647.2213319167"
+      },
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "830650.3073959167"
+      },
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "830654.3173135418"
+      },
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "830657.3358113751"
+      },
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "830671.1595285"
+      }
+    ],
+    "protocol" : "hysteria2",
+    "stage" : "after-unlock",
+    "time" : "2026-12-01T16:21:10Z"
+  },
+  {
+    "cycle" : 1,
+    "droppedPackets" : 0,
+    "event" : "sample",
+    "footprint" : 5818016,
+    "inboundPackets" : 2110,
+    "outboundPackets" : 1638,
+    "protocol" : "hysteria2",
+    "rss" : 31817728,
+    "runtime" : "0465f896-c9f0-4173-a555-da1cb610ca55",
+    "stage" : "after-unlock",
+    "tcp" : 1,
+    "threads" : 9,
+    "time" : "2026-12-01T16:21:10Z",
+    "tunFDReadLoopExits" : 0,
+    "tunFDWriteLoopExits" : 0,
+    "udp" : 4
+  },
+  {
+    "cycle" : 1,
+    "event" : "connection-close-request",
+    "ids" : [
+      19,
+      20,
+      35,
+      36,
+      38
+    ],
+    "protocol" : "hysteria2",
+    "time" : "2026-12-01T16:21:10Z"
+  },
+  {
+    "closedIDs" : [
+      19,
+      20,
+      35,
+      36,
+      38
+    ],
+    "cycle" : 1,
+    "event" : "connection-close-verified",
+    "newIDs" : [
+
+    ],
+    "protocol" : "hysteria2",
+    "seconds" : 2.0509664582787082,
+    "time" : "2026-12-01T16:21:12Z"
+  },
+  {
+    "event" : "network-observer",
+    "events" : [
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "830548.4702132917"
+      },
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "830551.6615888334"
+      },
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "830565.6719146251"
+      },
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "830581.9390621667"
+      },
+      {
+        "interface" : "",
+        "kind" : "offline",
+        "uptime" : "830582.1245892084"
+      },
+      {
+        "interface" : "pdp_ip0",
+        "kind" : "scheduled",
+        "uptime" : "830582.2743629167"
+      },
+      {
+        "interface" : "",
+        "kind" : "applied",
+        "uptime" : "830582.8071475001"
+      },
+      {
+        "interface" : "pdp_ip0",
+        "kind" : "unchanged",
+        "uptime" : "830583.4361218334"
+      },
+      {
+        "interface" : "pdp_ip0",
+        "kind" : "unchanged",
+        "uptime" : "830589.4936440417"
+      },
+      {
+        "interface" : "pdp_ip0",
+        "kind" : "unchanged",
+        "uptime" : "830597.9764075833"
+      },
+      {
+        "interface" : "pdp_ip0",
+        "kind" : "unchanged",
+        "uptime" : "830641.4957615418"
+      },
+      {
+        "interface" : "pdp_ip0",
+        "kind" : "unchanged",
+        "uptime" : "830641.6638869167"
+      },
+      {
+        "interface" : "pdp_ip0",
+        "kind" : "unchanged",
+        "uptime" : "830642.1538818751"
+      },
+      {
+        "interface" : "en0",
+        "kind" : "scheduled",
+        "uptime" : "830642.4359099584"
+      },
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "830642.6027202083"
+      },
+      {
+        "interface" : "",
+        "kind" : "applied",
+        "uptime" : "830642.9666955834"
+      },
+      {
+        "interface" : "en0",
+        "kind" : "scheduled",
+        "uptime" : "830643.1101914584"
+      },
+      {
+        "interface" : "",
+        "kind" : "applied",
+        "uptime" : "830643.6412304167"
+      },
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "830647.2213319167"
+      },
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "830650.3073959167"
+      },
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "830654.3173135418"
+      },
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "830657.3358113751"
+      },
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "830671.1595285"
+      }
+    ],
+    "protocol" : "hysteria2",
+    "stage" : "after-close",
+    "time" : "2026-12-01T16:21:12Z"
+  },
+  {
+    "cycle" : 1,
+    "droppedPackets" : 0,
+    "event" : "sample",
+    "footprint" : 5654176,
+    "inboundPackets" : 2152,
+    "outboundPackets" : 1681,
+    "protocol" : "hysteria2",
+    "rss" : 32145408,
+    "runtime" : "0465f896-c9f0-4173-a555-da1cb610ca55",
+    "stage" : "after-close",
+    "tcp" : 0,
+    "threads" : 9,
+    "time" : "2026-12-01T16:21:12Z",
+    "tunFDReadLoopExits" : 0,
+    "tunFDWriteLoopExits" : 0,
+    "udp" : 0
+  },
+  {
+    "availableInterfaces" : [
+      "cellular",
+      "other",
+      "other",
+      "wifi"
+    ],
+    "event" : "system-path",
+    "protocol" : "hysteria2",
+    "status" : "unsatisfied",
+    "supportsIPv4" : true,
+    "supportsIPv6" : true,
+    "time" : "2026-12-01T16:21:13Z",
+    "unsatisfiedReason" : "notAvailable"
+  },
+  {
+    "availableInterfaces" : [
+      "cellular",
+      "wifi",
+      "wifi"
+    ],
+    "event" : "system-path",
+    "protocol" : "hysteria2",
+    "status" : "satisfied",
+    "supportsIPv4" : true,
+    "supportsIPv6" : true,
+    "time" : "2026-12-01T16:21:13Z",
+    "unsatisfiedReason" : "notAvailable"
+  },
+  {
+    "cycle" : 1,
+    "event" : "disconnected",
+    "protocol" : "hysteria2",
+    "result" : "passed",
+    "time" : "2026-12-01T16:21:13Z"
+  },
+  {
+    "event" : "complete",
+    "protocol" : "hysteria2",
+    "result" : "passed",
+    "time" : "2026-12-01T16:21:13Z"
+  }
+]

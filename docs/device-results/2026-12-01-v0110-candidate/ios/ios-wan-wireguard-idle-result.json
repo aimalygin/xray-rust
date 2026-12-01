@@ -1,0 +1,1649 @@
+[
+  {
+    "event" : "abi",
+    "major" : 1,
+    "minor" : 18,
+    "protocol" : "setup",
+    "time" : "2026-12-01T16:22:00Z"
+  },
+  {
+    "event" : "import",
+    "protocol" : "wireguard:idle",
+    "result" : "passed",
+    "time" : "2026-12-01T16:22:00Z"
+  },
+  {
+    "event" : "access-network",
+    "interface" : "wifi",
+    "protocol" : "wireguard:idle",
+    "time" : "2026-12-01T16:22:00Z"
+  },
+  {
+    "availableInterfaces" : [
+      "cellular",
+      "wifi",
+      "wifi"
+    ],
+    "event" : "system-path",
+    "protocol" : "wireguard:idle",
+    "status" : "satisfied",
+    "supportsIPv4" : true,
+    "supportsIPv6" : true,
+    "time" : "2026-12-01T16:22:00Z",
+    "unsatisfiedReason" : "notAvailable"
+  },
+  {
+    "availableInterfaces" : [
+      "wifi",
+      "wifi"
+    ],
+    "event" : "carrier-path-detail",
+    "interface" : "wifi",
+    "protocol" : "wireguard:idle",
+    "time" : "2026-12-01T16:22:00Z",
+    "unsatisfiedReason" : "notAvailable"
+  },
+  {
+    "event" : "app-active",
+    "protocol" : "wireguard:idle",
+    "time" : "2026-12-01T16:22:00Z"
+  },
+  {
+    "cycle" : 1,
+    "event" : "connected",
+    "protocol" : "wireguard:idle",
+    "time" : "2026-12-01T16:22:03Z"
+  },
+  {
+    "availableInterfaces" : [
+      "wifi"
+    ],
+    "event" : "carrier-path-detail",
+    "interface" : "wifi",
+    "protocol" : "wireguard:idle",
+    "time" : "2026-12-01T16:22:03Z",
+    "unsatisfiedReason" : "notAvailable"
+  },
+  {
+    "availableInterfaces" : [
+      "cellular",
+      "other",
+      "other",
+      "wifi"
+    ],
+    "event" : "system-path",
+    "protocol" : "wireguard:idle",
+    "status" : "satisfied",
+    "supportsIPv4" : true,
+    "supportsIPv6" : true,
+    "time" : "2026-12-01T16:22:04Z",
+    "unsatisfiedReason" : "notAvailable"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "wireguard:idle",
+    "time" : "2026-12-01T16:22:04Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 1.2537615416804329,
+    "host" : "198.51.100.7",
+    "protocol" : "wireguard:idle",
+    "result" : "passed",
+    "time" : "2026-12-01T16:22:05Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "wireguard:idle",
+    "time" : "2026-12-01T16:22:05Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.84924745827447623,
+    "host" : "2001:db8::7",
+    "protocol" : "wireguard:idle",
+    "result" : "passed",
+    "time" : "2026-12-01T16:22:06Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "v07-probe-aca4d0d61d33.test",
+    "protocol" : "wireguard:idle",
+    "time" : "2026-12-01T16:22:06Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.84161591669544578,
+    "host" : "v07-probe-aca4d0d61d33.test",
+    "protocol" : "wireguard:idle",
+    "result" : "passed",
+    "time" : "2026-12-01T16:22:07Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "wireguard:idle",
+    "time" : "2026-12-01T16:22:07Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp",
+    "exchangeSeconds" : 0.25721570837777108,
+    "host" : "198.51.100.7",
+    "protocol" : "wireguard:idle",
+    "result" : "passed",
+    "time" : "2026-12-01T16:22:07Z",
+    "transition" : "ipv4-udp"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "wireguard:idle",
+    "time" : "2026-12-01T16:22:07Z"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp",
+    "exchangeSeconds" : 0.22698958334513009,
+    "host" : "2001:db8::7",
+    "protocol" : "wireguard:idle",
+    "result" : "passed",
+    "time" : "2026-12-01T16:22:07Z",
+    "transition" : "ipv6-udp"
+  },
+  {
+    "event" : "dns-anchor",
+    "protocol" : "wireguard:idle",
+    "result" : "passed",
+    "time" : "2026-12-01T16:22:07Z"
+  },
+  {
+    "activeRecoverySeconds" : 3.7093565000686795,
+    "event" : "transition-recovered",
+    "protocol" : "wireguard:idle",
+    "result" : "passed",
+    "retries" : 0,
+    "secondsSincePathOrUnlock" : 7.3974527916871011,
+    "stage" : "wifi-baseline",
+    "time" : "2026-12-01T16:22:07Z"
+  },
+  {
+    "event" : "network-observer",
+    "events" : [
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "830750.18944925"
+      }
+    ],
+    "protocol" : "wireguard:idle",
+    "stage" : "wifi-baseline",
+    "time" : "2026-12-01T16:22:07Z"
+  },
+  {
+    "cycle" : 1,
+    "droppedPackets" : 0,
+    "event" : "sample",
+    "footprint" : 4834976,
+    "inboundPackets" : 291,
+    "outboundPackets" : 242,
+    "protocol" : "wireguard:idle",
+    "rss" : 32243712,
+    "runtime" : "adfd3995-3b5a-4fd5-b4db-6b6c4d702f80",
+    "stage" : "wifi-baseline",
+    "tcp" : 1,
+    "threads" : 10,
+    "time" : "2026-12-01T16:22:07Z",
+    "tunFDReadLoopExits" : 0,
+    "tunFDWriteLoopExits" : 0,
+    "udp" : 3
+  },
+  {
+    "action" : "cellular",
+    "event" : "action-required",
+    "protocol" : "wireguard:idle",
+    "time" : "2026-12-01T16:22:07Z"
+  },
+  {
+    "availableInterfaces" : [
+      "cellular",
+      "other",
+      "other",
+      "wifi"
+    ],
+    "event" : "system-path",
+    "protocol" : "wireguard:idle",
+    "status" : "satisfied",
+    "supportsIPv4" : true,
+    "supportsIPv6" : true,
+    "time" : "2026-12-01T16:22:34Z",
+    "unsatisfiedReason" : "notAvailable"
+  },
+  {
+    "availableInterfaces" : [
+      "wifi"
+    ],
+    "event" : "carrier-path-detail",
+    "interface" : "unavailable",
+    "protocol" : "wireguard:idle",
+    "time" : "2026-12-01T16:22:34Z",
+    "unsatisfiedReason" : "notAvailable"
+  },
+  {
+    "event" : "access-network",
+    "interface" : "cellular",
+    "protocol" : "wireguard:idle",
+    "time" : "2026-12-01T16:22:34Z"
+  },
+  {
+    "availableInterfaces" : [
+      "cellular",
+      "other",
+      "other"
+    ],
+    "event" : "system-path",
+    "protocol" : "wireguard:idle",
+    "status" : "satisfied",
+    "supportsIPv4" : true,
+    "supportsIPv6" : true,
+    "time" : "2026-12-01T16:22:34Z",
+    "unsatisfiedReason" : "notAvailable"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "wireguard:idle",
+    "time" : "2026-12-01T16:22:34Z"
+  },
+  {
+    "availableInterfaces" : [
+      "cellular",
+      "other",
+      "other"
+    ],
+    "event" : "system-path",
+    "protocol" : "wireguard:idle",
+    "status" : "satisfied",
+    "supportsIPv4" : true,
+    "supportsIPv6" : true,
+    "time" : "2026-12-01T16:22:34Z",
+    "unsatisfiedReason" : "notAvailable"
+  },
+  {
+    "event" : "app-active",
+    "protocol" : "wireguard:idle",
+    "time" : "2026-12-01T16:22:35Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 3.530873958254233,
+    "host" : "198.51.100.7",
+    "protocol" : "wireguard:idle",
+    "result" : "passed",
+    "time" : "2026-12-01T16:22:38Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "wireguard:idle",
+    "time" : "2026-12-01T16:22:38Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.80991745833307505,
+    "host" : "2001:db8::7",
+    "protocol" : "wireguard:idle",
+    "result" : "passed",
+    "time" : "2026-12-01T16:22:39Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "v07-probe-aca4d0d61d33.test",
+    "protocol" : "wireguard:idle",
+    "time" : "2026-12-01T16:22:39Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.72443204163573682,
+    "host" : "v07-probe-aca4d0d61d33.test",
+    "protocol" : "wireguard:idle",
+    "result" : "passed",
+    "time" : "2026-12-01T16:22:39Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "wireguard:idle",
+    "time" : "2026-12-01T16:22:39Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp",
+    "exchangeSeconds" : 0.21947483334224671,
+    "host" : "198.51.100.7",
+    "protocol" : "wireguard:idle",
+    "result" : "passed",
+    "time" : "2026-12-01T16:22:40Z",
+    "transition" : "ipv4-udp"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "wireguard:idle",
+    "time" : "2026-12-01T16:22:40Z"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp",
+    "exchangeSeconds" : 0.3029851249884814,
+    "host" : "2001:db8::7",
+    "protocol" : "wireguard:idle",
+    "result" : "passed",
+    "time" : "2026-12-01T16:22:40Z",
+    "transition" : "ipv6-udp"
+  },
+  {
+    "event" : "dns-anchor",
+    "protocol" : "wireguard:idle",
+    "result" : "passed",
+    "time" : "2026-12-01T16:22:40Z"
+  },
+  {
+    "activeRecoverySeconds" : 5.8869991666870192,
+    "event" : "transition-recovered",
+    "protocol" : "wireguard:idle",
+    "result" : "passed",
+    "retries" : 0,
+    "secondsSincePathOrUnlock" : 5.9693191667320207,
+    "stage" : "cellular",
+    "time" : "2026-12-01T16:22:40Z"
+  },
+  {
+    "event" : "network-observer",
+    "events" : [
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "830750.18944925"
+      },
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "830755.6994312917"
+      },
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "830759.7073309167"
+      },
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "830780.6669175834"
+      },
+      {
+        "interface" : "",
+        "kind" : "offline",
+        "uptime" : "830780.7886739584"
+      },
+      {
+        "interface" : "pdp_ip0",
+        "kind" : "scheduled",
+        "uptime" : "830780.9386862917"
+      },
+      {
+        "interface" : "pdp_ip0",
+        "kind" : "unchanged",
+        "uptime" : "830781.2833883751"
+      },
+      {
+        "interface" : "",
+        "kind" : "applied",
+        "uptime" : "830781.4684120417"
+      }
+    ],
+    "protocol" : "wireguard:idle",
+    "stage" : "cellular",
+    "time" : "2026-12-01T16:22:40Z"
+  },
+  {
+    "cycle" : 1,
+    "droppedPackets" : 0,
+    "event" : "sample",
+    "footprint" : 4949664,
+    "inboundPackets" : 547,
+    "outboundPackets" : 450,
+    "protocol" : "wireguard:idle",
+    "rss" : 32899072,
+    "runtime" : "adfd3995-3b5a-4fd5-b4db-6b6c4d702f80",
+    "stage" : "cellular",
+    "tcp" : 1,
+    "threads" : 9,
+    "time" : "2026-12-01T16:22:40Z",
+    "tunFDReadLoopExits" : 0,
+    "tunFDWriteLoopExits" : 0,
+    "udp" : 5
+  },
+  {
+    "action" : "wifi",
+    "event" : "action-required",
+    "protocol" : "wireguard:idle",
+    "time" : "2026-12-01T16:22:40Z"
+  },
+  {
+    "event" : "access-network",
+    "interface" : "wifi",
+    "protocol" : "wireguard:idle",
+    "time" : "2026-12-01T16:22:56Z"
+  },
+  {
+    "availableInterfaces" : [
+      "cellular",
+      "other",
+      "other",
+      "wifi"
+    ],
+    "event" : "system-path",
+    "protocol" : "wireguard:idle",
+    "status" : "satisfied",
+    "supportsIPv4" : true,
+    "supportsIPv6" : true,
+    "time" : "2026-12-01T16:22:56Z",
+    "unsatisfiedReason" : "notAvailable"
+  },
+  {
+    "availableInterfaces" : [
+      "wifi",
+      "wifi"
+    ],
+    "event" : "carrier-path-detail",
+    "interface" : "wifi",
+    "protocol" : "wireguard:idle",
+    "time" : "2026-12-01T16:22:56Z",
+    "unsatisfiedReason" : "notAvailable"
+  },
+  {
+    "availableInterfaces" : [
+      "cellular",
+      "other",
+      "other",
+      "wifi"
+    ],
+    "event" : "system-path",
+    "protocol" : "wireguard:idle",
+    "status" : "satisfied",
+    "supportsIPv4" : true,
+    "supportsIPv6" : true,
+    "time" : "2026-12-01T16:22:56Z",
+    "unsatisfiedReason" : "notAvailable"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "wireguard:idle",
+    "time" : "2026-12-01T16:22:56Z"
+  },
+  {
+    "availableInterfaces" : [
+      "wifi"
+    ],
+    "event" : "carrier-path-detail",
+    "interface" : "wifi",
+    "protocol" : "wireguard:idle",
+    "time" : "2026-12-01T16:22:56Z",
+    "unsatisfiedReason" : "notAvailable"
+  },
+  {
+    "availableInterfaces" : [
+      "cellular",
+      "other",
+      "other",
+      "wifi"
+    ],
+    "event" : "system-path",
+    "protocol" : "wireguard:idle",
+    "status" : "satisfied",
+    "supportsIPv4" : true,
+    "supportsIPv6" : true,
+    "time" : "2026-12-01T16:22:56Z",
+    "unsatisfiedReason" : "notAvailable"
+  },
+  {
+    "event" : "app-active",
+    "protocol" : "wireguard:idle",
+    "time" : "2026-12-01T16:22:56Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.74322541663423181,
+    "host" : "198.51.100.7",
+    "protocol" : "wireguard:idle",
+    "result" : "passed",
+    "time" : "2026-12-01T16:22:57Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "wireguard:idle",
+    "time" : "2026-12-01T16:22:57Z"
+  },
+  {
+    "availableInterfaces" : [
+      "cellular",
+      "other",
+      "other",
+      "wifi"
+    ],
+    "event" : "system-path",
+    "protocol" : "wireguard:idle",
+    "status" : "satisfied",
+    "supportsIPv4" : true,
+    "supportsIPv6" : true,
+    "time" : "2026-12-01T16:22:57Z",
+    "unsatisfiedReason" : "notAvailable"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.67067799996584654,
+    "host" : "2001:db8::7",
+    "protocol" : "wireguard:idle",
+    "result" : "passed",
+    "time" : "2026-12-01T16:22:57Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "v07-probe-aca4d0d61d33.test",
+    "protocol" : "wireguard:idle",
+    "time" : "2026-12-01T16:22:58Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.67913620837498456,
+    "host" : "v07-probe-aca4d0d61d33.test",
+    "protocol" : "wireguard:idle",
+    "result" : "passed",
+    "time" : "2026-12-01T16:22:58Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "wireguard:idle",
+    "time" : "2026-12-01T16:22:58Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp",
+    "exchangeSeconds" : 0.18801891664043069,
+    "host" : "198.51.100.7",
+    "protocol" : "wireguard:idle",
+    "result" : "passed",
+    "time" : "2026-12-01T16:22:58Z",
+    "transition" : "ipv4-udp"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "wireguard:idle",
+    "time" : "2026-12-01T16:22:59Z"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp",
+    "exchangeSeconds" : 0.26467483339365572,
+    "host" : "2001:db8::7",
+    "protocol" : "wireguard:idle",
+    "result" : "passed",
+    "time" : "2026-12-01T16:22:59Z",
+    "transition" : "ipv6-udp"
+  },
+  {
+    "event" : "dns-anchor",
+    "protocol" : "wireguard:idle",
+    "result" : "passed",
+    "time" : "2026-12-01T16:22:59Z"
+  },
+  {
+    "activeRecoverySeconds" : 2.8409987500635907,
+    "event" : "transition-recovered",
+    "protocol" : "wireguard:idle",
+    "result" : "passed",
+    "retries" : 0,
+    "secondsSincePathOrUnlock" : 3.0796847500605509,
+    "stage" : "wifi",
+    "time" : "2026-12-01T16:22:59Z"
+  },
+  {
+    "event" : "network-observer",
+    "events" : [
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "830750.18944925"
+      },
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "830755.6994312917"
+      },
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "830759.7073309167"
+      },
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "830780.6669175834"
+      },
+      {
+        "interface" : "",
+        "kind" : "offline",
+        "uptime" : "830780.7886739584"
+      },
+      {
+        "interface" : "pdp_ip0",
+        "kind" : "scheduled",
+        "uptime" : "830780.9386862917"
+      },
+      {
+        "interface" : "pdp_ip0",
+        "kind" : "unchanged",
+        "uptime" : "830781.2833883751"
+      },
+      {
+        "interface" : "",
+        "kind" : "applied",
+        "uptime" : "830781.4684120417"
+      },
+      {
+        "interface" : "pdp_ip0",
+        "kind" : "unchanged",
+        "uptime" : "830802.5421481667"
+      },
+      {
+        "interface" : "pdp_ip0",
+        "kind" : "unchanged",
+        "uptime" : "830802.6980895418"
+      },
+      {
+        "interface" : "en0",
+        "kind" : "scheduled",
+        "uptime" : "830802.8389997501"
+      },
+      {
+        "interface" : "",
+        "kind" : "applied",
+        "uptime" : "830803.3626300001"
+      },
+      {
+        "interface" : "en0",
+        "kind" : "scheduled",
+        "uptime" : "830804.05107675"
+      },
+      {
+        "interface" : "",
+        "kind" : "applied",
+        "uptime" : "830804.572647375"
+      }
+    ],
+    "protocol" : "wireguard:idle",
+    "stage" : "wifi",
+    "time" : "2026-12-01T16:22:59Z"
+  },
+  {
+    "cycle" : 1,
+    "droppedPackets" : 0,
+    "event" : "sample",
+    "footprint" : 5097120,
+    "inboundPackets" : 770,
+    "outboundPackets" : 627,
+    "protocol" : "wireguard:idle",
+    "rss" : 33505280,
+    "runtime" : "adfd3995-3b5a-4fd5-b4db-6b6c4d702f80",
+    "stage" : "wifi",
+    "tcp" : 1,
+    "threads" : 9,
+    "time" : "2026-12-01T16:22:59Z",
+    "tunFDReadLoopExits" : 0,
+    "tunFDWriteLoopExits" : 0,
+    "udp" : 7
+  },
+  {
+    "action" : "lock-30-seconds",
+    "event" : "action-required",
+    "protocol" : "wireguard:idle",
+    "time" : "2026-12-01T16:22:59Z"
+  },
+  {
+    "event" : "app-active",
+    "protocol" : "wireguard:idle",
+    "time" : "2026-12-01T16:24:53Z"
+  },
+  {
+    "event" : "protected-data-unavailable",
+    "protocol" : "wireguard:idle",
+    "time" : "2026-12-01T16:24:53Z"
+  },
+  {
+    "event" : "app-active",
+    "protocol" : "wireguard:idle",
+    "time" : "2026-12-01T16:24:55Z"
+  },
+  {
+    "event" : "app-background",
+    "protocol" : "wireguard:idle",
+    "time" : "2026-12-01T16:24:55Z"
+  },
+  {
+    "event" : "protected-data-available",
+    "protocol" : "wireguard:idle",
+    "time" : "2026-12-01T16:25:24Z"
+  },
+  {
+    "event" : "app-active",
+    "protocol" : "wireguard:idle",
+    "time" : "2026-12-01T16:25:25Z"
+  },
+  {
+    "event" : "lock-interval",
+    "protocol" : "wireguard:idle",
+    "seconds" : 30.402982916682959,
+    "time" : "2026-12-01T16:25:25Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "wireguard:idle",
+    "time" : "2026-12-01T16:25:25Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 1.050994583289139,
+    "host" : "198.51.100.7",
+    "protocol" : "wireguard:idle",
+    "result" : "passed",
+    "time" : "2026-12-01T16:25:26Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "wireguard:idle",
+    "time" : "2026-12-01T16:25:26Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.65236633340828121,
+    "host" : "2001:db8::7",
+    "protocol" : "wireguard:idle",
+    "result" : "passed",
+    "time" : "2026-12-01T16:25:27Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "v07-probe-aca4d0d61d33.test",
+    "protocol" : "wireguard:idle",
+    "time" : "2026-12-01T16:25:27Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.70364462502766401,
+    "host" : "v07-probe-aca4d0d61d33.test",
+    "protocol" : "wireguard:idle",
+    "result" : "passed",
+    "time" : "2026-12-01T16:25:27Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "wireguard:idle",
+    "time" : "2026-12-01T16:25:27Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp",
+    "exchangeSeconds" : 0.19097550003789365,
+    "host" : "198.51.100.7",
+    "protocol" : "wireguard:idle",
+    "result" : "passed",
+    "time" : "2026-12-01T16:25:28Z",
+    "transition" : "ipv4-udp"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "wireguard:idle",
+    "time" : "2026-12-01T16:25:28Z"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp",
+    "exchangeSeconds" : 0.26849050004966557,
+    "host" : "2001:db8::7",
+    "protocol" : "wireguard:idle",
+    "result" : "passed",
+    "time" : "2026-12-01T16:25:28Z",
+    "transition" : "ipv6-udp"
+  },
+  {
+    "event" : "dns-anchor",
+    "protocol" : "wireguard:idle",
+    "result" : "passed",
+    "time" : "2026-12-01T16:25:28Z"
+  },
+  {
+    "activeRecoverySeconds" : 3.1598568332847208,
+    "event" : "transition-recovered",
+    "protocol" : "wireguard:idle",
+    "result" : "passed",
+    "retries" : 0,
+    "secondsSincePathOrUnlock" : 4.2345495832851157,
+    "stage" : "after-unlock",
+    "time" : "2026-12-01T16:25:28Z"
+  },
+  {
+    "event" : "network-observer",
+    "events" : [
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "830750.18944925"
+      },
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "830755.6994312917"
+      },
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "830759.7073309167"
+      },
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "830780.6669175834"
+      },
+      {
+        "interface" : "",
+        "kind" : "offline",
+        "uptime" : "830780.7886739584"
+      },
+      {
+        "interface" : "pdp_ip0",
+        "kind" : "scheduled",
+        "uptime" : "830780.9386862917"
+      },
+      {
+        "interface" : "pdp_ip0",
+        "kind" : "unchanged",
+        "uptime" : "830781.2833883751"
+      },
+      {
+        "interface" : "",
+        "kind" : "applied",
+        "uptime" : "830781.4684120417"
+      },
+      {
+        "interface" : "pdp_ip0",
+        "kind" : "unchanged",
+        "uptime" : "830802.5421481667"
+      },
+      {
+        "interface" : "pdp_ip0",
+        "kind" : "unchanged",
+        "uptime" : "830802.6980895418"
+      },
+      {
+        "interface" : "en0",
+        "kind" : "scheduled",
+        "uptime" : "830802.8389997501"
+      },
+      {
+        "interface" : "",
+        "kind" : "applied",
+        "uptime" : "830803.3626300001"
+      },
+      {
+        "interface" : "en0",
+        "kind" : "scheduled",
+        "uptime" : "830804.05107675"
+      },
+      {
+        "interface" : "",
+        "kind" : "applied",
+        "uptime" : "830804.572647375"
+      },
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "830807.4816914584"
+      }
+    ],
+    "protocol" : "wireguard:idle",
+    "stage" : "after-unlock",
+    "time" : "2026-12-01T16:25:28Z"
+  },
+  {
+    "cycle" : 1,
+    "droppedPackets" : 0,
+    "event" : "sample",
+    "footprint" : 4605600,
+    "inboundPackets" : 1092,
+    "outboundPackets" : 903,
+    "protocol" : "wireguard:idle",
+    "rss" : 33816576,
+    "runtime" : "adfd3995-3b5a-4fd5-b4db-6b6c4d702f80",
+    "stage" : "after-unlock",
+    "tcp" : 1,
+    "threads" : 9,
+    "time" : "2026-12-01T16:25:28Z",
+    "tunFDReadLoopExits" : 0,
+    "tunFDWriteLoopExits" : 0,
+    "udp" : 2
+  },
+  {
+    "event" : "idle-start",
+    "protocol" : "wireguard:idle",
+    "seconds" : 420,
+    "time" : "2026-12-01T16:25:28Z"
+  },
+  {
+    "availableInterfaces" : [
+      "cellular",
+      "other",
+      "other",
+      "wifi"
+    ],
+    "event" : "system-path",
+    "protocol" : "wireguard:idle",
+    "status" : "satisfied",
+    "supportsIPv4" : true,
+    "supportsIPv6" : true,
+    "time" : "2026-12-01T16:26:46Z",
+    "unsatisfiedReason" : "notAvailable"
+  },
+  {
+    "event" : "app-active",
+    "protocol" : "wireguard:idle",
+    "time" : "2026-12-01T16:26:52Z"
+  },
+  {
+    "availableInterfaces" : [
+      "cellular",
+      "other",
+      "other",
+      "wifi"
+    ],
+    "event" : "system-path",
+    "protocol" : "wireguard:idle",
+    "status" : "satisfied",
+    "supportsIPv4" : true,
+    "supportsIPv6" : true,
+    "time" : "2026-12-01T16:28:31Z",
+    "unsatisfiedReason" : "notAvailable"
+  },
+  {
+    "availableInterfaces" : [
+      "cellular",
+      "other",
+      "other",
+      "wifi"
+    ],
+    "event" : "system-path",
+    "protocol" : "wireguard:idle",
+    "status" : "satisfied",
+    "supportsIPv4" : true,
+    "supportsIPv6" : true,
+    "time" : "2026-12-01T16:28:34Z",
+    "unsatisfiedReason" : "notAvailable"
+  },
+  {
+    "availableInterfaces" : [
+      "cellular",
+      "other",
+      "other",
+      "wifi"
+    ],
+    "event" : "system-path",
+    "protocol" : "wireguard:idle",
+    "status" : "satisfied",
+    "supportsIPv4" : true,
+    "supportsIPv6" : true,
+    "time" : "2026-12-01T16:28:39Z",
+    "unsatisfiedReason" : "notAvailable"
+  },
+  {
+    "availableInterfaces" : [
+      "cellular",
+      "other",
+      "other",
+      "wifi"
+    ],
+    "event" : "system-path",
+    "protocol" : "wireguard:idle",
+    "status" : "satisfied",
+    "supportsIPv4" : true,
+    "supportsIPv6" : true,
+    "time" : "2026-12-01T16:28:42Z",
+    "unsatisfiedReason" : "notAvailable"
+  },
+  {
+    "availableInterfaces" : [
+      "cellular",
+      "other",
+      "other",
+      "wifi"
+    ],
+    "event" : "system-path",
+    "protocol" : "wireguard:idle",
+    "status" : "satisfied",
+    "supportsIPv4" : true,
+    "supportsIPv6" : true,
+    "time" : "2026-12-01T16:28:58Z",
+    "unsatisfiedReason" : "notAvailable"
+  },
+  {
+    "availableInterfaces" : [
+      "cellular",
+      "other",
+      "other",
+      "wifi"
+    ],
+    "event" : "system-path",
+    "protocol" : "wireguard:idle",
+    "status" : "satisfied",
+    "supportsIPv4" : true,
+    "supportsIPv6" : true,
+    "time" : "2026-12-01T16:29:01Z",
+    "unsatisfiedReason" : "notAvailable"
+  },
+  {
+    "availableInterfaces" : [
+      "cellular",
+      "other",
+      "other",
+      "wifi"
+    ],
+    "event" : "system-path",
+    "protocol" : "wireguard:idle",
+    "status" : "satisfied",
+    "supportsIPv4" : true,
+    "supportsIPv6" : true,
+    "time" : "2026-12-01T16:29:56Z",
+    "unsatisfiedReason" : "notAvailable"
+  },
+  {
+    "availableInterfaces" : [
+      "cellular",
+      "other",
+      "other",
+      "wifi"
+    ],
+    "event" : "system-path",
+    "protocol" : "wireguard:idle",
+    "status" : "satisfied",
+    "supportsIPv4" : true,
+    "supportsIPv6" : true,
+    "time" : "2026-12-01T16:30:15Z",
+    "unsatisfiedReason" : "notAvailable"
+  },
+  {
+    "availableInterfaces" : [
+      "cellular",
+      "other",
+      "other",
+      "wifi"
+    ],
+    "event" : "system-path",
+    "protocol" : "wireguard:idle",
+    "status" : "satisfied",
+    "supportsIPv4" : true,
+    "supportsIPv6" : true,
+    "time" : "2026-12-01T16:30:57Z",
+    "unsatisfiedReason" : "notAvailable"
+  },
+  {
+    "availableInterfaces" : [
+      "cellular",
+      "other",
+      "other",
+      "wifi"
+    ],
+    "event" : "system-path",
+    "protocol" : "wireguard:idle",
+    "status" : "satisfied",
+    "supportsIPv4" : true,
+    "supportsIPv6" : true,
+    "time" : "2026-12-01T16:31:03Z",
+    "unsatisfiedReason" : "notAvailable"
+  },
+  {
+    "availableInterfaces" : [
+      "cellular",
+      "other",
+      "other",
+      "wifi"
+    ],
+    "event" : "system-path",
+    "protocol" : "wireguard:idle",
+    "status" : "satisfied",
+    "supportsIPv4" : true,
+    "supportsIPv6" : true,
+    "time" : "2026-12-01T16:31:12Z",
+    "unsatisfiedReason" : "notAvailable"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "wireguard:idle",
+    "time" : "2026-12-01T16:32:28Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.93401095841545612,
+    "host" : "198.51.100.7",
+    "protocol" : "wireguard:idle",
+    "result" : "passed",
+    "time" : "2026-12-01T16:32:29Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "wireguard:idle",
+    "time" : "2026-12-01T16:32:29Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.65636937506496906,
+    "host" : "2001:db8::7",
+    "protocol" : "wireguard:idle",
+    "result" : "passed",
+    "time" : "2026-12-01T16:32:30Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "v07-probe-aca4d0d61d33.test",
+    "protocol" : "wireguard:idle",
+    "time" : "2026-12-01T16:32:30Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.65641449997201562,
+    "host" : "v07-probe-aca4d0d61d33.test",
+    "protocol" : "wireguard:idle",
+    "result" : "passed",
+    "time" : "2026-12-01T16:32:31Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "wireguard:idle",
+    "time" : "2026-12-01T16:32:31Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp",
+    "exchangeSeconds" : 0.19372908340301365,
+    "host" : "198.51.100.7",
+    "protocol" : "wireguard:idle",
+    "result" : "passed",
+    "time" : "2026-12-01T16:32:31Z",
+    "transition" : "ipv4-udp"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "wireguard:idle",
+    "time" : "2026-12-01T16:32:31Z"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp",
+    "exchangeSeconds" : 0.19142904167529196,
+    "host" : "2001:db8::7",
+    "protocol" : "wireguard:idle",
+    "result" : "passed",
+    "time" : "2026-12-01T16:32:31Z",
+    "transition" : "ipv6-udp"
+  },
+  {
+    "event" : "dns-anchor",
+    "protocol" : "wireguard:idle",
+    "result" : "passed",
+    "time" : "2026-12-01T16:32:31Z"
+  },
+  {
+    "activeRecoverySeconds" : 2.9281079999636859,
+    "event" : "transition-recovered",
+    "protocol" : "wireguard:idle",
+    "result" : "passed",
+    "retries" : 0,
+    "secondsSincePathOrUnlock" : 2.9281107500428334,
+    "stage" : "after-idle",
+    "time" : "2026-12-01T16:32:31Z"
+  },
+  {
+    "event" : "network-observer",
+    "events" : [
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "830750.18944925"
+      },
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "830755.6994312917"
+      },
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "830759.7073309167"
+      },
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "830780.6669175834"
+      },
+      {
+        "interface" : "",
+        "kind" : "offline",
+        "uptime" : "830780.7886739584"
+      },
+      {
+        "interface" : "pdp_ip0",
+        "kind" : "scheduled",
+        "uptime" : "830780.9386862917"
+      },
+      {
+        "interface" : "pdp_ip0",
+        "kind" : "unchanged",
+        "uptime" : "830781.2833883751"
+      },
+      {
+        "interface" : "",
+        "kind" : "applied",
+        "uptime" : "830781.4684120417"
+      },
+      {
+        "interface" : "pdp_ip0",
+        "kind" : "unchanged",
+        "uptime" : "830802.5421481667"
+      },
+      {
+        "interface" : "pdp_ip0",
+        "kind" : "unchanged",
+        "uptime" : "830802.6980895418"
+      },
+      {
+        "interface" : "en0",
+        "kind" : "scheduled",
+        "uptime" : "830802.8389997501"
+      },
+      {
+        "interface" : "",
+        "kind" : "applied",
+        "uptime" : "830803.3626300001"
+      },
+      {
+        "interface" : "en0",
+        "kind" : "scheduled",
+        "uptime" : "830804.05107675"
+      },
+      {
+        "interface" : "",
+        "kind" : "applied",
+        "uptime" : "830804.572647375"
+      },
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "830807.4816914584"
+      },
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "831032.7409972501"
+      },
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "831137.4840762084"
+      },
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "831140.5150772501"
+      },
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "831145.7952874167"
+      },
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "831148.9031680834"
+      },
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "831164.7814229167"
+      },
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "831167.9794342917"
+      },
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "831222.8112748334"
+      },
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "831241.5954492084"
+      },
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "831283.292041125"
+      },
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "831290.0274874584"
+      },
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "831298.3260575833"
+      },
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "831354.9027887917"
+      }
+    ],
+    "protocol" : "wireguard:idle",
+    "stage" : "after-idle",
+    "time" : "2026-12-01T16:32:31Z"
+  },
+  {
+    "cycle" : 1,
+    "droppedPackets" : 0,
+    "event" : "sample",
+    "footprint" : 4556448,
+    "inboundPackets" : 1645,
+    "outboundPackets" : 1375,
+    "protocol" : "wireguard:idle",
+    "rss" : 34062336,
+    "runtime" : "adfd3995-3b5a-4fd5-b4db-6b6c4d702f80",
+    "stage" : "after-idle",
+    "tcp" : 1,
+    "threads" : 9,
+    "time" : "2026-12-01T16:32:31Z",
+    "tunFDReadLoopExits" : 0,
+    "tunFDWriteLoopExits" : 0,
+    "udp" : 2
+  },
+  {
+    "event" : "idle-restart",
+    "protocol" : "wireguard:idle",
+    "result" : "passed",
+    "time" : "2026-12-01T16:32:31Z",
+    "transition" : "idle-device-restart"
+  },
+  {
+    "cycle" : 1,
+    "event" : "connection-close-request",
+    "ids" : [
+      57,
+      58,
+      59
+    ],
+    "protocol" : "wireguard:idle",
+    "time" : "2026-12-01T16:32:31Z"
+  },
+  {
+    "closedIDs" : [
+      57,
+      58,
+      59
+    ],
+    "cycle" : 1,
+    "event" : "connection-close-verified",
+    "newIDs" : [
+
+    ],
+    "protocol" : "wireguard:idle",
+    "seconds" : 2.1272268749307841,
+    "time" : "2026-12-01T16:32:34Z"
+  },
+  {
+    "event" : "network-observer",
+    "events" : [
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "830750.18944925"
+      },
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "830755.6994312917"
+      },
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "830759.7073309167"
+      },
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "830780.6669175834"
+      },
+      {
+        "interface" : "",
+        "kind" : "offline",
+        "uptime" : "830780.7886739584"
+      },
+      {
+        "interface" : "pdp_ip0",
+        "kind" : "scheduled",
+        "uptime" : "830780.9386862917"
+      },
+      {
+        "interface" : "pdp_ip0",
+        "kind" : "unchanged",
+        "uptime" : "830781.2833883751"
+      },
+      {
+        "interface" : "",
+        "kind" : "applied",
+        "uptime" : "830781.4684120417"
+      },
+      {
+        "interface" : "pdp_ip0",
+        "kind" : "unchanged",
+        "uptime" : "830802.5421481667"
+      },
+      {
+        "interface" : "pdp_ip0",
+        "kind" : "unchanged",
+        "uptime" : "830802.6980895418"
+      },
+      {
+        "interface" : "en0",
+        "kind" : "scheduled",
+        "uptime" : "830802.8389997501"
+      },
+      {
+        "interface" : "",
+        "kind" : "applied",
+        "uptime" : "830803.3626300001"
+      },
+      {
+        "interface" : "en0",
+        "kind" : "scheduled",
+        "uptime" : "830804.05107675"
+      },
+      {
+        "interface" : "",
+        "kind" : "applied",
+        "uptime" : "830804.572647375"
+      },
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "830807.4816914584"
+      },
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "831032.7409972501"
+      },
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "831137.4840762084"
+      },
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "831140.5150772501"
+      },
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "831145.7952874167"
+      },
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "831148.9031680834"
+      },
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "831164.7814229167"
+      },
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "831167.9794342917"
+      },
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "831222.8112748334"
+      },
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "831241.5954492084"
+      },
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "831283.292041125"
+      },
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "831290.0274874584"
+      },
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "831298.3260575833"
+      },
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "831354.9027887917"
+      },
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "831379.9059443334"
+      }
+    ],
+    "protocol" : "wireguard:idle",
+    "stage" : "after-close",
+    "time" : "2026-12-01T16:32:34Z"
+  },
+  {
+    "cycle" : 1,
+    "droppedPackets" : 0,
+    "event" : "sample",
+    "footprint" : 4556448,
+    "inboundPackets" : 1645,
+    "outboundPackets" : 1376,
+    "protocol" : "wireguard:idle",
+    "rss" : 34160640,
+    "runtime" : "adfd3995-3b5a-4fd5-b4db-6b6c4d702f80",
+    "stage" : "after-close",
+    "tcp" : 0,
+    "threads" : 9,
+    "time" : "2026-12-01T16:32:34Z",
+    "tunFDReadLoopExits" : 0,
+    "tunFDWriteLoopExits" : 0,
+    "udp" : 0
+  },
+  {
+    "availableInterfaces" : [
+      "cellular",
+      "wifi",
+      "wifi"
+    ],
+    "event" : "system-path",
+    "protocol" : "wireguard:idle",
+    "status" : "satisfied",
+    "supportsIPv4" : true,
+    "supportsIPv6" : true,
+    "time" : "2026-12-01T16:32:34Z",
+    "unsatisfiedReason" : "notAvailable"
+  },
+  {
+    "cycle" : 1,
+    "event" : "disconnected",
+    "protocol" : "wireguard:idle",
+    "result" : "passed",
+    "time" : "2026-12-01T16:32:34Z"
+  },
+  {
+    "event" : "complete",
+    "protocol" : "wireguard:idle",
+    "result" : "passed",
+    "time" : "2026-12-01T16:32:34Z"
+  }
+]

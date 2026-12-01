@@ -1,0 +1,812 @@
+{
+  "schemaVersion": 1,
+  "baseline": {
+    "version": "0.10.1",
+    "revision": "3cef7c42c2fd296afd27ab0b6435c632842e1a26",
+    "tree": "d430ce5f1c106b48ba9ecc55a25455f0a201c50f"
+  },
+  "candidate": {
+    "revision": "fbe58be6056c8ab8417e651dd7fef9e4ffdfbbbb",
+    "tree": "5fe9cb7f17b93ada2caaea4a497fc09f1b98d35b"
+  },
+  "measurements": [
+    {
+      "id": "http-throughput",
+      "unit": "MiB/s",
+      "baseline": [
+        4419.46983625519,
+        4087.182573894764,
+        3941.9764775950257,
+        4351.750940590168,
+        4790.094234812852
+      ],
+      "candidate": [
+        4188.821503131925,
+        4377.649193832815,
+        4695.528152318751,
+        4395.604395604396,
+        5084.116761468067
+      ],
+      "verdict": "within-budget"
+    },
+    {
+      "id": "http-latency",
+      "unit": "microseconds, p95",
+      "baseline": [
+        177,
+        229,
+        132,
+        163,
+        146
+      ],
+      "candidate": [
+        158,
+        173,
+        167,
+        154,
+        165
+      ],
+      "verdict": "within-budget"
+    },
+    {
+      "id": "http-memory",
+      "unit": "MiB sampled peak RSS",
+      "baseline": [
+        6.796875,
+        6.8125,
+        6.78125,
+        6.796875,
+        6.796875
+      ],
+      "candidate": [
+        6.96875,
+        6.984375,
+        7.0,
+        6.984375,
+        6.984375
+      ],
+      "verdict": "within-budget"
+    },
+    {
+      "id": "hysteria2-throughput",
+      "unit": "MiB/s",
+      "baseline": [
+        452.8508656201399,
+        459.41190402212,
+        454.6184396936466,
+        420.1056522884422,
+        453.33471078612985
+      ],
+      "candidate": [
+        417.8751965580456,
+        428.00777266796496,
+        466.18695312912854,
+        406.63761762952106,
+        461.26160783079365
+      ],
+      "verdict": "within-budget"
+    },
+    {
+      "id": "hysteria2-latency",
+      "unit": "microseconds, p95",
+      "baseline": [
+        208,
+        228,
+        186,
+        209,
+        181
+      ],
+      "candidate": [
+        193,
+        133,
+        207,
+        201,
+        164
+      ],
+      "verdict": "within-budget"
+    },
+    {
+      "id": "hysteria2-memory",
+      "unit": "MiB sampled peak RSS",
+      "baseline": [
+        16.125,
+        16.109375,
+        15.796875,
+        16.84375,
+        16.296875
+      ],
+      "candidate": [
+        17.0625,
+        16.78125,
+        16.390625,
+        17.015625,
+        17.078125
+      ],
+      "verdict": "within-budget"
+    },
+    {
+      "id": "masque-throughput",
+      "unit": "MiB/s",
+      "baseline": [
+        249.8241389322626,
+        266.3320177121195,
+        263.066086619647,
+        265.20722138213,
+        261.1682144416624
+      ],
+      "candidate": [
+        220.32956221156323,
+        245.09688563085,
+        279.0780069360696,
+        270.1785658689539,
+        256.9446998417885
+      ],
+      "verdict": "within-budget"
+    },
+    {
+      "id": "masque-latency",
+      "unit": "microseconds, p95",
+      "baseline": [
+        241,
+        196,
+        232,
+        201,
+        247
+      ],
+      "candidate": [
+        221,
+        238,
+        220,
+        232,
+        216
+      ],
+      "verdict": "within-budget"
+    },
+    {
+      "id": "masque-memory",
+      "unit": "MiB sampled peak RSS",
+      "baseline": [
+        12.65625,
+        12.96875,
+        12.625,
+        12.5625,
+        12.65625
+      ],
+      "candidate": [
+        13.234375,
+        12.96875,
+        12.984375,
+        13.09375,
+        13.0
+      ],
+      "verdict": "within-budget"
+    },
+    {
+      "id": "mkcp-throughput",
+      "unit": "MiB/s",
+      "baseline": [
+        6.094721471238763,
+        9.62332682392962,
+        9.6230878321343,
+        9.012948738402839,
+        9.691407416470668
+      ],
+      "candidate": [
+        9.767017898422747,
+        9.696668206986452,
+        9.550466387654646,
+        9.273610861685192,
+        6.662829004170443
+      ],
+      "verdict": "within-budget"
+    },
+    {
+      "id": "mkcp-latency",
+      "unit": "microseconds, p95",
+      "baseline": [
+        104698,
+        105684,
+        105564,
+        105994,
+        106210
+      ],
+      "candidate": [
+        104609,
+        106209,
+        105789,
+        106144,
+        106298
+      ],
+      "verdict": "within-budget"
+    },
+    {
+      "id": "mkcp-memory",
+      "unit": "MiB sampled peak RSS",
+      "baseline": [
+        10.984375,
+        10.921875,
+        10.84375,
+        11.140625,
+        11.171875
+      ],
+      "candidate": [
+        11.15625,
+        11.296875,
+        11.0625,
+        11.15625,
+        11.140625
+      ],
+      "verdict": "within-budget"
+    },
+    {
+      "id": "shadowsocks-aead-throughput",
+      "unit": "MiB/s",
+      "baseline": [
+        1981.1851949776058,
+        2046.5936463372336,
+        2081.3818938320674,
+        2139.391224610811,
+        1933.5505591786675
+      ],
+      "candidate": [
+        2304.018716696045,
+        2017.8738218454514,
+        2006.421269118824,
+        2049.12975080377,
+        1976.2404103561312
+      ],
+      "verdict": "within-budget"
+    },
+    {
+      "id": "shadowsocks-aead-latency",
+      "unit": "microseconds, p95",
+      "baseline": [
+        137,
+        176,
+        187,
+        140,
+        172
+      ],
+      "candidate": [
+        177,
+        162,
+        153,
+        148,
+        195
+      ],
+      "verdict": "within-budget"
+    },
+    {
+      "id": "shadowsocks-aead-memory",
+      "unit": "MiB sampled peak RSS",
+      "baseline": [
+        6.8125,
+        6.875,
+        6.8125,
+        6.984375,
+        6.859375
+      ],
+      "candidate": [
+        6.9375,
+        6.90625,
+        6.96875,
+        6.9375,
+        6.90625
+      ],
+      "verdict": "within-budget"
+    },
+    {
+      "id": "shadowsocks2022-throughput",
+      "unit": "MiB/s",
+      "baseline": [
+        1082.024843894828,
+        1031.9437315427567,
+        1017.4948157993265,
+        1099.7086148047736,
+        1043.6463822339585
+      ],
+      "candidate": [
+        1107.7828127492276,
+        1099.5349362365087,
+        1073.2742910192674,
+        1083.491634917646,
+        1107.48109427568
+      ],
+      "verdict": "within-budget"
+    },
+    {
+      "id": "shadowsocks2022-latency",
+      "unit": "microseconds, p95",
+      "baseline": [
+        161,
+        184,
+        200,
+        177,
+        186
+      ],
+      "candidate": [
+        181,
+        160,
+        186,
+        188,
+        172
+      ],
+      "verdict": "within-budget"
+    },
+    {
+      "id": "shadowsocks2022-memory",
+      "unit": "MiB sampled peak RSS",
+      "baseline": [
+        6.75,
+        6.84375,
+        6.734375,
+        6.75,
+        6.6875
+      ],
+      "candidate": [
+        6.859375,
+        6.859375,
+        6.84375,
+        6.875,
+        6.828125
+      ],
+      "verdict": "within-budget"
+    },
+    {
+      "id": "socks-throughput",
+      "unit": "MiB/s",
+      "baseline": [
+        4174.110122726583,
+        4710.285647453279,
+        3997.6147045073694,
+        4318.221444687467,
+        4615.649876561115
+      ],
+      "candidate": [
+        4398.271187350675,
+        5951.7696947837185,
+        4146.978810517694,
+        4136.472638146431,
+        4628.775085892934
+      ],
+      "verdict": "within-budget"
+    },
+    {
+      "id": "socks-latency",
+      "unit": "microseconds, p95",
+      "baseline": [
+        167,
+        175,
+        123,
+        119,
+        171
+      ],
+      "candidate": [
+        179,
+        180,
+        149,
+        165,
+        168
+      ],
+      "verdict": "within-budget"
+    },
+    {
+      "id": "socks-memory",
+      "unit": "MiB sampled peak RSS",
+      "baseline": [
+        6.59375,
+        6.546875,
+        6.578125,
+        6.578125,
+        6.59375
+      ],
+      "candidate": [
+        6.78125,
+        6.796875,
+        6.8125,
+        6.765625,
+        6.78125
+      ],
+      "verdict": "within-budget"
+    },
+    {
+      "id": "trojan-throughput",
+      "unit": "MiB/s",
+      "baseline": [
+        2171.102603149901,
+        2043.908773213739,
+        2145.425182080601,
+        1995.4650562265933,
+        2126.337090702484
+      ],
+      "candidate": [
+        2459.88079753967,
+        2198.4844301013945,
+        2124.4706790017417,
+        2185.735196259917,
+        2730.3268975066694
+      ],
+      "verdict": "within-budget"
+    },
+    {
+      "id": "trojan-latency",
+      "unit": "microseconds, p95",
+      "baseline": [
+        177,
+        179,
+        190,
+        135,
+        163
+      ],
+      "candidate": [
+        157,
+        125,
+        186,
+        155,
+        178
+      ],
+      "verdict": "within-budget"
+    },
+    {
+      "id": "trojan-memory",
+      "unit": "MiB sampled peak RSS",
+      "baseline": [
+        9.640625,
+        9.546875,
+        9.625,
+        9.53125,
+        9.78125
+      ],
+      "candidate": [
+        9.71875,
+        9.625,
+        9.90625,
+        9.90625,
+        9.796875
+      ],
+      "verdict": "within-budget"
+    },
+    {
+      "id": "vless-reality-throughput",
+      "unit": "MiB/s",
+      "baseline": [
+        2254.506391699552,
+        2266.973378719085,
+        2129.8818863600104,
+        2197.863522119221,
+        2288.3141783857104
+      ],
+      "candidate": [
+        2080.9434152061285,
+        2305.661520791913,
+        2038.587499034259,
+        2248.498622135854,
+        2337.109386971552
+      ],
+      "verdict": "within-budget"
+    },
+    {
+      "id": "vless-reality-latency",
+      "unit": "microseconds, p95",
+      "baseline": [
+        178,
+        173,
+        193,
+        167,
+        136
+      ],
+      "candidate": [
+        173,
+        163,
+        162,
+        111,
+        186
+      ],
+      "verdict": "within-budget"
+    },
+    {
+      "id": "vless-reality-memory",
+      "unit": "MiB sampled peak RSS",
+      "baseline": [
+        10.234375,
+        10.203125,
+        10.1875,
+        10.109375,
+        10.140625
+      ],
+      "candidate": [
+        10.359375,
+        10.296875,
+        10.125,
+        10.453125,
+        10.203125
+      ],
+      "verdict": "within-budget"
+    },
+    {
+      "id": "vmess-throughput",
+      "unit": "MiB/s",
+      "baseline": [
+        2213.0504057889425,
+        2297.758283233489,
+        2254.9519692147614,
+        2320.108506399607,
+        2445.7410905998995
+      ],
+      "candidate": [
+        2260.6565728203514,
+        2027.4390592803145,
+        2436.0960964353003,
+        2521.8828006588183,
+        2383.3366596861747
+      ],
+      "verdict": "within-budget"
+    },
+    {
+      "id": "vmess-latency",
+      "unit": "microseconds, p95",
+      "baseline": [
+        140,
+        164,
+        181,
+        177,
+        173
+      ],
+      "candidate": [
+        217,
+        168,
+        183,
+        182,
+        163
+      ],
+      "verdict": "within-budget"
+    },
+    {
+      "id": "vmess-memory",
+      "unit": "MiB sampled peak RSS",
+      "baseline": [
+        7.0,
+        7.1875,
+        6.96875,
+        6.984375,
+        7.0625
+      ],
+      "candidate": [
+        7.171875,
+        7.203125,
+        7.328125,
+        7.34375,
+        7.359375
+      ],
+      "verdict": "within-budget"
+    },
+    {
+      "id": "wireguard-throughput",
+      "unit": "MiB/s",
+      "baseline": [
+        296.4308094956573,
+        285.5350495318961,
+        289.51160785030265,
+        311.2011598681179,
+        292.38123457833535
+      ],
+      "candidate": [
+        291.36945315511855,
+        298.5130028943687,
+        301.8890546627333,
+        279.83898150267777,
+        299.037203815433
+      ],
+      "verdict": "within-budget"
+    },
+    {
+      "id": "wireguard-latency",
+      "unit": "microseconds, p95",
+      "baseline": [
+        285,
+        204,
+        166,
+        220,
+        211
+      ],
+      "candidate": [
+        227,
+        219,
+        218,
+        208,
+        176
+      ],
+      "verdict": "within-budget"
+    },
+    {
+      "id": "wireguard-memory",
+      "unit": "MiB sampled peak RSS",
+      "baseline": [
+        10.234375,
+        10.234375,
+        10.5625,
+        10.15625,
+        10.3125
+      ],
+      "candidate": [
+        10.4375,
+        10.5625,
+        10.359375,
+        10.453125,
+        10.328125
+      ],
+      "verdict": "within-budget"
+    },
+    {
+      "id": "xhttp-h1-throughput",
+      "unit": "MiB/s",
+      "baseline": [
+        59.45437173068698,
+        59.45241279946592,
+        58.84435209150297,
+        58.685264952034196,
+        59.224879073008026
+      ],
+      "candidate": [
+        59.187449380706994,
+        59.438552081171316,
+        58.81822215519013,
+        59.021025337554526,
+        58.945214533828754
+      ],
+      "verdict": "within-budget"
+    },
+    {
+      "id": "xhttp-h1-latency",
+      "unit": "microseconds, p95",
+      "baseline": [
+        34208,
+        33990,
+        34070,
+        33791,
+        33805
+      ],
+      "candidate": [
+        33830,
+        34017,
+        34161,
+        33689,
+        33800
+      ],
+      "verdict": "within-budget"
+    },
+    {
+      "id": "xhttp-h1-memory",
+      "unit": "MiB sampled peak RSS",
+      "baseline": [
+        15.546875,
+        15.640625,
+        15.703125,
+        15.21875,
+        16.875
+      ],
+      "candidate": [
+        16.421875,
+        15.65625,
+        15.671875,
+        15.578125,
+        15.609375
+      ],
+      "verdict": "within-budget"
+    },
+    {
+      "id": "xhttp-h2-throughput",
+      "unit": "MiB/s",
+      "baseline": [
+        1212.1393856030518,
+        1291.1996755336265,
+        1242.6695602227376,
+        1272.3098127870908,
+        1236.8636086099718
+      ],
+      "candidate": [
+        1322.4653270513063,
+        1237.689581651252,
+        1325.3485981324523,
+        1259.6163900280915,
+        1179.1435538600924
+      ],
+      "verdict": "within-budget"
+    },
+    {
+      "id": "xhttp-h2-latency",
+      "unit": "microseconds, p95",
+      "baseline": [
+        192,
+        158,
+        206,
+        181,
+        159
+      ],
+      "candidate": [
+        155,
+        197,
+        180,
+        197,
+        188
+      ],
+      "verdict": "within-budget"
+    },
+    {
+      "id": "xhttp-h2-memory",
+      "unit": "MiB sampled peak RSS",
+      "baseline": [
+        14.25,
+        17.734375,
+        13.9375,
+        14.5625,
+        17.296875
+      ],
+      "candidate": [
+        14.171875,
+        15.96875,
+        14.453125,
+        13.671875,
+        15.375
+      ],
+      "verdict": "within-budget"
+    },
+    {
+      "id": "xhttp-h3-throughput",
+      "unit": "MiB/s",
+      "baseline": [
+        424.63025496786815,
+        431.88588777205814,
+        407.2030941091692,
+        378.7289918205315,
+        392.7535183918771
+      ],
+      "candidate": [
+        425.82713640214763,
+        435.618474949458,
+        425.5873593904459,
+        422.4825927063579,
+        403.37989524616466
+      ],
+      "verdict": "within-budget"
+    },
+    {
+      "id": "xhttp-h3-latency",
+      "unit": "microseconds, p95",
+      "baseline": [
+        198,
+        199,
+        209,
+        214,
+        223
+      ],
+      "candidate": [
+        197,
+        180,
+        206,
+        220,
+        206
+      ],
+      "verdict": "within-budget"
+    },
+    {
+      "id": "xhttp-h3-memory",
+      "unit": "MiB sampled peak RSS",
+      "baseline": [
+        14.59375,
+        14.90625,
+        15.0,
+        15.03125,
+        14.9375
+      ],
+      "candidate": [
+        14.921875,
+        14.75,
+        14.5625,
+        15.0,
+        14.90625
+      ],
+      "verdict": "within-budget"
+    }
+  ]
+}

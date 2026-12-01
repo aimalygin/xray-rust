@@ -1,0 +1,33 @@
+{
+  "commit": "fbe58be6056c8ab8417e651dd7fef9e4ffdfbbbb",
+  "tree": "5fe9cb7f17b93ada2caaea4a497fc09f1b98d35b",
+  "lock_sha256": "2c73428d528461d5feb94d0ff2ddeb5aaa87d314c8b56e452044c1147d7bf77f",
+  "rustc": "rustc 1.96.0 (ac68faa20 2026-05-25)\nbinary: rustc\ncommit-hash: ac68faa20c58cbccd01ee7208bf3b6e93a7d7f96\ncommit-date: 2026-05-25\nhost: aarch64-apple-darwin\nrelease: 1.96.0\nLLVM version: 22.1.2\n",
+  "cargo": "cargo 1.96.0 (30a34c682 2026-05-25)\n",
+  "command": "cargo build --locked --release -p xray-cli",
+  "incremental": false,
+  "rustflags": null,
+  "path": "<perf>/bin/candidate",
+  "sha256": "b905d04e9a4c495ffb155907cf5bc0634867702ffee12ef150a2544b6ff379cf",
+  "isolated_target": true,
+  "workspace_packages_compiled": [
+    "crates/xray-cli",
+    "crates/xray-config",
+    "crates/xray-core-rs",
+    "crates/xray-proxy",
+    "crates/xray-routing",
+    "crates/xray-runtime",
+    "crates/xray-transport",
+    "crates/xray-tun",
+    "crates/xray-utls",
+    "crates/xray-vless-encryption",
+    "crates/xray-wireguard",
+    "vendor/gotatun",
+    "vendor/h2",
+    "vendor/h3",
+    "vendor/h3-quinn",
+    "vendor/quinn",
+    "vendor/quinn-proto",
+    "vendor/smoltcp"
+  ]
+}

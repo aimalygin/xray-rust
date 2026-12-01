@@ -1,0 +1,9 @@
+{
+  "apple/ios-wan-wireguard-idle": {
+    "exit": 0,
+    "fresh": true,
+    "sourcesBefore": 4,
+    "handshakesAfter": 2,
+    "newSources": 1
+  }
+}
