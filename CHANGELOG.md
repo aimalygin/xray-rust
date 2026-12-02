@@ -12,8 +12,9 @@ long-term supported release series.
 
 ## 0.11.0 - 2026-11-29
 
-Release candidate preparation; publication and exact-candidate release
-qualification are pending.
+Published on 2026-12-01 with exact-candidate release evidence and the
+owner-accepted limitations in the
+[0.11.0 release](https://github.com/aimalygin/xray-rust/releases/tag/v0.11.0).
 
 - A Hysteria2 outbound no longer refuses a new UDP flow once its UDP sessions
   are all taken. UDP has no close, so a flow whose app is done keeps its

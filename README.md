@@ -315,8 +315,8 @@ ID, endpoint, or subscription URL.
 Use [`xray-rust-kmp`](https://github.com/aimalygin/xray-rust-kmp) to import
 proxy links, start and stop the VPN tunnel, and observe its state from shared
 Kotlin code. The Android engine uses the mobile SDK's `VpnService`. On iOS,
-the app controls a Swift Packet Tunnel extension. Build tag `v0.10.1` from
-source as a Gradle composite build. The [KMP setup guide](https://github.com/aimalygin/xray-rust-kmp/tree/v0.10.1#use-it-in-your-project)
+the app controls a Swift Packet Tunnel extension. Build tag `v0.11.0` from
+source as a Gradle composite build. The [KMP setup guide](https://github.com/aimalygin/xray-rust-kmp/tree/v0.11.0#use-it-in-your-project)
 includes the Gradle configuration and iOS Swift package requirements.
 
 ### Android
@@ -329,7 +329,7 @@ release also carries the standalone AAR:
 
 ```kotlin
 dependencies {
-    implementation("io.github.aimalygin:xray-rust-mobile:0.10.1")
+    implementation("io.github.aimalygin:xray-rust-mobile:0.11.0")
 }
 ```
 
@@ -362,7 +362,7 @@ Add the Swift Package:
 dependencies: [
     .package(
         url: "https://github.com/aimalygin/xray-rust-mobile.git",
-        exact: "0.10.1"
+        exact: "0.11.0"
     ),
 ]
 ```
