@@ -3,15 +3,15 @@
 Preparation started on 2026-11-27 on the owner's word, with `main` at
 `880c680176199341a7994bb352e503755ae44222`.
 
-**Status: the owner accepted the evidence contract below on 2026-11-28 and
-closed the scope on 2026-11-29.** The candidate is the merge commit of the
-pull request that carries the release commit. Nothing is bound to it until
-it is on `main`.
-On 2026-11-29 the owner had the release driven through to publication
-without further go-aheads. Two steps stay theirs: the iPhone network
-switches, and the approval of the `maven-central` environment. The shared steps are in the
-[release process](release-process.md); this page holds what is specific to
-0.11.0.
+**Status: 0.11.0 is published.** The core on 2026-12-01; the SDK, its
+Maven Central package and the KMP library on 2026-12-02 (UTC). See
+[Publication](#publication). The owner accepted the evidence contract below
+on 2026-11-28, closed the scope on 2026-11-29 and had the release driven
+through to publication; the iPhone network switches and the approval of the
+`maven-central` environment stayed theirs. The candidate is
+`fbe58be6056c8ab8417e651dd7fef9e4ffdfbbbb`, the merge of #394. The shared
+steps are in the [release process](release-process.md); this page holds what
+is specific to 0.11.0.
 
 ## Decisions so far
 
@@ -322,6 +322,103 @@ SDK publishes.
 [xray-rust-kmp#4](https://github.com/aimalygin/xray-rust-kmp/pull/4) then
 moves to the SDK release.
 
+## Publication
+
+The owner had the release driven through to publication on 2026-11-29
+(«А ты можешь все до релиза довести в автоматическом режиме? Я буду нужен
+только для тестов на iphone когда надо переключать, на все остальное у тебя
+есть доступы и разрешения»). On 2026-12-01 the owner answered «Да, публикуй и
+вливай» to «Выпускать 0.11.0 с этими ограничениями и публиковать
+свидетельства?», which also covered the merges of this release's pull
+requests. The `maven-central` environment was approved by the owner in the
+workflow run.
+
+**Candidates.**
+
+- The first candidate, `602501cbcc83127486588fc50f1b2f9302d90039` (the merge
+  of #388), failed Android's Hysteria2 resource stress: 62 to 64 of 480 UDP
+  exchanges per burst. The owner had it fixed before the release («Чинить до
+  релиза»), and [#394](https://github.com/aimalygin/xray-rust/pull/394) did.
+- The candidate is `fbe58be6056c8ab8417e651dd7fef9e4ffdfbbbb` (tree
+  `5fe9cb7f17b93ada2caaea4a497fc09f1b98d35b`), the merge of #394. The whole
+  campaign was made again on it («Целиком заново»).
+
+**Core.**
+
+- Full CI on the candidate: run
+  [46578551614](https://github.com/aimalygin/xray-rust/actions/runs/46578551614).
+  Every job that runs on `main` passed.
+- Evidence on `main`: [#396](https://github.com/aimalygin/xray-rust/pull/396),
+  merge `409929086deec2b07d7dc6892c263e1cd5fe43ae`. `v011-release-evidence.yml`
+  passed on the candidate, run 46708774210, with the archive
+  `ad11b810422ea46659fc9800d1e40ad0d9842d31d51e3b15356291c79ed7bf09`. The
+  [report](device-results/2026-12-01-v0110-candidate/README.md) and the
+  [decision record](releases/v0.11.0-owner-decisions.json) list the results
+  and the accepted limitations.
+- Tag `v0.11.0`: annotated, tag object
+  `e7fbccaf8de6dd52d98b31e5f96f73de1f8d26f3`, at the candidate.
+- Tag CI, run 46709668358, passed its four gates: the tag and changelog, the
+  tag's own history, the device evidence again, and the binding to candidate
+  CI run 46578551614.
+- [GitHub release](https://github.com/aimalygin/xray-rust/releases/tag/v0.11.0),
+  published 2026-12-01 18:04Z. It carries the source archive, the evidence
+  archive, the report, the validation records and `SHA256SUMS`, made by
+  `scripts/make-release-records.py`. Every uploaded file was downloaded again
+  and checked before publishing.
+
+**SDK (xray-rust-mobile).**
+
+- The pin moved to the core candidate in
+  [#65](https://github.com/aimalygin/xray-rust-mobile/pull/65) and to the core
+  tag in [#66](https://github.com/aimalygin/xray-rust-mobile/pull/66). Prepare
+  release, run 46722403401, built the Apple artifact from `116006f0` (SHA-256
+  `3c003d328302bf4065e6eabc7d17e30c5e686f60b25872c4a6ebae7a0e713738`). The
+  workflow pushed the lock branch but could not open its pull request, which
+  was opened by hand:
+  [#67](https://github.com/aimalygin/xray-rust-mobile/pull/67), merge
+  `d8d86ff9851d6c0a23967765960ea7e4bbfb78f6`.
+- Tag `v0.11.0`: tag object `5dc6e84a178f2c67a0ee315d8be2c17687e8860a`, commit
+  `d8d86ff9851d6c0a23967765960ea7e4bbfb78f6`.
+- Release run 46765983279 published the
+  [GitHub release](https://github.com/aimalygin/xray-rust-mobile/releases/tag/v0.11.0)
+  on 2026-12-02 02:30Z and the GitHub Packages coordinate, and, after the
+  owner's approval, `io.github.aimalygin:xray-rust-mobile:0.11.0` on Maven
+  Central at 02:42Z. Central's AAR is byte-identical to the GitHub release
+  asset (`fe9d2f14f2a44f5e14bfcd42a50e5c8e393f0c9178dcb61ce125fdcf77e48bbc`).
+  The run itself ends failed: its Central job stops waiting after ten
+  minutes, at 02:42:23Z, and Central published the bundle seconds later, as
+  for 0.10.0. A published version is not retried.
+- The run's `maven-publish` job failed twice before uploading anything, in the
+  step that rebuilds the publication to compare it: on those runners Maven
+  Central did not answer, so Gradle took the Kotlin Android plugin's marker POM
+  from the Gradle Plugin Portal, which differs from the POM the dependency
+  verification pins. The third attempt, on another runner, passed; the draft
+  release was not touched in between.
+- Clean consumers passed: SwiftPM at exactly 0.11.0 (the tagged commit and the
+  locked XCFramework; a release build reports C ABI 1.18 with the worker-count
+  capability), and the SDK's minified Gradle consumer resolving the coordinate
+  from Maven Central alone with strict dependency verification.
+
+**KMP (xray-rust-kmp).**
+
+A tag and a GitHub release, without Maven Central, as for 0.10.0 and 0.10.1.
+
+- [xray-rust-kmp#4](https://github.com/aimalygin/xray-rust-kmp/pull/4) adds
+  the capability bits up to ABI 1.18, documents the worker-count overrides,
+  pins SDK 0.11.0 and makes the library version 0.11.0; merge
+  `f96ae8e6e4e049105896085f8e9773826cee89be`. Its CI built the library, ran
+  its tests, verified the pinned AAR, linked both iOS frameworks and built
+  both samples.
+- Tag `v0.11.0`: tag object `b02944a1baf07181b6def21f755741b4e7e8f889`, at
+  that merge.
+- [GitHub release](https://github.com/aimalygin/xray-rust-kmp/releases/tag/v0.11.0),
+  published 2026-12-02 04:39Z. The library has not been run on a device.
+
+**README.** The core's and the SDK's
+([xray-rust-mobile#68](https://github.com/aimalygin/xray-rust-mobile/pull/68),
+merge `d280d4deb15fb646c62916feffa2043db4771b91`) install examples name SDK
+0.11.0 and point to the KMP tag `v0.11.0`.
+
 ## Remaining work, in order
 
 1. ~~The owner accepts the contract and answers the open question.~~ Done
@@ -334,10 +431,11 @@ moves to the SDK release.
    - the regenerated configuration contract.
 
    Then the full release CI on the candidate.
-4. `xray-rust-mobile` pins the candidate and adds the `v011` selector; SDK CI
-   passes.
-5. The device and host campaign on the candidate, the archive, and
-   `v011-release-evidence.yml`.
-6. Owner decisions, the tag, the core release, the SDK release (Maven Central
-   approval is the owner's), then the KMP library.
+4. ~~`xray-rust-mobile` pins the candidate and adds the `v011` selector; SDK
+   CI passes.~~ Done on 2026-12-01 in xray-rust-mobile#65.
+5. ~~The device and host campaign on the candidate, the archive, and
+   `v011-release-evidence.yml`.~~ Done on 2026-12-01 in #396.
+6. ~~Owner decisions, the tag, the core release, the SDK release (Maven
+   Central approval is the owner's), then the KMP library.~~ Done; see
+   [Publication](#publication).
 7. After 0.11.0: #383's measurement with the screen off.
