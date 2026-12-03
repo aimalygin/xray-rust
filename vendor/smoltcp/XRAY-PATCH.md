@@ -52,7 +52,7 @@ Upstream's licenses are unchanged.
 
 ## Package
 
-The copy is the package `xray-smoltcp` 0.14.1: smoltcp 0.14.0, fork release 1
+The copy is the package `xray-smoltcp` 0.14.2: smoltcp 0.14.0, fork release 2
 (`docs/vendored-forks.md`). The library is still named `smoltcp`.
 `XRAY-PATCH.diff` carries that in three more files: the manifest, the root
 entry of `Cargo.lock`, and a notice above upstream's README. The manifest
@@ -248,3 +248,49 @@ shrunk only once its data is acknowledged, refuses larger storage, sends from
 where the stream left off once grown again, and keeps a FIN in flight working.
 The selected-feature library suite runs 477 tests and the default-feature suite
 707.
+
+## An ACK without delay in a gap the assembler dropped
+
+The assembler records a bounded number of out-of-order ranges: four by
+default, `assembler-max-segment-count-32` at most. A segment that would need
+one more is dropped and answered with a duplicate ACK (see above), and the gap
+in front of it is forgotten with it. Upstream acknowledges at once a segment
+that fills a gap the assembler shows, as RFC 5681 section 4.2 asks. It does
+not for the forgotten one: the peer resends into it, each of those segments
+arrives in order with the assembler empty, and its ACK waits for the delayed
+ACK timer, 10 ms by default, unless more than a segment's worth of data
+arrives first. A peer that resends one segment for each ACK that moves
+forward, as a NewReno sender does on a partial ACK and as Xray-core's own TCP
+does, therefore refills the gap at one segment per delay: about 110 KiB/s on a
+loopback, and one segment per round trip plus the delay on a real path.
+Xray-core's MASQUE server drops the tail of a 512-packet queue, which leaves
+hundreds of small holes; one download flow through it stopped for 1.5 to 3
+seconds at every such loss.
+
+`Socket::set_quick_ack` is off by default, and then nothing here applies: the
+socket keeps no state for it and delays its ACKs as upstream does. A socket
+that asks for it remembers `rx_high`, the end of the highest data the peer was
+seen to send inside the window, whether the assembler kept that segment or
+dropped it. A segment that arrives while the data in order ends short of
+`rx_high` fills all or part of a gap, recorded or not, and is answered with an
+ACK at once, by the same reply upstream gives for a recorded gap. The segment
+that closes the gap is answered that way too; what follows it in order is
+delayed again. `rx_high` never passes the right edge of the window, so a peer
+can make the socket acknowledge without delay for one window of data at most.
+The setting outlives `reset`; `rx_high` does not. It costs eight bytes per
+socket.
+
+The adapter's sockets ask for it, for WireGuard and for a CONNECT-IP tunnel
+alike, and the adapter builds this crate with 32 ranges, so that less is
+dropped and resent to begin with. The sockets that terminate the TUN link in
+`xray-core-rs` do not ask for it.
+
+Tests cover a gap past the assembler's ranges refilled one segment at a time,
+with the sequence numbers taken across both wraps, the delayed ACK of data in
+order before and after such a gap, a gap the assembler records, which is
+answered as without the setting, the setting disabled and a reset. One more
+runs the forgotten gap on a socket that did not ask and finds what upstream
+does: one segment per delay. The crate's own tests are built with four ranges
+whatever the feature (`config` is fixed under `cfg(test)`), so the adapter
+has a wire test of its own with 32. The selected-feature library suite runs
+482 tests and the default-feature suite 712.

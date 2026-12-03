@@ -2610,6 +2610,295 @@
      fn test_established_recv_empty_storage_preserves_reassembly() {
          let mut s = socket_established_with_buffer_sizes(64, 64);
          let put = |s: &mut TestSocket, offset, payload| {
+--- a/src/socket/tcp.rs
++++ b/src/socket/tcp.rs
+@@ -558,6 +558,16 @@
+     /// Delayed ack timer. If set, packets containing exclusively
+     /// ACK or window updates (ie, no data) won't be sent until expiry.
+     ack_delay_timer: AckDelayTimer,
++    /// Whether an ACK is sent without delay while the peer is known to have
++    /// sent past what was received in order (`set_quick_ack`). While it is
++    /// off `rx_high` stays `None` and ACKs are delayed as upstream delays
++    /// them.
++    quick_ack: bool,
++    /// With `quick_ack`: the end of the highest data the peer was seen to
++    /// send inside the window, whether the assembler kept it or not. What
++    /// lies between the data received in order and this is a gap, also when
++    /// the assembler had no room to record it.
++    rx_high: Option<TcpSeqNumber>,
+ 
+     /// Used for rate-limiting: No more challenge ACKs will be sent until this instant.
+     challenge_ack_timer: Instant,
+@@ -651,6 +661,8 @@
+             timeout_recover: None,
+             ack_delay: Some(ACK_DELAY_DEFAULT),
+             ack_delay_timer: AckDelayTimer::Idle,
++            quick_ack: false,
++            rx_high: None,
+             challenge_ack_timer: Instant::from_secs(0),
+             nagle: true,
+             tsval_generator: None,
+@@ -972,6 +984,42 @@
+         self.ack_delay = duration
+     }
+ 
++    /// Acknowledge without delay while the peer is known to be ahead of what was
++    /// received in order.
++    ///
++    /// Off by default, and then an ACK is delayed as upstream delays it: a segment
++    /// that arrives in order is acknowledged at once only when the assembler holds
++    /// data beyond it, or when more than one segment's worth is unacknowledged.
++    ///
++    /// The assembler records a bounded number of gaps. A segment that would need
++    /// one more is dropped and answered with a duplicate ACK, and the gap in front
++    /// of it is forgotten. The peer then resends into that gap, and where it resends
++    /// one segment for each ACK that moves forward, each of those segments arrives
++    /// in order and alone, so its ACK would wait for the [ack delay](#method.set_ack_delay):
++    /// the gap is refilled at one segment per delay.
++    ///
++    /// When enabled, the socket remembers the end of the highest data the peer was
++    /// seen to send inside the window, kept or dropped. While the data received in
++    /// order ends short of it, a segment that fills part of the gap is acknowledged
++    /// at once (RFC 5681 section 4.2), and the ACK is delayed again once the gap
++    /// is closed.
++    ///
++    /// The setting outlives the connection. Disabling it forgets a gap in progress.
++    pub fn set_quick_ack(&mut self, enabled: bool) {
++        self.quick_ack = enabled;
++        if !enabled {
++            self.rx_high = None;
++        }
++    }
++
++    /// Return whether an ACK is sent without delay while the peer is known to be
++    /// ahead of what was received in order.
++    ///
++    /// See also the [set_quick_ack](#method.set_quick_ack) method.
++    pub fn quick_ack(&self) -> bool {
++        self.quick_ack
++    }
++
+     /// Enable or disable Nagle's Algorithm.
+     ///
+     /// Also known as "tinygram prevention". By default, it is enabled.
+@@ -1140,6 +1188,7 @@
+         self.remote_mss = DEFAULT_MSS;
+         self.remote_last_ts = None;
+         self.ack_delay_timer = AckDelayTimer::Idle;
++        self.rx_high = None;
+         self.challenge_ack_timer = Instant::from_secs(0);
+         self.pending_fast_retransmit = false;
+         self.recover = None;
+@@ -2540,6 +2589,20 @@
+         let payload_len = payload.len();
+         if payload_len == 0 {
+             return None;
++        }
++
++        // Whether the peer was already known to have sent past the data in
++        // order when this segment arrived: there is a gap, and the segment
++        // either fills part of it or lies beyond it.
++        let in_gap = self.rx_high.is_some_and(|high| window_start < high);
++        // The peer has sent at least as far as this segment ends. Should the
++        // assembler have no room for the segment below, the gap in front of
++        // it is forgotten with it: this is what remembers that there is one.
++        if self.quick_ack {
++            let segment_end = window_start + payload_offset + payload_len;
++            if self.rx_high.is_none_or(|high| segment_end > high) {
++                self.rx_high = Some(segment_end);
++            }
+         }
+ 
+         let assembler_was_empty = self.assembler.is_empty();
+@@ -2621,7 +2684,11 @@
+         // Per RFC 5681, we should send an immediate ACK when either:
+         //  1) an out-of-order segment is received, or
+         //  2) a segment arrives that fills in all or part of a gap in sequence space.
+-        if !self.assembler.is_empty() || !assembler_was_empty {
++        // The assembler shows the gaps it records. `in_gap` stands for one it
++        // had no room to record: the peer is resending into it, and where it
++        // resends one segment for each ACK that moves forward, a delayed ACK
++        // would hold every one of those segments back by the delay.
++        if !self.assembler.is_empty() || !assembler_was_empty || in_gap {
+             // Note that we change the transmitter state here.
+             // This is fine because smoltcp assumes that it can always transmit zero or one
+             // packets for every packet it receives.
+@@ -10972,8 +11039,175 @@
+                 ..RECV_TEMPL
+             })
+         );
++    }
++
++    /// One octet of data at `offset` from `start`.
++    fn octet_at(start: TcpSeqNumber, offset: usize) -> TcpRepr<'static> {
++        TcpRepr {
++            seq_number: start + offset,
++            ack_number: Some(LOCAL_SEQ + 1),
++            payload: &b"a"[..],
++            ..SEND_TEMPL
++        }
++    }
++
++    /// A socket that delays its ACKs, whose peer sent every second octet from
++    /// `start` on until the assembler had no room for one more, which the
++    /// socket therefore dropped, and then the octets in between up to the
++    /// last one the assembler held. The data in order now ends at the
++    /// returned offset from `start`, the assembler is empty, and the peer has
++    /// sent two octets more: the one at that offset has not arrived, and the
++    /// one behind it is the one that was dropped.
++    fn socket_with_forgotten_gap(start: TcpSeqNumber, quick_ack: bool) -> (TestSocket, usize) {
++        let count = crate::config::ASSEMBLER_MAX_SEGMENT_COUNT;
++        let mut s = socket_established_with_buffer_sizes(64, count * 4 + 64);
++        s.remote_seq_no = start;
++        s.remote_last_ack = Some(start);
++        s.set_ack_delay(Some(ACK_DELAY_DEFAULT));
++        s.set_quick_ack(quick_ack);
++        for n in 0..=count {
++            let reply = send(&mut s, Instant::ZERO, &octet_at(start, 2 * n + 1))
++                .expect("a segment beyond a hole is answered with a duplicate ACK");
++            assert_eq!(reply.ack_number, Some(start));
++        }
++        assert_eq!(s.assembler.iter_data().count(), count);
++        for n in 0..count {
++            let reply = send(&mut s, Instant::ZERO, &octet_at(start, 2 * n))
++                .expect("a segment that fills a recorded hole is acknowledged at once");
++            assert_eq!(reply.ack_number, Some(start + 2 * n + 2));
++        }
++        assert!(s.assembler.is_empty());
++        assert_eq!(s.remote_seq_no + s.rx_buffer.len(), start + 2 * count);
++        // The replies above did not go through `dispatch`, which is what
++        // stops the delayed ACK timer.
++        s.ack_delay_timer = AckDelayTimer::Idle;
++        (s, 2 * count)
++    }
++
++    #[track_caller]
++    fn recv_ack(s: &mut TestSocket, millis: i64, ack_number: TcpSeqNumber) {
++        recv(s, Instant::from_millis(millis), |result| {
++            let repr = result.expect("an ACK is sent");
++            assert!(repr.payload.is_empty());
++            assert_eq!(repr.ack_number, Some(ack_number));
++        });
+     }
+ 
++    #[test]
++    fn test_quick_ack_acknowledges_at_once_in_a_gap_the_assembler_forgot() {
++        // The last two start points take the sequence numbers across a wrap.
++        for start in [
++            REMOTE_SEQ + 1,
++            TcpSeqNumber(-4),
++            TcpSeqNumber(i32::MAX - 3),
++        ] {
++            let (mut s, gap) = socket_with_forgotten_gap(start, true);
++            assert_eq!(s.rx_high, Some(start + gap + 2));
++
++            // The peer resends into the gap. The segment arrives in order
++            // and alone, and the assembler knows of no hole: it is the
++            // octet remembered beyond it that makes the ACK immediate.
++            let reply = send(&mut s, Instant::ZERO, &octet_at(start, gap))
++                .expect("a segment that fills part of a forgotten gap is acknowledged at once");
++            assert_eq!(reply.ack_number, Some(start + gap + 1));
++            assert!(reply.payload.is_empty());
++            recv_nothing!(s);
++
++            // So is the ACK of the segment that fills the rest of the gap.
++            let reply = send(&mut s, Instant::ZERO, &octet_at(start, gap + 1))
++                .expect("the segment that closes a forgotten gap is acknowledged at once");
++            assert_eq!(reply.ack_number, Some(start + gap + 2));
++            recv_nothing!(s);
++
++            // Nothing is missing any more: the ACK of what follows waits
++            // for the timer, here and on the next segment.
++            for (n, millis) in [(2, 0), (3, 20)] {
++                send!(s, time millis, octet_at(start, gap + n));
++                assert_eq!(s.rx_high, Some(start + gap + n + 1));
++                recv_nothing!(s, time millis);
++                recv_nothing!(s, time millis + 9);
++                recv_ack(&mut s, millis + 10, start + gap + n + 1);
++            }
++        }
++    }
++
++    #[test]
++    fn test_quick_ack_delays_the_ack_of_data_in_order() {
++        let mut s = socket_established();
++        s.set_ack_delay(Some(ACK_DELAY_DEFAULT));
++        s.set_quick_ack(true);
++        for (n, millis) in [(0, 0), (1, 20)] {
++            send!(s, time millis, octet_at(REMOTE_SEQ + 1, n));
++            assert_eq!(s.rx_high, Some(REMOTE_SEQ + 1 + n + 1));
++            recv_nothing!(s, time millis);
++            recv_nothing!(s, time millis + 9);
++            recv_ack(&mut s, millis + 10, REMOTE_SEQ + 1 + n + 1);
++        }
++    }
++
++    #[test]
++    fn test_quick_ack_changes_nothing_for_a_gap_the_assembler_records() {
++        for quick_ack in [false, true] {
++            let mut s = socket_established();
++            s.set_ack_delay(Some(ACK_DELAY_DEFAULT));
++            s.set_quick_ack(quick_ack);
++            let start = REMOTE_SEQ + 1;
++
++            // Out of order: a duplicate ACK in reply.
++            let reply = send(&mut s, Instant::ZERO, &octet_at(start, 1)).unwrap();
++            assert_eq!(reply.ack_number, Some(start));
++            recv_nothing!(s);
++
++            // The hole is filled: the ACK is the reply to that segment, and
++            // no second one follows it.
++            let reply = send(&mut s, Instant::ZERO, &octet_at(start, 0)).unwrap();
++            assert_eq!(reply.ack_number, Some(start + 2));
++            recv_nothing!(s);
++
++            // What follows in order is delayed.
++            send!(s, octet_at(start, 2));
++            recv_nothing!(s);
++            recv_nothing!(s, time 9);
++            recv_ack(&mut s, 10, start + 3);
++        }
++    }
++
++    #[test]
++    fn test_without_quick_ack_a_forgotten_gap_is_refilled_at_one_segment_per_delay() {
++        let start = REMOTE_SEQ + 1;
++        let (mut s, gap) = socket_with_forgotten_gap(start, false);
++        assert!(!s.quick_ack());
++        assert_eq!(s.rx_high, None);
++
++        // As upstream: each segment the peer resends into the gap arrives in
++        // order with the assembler empty, and its ACK waits for the timer.
++        for (n, millis) in [(0, 0), (1, 20)] {
++            send!(s, time millis, octet_at(start, gap + n));
++            recv_nothing!(s, time millis);
++            recv_nothing!(s, time millis + 9);
++            recv_ack(&mut s, millis + 10, start + gap + n + 1);
++        }
++    }
++
++    #[test]
++    fn test_quick_ack_forgets_the_gap_when_disabled_or_reset() {
++        let start = REMOTE_SEQ + 1;
++        let (mut s, gap) = socket_with_forgotten_gap(start, true);
++        s.set_quick_ack(false);
++        assert_eq!(s.rx_high, None);
++        send!(s, octet_at(start, gap));
++        recv_nothing!(s);
++        recv_nothing!(s, time 9);
++        recv_ack(&mut s, 10, start + gap + 1);
++
++        // The setting outlives the connection; what it knew of the peer does
++        // not.
++        let (mut s, _) = socket_with_forgotten_gap(start, true);
++        s.reset();
++        assert!(s.quick_ack());
++        assert_eq!(s.rx_high, None);
++    }
++
+     // =========================================================================================//
+     // Tests for Nagle's Algorithm
+     // =========================================================================================//
 --- a/src/storage/ring_buffer.rs
 +++ b/src/storage/ring_buffer.rs
 @@ -111,6 +111,30 @@
@@ -2687,7 +2976,7 @@
 -name = "smoltcp"
 +name = "xray-smoltcp"
 -version = "0.14.0"
-+version = "0.14.1"
++version = "0.14.2"
  authors = ["whitequark <whitequark@whitequark.org>"]
  build = "build.rs"
 +exclude = [
@@ -2752,7 +3041,7 @@
  
  [[package]]
 +name = "xray-smoltcp"
-+version = "0.14.1"
++version = "0.14.2"
 +dependencies = [
 + "bitflags 1.1.0",
 + "byteorder",
@@ -2789,11 +3078,11 @@
 +The library is still named `smoltcp`:
 +
 +```toml
-+smoltcp = { package = "xray-smoltcp", version = "0.14.1" }
++smoltcp = { package = "xray-smoltcp", version = "0.14.2" }
 +```
 +
 +The patch number of a version is smoltcp's patch release times 100 plus the
-+fork's release: `0.14.1` is smoltcp 0.14.0, fork release 1.
++fork's release: `0.14.2` is smoltcp 0.14.0, fork release 2.
 +`XRAY-PATCH.md` in this package describes every change, and `XRAY-PATCH.diff`
 +is the whole difference from the crates.io archive of smoltcp 0.14.0.
 +
