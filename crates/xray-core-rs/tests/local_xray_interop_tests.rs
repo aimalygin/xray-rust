@@ -3240,12 +3240,19 @@ async fn run_local_xray_xhttp_interop(case: XhttpInteropCase) {
     run_local_xray_xhttp_interop_with_noise(case, false).await;
 }
 async fn run_local_xray_xhttp_interop_with_noise(case: XhttpInteropCase, noise: bool) {
-    run_local_xray_xhttp_interop_with(case, noise, "POST").await;
+    run_local_xray_xhttp_interop_with(case, noise, "POST", None).await;
 }
+
+/// Where a packet-up scenario carries its uplink when not in the POST body:
+/// the client's placement, its name in Xray's JSON, and the key both sides
+/// use.
+type XhttpInteropUplinkData = (XhttpUplinkDataPlacement, &'static str, &'static str);
+
 async fn run_local_xray_xhttp_interop_with(
     case: XhttpInteropCase,
     noise: bool,
     uplink_http_method: &str,
+    uplink_data: Option<XhttpInteropUplinkData>,
 ) {
     let xray_checkout = resolve_xray_checkout();
     let (server_security, tls_alpn, client_security) = match case.security {
@@ -3295,7 +3302,7 @@ async fn run_local_xray_xhttp_interop_with(
     let mode = xhttp_mode_name(case.mode);
     let xray = timeout(
         Duration::from_secs(60),
-        start_xray_vless_server(
+        start_xray_vless_server_customized(
             &xray_checkout,
             XrayVlessServerConfig {
                 security: server_security,
@@ -3305,6 +3312,15 @@ async fn run_local_xray_xhttp_interop_with(
                     tls_alpn,
                 },
                 flow: None,
+            },
+            |json| {
+                // The server reads the uplink from where its own setting
+                // says, whatever the request carries.
+                if let Some((_, placement, key)) = uplink_data {
+                    let xhttp = &mut json["inbounds"][0]["streamSettings"]["xhttpSettings"];
+                    xhttp["uplinkDataPlacement"] = placement.into();
+                    xhttp["uplinkDataKey"] = key.into();
+                }
             },
         ),
     )
@@ -3316,6 +3332,10 @@ async fn run_local_xray_xhttp_interop_with(
         unreachable!("rust_xhttp_core_config builds an XHTTP outbound");
     };
     xhttp.uplink_http_method = uplink_http_method.to_owned();
+    if let Some((placement, _, key)) = uplink_data {
+        xhttp.uplink_data_placement = placement;
+        xhttp.uplink_data_key = key.to_owned();
+    }
     if noise {
         let raw = serde_json::json!({"outbounds":[{"protocol":"freedom","streamSettings":{"network":"xhttp","security":"tls","tlsSettings":{"serverName":"example.com","alpn":["h3"]},"finalmask":{"udp":[{"type":"noise","settings":{"noise":[{"type":"str","packet":"synthetic","delay":2},{"rand":"16-24","delay":1},{"type":"exp","packet":"<b 16 fe ff><t><c><rc 3-5><rd 2><n><r 4-8>","delay":1}]}}]}}}]});
         rust_config.outbounds[0].stream.udp_noise =
@@ -4780,10 +4800,52 @@ async fn xhttp_options_uplink_interop() {
         eprintln!("running XHTTP OPTIONS uplink case={id}");
         timeout(
             Duration::from_secs(60),
-            run_local_xray_xhttp_interop_with(case, false, "OPTIONS"),
+            run_local_xray_xhttp_interop_with(case, false, "OPTIONS", None),
         )
         .await
         .unwrap_or_else(|error| panic!("XHTTP OPTIONS case {id} timed out: {error}"));
+    }
+}
+
+/// With `uplinkDataPlacement` `header` or `cookie` a packet-up POST carries
+/// its payload in the request head and has no body. Go's HTTP/2 client ends
+/// such a request on its HEADERS frame. This client sent HEADERS and then
+/// `RST_STREAM`, so an H2 flow failed on its first uplink POST, and nothing
+/// ran either placement against Xray-core. H1 and H3 end an empty body in
+/// their own way and are here to show that they carry a flow too.
+#[tokio::test]
+#[ignore = "requires pinned Xray-core checkout/binary"]
+async fn xhttp_packet_up_uplink_in_headers_and_cookies_interop() {
+    for (id, uplink_data) in [
+        (
+            "h2-tls-packet-up",
+            (XhttpUplinkDataPlacement::Header, "header", "X-Data"),
+        ),
+        (
+            "h2-tls-packet-up",
+            (XhttpUplinkDataPlacement::Cookie, "cookie", "x_data"),
+        ),
+        (
+            "h1-none-packet-up",
+            (XhttpUplinkDataPlacement::Header, "header", "X-Data"),
+        ),
+        (
+            "h3-tls-packet-up",
+            (XhttpUplinkDataPlacement::Header, "header", "X-Data"),
+        ),
+    ] {
+        let case = *XHTTP_INTEROP_CASES
+            .iter()
+            .find(|case| case.id == id)
+            .unwrap();
+        let placement = uplink_data.1;
+        eprintln!("running XHTTP uplink-in-{placement} case={id}");
+        timeout(
+            Duration::from_secs(60),
+            run_local_xray_xhttp_interop_with(case, false, "POST", Some(uplink_data)),
+        )
+        .await
+        .unwrap_or_else(|error| panic!("XHTTP {placement} case {id} timed out: {error}"));
     }
 }
 
