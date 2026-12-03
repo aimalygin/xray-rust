@@ -1289,7 +1289,22 @@ impl XhttpTransport {
                     client.h2_client(Arc::clone(&dial)).await?
                 };
                 let request = h2_request(&prepared.request, &self.endpoint, Some(body.len()))?;
-                match checkout.client.start_streaming(request).await {
+                // Go's HTTP/2 client ends a bodyless request on its HEADERS
+                // frame; header/cookie data placement has no body at all.
+                let started = if body.is_empty() {
+                    checkout
+                        .client
+                        .start_fixed(request, Bytes::new())
+                        .await
+                        .map(|pending| (None, pending))
+                } else {
+                    checkout
+                        .client
+                        .start_streaming(request)
+                        .await
+                        .map(|(upload, pending)| (Some(upload), pending))
+                };
+                match started {
                     Ok((upload, pending)) => return Ok((checkout, upload, pending)),
                     Err(error)
                         if !force_fresh
@@ -1304,7 +1319,7 @@ impl XhttpTransport {
             }
         }
         .await;
-        let (checkout, mut upload, pending) = match exchange {
+        let (checkout, upload, pending) = match exchange {
             Ok(exchange) => exchange,
             Err(error) => {
                 let _ = uploaded.send(Err(StoredFailure::from_error(&error)));
@@ -1318,13 +1333,12 @@ impl XhttpTransport {
 
         let mut uploaded = Some(uploaded);
         let mut upload_future = Box::pin(async move {
-            if body.is_empty() {
-                upload.shutdown().await.map_err(XhttpTransportError::Io)
-            } else {
-                upload
+            match upload {
+                Some(mut upload) => upload
                     .send_owned(body)
                     .await
-                    .map_err(XhttpTransportError::Http2)
+                    .map_err(XhttpTransportError::Http2),
+                None => Ok(()),
             }
         });
         let mut response_future = Box::pin(pending.open());
