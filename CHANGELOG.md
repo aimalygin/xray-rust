@@ -10,6 +10,33 @@ long-term supported release series.
 
 ## Unreleased
 
+- An XHTTP packet-up flow over HTTP/2 or HTTP/3 no longer allocates
+  `scMaxEachPostBytes` (1,000,000 bytes by default) when it opens, and a POST
+  no longer keeps its body until its response has been read. Every such flow
+  held a zero-filled buffer of the POST ceiling for as long as it lived, used
+  or not, and each uploaded POST held its body until the server answered: up
+  to `scMaxBufferedPosts` (30) of them per flow when the server answers slower
+  than the client uploads. Packet-up is the mode `auto` selects without
+  REALITY. The body buffer now starts at 8 KiB and grows only while uplink
+  bytes are waiting, and it moves into the request instead of being copied
+  twice. An idle flow measures 33 KiB of heap on HTTP/2 and 41 KiB on HTTP/3
+  instead of about 1,000 KiB, and an uploaded 1,000,000-byte POST awaiting its
+  response 5 KiB and 16 KiB instead of about 990 KiB, the test server's share
+  included. The size of the POSTs, their number and the interval between them
+  are unchanged, and so is HTTP/1.1, whose buffer has grown with the data
+  since 0.4.0 (#398).
+- XHTTP packet-up over HTTP/2 works with `uplinkDataPlacement` `header` or
+  `cookie`. The payload then travels in the request head and the POST has no
+  body. Since 0.5.0 the client sent such a request's HEADERS frame and then
+  `RST_STREAM(CANCEL)`, so the flow failed on its first uplink POST. The
+  request now ends on its HEADERS frame, with `END_STREAM` and no DATA frame,
+  as Xray-core's does (#398).
+- `xray-core-rs` compiles for Linux musl targets such as
+  `aarch64-unknown-linux-musl`. musl declares the control-message lengths that
+  the TPROXY UDP path reads from `recvmsg` (`msg_controllen` and `cmsg_len`)
+  as `socklen_t` where glibc has `size_t`, and the build failed on the
+  mismatch. glibc builds are unchanged (#399).
+
 ## 0.11.0 - 2026-11-29
 
 Published on 2026-12-01 with exact-candidate release evidence and the
