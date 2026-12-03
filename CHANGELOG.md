@@ -17,14 +17,14 @@ long-term supported release series.
   or not, and each uploaded POST held its body until the server answered: up
   to `scMaxBufferedPosts` (30) of them per flow when the server answers slower
   than the client uploads. Packet-up is the mode `auto` selects without
-  REALITY. The body buffer now starts at 8 KiB and grows only while uplink
-  bytes are waiting, and it moves into the request instead of being copied
-  twice. An idle flow measures 33 KiB of heap on HTTP/2 and 41 KiB on HTTP/3
-  instead of about 1,000 KiB, and an uploaded 1,000,000-byte POST awaiting its
-  response 5 KiB and 16 KiB instead of about 990 KiB, the test server's share
-  included. The size of the POSTs, their number and the interval between them
-  are unchanged, and so is HTTP/1.1, whose buffer has grown with the data
-  since 0.4.0 (#398).
+  REALITY. A flow now takes a body buffer when uplink bytes arrive: it starts
+  at 8 KiB and doubles only while more are waiting, and it moves into the
+  request instead of being copied twice. An idle flow measures 25 KiB of heap
+  on HTTP/2 and 33 KiB on HTTP/3 instead of about 1,000 KiB, and an uploaded
+  1,000,000-byte POST awaiting its response 5 KiB and 17 KiB instead of about
+  990 KiB, the test server's share included. The size of the POSTs, their
+  number and the interval between them are unchanged, and so is HTTP/1.1,
+  whose buffer has grown with the data since 0.4.0 (#398).
 - XHTTP packet-up over HTTP/2 works with `uplinkDataPlacement` `header` or
   `cookie`. The payload then travels in the request head and the POST has no
   body. Since 0.5.0 the client sent such a request's HEADERS frame and then

@@ -22,12 +22,12 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 use async_compression::tokio::bufread::GzipDecoder;
-use bytes::Bytes;
+use bytes::{BufMut, Bytes};
 use futures_util::task::AtomicWaker;
 use http::{header, HeaderName, HeaderValue, Method, Request, Version};
 use rand::{rngs::OsRng, RngCore};
 use thiserror::Error;
-use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt, BufReader, ReadBuf};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader, ReadBuf};
 use tokio::sync::{oneshot, watch, Mutex as AsyncMutex};
 use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::Instant;
@@ -1036,7 +1036,7 @@ impl XhttpTransport {
         let mut rotated_upload_usage = None;
         match self.http_version {
             XhttpHttpVersion::Http1 => loop {
-                let read = read_chunked_packet_input(&mut input, &mut buffer, max_packet).await?;
+                let read = read_h1_packet_input(&mut input, &mut buffer, max_packet).await?;
                 if read == 0 {
                     return Ok(());
                 }
@@ -1376,7 +1376,6 @@ impl XhttpTransport {
                 }
             }
         }
-        drop(upload_future);
 
         let response = match response {
             Some(response) => response,
@@ -1481,7 +1480,6 @@ impl XhttpTransport {
                 }
             }
         }
-        drop(upload_future);
 
         let response = match response {
             Some(response) => response,
@@ -1678,40 +1676,34 @@ fn reclaim_packet_buffer(
     Ok(buffer)
 }
 
-/// Drains the bytes currently available from the packet pipe into one packet
-/// request, up to the configured ceiling. Starts from an 8 KiB chunk and grows
-/// geometrically only while more bytes are immediately readable, so idle or
-/// small flows do not pin `scMaxEachPostBytes`.
-async fn read_chunked_packet_input(
+/// Drains the bytes currently available from the packet pipe into one H1
+/// request, up to the configured ceiling. The vector grows in the same 8 KiB
+/// units used by Xray's pooled MultiBuffer implementation, so an idle flow
+/// that has sent only its small VLESS header does not pin 500 KiB merely
+/// because `scMaxEachPostBytes` allows a future request that large.
+async fn read_h1_packet_input(
     input: &mut tokio::io::DuplexStream,
     buffer: &mut Vec<u8>,
     max_packet: usize,
 ) -> Result<usize, XhttpTransportError> {
     buffer.clear();
     poll_fn(|cx| loop {
-        let filled = buffer.len();
-        if filled == max_packet {
-            return Poll::Ready(Ok(filled));
+        if buffer.len() == max_packet {
+            return Poll::Ready(Ok(buffer.len()));
         }
 
-        let next_chunk = filled.saturating_add(PACKET_READ_CHUNK_BYTES);
-        let target = if buffer.capacity() == 0 {
-            PACKET_READ_CHUNK_BYTES
-        } else if filled == buffer.capacity() {
-            buffer.capacity().saturating_mul(2)
-        } else {
-            buffer.capacity().min(next_chunk)
-        }
-        .min(max_packet)
-        .max(filled.saturating_add(1).min(max_packet));
-        if buffer.capacity() < target {
-            if let Err(error) = buffer.try_reserve_exact(target - buffer.len()) {
+        let filled = buffer.len();
+        let next = filled
+            .saturating_add(PACKET_READ_CHUNK_BYTES)
+            .min(max_packet);
+        if buffer.capacity() < next {
+            if let Err(error) = buffer.try_reserve_exact(next - buffer.len()) {
                 return Poll::Ready(Err(XhttpTransportError::BackgroundTask(error.to_string())));
             }
         }
-        buffer.resize(target, 0);
+        buffer.resize(next, 0);
 
-        let mut read_buf = ReadBuf::new(&mut buffer[filled..target]);
+        let mut read_buf = ReadBuf::new(&mut buffer[filled..next]);
         match Pin::new(&mut *input).poll_read(cx, &mut read_buf) {
             Poll::Pending => {
                 buffer.truncate(filled);
@@ -1731,6 +1723,54 @@ async fn read_chunked_packet_input(
                     return Poll::Ready(Ok(buffer.len()));
                 }
             }
+        }
+    })
+    .await
+}
+
+/// Drains the bytes currently available from the packet pipe into one H2 or
+/// H3 request, up to the configured ceiling.
+///
+/// The request takes the buffer with it, so every packet starts from an empty
+/// vector. It gets 8 KiB once there is something to read and doubles while
+/// the pipe keeps it full, so a packet costs what it carries rather than
+/// `scMaxEachPostBytes`, and a flow waiting for uplink bytes holds no buffer.
+/// Bytes are read into spare capacity; nothing is zero-filled first.
+///
+/// Like the H1 reader, this is pending only while the buffer is empty, so
+/// dropping the future loses no input.
+async fn read_multiplexed_packet_input(
+    input: &mut tokio::io::DuplexStream,
+    buffer: &mut Vec<u8>,
+    max_packet: usize,
+) -> Result<usize, XhttpTransportError> {
+    buffer.clear();
+    poll_fn(|cx| loop {
+        let filled = buffer.len();
+        if filled == max_packet {
+            return Poll::Ready(Ok(filled));
+        }
+
+        if filled == buffer.capacity() {
+            let capacity = filled
+                .saturating_mul(2)
+                .max(PACKET_READ_CHUNK_BYTES)
+                .min(max_packet);
+            if let Err(error) = buffer.try_reserve_exact(capacity - filled) {
+                return Poll::Ready(Err(XhttpTransportError::BackgroundTask(error.to_string())));
+            }
+        }
+
+        let mut spare = (&mut *buffer).limit(max_packet - filled);
+        let read = std::pin::pin!(input.read_buf(&mut spare)).poll(cx);
+        match read {
+            Poll::Pending if filled == 0 => {
+                *buffer = Vec::new();
+                return Poll::Pending;
+            }
+            Poll::Pending | Poll::Ready(Ok(0)) => return Poll::Ready(Ok(filled)),
+            Poll::Ready(Ok(_)) => {}
+            Poll::Ready(Err(error)) => return Poll::Ready(Err(XhttpTransportError::Io(error))),
         }
     })
     .await
@@ -2082,7 +2122,7 @@ async fn read_packet_input(
 ) -> Result<usize, XhttpTransportError> {
     loop {
         if responses.is_empty() {
-            return read_chunked_packet_input(input, buffer, max_packet).await;
+            return read_multiplexed_packet_input(input, buffer, max_packet).await;
         }
         tokio::select! {
             response = responses.join_next() => {
@@ -2093,7 +2133,7 @@ async fn read_packet_input(
                 })?;
                 packet_response_result(response)?;
             }
-            read = read_chunked_packet_input(input, buffer, max_packet) => {
+            read = read_multiplexed_packet_input(input, buffer, max_packet) => {
                 return read;
             }
         }
@@ -3155,7 +3195,8 @@ impl H3DialAttempt {
 
 #[cfg(test)]
 mod packet_buffer_tests {
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use futures_util::FutureExt;
+    use tokio::io::AsyncWriteExt;
     use tokio::sync::oneshot::error::TryRecvError;
 
     use super::*;
@@ -3207,7 +3248,7 @@ mod packet_buffer_tests {
         writer.write_all(b"vless-header").await.unwrap();
 
         let mut buffer = h1_packet_buffer(MAX_PACKET).unwrap();
-        let read = read_chunked_packet_input(&mut input, &mut buffer, MAX_PACKET)
+        let read = read_h1_packet_input(&mut input, &mut buffer, MAX_PACKET)
             .await
             .unwrap();
 
@@ -3240,6 +3281,53 @@ mod packet_buffer_tests {
         assert_eq!(read_full, MAX_PACKET);
         assert_eq!(buffer.len(), MAX_PACKET);
         assert_eq!(buffer.capacity(), MAX_PACKET);
+    }
+
+    #[tokio::test]
+    async fn multiplexed_packet_input_holds_no_buffer_while_the_pipe_is_empty() {
+        const MAX_PACKET: usize = 500_000;
+        let (mut writer, mut input) = tokio::io::duplex(MAX_PACKET);
+        let mut buffer = Vec::new();
+
+        // Nothing to read: the future is pending and leaves no allocation
+        // behind, whether it is polled again or dropped.
+        assert!(
+            read_multiplexed_packet_input(&mut input, &mut buffer, MAX_PACKET)
+                .now_or_never()
+                .is_none()
+        );
+        assert_eq!(buffer.capacity(), 0);
+
+        // A burst between two chunk sizes doubles the buffer past it and
+        // stops there.
+        let burst = vec![0x42_u8; 2 * PACKET_READ_CHUNK_BYTES + 1];
+        writer.write_all(&burst).await.unwrap();
+        let read = read_multiplexed_packet_input(&mut input, &mut buffer, MAX_PACKET)
+            .await
+            .unwrap();
+        assert_eq!(read, burst.len());
+        assert_eq!(buffer, burst);
+        assert_eq!(buffer.capacity(), 4 * PACKET_READ_CHUNK_BYTES);
+
+        // The ceiling bounds one packet even when more is waiting.
+        const SMALL_MAX: usize = PACKET_READ_CHUNK_BYTES + 100;
+        writer.write_all(&burst).await.unwrap();
+        let mut buffer = Vec::new();
+        let read = read_multiplexed_packet_input(&mut input, &mut buffer, SMALL_MAX)
+            .await
+            .unwrap();
+        assert_eq!(read, SMALL_MAX);
+        assert_eq!(buffer.capacity(), SMALL_MAX);
+        let rest = read_multiplexed_packet_input(&mut input, &mut buffer, MAX_PACKET)
+            .await
+            .unwrap();
+        assert_eq!(rest, burst.len() - SMALL_MAX);
+
+        drop(writer);
+        let closed = read_multiplexed_packet_input(&mut input, &mut buffer, MAX_PACKET)
+            .await
+            .unwrap();
+        assert_eq!(closed, 0);
     }
 
     #[test]

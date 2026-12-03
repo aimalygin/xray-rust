@@ -113,22 +113,22 @@ const IDLE_FLOWS: usize = 16;
 const UNANSWERED_POSTS: usize = 8;
 
 /// Upper bound for an open H2 flow with nothing to send. In a debug build it
-/// measured 33 KiB before the first uplink byte and 35 KiB after one answered
+/// measured 25 KiB before the first uplink byte and 27 KiB after one answered
 /// POST, the server's stream included; with the eager worker buffer it was
 /// 1,002 KiB.
-const IDLE_H2_FLOW_HEAP_LIMIT: isize = 64 * 1024;
+const IDLE_H2_FLOW_HEAP_LIMIT: isize = 48 * 1024;
 
-/// Upper bound for an open H3 flow with nothing to send. It measured 41 KiB
-/// and 42 KiB, a QUIC stream on both ends included; with the eager worker
+/// Upper bound for an open H3 flow with nothing to send. It measured 33 KiB
+/// and 34 KiB, a QUIC stream on both ends included; with the eager worker
 /// buffer it was 1,009 KiB.
-const IDLE_H3_FLOW_HEAP_LIMIT: isize = 80 * 1024;
+const IDLE_H3_FLOW_HEAP_LIMIT: isize = 64 * 1024;
 
 /// Upper bound for what one uploaded and unanswered H2 POST holds. It
 /// measured 5 KiB; with the body kept until the response it was 983 KiB.
-const UNANSWERED_H2_POST_HEAP_LIMIT: isize = 32 * 1024;
+const UNANSWERED_H2_POST_HEAP_LIMIT: isize = 16 * 1024;
 
 /// Upper bound for what one uploaded and unanswered H3 POST holds. It
-/// measured 16 KiB; with the body kept until the response it was 994 KiB.
+/// measured 17 KiB; with the body kept until the response it was 994 KiB.
 const UNANSWERED_H3_POST_HEAP_LIMIT: isize = 48 * 1024;
 
 #[test]
