@@ -10,6 +10,12 @@ long-term supported release series.
 
 ## Unreleased
 
+- Update async-compression to 0.4.54, sha2 to 0.11.3, blake3 to 1.8.8 and zstd
+  to 0.14.5, together with their resolved transitive dependencies. zstd now
+  builds the zstd 1.6.0 C library (1.5.7 before), which fixes memory-safety
+  bugs, CVE-2026-124851 among them; the core uses it to decompress a server's
+  zstd-compressed certificate chain in uTLS-shaped TLS handshakes.
+
 ## 0.11.0 - 2026-11-29
 
 Published on 2026-12-01 with exact-candidate release evidence and the
