@@ -67,6 +67,12 @@ fn tcp_socket(
     // A flight that is lost whole leaves the peer nothing to answer: only the
     // timer ends that wait.
     socket.set_retransmission_timeout_floor(retransmission_floor);
+    // The same bursts leave more holes in what arrives than the assembler
+    // records, also with the 32 ranges this crate builds smoltcp with, and
+    // what lies beyond them is dropped. The peer resends it, Xray-core's
+    // server one segment for each ACK that moves forward: acknowledge those
+    // segments at once, or the gap is refilled at one segment per ACK delay.
+    socket.set_quick_ack(true);
     socket
 }
 /// An IP packet crossing the stack's channels: WireGuard's engine passes its
@@ -1027,6 +1033,121 @@ mod tests {
                 peer_timestamps.then_some(200)
             );
         }
+    }
+
+    #[test]
+    fn tcp_acknowledges_at_once_what_refills_a_gap_past_the_assembler() {
+        // The out-of-order ranges a socket keeps: `assembler-max-segment-count-32`
+        // in this crate's manifest. smoltcp's default is 4.
+        const RANGES: usize = smoltcp::config::ASSEMBLER_MAX_SEGMENT_COUNT;
+        assert_eq!(RANGES, 32);
+        let local = Ipv4Address::new(10, 44, 0, 2);
+        let remote = Ipv4Address::new(10, 44, 0, 1);
+        let (tx, mut outgoing) = mpsc::channel(PACKET_QUEUE);
+        let mut device = Packets::<Packet<Ip>> {
+            tx,
+            rx: None,
+            mtu: 1420,
+        };
+        let mut interface = Interface::new(
+            InterfaceConfig::new(HardwareAddress::Ip),
+            &mut device,
+            Instant::ZERO,
+        );
+        interface.update_ip_addrs(|addresses| {
+            addresses.push(IpCidr::new(local.into(), 24)).unwrap();
+        });
+        let mut socket = tcp_socket(TCP_RECEIVE_BUDGET, None);
+        assert!(socket.quick_ack());
+        assert!(socket.ack_delay().is_some());
+        socket
+            .connect(interface.context(), (remote, 80), (local, 40000))
+            .unwrap();
+        let mut sockets = SocketSet::new(vec![]);
+        let handle = sockets.add(socket);
+        interface.poll(Instant::ZERO, &mut device, &mut sockets);
+        let syn = outgoing.try_recv().unwrap().into_bytes();
+        let ip = Ipv4Packet::new_checked(&syn[..]).unwrap();
+        let seq = TcpPacket::new_checked(ip.payload()).unwrap().seq_number() + 1;
+        // The peer's SYN, or one octet of its data at `offset`.
+        let packet = |offset: Option<usize>| {
+            let repr = TcpRepr {
+                src_port: 80,
+                dst_port: 40000,
+                control: if offset.is_none() {
+                    TcpControl::Syn
+                } else {
+                    TcpControl::None
+                },
+                seq_number: TcpSeqNumber(1000) + offset.map_or(0, |offset| offset + 1),
+                ack_number: Some(seq),
+                window_len: u16::MAX,
+                window_scale: offset.is_none().then_some(0),
+                max_seg_size: offset.is_none().then_some(1380),
+                sack_permitted: offset.is_none(),
+                sack_ranges: [None; 3],
+                timestamp: None,
+                payload: if offset.is_none() { &[] } else { &[42] },
+            };
+            let ip_repr = Ipv4Repr {
+                src_addr: remote,
+                dst_addr: local,
+                next_header: IpProtocol::Tcp,
+                payload_len: repr.buffer_len(),
+                hop_limit: 64,
+            };
+            let mut bytes = BytesMut::zeroed(ip_repr.buffer_len() + repr.buffer_len());
+            let mut ip = Ipv4Packet::new_unchecked(&mut bytes[..]);
+            ip_repr.emit(&mut ip, &ChecksumCapabilities::default());
+            repr.emit(
+                &mut TcpPacket::new_unchecked(ip.payload_mut()),
+                &remote.into(),
+                &local.into(),
+                &ChecksumCapabilities::default(),
+            );
+            Packet::from_bytes(bytes).try_into_ip().unwrap()
+        };
+        // Every packet arrives within the same millisecond, so no ACK below
+        // is one the delayed ACK timer released. Returns the ACKs sent in
+        // answer to the octet at `offset`, as offsets acknowledged.
+        let mut deliver = |offset: Option<usize>| {
+            device.rx = Some(packet(offset));
+            interface.poll(Instant::from_millis(1), &mut device, &mut sockets);
+            let mut acks = Vec::new();
+            while let Ok(packet) = outgoing.try_recv() {
+                let bytes = packet.into_bytes();
+                let ip = Ipv4Packet::new_checked(&bytes[..]).unwrap();
+                let tcp = TcpPacket::new_checked(ip.payload()).unwrap();
+                assert!(tcp.ack() && tcp.payload().is_empty());
+                acks.push(tcp.ack_number() - TcpSeqNumber(1001));
+            }
+            acks
+        };
+        assert_eq!(deliver(None), [0]);
+        // Every second octet: each is one more range beyond a hole, until
+        // the socket has no room for the last one and drops it.
+        for n in 0..=RANGES {
+            assert_eq!(deliver(Some(2 * n + 1)), [0]);
+        }
+        // The octets in between, up to the last range kept.
+        for n in 0..RANGES {
+            assert_eq!(deliver(Some(2 * n)), [2 * n + 2]);
+        }
+        // The data in order now ends at 2 * RANGES with nothing held beyond
+        // it, and the peer has sent two octets more. It resends them one at
+        // a time, as Xray-core's server does, and waits for each ACK.
+        assert_eq!(deliver(Some(2 * RANGES)), [2 * RANGES + 1]);
+        assert_eq!(deliver(Some(2 * RANGES + 1)), [2 * RANGES + 2]);
+        // Nothing is missing any more, and the ACK is delayed again.
+        assert!(deliver(Some(2 * RANGES + 2)).is_empty());
+        let mut received = [0; 2 * RANGES + 4];
+        assert_eq!(
+            sockets
+                .get_mut::<tcp::Socket>(handle)
+                .recv_slice(&mut received)
+                .unwrap(),
+            2 * RANGES + 3
+        );
     }
 
     #[test]

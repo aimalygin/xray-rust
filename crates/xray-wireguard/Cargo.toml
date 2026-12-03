@@ -13,7 +13,11 @@ bytes.workspace = true
 gotatun = { package = "xray-gotatun", path = "../../vendor/gotatun", version = "=0.9.100", default-features = false, features = ["ring", "device"] }
 rand.workspace = true
 socket2 = "0.6.5"
-smoltcp = { workspace = true, features = ["socket-udp", "socket-tcp-reno"] }
+# A tunnel drops packets in bursts, and a TCP socket keeps this many
+# out-of-order ranges of what arrives around the holes (smoltcp's default is
+# 4). Cargo unifies features: every smoltcp socket of a build that holds this
+# crate keeps as many, the TUN sockets of xray-core-rs included.
+smoltcp = { workspace = true, features = ["socket-udp", "socket-tcp-reno", "assembler-max-segment-count-32"] }
 thiserror.workspace = true
 tokio.workspace = true
 x25519-dalek.workspace = true
