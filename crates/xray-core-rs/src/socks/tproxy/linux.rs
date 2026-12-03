@@ -302,6 +302,27 @@ async fn receive(
         }
     }
 }
+
+#[cfg(target_env = "musl")]
+fn usize_to_msg_controllen(len: usize) -> libc::socklen_t {
+    libc::socklen_t::try_from(len).expect("control buffer length fits in socklen_t")
+}
+
+#[cfg(not(target_env = "musl"))]
+fn usize_to_msg_controllen(len: usize) -> libc::size_t {
+    len
+}
+
+#[cfg(target_env = "musl")]
+fn cmsg_len_to_usize(len: libc::socklen_t) -> usize {
+    len as usize
+}
+
+#[cfg(not(target_env = "musl"))]
+fn cmsg_len_to_usize(len: libc::size_t) -> usize {
+    len
+}
+
 fn recv_original(
     socket: &UdpSocket,
     buffer: &mut [u8],
@@ -319,7 +340,7 @@ fn recv_original(
     msg.msg_iov = &mut iov;
     msg.msg_iovlen = 1;
     msg.msg_control = control.as_mut_ptr().cast();
-    msg.msg_controllen = mem::size_of_val(&control);
+    msg.msg_controllen = usize_to_msg_controllen(mem::size_of_val(&control));
     // SAFETY: every output pointer refers to the live writable allocation above.
     let len = unsafe { libc::recvmsg(socket.as_raw_fd(), &mut msg, libc::MSG_DONTWAIT) };
     if len < 0 {
@@ -343,7 +364,8 @@ fn recv_original(
         while !cmsg.is_null() {
             let header = &*cmsg;
             let size = libc::CMSG_LEN(0) as usize;
-            if header.cmsg_len < size {
+            let cmsg_len = cmsg_len_to_usize(header.cmsg_len);
+            if cmsg_len < size {
                 break;
             }
             if (header.cmsg_level == libc::IPPROTO_IP && header.cmsg_type == libc::IP_ORIGDSTADDR)
@@ -352,7 +374,7 @@ fn recv_original(
             {
                 destination = Some(decode_address(
                     libc::CMSG_DATA(cmsg).cast(),
-                    header.cmsg_len - size,
+                    cmsg_len - size,
                 )?);
             }
             cmsg = libc::CMSG_NXTHDR(&msg, cmsg);
