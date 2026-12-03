@@ -10,6 +10,34 @@ long-term supported release series.
 
 ## Unreleased
 
+- One TCP flow that only downloads through a MASQUE outbound no longer stops
+  for seconds after a burst loss. Xray-core's MASQUE server drops the tail of
+  its 512-packet tunnel queue once a download outruns it, which leaves
+  hundreds of small holes in what arrives. The userspace TCP/IP stack kept
+  four out-of-order ranges and dropped the data beyond them; the server then
+  resent that data one segment for each acknowledgement, and the stack
+  acknowledged each of those segments 10 ms late, because it arrived in order
+  and alone. The gap was refilled at about 110 KiB/s, and at one segment per
+  round trip plus 10 ms on a real path. The stack now keeps 32 ranges, and it
+  remembers how far its peer has sent, so a segment that refills a gap it had
+  to forget is acknowledged at once, as one that fills a gap it holds data
+  behind always was (RFC 5681, section 4.2). On a loopback one 64 MiB
+  download took 3.2 to 3.8 s (17 to 20 MiB/s) and takes 0.3 s (184 to 224
+  MiB/s; Xray-core's own client: 95 to 170), and one of 512 MiB ran at 91 to
+  108 MiB/s and runs at 241 to 249 (Xray-core: 162 to 184), at the same
+  instructions per byte. This was the known limitation "MASQUE's one-flow
+  download" of 0.10.0 to 0.11.0. The server's queue holds 640 KiB: one flow
+  can overrun it with the 1 MiB receive window of the `Desktop` and
+  `Throughput` profiles, and with the 256 KiB of a phone profile three or
+  more busy flows can together. Uploads, full duplex, eight parallel
+  downloads and latency measure as before. The WireGuard outbound runs the
+  same stack and takes both changes: nothing is dropped on a loopback there,
+  so its numbers are unchanged, and a download that loses a burst on a real
+  network is repaired the same way. TCP that enters through the TUN interface
+  is terminated by other sockets, which acknowledge as before; they keep 32
+  ranges too, 448 bytes more for each flow. The vendored smoltcp gains
+  `Socket::set_quick_ack` for this and becomes `xray-smoltcp` 0.14.2.
+
 ## 0.11.0 - 2026-11-29
 
 Published on 2026-12-01 with exact-candidate release evidence and the
