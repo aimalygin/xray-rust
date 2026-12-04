@@ -1548,6 +1548,16 @@ differences:
   `dialerProxy` outbound.
 - A WireGuard peer endpoint that is a domain dials the first address its
   `domainStrategy` keeps. Xray-core picks one of them at random.
+- A WireGuard outbound's `reserved` takes the JSON Xray-core's Go `[]byte`
+  takes and is written and cleared as Xray-core's bind does
+  ([reserved bytes](config-compatibility.md#wireguard-reserved-bytes)); no
+  difference is known. Evidence: the accepted and refused JSON forms were
+  each run through v26.11.9's `conf.WireGuardConfig`; a relay test checks the
+  bytes on every message kind the client sends to two peers and a reply
+  with non-zero bytes there; and Xray-core's WireGuard inbound, which clears
+  the bytes as its client does, carries TCP and UDP from a client with
+  `reserved`, plain and under Salamander. Not tested against Cloudflare's
+  WARP servers.
 - A WireGuard device carries 512 UDP flows and 32 to 128 TCP flows at once,
   by runtime profile, with fixed buffers; a TCP flow past them waits up to
   three seconds for a place and is then refused, and an idle flow is never

@@ -20,6 +20,7 @@ async fn tcp_reset_is_an_error_after_buffered_bytes_and_releases_flow() {
             }],
             addresses: vec!["10.44.0.2".parse().unwrap()],
             mtu: 1420,
+            reserved: None,
         };
         let wake = Arc::new(Notify::new());
         let (out, mut packets) = mpsc::channel(PACKET_QUEUE);
@@ -161,6 +162,7 @@ async fn idle_carrier_receive_follows_rebind_and_releases_old_sockets() {
                 stop: Stop::new(),
                 carrier: watch::channel(None).0,
                 masks: None,
+                reserved: None,
             };
             let (send, mut receive) = factory
                 .bind(&UdpTransportFactoryParams {
@@ -205,13 +207,15 @@ async fn idle_carrier_receive_follows_rebind_and_releases_old_sockets() {
                 .await
                 .unwrap();
             let (packet, _) = pending.await.unwrap();
-            assert_eq!(&packet[..], b"reply on new socket");
+            // Bytes 1..3 of each datagram received are cleared, as
+            // Xray-core's bind clears WireGuard's reserved bytes.
+            assert_eq!(&packet[..], b"r\0\0\0y on new socket");
             remote
                 .send_to(b"delayed old reply", old_address)
                 .await
                 .unwrap();
             let (packet, _) = receive.recv_from(&mut pool).await.unwrap();
-            assert_eq!(&packet[..], b"delayed old reply");
+            assert_eq!(&packet[..], b"d\0\0\0yed old reply");
             assert!(
                 timeout(Duration::from_millis(3200), receive.recv_from(&mut pool))
                     .await

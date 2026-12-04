@@ -50,6 +50,7 @@ pub(super) fn import(text: &str, dns: &[String]) -> Result<ImportedProfile, Impo
                     | "fwmark"
                     | "table"
                     | "saveconfig"
+                    | "reserved"
             )
         } else {
             is_peer
@@ -97,6 +98,22 @@ pub(super) fn import(text: &str, dns: &[String]) -> Result<ImportedProfile, Impo
             {"tag":"proxy","protocol":"wireguard","settings":{"secretKey":secret,"address":addresses,"mtu":mtu,"peers":[],"remoteDNS":dns}}],
         "dns":{"servers":dns},
         "routing":{"domainStrategy":"IPOnDemand","rules":[]}}));
+    // Xray-core's `reserved` belongs to the outbound, not to a peer. Some
+    // generators of WARP files write it under [Interface], some under
+    // [Peer]; every value given must be the same.
+    let mut reserved_bytes = None;
+    for fields in std::iter::once(&interface).chain(&peers) {
+        if let Some(value) = optional(fields, "reserved") {
+            let bytes = reserved(value)?;
+            if reserved_bytes.is_some_and(|previous| previous != bytes) {
+                return Err(ImportError::Configuration);
+            }
+            reserved_bytes = Some(bytes);
+        }
+    }
+    if let Some(bytes) = reserved_bytes {
+        root.0["outbounds"][1]["settings"]["reserved"] = json!(bytes);
+    }
     let mut all_prefixes = Vec::new();
     let mut server_address = String::new();
     for peer in peers {
@@ -153,8 +170,40 @@ pub(super) fn import(text: &str, dns: &[String]) -> Result<ImportedProfile, Impo
 fn key_matches_peer(key: &str) -> bool {
     matches!(
         key,
-        "publickey" | "presharedkey" | "allowedips" | "endpoint" | "persistentkeepalive"
+        "publickey"
+            | "presharedkey"
+            | "allowedips"
+            | "endpoint"
+            | "persistentkeepalive"
+            | "reserved"
     )
+}
+/// A `Reserved` line: three decimal bytes separated by commas, optionally in
+/// brackets (`1, 2, 3` or `[1, 2, 3]`), or the three bytes in padded
+/// standard base64 (`AQID`), the two spellings Xray-core's JSON takes.
+fn reserved(value: &str) -> Result<[u8; 3], ImportError> {
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
+    let inner = value
+        .strip_prefix('[')
+        .and_then(|inner| inner.strip_suffix(']'))
+        .unwrap_or(value);
+    let bytes = if inner.contains(',') {
+        inner
+            .split(',')
+            .map(|byte| {
+                let byte = byte.trim();
+                if byte.is_empty() || !byte.bytes().all(|b| b.is_ascii_digit()) {
+                    return Err(ImportError::Syntax);
+                }
+                byte.parse::<u8>().map_err(|_| ImportError::Configuration)
+            })
+            .collect::<Result<Vec<_>, _>>()?
+    } else {
+        STANDARD
+            .decode(inner)
+            .map_err(|_| ImportError::Configuration)?
+    };
+    bytes.try_into().map_err(|_| ImportError::Configuration)
 }
 fn key<'a>(fields: &Fields<'a>, field: &str) -> Result<&'a str, ImportError> {
     let value = required(fields, field)?;

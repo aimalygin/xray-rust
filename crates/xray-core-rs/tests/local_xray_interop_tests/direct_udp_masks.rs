@@ -253,12 +253,11 @@ fn wireguard_keys() -> (StaticSecret, StaticSecret) {
     )
 }
 
-/// Xray-core's WireGuard inbound on UDP `port` under `masks`, its freedom
-/// redirecting every flow to the loopback, keeping the port.
+/// Xray-core's WireGuard inbound on UDP `port` under `masks` (none when
+/// null), its freedom redirecting every flow to the loopback, keeping the port.
 async fn wireguard_server(port: u16, masks: &Value) -> XrayServer {
     let (server, client) = wireguard_keys();
-    xray(
-        json!({
+    let mut config = json!({
             "log": {"loglevel": "debug"},
             "inbounds": [{"protocol": "wireguard", "listen": "127.0.0.1", "port": port,
                 "settings": {"secretKey": STANDARD.encode(server.to_bytes()),
@@ -268,16 +267,21 @@ async fn wireguard_server(port: u16, masks: &Value) -> XrayServer {
                 "streamSettings": {"finalmask": {"udp": masks}}}],
             "outbounds": [{"protocol": "freedom", "settings": {"redirect": "127.0.0.1:0",
                 "finalRules": [{"action": "allow", "ip": ["127.0.0.0/8"]}]}}]
-        }),
-        port,
-    )
-    .await
+    });
+    if masks.is_null() {
+        config["inbounds"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("streamSettings");
+    }
+    xray(config, port).await
 }
 
-/// Our client: SOCKS in, WireGuard out to `port` under `masks`.
+/// Our client: SOCKS in, WireGuard out to `port` under `masks` (none when
+/// null).
 fn wireguard_client(port: u16, masks: &Value) -> Value {
     let (server, client) = wireguard_keys();
-    json!({
+    let mut config = json!({
         "inbounds": [{"protocol": "socks", "tag": "socks-in", "listen": "127.0.0.1",
             "port": 0, "settings": {"udp": true}}],
         "outbounds": [{"protocol": "wireguard", "tag": "proxy",
@@ -286,7 +290,57 @@ fn wireguard_client(port: u16, masks: &Value) -> Value {
                 "peers": [{"publicKey": STANDARD.encode(PublicKey::from(&server).as_bytes()),
                     "endpoint": format!("127.0.0.1:{port}"), "allowedIPs": ["0.0.0.0/0"]}]},
             "streamSettings": {"finalmask": {"udp": masks}}}]
-    })
+    });
+    if masks.is_null() {
+        config["outbounds"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("streamSettings");
+    }
+    config
+}
+
+/// Xray-core's WireGuard inbound clears bytes 1..3 of every datagram it
+/// takes, as its client does (`proxy/wireguard/bind.go`), so it takes our
+/// client's `reserved` bytes, plain and under Salamander. Under Salamander
+/// the bytes must sit on the WireGuard datagram inside the mask, as
+/// Xray-core's client writes them: over the masked datagram they would
+/// break its authentication. The inbound itself cannot be given `reserved`
+/// (Xray-core's server never sets it on its bind), so the reply path's
+/// non-zero bytes are covered by `xray-wireguard`'s `reserved` tests.
+#[tokio::test]
+#[ignore = "requires a pinned Xray-core; run check-hysteria-interop.sh"]
+async fn wireguard_reserved_reaches_xray_core() {
+    let (tcp_port, udp_port, _tcp, _udp) = echo_servers().await;
+    for (case, masks, reserved) in [
+        ("plain", Value::Null, json!([1, 128, 255])),
+        ("plain, base64", Value::Null, json!("AYD/")),
+        (
+            "salamander",
+            json!([salamander("synthetic-salamander")]),
+            json!([209, 98, 59]),
+        ),
+    ] {
+        eprintln!("WireGuard reserved {case}");
+        let port = allocate_loopback_udp_port();
+        let xray = wireguard_server(port, &masks).await;
+        let mut client = wireguard_client(port, &masks);
+        client["outbounds"][0]["settings"]["reserved"] = reserved;
+        let core = core(client).await;
+        let socks_addr = core.inbound_addr(Some("socks-in")).unwrap();
+        let result = timeout(Duration::from_secs(30), async {
+            tcp_echo(socks_addr, INNER_TARGET, tcp_port).await?;
+            udp_echo(socks_addr, INNER_TARGET, udp_port).await
+        })
+        .await;
+        assert!(
+            matches!(result, Ok(Ok(()))),
+            "{case}: {result:?}; {}",
+            xray.logs()
+        );
+        drop(core);
+        drop(xray);
+    }
 }
 
 /// WireGuard under each mask set carries TCP and UDP through Xray-core's

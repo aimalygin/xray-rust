@@ -31,6 +31,8 @@ pub(crate) struct Factory {
     pub(crate) carrier: watch::Sender<Option<Arc<Sockets>>>,
     /// `finalmask.udp`, which takes one socket to the one peer.
     pub(crate) masks: Option<Masks>,
+    /// Xray-core's `reserved`: bytes 1..3 of every datagram sent.
+    pub(crate) reserved: Option<[u8; 3]>,
 }
 /// A published carrier: a socket per enabled family, or one socket under
 /// `finalmask.udp` to the one peer.
@@ -53,6 +55,7 @@ pub(crate) struct Udp {
     receiving: Option<Arc<Sockets>>,
     previous: Option<(Arc<Sockets>, tokio::time::Instant)>,
     stop: Stop,
+    reserved: Option<[u8; 3]>,
 }
 impl Factory {
     /// Publish a complete, protected socket set in one step. The engine and its
@@ -150,6 +153,7 @@ impl UdpTransportFactory for Factory {
             receiving: None,
             previous: None,
             stop: self.stop.clone(),
+            reserved: self.reserved,
         };
         Ok((udp.clone(), udp))
     }
@@ -162,7 +166,15 @@ impl UdpSend for Udp {
     fn max_number_of_packets_to_send(&self) -> usize {
         16
     }
-    async fn send_to(&self, packet: Packet, destination: SocketAddr) -> io::Result<()> {
+    async fn send_to(&self, mut packet: Packet, destination: SocketAddr) -> io::Result<()> {
+        // Xray-core's `bind.Send` writes `reserved` over bytes 1..3 of every
+        // datagram longer than three bytes, inside any mask, after the engine
+        // computed mac1 over the zeros.
+        if let Some(reserved) = self.reserved {
+            if let Some(bytes) = packet.get_mut(1..4) {
+                bytes.copy_from_slice(&reserved);
+            }
+        }
         // The ready path must retain Tokio's cooperative scheduling budget.
         // Register a cancellation waiter only when sending actually blocks.
         tokio::task::consume_budget().await;
@@ -282,6 +294,12 @@ impl UdpRecv for Udp {
             }
         };
         packet.truncate(n);
+        // Xray-core's bind clears bytes 1..3 of every datagram longer than
+        // three bytes, `reserved` set or not, before WireGuard reads it: a
+        // peer may echo its client id there, and mac1 covers those bytes.
+        if let Some(bytes) = packet.get_mut(1..4) {
+            bytes.fill(0);
+        }
         Ok((packet, source))
     }
 }
@@ -430,6 +448,7 @@ mod udp_ready_send_tests {
             receiving: None,
             previous: None,
             stop: Stop::new(),
+            reserved: None,
         };
         (carrier, udp, local)
     }
@@ -471,6 +490,50 @@ mod udp_ready_send_tests {
                     .await
                     .is_err()
             );
+        })
+        .await
+        .unwrap();
+    }
+    /// Xray-core's `bind`: `reserved` over bytes 1..3 of each datagram
+    /// longer than three bytes sent, and those bytes cleared on each one
+    /// received, `reserved` set or not. Without `reserved` a datagram leaves
+    /// exactly as the engine made it.
+    #[tokio::test]
+    async fn reserved_bytes_are_written_on_send_and_cleared_on_receive() {
+        tokio::time::timeout(Duration::from_secs(3), async {
+            let peer = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+            let peer_addr = peer.local_addr().unwrap();
+            let mut bytes = [0; 64];
+            let data = [4, 0, 0, 0, 0xaa, 0xbb, 0xcc];
+            for (reserved, short, long) in [
+                (None, [1, 0, 0], data),
+                (Some([7, 8, 9]), [1, 0, 0], [4, 7, 8, 9, 0xaa, 0xbb, 0xcc]),
+            ] {
+                let (_carrier, mut udp, local) = sender().await;
+                udp.reserved = reserved;
+                for (sent, expected) in [
+                    (&data[..], &long[..]),
+                    (&data[..4], &long[..4]),
+                    (&short[..], &short[..]),
+                ] {
+                    udp.send_to(packet(sent), peer_addr).await.unwrap();
+                    let (n, _) = peer.recv_from(&mut bytes).await.unwrap();
+                    assert_eq!(&bytes[..n], expected, "{reserved:?}");
+                }
+                let mut pool = PacketBufPool::new(1);
+                for (echoed, expected) in [
+                    (&[2, 9, 9, 9, 0xaa][..], &[2, 0, 0, 0, 0xaa][..]),
+                    (&[4, 9, 9, 9][..], &[4, 0, 0, 0][..]),
+                    (&[4, 9, 9][..], &[4, 9, 9][..]),
+                ] {
+                    peer.send_to(echoed, local.local_addr().unwrap())
+                        .await
+                        .unwrap();
+                    let (received, source) = udp.recv_from(&mut pool).await.unwrap();
+                    assert_eq!(&received[..], expected, "{reserved:?}");
+                    assert_eq!(source, peer_addr);
+                }
+            }
         })
         .await
         .unwrap();

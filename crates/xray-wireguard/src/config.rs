@@ -3,13 +3,18 @@ use std::net::{IpAddr, SocketAddr};
 use xray_proxy::wireguard::{AllowedIp, KeyMaterial};
 
 /// One device with 1..8 peers and at most one local address per IP family.
-/// PSK is optional; reserved-byte extensions are unsupported.
+/// PSK is optional.
 #[derive(Clone, Debug)]
 pub struct Config {
     pub secret_key: KeyMaterial,
     pub peers: Vec<PeerConfig>,
     pub addresses: Vec<IpAddr>,
     pub mtu: u16,
+    /// Xray-core's `reserved`, one value for every peer: written over bytes
+    /// 1..3 of each datagram sent, inside any UDP mask. Bytes 1..3 of each
+    /// datagram received are cleared whether this is set or not, as Xray-core
+    /// clears them. `None` and `Some([0; 3])` send the same bytes.
+    pub reserved: Option<[u8; 3]>,
 }
 #[derive(Clone, Debug)]
 pub struct PeerConfig {

@@ -45,6 +45,7 @@ async fn overlapping_peers_route_and_reject_authenticated_source_spoofing_in_bot
                 peers: peers.iter().map(|p| p.config.clone()).collect(),
                 addresses: vec!["10.44.0.2".parse().unwrap(), "fd44::2".parse().unwrap()],
                 mtu: 1420,
+                reserved: None,
             },
             Some(protector.clone()),
         )
@@ -151,6 +152,7 @@ async fn unavailable_specific_peer_never_falls_back_to_broader_peer_and_budgets_
                     peers,
                     addresses: vec!["10.44.0.2".parse().unwrap()],
                     mtu: 1420,
+                    reserved: None,
                 },
                 None,
             )

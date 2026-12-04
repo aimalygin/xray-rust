@@ -1534,6 +1534,10 @@ pub struct WireguardOutboundSettings {
     pub mtu: u16,
     /// Literal DNS servers contacted through the WireGuard tunnel.
     pub remote_dns: Vec<std::net::IpAddr>,
+    /// Xray-core's `reserved`: written over bytes 1..3 of every datagram
+    /// sent, for every peer. An absent, empty or all-zero value is `None`;
+    /// both send the zeros WireGuard puts there.
+    pub reserved: Option<[u8; 3]>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -41,7 +41,7 @@ fn wireguard_rejects_invalid_keys_limits_types_and_unsupported_options() {
         ("mtu", json!(1279)),
         ("mtu", json!(1421)),
         ("mtu", json!("1420")),
-        ("reserved", json!([1, 2, 3])),
+        ("reserved", json!([1, 2])),
         ("noKernelTun", Value::Null),
         ("remoteDNS", json!("192.0.2.1")),
     ] {
@@ -78,6 +78,84 @@ fn wireguard_rejects_invalid_keys_limits_types_and_unsupported_options() {
         .unwrap()
         .push(second);
     assert!(parse_xray_json(&value.to_string()).is_err());
+}
+
+/// Xray-core reads `reserved` as a Go `[]byte` through `encoding/json` and
+/// takes 0 or 3 bytes (`infra/conf/wireguard.go`). Each case below was run
+/// through Xray-core v26.11.9's `conf.WireGuardConfig` (unmarshal + Build).
+#[test]
+fn wireguard_reserved_accepts_go_byte_slice_forms_of_zero_or_three_bytes() {
+    for (value, expected) in [
+        (json!([1, 2, 3]), Some([1, 2, 3])),
+        (json!([255, 255, 255]), Some([255, 255, 255])),
+        (json!("AQID"), Some([1, 2, 3])),
+        (json!("/+/+"), Some([255, 239, 254])),
+        // Go's base64 decoding skips line breaks.
+        (json!("AQ\nID\r\n"), Some([1, 2, 3])),
+        // Go leaves a null element at zero.
+        (json!([null, 2, 3]), Some([0, 2, 3])),
+        (json!([0, 0, 0]), None),
+        (json!([null, null, null]), None),
+        (json!("AAAA"), None),
+        (json!([]), None),
+        (json!(""), None),
+        (Value::Null, None),
+    ] {
+        let mut config = example();
+        config["outbounds"][0]["settings"]["reserved"] = value.clone();
+        let parsed = parse_xray_json(&config.to_string())
+            .unwrap_or_else(|error| panic!("{value}: {error:?}"));
+        assert!(parsed.diagnostics.is_empty(), "{value}");
+        let OutboundSettings::Wireguard(settings) = &parsed.config.outbounds[0].settings else {
+            panic!()
+        };
+        assert_eq!(settings.reserved, expected, "{value}");
+    }
+    let parsed = parse_xray_json(&example().to_string()).unwrap();
+    let OutboundSettings::Wireguard(settings) = &parsed.config.outbounds[0].settings else {
+        panic!()
+    };
+    assert_eq!(settings.reserved, None);
+}
+#[test]
+fn wireguard_reserved_rejects_what_xray_core_rejects() {
+    for value in [
+        // Wrong lengths.
+        json!([1]),
+        json!([1, 2]),
+        json!([1, 2, 3, 4]),
+        json!("AQ=="),
+        json!("AQI="),
+        json!("AQIDBA=="),
+        // Out of range or not an integer.
+        json!([256, 0, 0]),
+        json!([-1, 0, 0]),
+        json!([1.5, 0, 0]),
+        json!([1.0, 2, 3]),
+        json!(["1", 2, 3]),
+        json!([true, 0, 0]),
+        // Not Go's padded standard base64.
+        json!("AQID="),
+        json!("AQ ID"),
+        json!("AQID\t"),
+        json!("_-_-"),
+        json!("1,2,3"),
+        // Neither an array nor a string.
+        json!(1),
+        json!({}),
+        json!(true),
+    ] {
+        let mut config = example();
+        config["outbounds"][0]["settings"]["reserved"] = value.clone();
+        let error = parse_xray_json(&config.to_string()).unwrap_err();
+        assert!(
+            error
+                .diagnostics
+                .iter()
+                .any(|d| d.path.as_deref() == Some("$.outbounds[0].settings.reserved")),
+            "{value}: {error:?}"
+        );
+    }
 }
 
 #[test]

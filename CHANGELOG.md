@@ -10,6 +10,19 @@ long-term supported release series.
 
 ## Unreleased
 
+- A WireGuard outbound takes Xray-core's `reserved`, so Cloudflare WARP
+  profiles, which all carry their three-byte client id there, load instead of
+  failing. As in Xray-core, the bytes go over bytes 1..3 of every datagram
+  sent to every peer, inside any UDP mask, and bytes 1..3 of every datagram
+  received are cleared before WireGuard reads it, whether `reserved` is set or
+  not. The field takes the JSON Xray-core's Go `[]byte` takes: an array of
+  0..255 or base64, of 0 or 3 bytes; `null` now loads too. Profile import
+  reads a wg-quick `Reserved` line into it. The bytes are written at
+  xray-wireguard's own socket boundary, in place, so the GotaTun fork is
+  unchanged; without `reserved` a datagram is sent as before. Covered by a
+  relay test against two GotaTun peers that answer with non-zero bytes there
+  and by Xray-core's WireGuard inbound, plain and under Salamander; not tested
+  against Cloudflare's servers.
 - A Hysteria outbound whose `tlsSettings` name a `fingerprint`, as panel
   exports often do, parses with a warning that the fingerprint is ignored,
   as Xray-core v26.11.9 ignores it: its QUIC handshake is not shaped by
