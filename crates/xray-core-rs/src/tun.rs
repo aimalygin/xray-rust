@@ -6199,8 +6199,9 @@ fn add_tcp_listener(
     socket.set_nagle_enabled(false);
     // This socket terminates the host's local TUN link. Keep its existing
     // policy explicit when WireGuard enables smoltcp's Internet TCP features.
-    // It asks for neither the loss recovery nor the shorter retransmission
-    // timer that the WireGuard and MASQUE stacks set on their sockets.
+    // It asks for none of the loss recovery, the shorter retransmission timer
+    // and the ACK without delay in a gap the assembler dropped that the
+    // WireGuard and MASQUE stacks set on their sockets.
     socket.set_congestion_control(tcp::CongestionControl::None);
     if socket.listen(endpoint).is_ok() {
         listeners.insert(
@@ -8853,6 +8854,7 @@ mod tests {
         // own link keeps what it had.
         assert_eq!(socket.congestion_control(), tcp::CongestionControl::None);
         assert!(!socket.loss_recovery());
+        assert!(!socket.quick_ack());
     }
 
     #[tokio::test]
