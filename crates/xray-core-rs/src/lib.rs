@@ -422,7 +422,7 @@ pub enum CoreError {
     OutboundProxyGraph(#[from] OutboundProxyGraphError),
     #[error("outbound chaining does not support {0}")]
     UnsupportedOutboundProxyNetwork(&'static str),
-    #[error("unauthenticated SOCKS/HTTP listener requires explicit LAN exposure permission")]
+    #[error("unauthenticated SOCKS/HTTP or dokodemo-door forwarder listener requires explicit LAN exposure permission")]
     UnauthenticatedLanExposure,
     #[error("invalid fake-IP configuration")]
     InvalidFakeIpConfiguration,
@@ -1412,10 +1412,22 @@ impl Core {
         let mut bound_listeners = Vec::new();
         let mut tun_inbounds = Vec::new();
         let mut tproxy_inbounds = Vec::new();
+        let mut forward_inbounds = Vec::new();
         for inbound in &self.config.inbounds {
-            match inbound.protocol {
+            match &inbound.protocol {
                 InboundProtocol::Tproxy(settings) => {
-                    tproxy_inbounds.push((socks::tproxy::bind(inbound, settings)?, inbound));
+                    tproxy_inbounds.push((socks::tproxy::bind(inbound, *settings)?, inbound));
+                    continue;
+                }
+                InboundProtocol::Forward(settings) => {
+                    // A forwarder relays anyone who reaches it to its
+                    // destination: the SOCKS/HTTP listen rule applies.
+                    refuse_unconsented_lan_listen(inbound)?;
+                    let bound = socks::forward::bind(inbound, settings).await?;
+                    if !inbound.allow_unauthenticated_lan && !bound.addr.ip().is_loopback() {
+                        return Err(CoreError::UnauthenticatedLanExposure);
+                    }
+                    forward_inbounds.push((bound, inbound));
                     continue;
                 }
                 InboundProtocol::Socks(_) | InboundProtocol::Http(_) => {}
@@ -1429,19 +1441,7 @@ impl Core {
                 }
             }
 
-            if !inbound.allow_unauthenticated_lan {
-                let listen = inbound
-                    .listen
-                    .strip_prefix('[')
-                    .and_then(|address| address.strip_suffix(']'))
-                    .unwrap_or(&inbound.listen);
-                if listen
-                    .parse::<std::net::IpAddr>()
-                    .is_ok_and(|address| !address.is_loopback())
-                {
-                    return Err(CoreError::UnauthenticatedLanExposure);
-                }
-            }
+            refuse_unconsented_lan_listen(inbound)?;
             let listener = TcpListener::bind((inbound.listen.as_str(), inbound.port)).await?;
             let addr = listener.local_addr()?;
             if !inbound.allow_unauthenticated_lan && !addr.ip().is_loopback() {
@@ -1464,6 +1464,7 @@ impl Core {
         if bound_listeners.is_empty()
             && tun_inbounds.is_empty()
             && tproxy_inbounds.is_empty()
+            && forward_inbounds.is_empty()
             && bridges.is_empty()
         {
             return Err(CoreError::NoSupportedInbound);
@@ -1526,7 +1527,9 @@ impl Core {
                     Arc::clone(&self.connection_registry),
                     self.shutdown.subscribe(),
                 )),
-                InboundProtocol::Tun | InboundProtocol::Tproxy(_) => continue,
+                InboundProtocol::Tun | InboundProtocol::Tproxy(_) | InboundProtocol::Forward(_) => {
+                    continue
+                }
             };
             inbounds.push(bound);
             tasks.push(task);
@@ -1548,6 +1551,28 @@ impl Core {
                 registry: Arc::clone(&self.connection_registry),
             };
             tasks.push(tokio::spawn(socks::tproxy::serve(
+                bound,
+                context,
+                self.shutdown.subscribe(),
+            )));
+        }
+        for (bound, inbound) in forward_inbounds {
+            inbounds.push(BoundInbound {
+                tag: inbound.tag.clone(),
+                addr: bound.addr,
+            });
+            let context = socks::ListenerContext {
+                inbound_tag: inbound.tag.clone(),
+                config: Arc::clone(&config),
+                router: Arc::clone(&outbound_router),
+                dns: runtime_dns_resolvers.clone(),
+                dialer: Arc::clone(&self.transport_dialer),
+                sniffing: inbound.sniffing.clone(),
+                policy: policy::effective_policy_for_level(&config, inbound.user_level),
+                logger: self.runtime_logger.clone(),
+                registry: Arc::clone(&self.connection_registry),
+            };
+            tasks.push(tokio::spawn(socks::forward::serve(
                 bound,
                 context,
                 self.shutdown.subscribe(),
@@ -2052,6 +2077,27 @@ fn transport_dns_query_strategy(
         ConfigDnsQueryStrategy::UseIpv4 => TransportDnsQueryStrategy::UseIpv4,
         ConfigDnsQueryStrategy::UseIpv6 => TransportDnsQueryStrategy::UseIpv6,
     }
+}
+
+/// Refuses, before binding, a listen address outside loopback that the
+/// inbound has no `allowUnauthenticatedLan` consent for. A name is checked
+/// after binding, against the address it bound.
+fn refuse_unconsented_lan_listen(inbound: &xray_config::InboundConfig) -> Result<(), CoreError> {
+    if inbound.allow_unauthenticated_lan {
+        return Ok(());
+    }
+    let listen = inbound
+        .listen
+        .strip_prefix('[')
+        .and_then(|address| address.strip_suffix(']'))
+        .unwrap_or(&inbound.listen);
+    if listen
+        .parse::<std::net::IpAddr>()
+        .is_ok_and(|address| !address.is_loopback())
+    {
+        return Err(CoreError::UnauthenticatedLanExposure);
+    }
+    Ok(())
 }
 
 #[cfg(test)]

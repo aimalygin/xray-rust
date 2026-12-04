@@ -1,4 +1,5 @@
 mod datagram;
+pub(crate) mod forward;
 pub(crate) mod tproxy;
 
 use std::collections::HashMap;
@@ -139,6 +140,9 @@ enum UdpReply {
     Socks(Arc<UdpSocket>),
     #[cfg(target_os = "linux")]
     Transparent(Arc<UdpSocket>),
+    /// A dokodemo-door forwarder's listening socket, which sends the bare
+    /// payload back to the client.
+    Listener(Arc<UdpSocket>),
     /// A session the portal of a VLESS reverse proxy opened, whose client
     /// is the portal's when the portal named it.
     Reverse {
@@ -156,6 +160,9 @@ impl SocksUdpFlowContext {
             }
             #[cfg(target_os = "linux")]
             UdpReply::Transparent(socket) => {
+                socket.send_to(payload, self.client_addr).await.map(|_| ())
+            }
+            UdpReply::Listener(socket) => {
                 socket.send_to(payload, self.client_addr).await.map(|_| ())
             }
             UdpReply::Reverse { session, .. } => session.send_datagram(source, payload).await,
@@ -188,6 +195,21 @@ impl SocksUdpFlowContext {
         }
         socks_udp_flow_global_id(self.client_addr, target)
     }
+}
+
+/// What a listener that is not a SOCKS or HTTP one, a TPROXY listener or a
+/// dokodemo-door forwarder, hands the shared TCP and UDP handlers.
+#[derive(Clone)]
+pub(crate) struct ListenerContext {
+    pub inbound_tag: Option<String>,
+    pub config: Arc<CoreConfig>,
+    pub router: Arc<OutboundRouter>,
+    pub dns: RuntimeDnsResolvers,
+    pub dialer: Arc<TransportDialer>,
+    pub sniffing: Option<InboundSniffingConfig>,
+    pub policy: EffectivePolicy,
+    pub logger: RuntimeLogger,
+    pub registry: Arc<ConnectionRegistry>,
 }
 
 #[derive(Clone)]

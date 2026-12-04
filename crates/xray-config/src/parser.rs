@@ -2,6 +2,7 @@ mod blackhole;
 mod burst_observatory;
 mod dns;
 mod filter;
+mod forward;
 mod fragment;
 mod freedom;
 use xray_proxy::go_url;
@@ -744,8 +745,12 @@ impl Parser<'_> {
             Some("http") => InboundProtocol::Http(self.parse_http_inbound_settings(inbound, index)),
             Some("tun") => InboundProtocol::Tun,
             // Xray registers `tunnel` as the newer name of `dokodemo-door`.
-            Some("dokodemo-door" | "tunnel") => {
+            // With followRedirect it is Linux TPROXY; without, a forwarder.
+            Some("dokodemo-door" | "tunnel") if Self::dokodemo_follows_redirect(inbound) => {
                 InboundProtocol::Tproxy(self.parse_tproxy(inbound, index)?)
+            }
+            Some("dokodemo-door" | "tunnel") => {
+                InboundProtocol::Forward(self.parse_forward(inbound, index))
             }
             Some(protocol) => {
                 self.error(
@@ -767,6 +772,10 @@ impl Parser<'_> {
         } else {
             self.inbound_port_at(inbound, port_path).unwrap_or(0)
         };
+        let mut protocol = protocol;
+        if let InboundProtocol::Forward(settings) = &mut protocol {
+            self.apply_forward_port_map(inbound, index, port, settings);
+        }
 
         let listen = self
             .string_at(inbound, "listen")
@@ -790,6 +799,21 @@ impl Parser<'_> {
                 self.error(
                     format!("$.inbounds[{index}].listen"),
                     "unauthenticated SOCKS/HTTP inbounds may only listen on loopback; set settings.allowUnauthenticatedLan=true to explicitly permit LAN exposure",
+                );
+            }
+        }
+        if matches!(protocol, InboundProtocol::Forward(_)) && !is_loopback_listener(&listen) {
+            if allow_unauthenticated_lan {
+                if !matches!(listen.as_str(), "0.0.0.0" | "::") {
+                    self.warning(
+                        format!("$.inbounds[{index}].listen"),
+                        "dokodemo-door forwarder is explicitly exposed beyond loopback: anyone who reaches it reaches its destination",
+                    );
+                }
+            } else {
+                self.error(
+                    format!("$.inbounds[{index}].listen"),
+                    "a dokodemo-door forwarder relays anyone who reaches it to its destination, so it may only listen on loopback; set settings.allowUnauthenticatedLan=true to explicitly permit LAN exposure",
                 );
             }
         }
@@ -831,7 +855,7 @@ impl Parser<'_> {
     ) -> bool {
         if !matches!(
             protocol,
-            InboundProtocol::Socks(_) | InboundProtocol::Http(_)
+            InboundProtocol::Socks(_) | InboundProtocol::Http(_) | InboundProtocol::Forward(_)
         ) {
             return false;
         }
@@ -857,7 +881,10 @@ impl Parser<'_> {
         self.reject_unknown_fields(
             inbound,
             &inbound_path,
-            if matches!(protocol, InboundProtocol::Tproxy(_)) {
+            if matches!(
+                protocol,
+                InboundProtocol::Tproxy(_) | InboundProtocol::Forward(_)
+            ) {
                 &surface::TPROXY_INBOUND
             } else {
                 &surface::INBOUND
@@ -872,7 +899,7 @@ impl Parser<'_> {
             InboundProtocol::Socks(_) => self.validate_socks_inbound_settings(settings, index),
             InboundProtocol::Http(_) => self.validate_http_inbound_settings(settings, index),
             InboundProtocol::Tun => self.validate_tun_inbound_settings(settings, index),
-            InboundProtocol::Tproxy(_) => {}
+            InboundProtocol::Tproxy(_) | InboundProtocol::Forward(_) => {}
         }
     }
 
