@@ -1,4 +1,4 @@
-//! Heap the TUN runtime keeps for each idle TCP flow.
+//! Heap the TUN runtime keeps for each idle TCP flow and each open UDP flow.
 //!
 //! A counting allocator tracks the bytes live on the heap. Each test opens a
 //! number of TCP flows through the TUN to a loopback server, lets them go
@@ -8,8 +8,9 @@
 //! and its buffers, and the outbound stream. One test exchanges a few bytes
 //! on each flow, so its socket buffers have grown; another sends nothing
 //! either way, so they have not; a third exchanges bytes and then waits until
-//! the runtime has given back the send buffers of the quiet flows. The tests
-//! measure one at a time.
+//! the runtime has given back the send buffers of the quiet flows. One more
+//! opens UDP flows through the same TUN to a loopback echo server and keeps
+//! them open. The tests measure one at a time.
 //!
 //! The measurement is printed with `--nocapture`:
 //!
@@ -34,12 +35,15 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use bytes::Bytes;
 use smoltcp::iface::{Config, Interface, SocketHandle, SocketSet};
-use smoltcp::phy::{Device, DeviceCapabilities, Medium, RxToken, TxToken};
+use smoltcp::phy::{ChecksumCapabilities, Device, DeviceCapabilities, Medium, RxToken, TxToken};
 use smoltcp::socket::tcp;
 use smoltcp::time::Instant;
-use smoltcp::wire::{HardwareAddress, IpAddress, IpCidr, Ipv4Address};
+use smoltcp::wire::{
+    HardwareAddress, IpAddress, IpCidr, IpProtocol, Ipv4Address, Ipv4Packet, Ipv4Repr, UdpPacket,
+    UdpRepr,
+};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpListener;
+use tokio::net::{TcpListener, UdpSocket};
 use tokio::sync::Notify;
 use tokio::time::{sleep, Duration, Instant as TokioInstant};
 use xray_config::parse_xray_json;
@@ -326,6 +330,152 @@ fn quiet_tun_tcp_flow_heap() {
         per_flow <= QUIET_TCP_FLOW_HEAP_LIMIT,
         "a TUN TCP flow quiet for {QUIET_WAIT:?} holds {per_flow} bytes of heap"
     );
+}
+
+/// Upper bound the runtime's heap per open UDP flow is held to. The bridge
+/// task is most of it. The flow measured 76 KiB while the task held the
+/// bridge's future twice, each copy with room for the largest outbound open
+/// (Trojan's, 16 KiB, itself held twice under the handshake timeout); 41 KiB
+/// with the bridge held once; and 14 KiB, in release and debug builds alike,
+/// once the open is boxed only while it runs.
+const OPEN_UDP_FLOW_HEAP_LIMIT: isize = 24 * 1024;
+
+#[test]
+fn open_tun_udp_flow_heap() {
+    let per_flow = measure_open_udp_flows();
+    assert!(
+        per_flow <= OPEN_UDP_FLOW_HEAP_LIMIT,
+        "an open TUN UDP flow holds {per_flow} bytes of heap"
+    );
+}
+
+/// Heap the runtime gains per UDP flow through the freedom outbound, once each
+/// flow has carried one datagram each way and stays open.
+fn measure_open_udp_flows() -> isize {
+    let _measuring = MEASURING.lock().unwrap_or_else(PoisonError::into_inner);
+    let flows: usize = std::env::var("TUN_MEMORY_FLOWS")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(64);
+    let (profile, profile_name) = profile_from_env();
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let per_flow = runtime.block_on(async move {
+        let server = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let SocketAddr::V4(target) = server.local_addr().unwrap() else {
+            unreachable!()
+        };
+        let echo = tokio::spawn(async move {
+            let mut buffer = [0; 64];
+            loop {
+                let Ok((read, peer)) = server.recv_from(&mut buffer).await else {
+                    return;
+                };
+                let _ = server.send_to(&buffer[..read], peer).await;
+            }
+        });
+        let config = parse_xray_json(
+            r#"{"inbounds":[{"protocol":"tun"}],"outbounds":[{"protocol":"freedom"}]}"#,
+        )
+        .unwrap();
+        let mut core = Core::with_tun_runtime_options(
+            config.config,
+            TunRuntimeOptions {
+                profile,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        core.start().await.unwrap();
+        let tun = core.tun();
+
+        // One flow first, so lazily created runtime state is in place before
+        // the baseline.
+        exchange_udp(tun, target, 0..1).await;
+        settle_udp(tun).await;
+
+        let before = live_bytes();
+        for start in (1..flows).step_by(16) {
+            exchange_udp(tun, target, start..(start + 16).min(flows)).await;
+        }
+        settle_udp(tun).await;
+        let after = live_bytes();
+        let stats = core.tun().stats().await;
+        assert_eq!(stats.active_udp_flows, flows as u64, "{stats:?}");
+
+        core.stop().await.unwrap();
+        echo.abort();
+        (after - before) / (flows as isize - 1)
+    });
+    println!(
+        "profile {profile_name}: {flows} open TUN UDP flows, {:.1} KiB of heap per flow",
+        per_flow as f64 / 1024.0
+    );
+    per_flow
+}
+
+/// Opens one UDP flow per index, from its own client port, and waits until
+/// each has its echo back.
+async fn exchange_udp(tun: &TunEndpoint, target: SocketAddrV4, flows: std::ops::Range<usize>) {
+    for index in flows.clone() {
+        let packet = udp_packet(40000 + index as u16, target, b"ping");
+        tun.push_inbound(packet).await.unwrap();
+    }
+    let deadline = TokioInstant::now() + Duration::from_secs(10);
+    let mut replies = 0;
+    while replies < flows.len() {
+        while let Some(packet) = tun.try_poll_outbound().await.unwrap() {
+            let ip = Ipv4Packet::new_checked(&packet[..]).unwrap();
+            if ip.next_header() == IpProtocol::Udp {
+                replies += 1;
+            }
+        }
+        assert!(
+            TokioInstant::now() < deadline,
+            "{replies} of {} UDP flows were answered",
+            flows.len()
+        );
+        sleep(Duration::from_millis(1)).await;
+    }
+}
+
+/// Lets the runtime's bookkeeping finish, draining whatever the TUN sends.
+async fn settle_udp(tun: &TunEndpoint) {
+    for _ in 0..50 {
+        while tun.try_poll_outbound().await.unwrap().is_some() {}
+        sleep(Duration::from_millis(2)).await;
+    }
+}
+
+/// An IPv4 UDP datagram from the app at 10.10.0.2 to `target`.
+fn udp_packet(source_port: u16, target: SocketAddrV4, payload: &[u8]) -> Bytes {
+    let checksums = ChecksumCapabilities::default();
+    let udp = UdpRepr {
+        src_port: source_port,
+        dst_port: target.port(),
+    };
+    let ip = Ipv4Repr {
+        src_addr: Ipv4Address::new(10, 10, 0, 2),
+        dst_addr: *target.ip(),
+        next_header: IpProtocol::Udp,
+        payload_len: udp.header_len() + payload.len(),
+        hop_limit: 64,
+    };
+    let mut buffer = vec![0; ip.buffer_len() + ip.payload_len];
+    let mut packet = Ipv4Packet::new_unchecked(&mut buffer[..]);
+    ip.emit(&mut packet, &checksums);
+    udp.emit(
+        &mut UdpPacket::new_unchecked(packet.payload_mut()),
+        &IpAddress::Ipv4(ip.src_addr),
+        &IpAddress::Ipv4(ip.dst_addr),
+        payload.len(),
+        |buffer| buffer.copy_from_slice(payload),
+        &checksums,
+    );
+    Bytes::from(buffer)
 }
 
 /// Heap the runtime gains per flow, for flows that carried `traffic` and then
