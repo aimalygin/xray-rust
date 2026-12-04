@@ -39,6 +39,11 @@ long-term supported release series.
   the TPROXY UDP path reads from `recvmsg` (`msg_controllen` and `cmsg_len`)
   as `socklen_t` where glibc has `size_t`, and the build failed on the
   mismatch. glibc builds are unchanged (#399).
+- Update async-compression to 0.4.54, sha2 to 0.11.3, blake3 to 1.8.8 and zstd
+  to 0.14.5, together with their resolved transitive dependencies. zstd now
+  builds the zstd 1.6.0 C library (1.5.7 before), which fixes memory-safety
+  bugs, CVE-2026-124851 among them; the core uses it to decompress a server's
+  zstd-compressed certificate chain in uTLS-shaped TLS handshakes.
 
 ## 0.11.0 - 2026-11-29
 

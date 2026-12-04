@@ -23,7 +23,7 @@ Check the complete host setup:
 scripts/check-mobile-toolchains.sh --android
 ```
 
-The wrapper pins Gradle 9.9.2. Both Android plugins use AGP 9.5.3 and
+The wrapper pins Gradle 9.9.3. Both Android plugins use AGP 9.5.3 and
 [AGP built-in Kotlin](https://developer.android.com/build/migrate-to-built-in-kotlin),
 with Kotlin 2.4.21 pinned on the buildscript classpath. Do not apply the legacy
 `org.jetbrains.kotlin.android` plugin alongside built-in Kotlin. Update the
