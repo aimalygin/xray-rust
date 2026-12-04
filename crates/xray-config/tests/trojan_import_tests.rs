@@ -158,6 +158,16 @@ fn stream(query: &str) -> Value {
     config["outbounds"][0]["streamSettings"].clone()
 }
 
+/// Xray-core reads a missing REALITY `shortId` as the empty one, so a link
+/// without `sid` imports, as a `vless://` link already did.
+#[test]
+fn trojan_uri_reality_without_sid_uses_the_empty_short_id() {
+    let reality = stream(
+        "security=reality&sni=www.example.com&pbk=AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE&fp=chrome",
+    );
+    assert!(reality["realitySettings"].get("shortId").is_none());
+}
+
 fn import_error(query: &str) -> ImportError {
     import_profile(
         ProfileFormat::Trojan,

@@ -16,10 +16,12 @@ impl Parser<'_> {
                 let explicit = stream
                     .and_then(|s| s.get("tlsSettings"))
                     .and_then(|s| s.get("fingerprint"));
+                // Xray-core checks the name and then ignores it: its
+                // Hysteria dialer builds a plain quic-go TLS config.
                 if explicit.is_some_and(|v| !v.is_null() && v.as_str() != Some("")) {
-                    self.error(
+                    self.warning(
                         format!("$.outbounds[{index}].streamSettings.tlsSettings.fingerprint"),
-                        "Hysteria uses stock QUIC TLS; fingerprints are unsupported",
+                        "tls `fingerprint` is ignored on Hysteria, as in Xray-core: its QUIC handshake is not shaped",
                     );
                 }
                 // Generic TCP TLS defaults to Chrome; QUIC is unshaped.
@@ -1656,17 +1658,7 @@ impl Parser<'_> {
                 None
             }
         };
-        let alpn = tls_settings
-            .and_then(|settings| settings.get("alpn"))
-            .and_then(Value::as_array)
-            .map(|values| {
-                values
-                    .iter()
-                    .filter_map(Value::as_str)
-                    .map(ToOwned::to_owned)
-                    .collect()
-            })
-            .unwrap_or_default();
+        let alpn = self.parse_tls_alpn(tls_settings, path);
 
         TlsSettings {
             server_name: tls_settings
@@ -1753,33 +1745,34 @@ impl Parser<'_> {
                 "field `enableSessionResumption` must be a boolean",
             );
         }
+    }
 
-        if let Some(alpn) = settings.get("alpn").filter(|alpn| !alpn.is_null()) {
-            match alpn.as_array() {
-                None => self.error(format!("{settings_path}.alpn"), "tls alpn must be an array"),
-                // Xray unmarshals `alpn` into a `[]string` and fails outright on
-                // an entry that is not one; dropping it silently would put a
-                // list on the wire that the config never asked for.
-                Some(values) => {
-                    for (index, value) in values.iter().enumerate() {
-                        if !value.is_string() {
-                            self.error(
-                                format!("{settings_path}.alpn[{index}]"),
-                                "tls alpn entry must be a string",
-                            );
-                        } else if value
-                            .as_str()
-                            .is_some_and(|protocol| protocol.eq_ignore_ascii_case("frommitm"))
-                        {
-                            self.error(
-                                format!("{settings_path}.alpn[{index}]"),
-                                "tls alpn `fromMitm` requires Xray's MITM context and is not supported",
-                            );
-                        }
-                    }
-                }
+    /// `alpn`, an Xray-core `StringList` (`infra/conf/common.go`): an array
+    /// of strings or one string split at commas, absent or `null` empty. Go
+    /// fails the whole decode on an entry of another type; dropping it
+    /// silently would put a list on the wire that the config never asked for.
+    fn parse_tls_alpn(&mut self, settings: Option<&Value>, path: &str) -> Vec<String> {
+        let Some(settings) = settings.filter(|settings| settings.is_object()) else {
+            return Vec::new();
+        };
+        let Some(entries) = self
+            .string_list(settings.get("alpn"), &format!("{path}.alpn"))
+            .flatten()
+        else {
+            return Vec::new();
+        };
+        let mut alpn = Vec::with_capacity(entries.len());
+        for entry in entries {
+            if entry.text.eq_ignore_ascii_case("frommitm") {
+                self.error(
+                    entry.path,
+                    "tls alpn `fromMitm` requires Xray's MITM context and is not supported",
+                );
+            } else {
+                alpn.push(entry.text.to_owned());
             }
         }
+        alpn
     }
 
     /// `tlsSettings` fields Xray-core accepts that change nothing here.
@@ -2181,8 +2174,7 @@ impl Parser<'_> {
     ) -> Option<RealitySettings> {
         let settings = stream.and_then(|stream| stream.get("realitySettings"));
         let base_path = format!("$.outbounds[{index}].streamSettings.realitySettings");
-        let public_key_path = format!("{base_path}.publicKey");
-        let public_key = self.parse_reality_public_key(settings, &public_key_path)?;
+        let public_key = self.parse_reality_public_key(settings, &base_path)?;
         let short_id = self.parse_reality_short_id(settings, &format!("{base_path}.shortId"))?;
         let server_name_path = format!("{base_path}.serverName");
         let Some(server_name) =
@@ -2279,18 +2271,33 @@ impl Parser<'_> {
         Some(Some(bytes))
     }
 
+    /// Xray-core's client reads the server's X25519 key from `password` and
+    /// falls back to `publicKey` when `password` is empty or absent
+    /// (`infra/conf/transport_security.go`, `REALITYConfig.Build`).
     pub(super) fn parse_reality_public_key(
         &mut self,
         settings: Option<&Value>,
-        path: &str,
+        base_path: &str,
     ) -> Option<[u8; 32]> {
-        let Some(encoded) = settings
-            .and_then(|settings| settings.get("publicKey"))
-            .and_then(Value::as_str)
-        else {
-            self.error(path, "missing reality public key");
-            return None;
+        let text = |key: &str| {
+            settings
+                .and_then(|settings| settings.get(key))
+                .and_then(Value::as_str)
         };
+        let (encoded, path) = match (text("password"), text("publicKey")) {
+            (Some(password), _) if !password.is_empty() => {
+                (password, format!("{base_path}.password"))
+            }
+            (_, Some(public_key)) => (public_key, format!("{base_path}.publicKey")),
+            _ => {
+                self.error(
+                    format!("{base_path}.publicKey"),
+                    "missing reality public key (`password` or `publicKey`)",
+                );
+                return None;
+            }
+        };
+        let path = path.as_str();
         let bytes = match decode_base64url_no_padding(encoded) {
             Ok(bytes) => bytes,
             Err(message) => {
@@ -2312,12 +2319,14 @@ impl Parser<'_> {
         settings: Option<&Value>,
         path: &str,
     ) -> Option<RealityShortId> {
-        let Some(encoded) = settings
-            .and_then(|settings| settings.get("shortId"))
-            .and_then(Value::as_str)
-        else {
-            self.error(path, "missing reality short id");
-            return None;
+        // Xray-core reads an absent or null shortId as the empty one.
+        let encoded = match settings.and_then(|settings| settings.get("shortId")) {
+            None | Some(Value::Null) => "",
+            Some(Value::String(encoded)) => encoded.as_str(),
+            Some(_) => {
+                self.error(path, "reality short id must be a string");
+                return None;
+            }
         };
         let bytes = match decode_hex(encoded) {
             Ok(bytes) => bytes,

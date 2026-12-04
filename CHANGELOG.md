@@ -23,6 +23,44 @@ long-term supported release series.
   relay test against two GotaTun peers that answer with non-zero bytes there
   and by Xray-core's WireGuard inbound, plain and under Salamander; not tested
   against Cloudflare's servers.
+- A Hysteria outbound whose `tlsSettings` name a `fingerprint`, as panel
+  exports often do, parses with a warning that the fingerprint is ignored,
+  as Xray-core v26.11.9 ignores it: its QUIC handshake is not shaped by
+  uTLS. The parser refused the profile. An unknown name still fails, as in
+  Xray-core.
+- An inbound's `port` may be a string naming one port, such as `"1080"`, as
+  Xray-core v26.11.9's `PortList` reads it; the parser asked for a number.
+  Lists, ranges and `env:` ports, which Xray-core also reads, are still
+  refused, now with an error that says so.
+- `routing.domainStrategy` ignores case, so `ipifnonmatch` or `IpOnDemand`
+  work, and a name it does not know is read as `AsIs` with a warning, as
+  Xray-core v26.11.9 reads it, instead of failing the configuration.
+- `tlsSettings.alpn` may be one comma-separated string, such as
+  `"h2,http/1.1"`, as Xray-core v26.11.9 reads its `StringList` fields; the
+  parser asked for an array. A routing balancer's `selector` given as one
+  string is split at commas in the same way, where it was read as a single
+  prefix.
+- A configuration may carry comments, as Xray-core v26.11.9's local
+  configuration files may: `//` and `#` to the end of the line and `/* */`
+  blocks outside strings are removed before decoding, by a port of
+  Xray-core's comment reader, in the CLI, the core and every FFI entry point
+  that takes configuration JSON, routing policy replacement included. Such a
+  configuration failed with a JSON syntax error. Comments keep their
+  newlines, so an error still names the input's line, and a configuration
+  without comments is read byte for byte as before.
+- A VMess outbound reads `security` as Xray-core v26.11.9 does: ignoring
+  case, `aes-128-gcm` and `chacha20-poly1305` pick that cipher and any other
+  string, `none` and `zero` included, means `auto`, where the parser refused
+  everything but the three names. A nonzero `alterId` is ignored, as
+  Xray-core ignores it, instead of failing the configuration: the client
+  always speaks AEAD. `vmess://` links with `scy=none` or `aid=64`, which
+  older panels still write, import the same way.
+- A REALITY outbound reads the server's key from `realitySettings.password`,
+  the name Xray-core v26.11.9 documents, as well as from `publicKey`; when
+  both are set, a nonempty `password` wins, as in Xray-core. An absent or
+  `null` `shortId` is the empty short id, as Xray-core reads it, instead of
+  failing the configuration. A `trojan://` link with `security=reality` and
+  no `sid` now imports too, as a `vless://` link already did.
 - An open TUN UDP flow holds 14 KiB of heap instead of 76 KiB. Its task, and
   that of a SOCKS UDP flow, kept the room for the largest outbound open
   (Trojan's, 16 KiB, held twice under the handshake timeout) for as long as

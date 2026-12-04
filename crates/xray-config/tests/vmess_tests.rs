@@ -36,6 +36,37 @@ fn flattened_and_legacy_vmess_preserve_options_level_and_redact_uuid() {
     assert!(!format!("{:?}", flat.config).contains(ID));
 }
 
+/// Xray-core v26.11.9's `VMessAccount.Build` lowercases security, keeps
+/// aes-128-gcm and chacha20-poly1305 and reads anything else as auto; its
+/// account has no alterId, so any value there is ignored.
+#[test]
+fn vmess_security_and_alter_id_follow_xray_core() {
+    for (security, expected) in [
+        (json!("AES-128-GCM"), "aes-128-gcm"),
+        (json!("ChaCha20-Poly1305"), "chacha20-poly1305"),
+        (json!("Auto"), "auto"),
+        (json!("none"), "auto"),
+        (json!("zero"), "auto"),
+        (json!("aes-128-cfb"), "auto"),
+        (json!(""), "auto"),
+        (json!(null), "auto"),
+    ] {
+        for alter_id in [json!(0), json!(64), json!("0"), json!(-1)] {
+            let mut settings = server();
+            settings["security"] = security.clone();
+            settings["alterId"] = alter_id.clone();
+            let parsed = parse_xray_json(&profile(settings).to_string())
+                .unwrap_or_else(|error| panic!("{security} {alter_id}: {error:?}"));
+            let OutboundSettings::Vmess(vmess) = &parsed.config.outbounds[0].settings else {
+                panic!("VMess")
+            };
+            assert_eq!(vmess.security, expected, "{security}");
+            assert!(xray_proxy::vmess::Cipher::parse(&vmess.security).is_ok());
+            assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
+        }
+    }
+}
+
 #[test]
 fn malformed_vmess_credentials_and_legacy_authentication_fail_closed() {
     let mut cases = vec![
@@ -55,12 +86,7 @@ fn malformed_vmess_credentials_and_legacy_authentication_fail_closed() {
         ("id", json!("synthetic-secret-id-of-31-bytes")),
         ("id", json!(format!("{{{ID}}}"))),
         ("id", json!(1)),
-        ("security", json!("none")),
-        ("security", json!("aes-128-cfb")),
         ("security", json!(false)),
-        ("alterId", json!(1)),
-        ("alterId", json!("0")),
-        ("alterId", json!(-1)),
         ("port", json!(0)),
         ("port", json!(65536)),
         ("level", json!(-1)),

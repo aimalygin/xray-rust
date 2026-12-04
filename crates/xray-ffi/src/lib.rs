@@ -1297,17 +1297,18 @@ unsafe fn xray_core_replace_routing_policy_json_inner(
         Ok(core) => core,
         Err(status) => return status,
     };
-    let document: serde_json::Value = match serde_json::from_str(raw) {
-        Ok(document) => document,
-        Err(source) => unsafe {
-            set_error(
-                error,
-                XrayStatus::ConfigError,
-                format!("routing policy JSON is invalid: {source}"),
-            );
-            return XrayStatus::ConfigError;
-        },
-    };
+    let document: serde_json::Value =
+        match serde_json::from_str(&xray_config::strip_json_comments(raw)) {
+            Ok(document) => document,
+            Err(source) => unsafe {
+                set_error(
+                    error,
+                    XrayStatus::ConfigError,
+                    format!("routing policy JSON is invalid: {source}"),
+                );
+                return XrayStatus::ConfigError;
+            },
+        };
     let valid_scope = document.as_object().is_some_and(|object| {
         object.len() == 1
             && object
@@ -4772,7 +4773,7 @@ mod tests {
         let handle = unsafe { loaded_routing_test_core() };
         for invalid in [
             r#"{"routing":{"rules":[]},"dns":{}}"#,
-            r#"{"routing":{"domainStrategy":"IPAlways","rules":[]}}"#,
+            r#"{"routing":{"domainStrategy":1,"rules":[]}}"#,
             r#"{"routing":{"rules":[{"type":"field","network":"tcp","outboundTag":"missing"}]}}"#,
         ] {
             let invalid = CString::new(invalid).unwrap();

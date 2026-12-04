@@ -266,7 +266,9 @@ With ChromeParrot on, a dial:
   (the newer codepoint) for `h3`, and a GREASE ECH extension whose payload
   takes one of BoringSSL's four lengths, with the extensions in a new random
   order on every connection, drawn as uTLS draws it. Resumption and 0-RTT
-  stay off. `tlsSettings.fingerprint` does not reach QUIC either way;
+  stay off. `tlsSettings.fingerprint` does not reach QUIC either way: on
+  Hysteria a known name is accepted and ignored with a warning, as Xray-core
+  v26.11.9 ignores it, and an unknown one fails, as there;
 - encodes its transport parameters as Chrome does: in a random order, with
   `version_information` (QUIC v1, then v1 and a GREASE version in random
   order), `google_connection_options` "ORIG" and a GREASE parameter with an
@@ -687,11 +689,15 @@ is no session, response binding or replay window; replies are authenticated
 and the address type's high nibble is ignored, matching the reference client.
 Salts are not replay-filtered on the client, as upstream's client does not.
 
-VMess requires a UUID and `alterId` absent/zero. Body encryption is `auto`
-(default), `aes-128-gcm` or `chacha20-poly1305`; `none`, `zero`, CFB and legacy
-VMess authentication are unsupported. `experiments` recognizes the exact names
+VMess requires a UUID and always uses AEAD authentication: `alterId`, which
+Xray-core v26.11.9's account no longer has, is ignored whatever it holds, and
+a `vmess://` link's `aid` only has to be a number. `security` is read as
+Xray-core's `VMessAccount.Build` reads it, ignoring case: `aes-128-gcm` and
+`chacha20-poly1305` select that body cipher, and every other string, absent,
+`null`, `none`, `zero` and CFB included, is `auto`; a value that is not a
+string fails. `experiments` recognizes the exact names
 `AuthenticatedLength` and `NoTerminationSignal`, separated by `|`, without
-duplicates. Unknown explicit encryption modes fail instead of falling back.
+duplicates.
 VMess record counters stop before nonce reuse; see the record-count bound in
 the implementation evidence. No server-side proxy or response-command support
 is implied by these client additions.
@@ -801,6 +807,21 @@ unless `settings.allowUnauthenticatedLan` is explicitly `true`; enabling it
 exposes an unauthenticated proxy to the network.
 
 ## Top-level objects
+
+A configuration may carry comments, as Xray-core's local configuration files
+may: `//` and `#` to the end of the line and `/* */` blocks, outside strings,
+are removed before decoding by a port of Xray-core's reader
+(`infra/conf/json/reader.go`). This holds for the CLI, `xray_core_load_config_json`
+and the other configuration entry points of the core and the FFI, including
+a routing policy replacement. A comment's newlines are kept, so an error's
+line number is that of the input; valid strict JSON is read unchanged. An
+unterminated block comment ends the document, as in Xray-core. The one
+difference: after a `/` that starts no comment, Xray-core's reader prefixes
+every later byte with `/`, and here it does not; such a document is invalid
+JSON either way. Xray-core's `xray.json.strict` switch, which turns comments
+off, has no counterpart, and the profile import request (`schemaVersion`,
+`format`, `text`) stays strict JSON: it is this library's own API, written by
+programs.
 
 | Key | Status |
 | --- | --- |
@@ -972,7 +993,12 @@ the same `user`. xray-rust takes at most 64 accounts, as for SOCKS; Xray-core
 has no limit.
 
 Common fields are `tag`, `protocol`, `listen`, `port`, `settings`, and
-`sniffing`. Sniffing reads `enabled`, `destOverride`, `metadataOnly`,
+`sniffing`. `port` is one port: a number from 0 to 65535 or, as Xray-core's
+`PortList` also takes it, a string naming one, such as `"1080"` (spaces
+around it and empty comma-separated entries are ignored, as there). A list of
+several ports, a `from-to` range and an `env:` port, which Xray-core also
+reads, are refused with an error saying so: an inbound listens on one port
+here. Sniffing reads `enabled`, `destOverride`, `metadataOnly`,
 `routeOnly`, `domainsExcluded` and `ipsExcluded` as Xray-core v26.10.31 builds
 them, checking every field even while sniffing is off; a `null` object is no
 sniffing. This is a routing-oriented subset rather than full Xray sniffing
@@ -1101,9 +1127,11 @@ TCP transport to `raw` and XHTTP from `splithttp`; both pairs are accepted alias
   `pinnedPeerCertSha256` and `verifyPeerCertByName`; `allowInsecure` may be
   absent, `null`, or `false`, while `true` is a hard error matching Xray-core
   v26.7.28;
-- `reality`, with `serverName`, a supported `fingerprint`, base64url
-  `publicKey`, hexadecimal `shortId`, optional `spiderX`, and optional
-  `mldsa65Verify`. `spiderX` is the path crawled when the server answers
+- `reality`, with `serverName`, a supported `fingerprint`, the server's
+  base64url key in `password` or `publicKey` (a nonempty `password` wins, as
+  in Xray-core's `REALITYConfig.Build`), hexadecimal `shortId` (absent,
+  `null` or empty is the empty id, as in Xray-core), optional `spiderX`, and
+  optional `mldsa65Verify`. `spiderX` is the path crawled when the server answers
   with a real certificate instead of a REALITY one: empty means `/`, and any
   other value must start with `/`, as in Xray-core; its `p`, `c`, `t`, `i` and
   `r` query parameters set padding, concurrency, repeats, interval and return
@@ -3542,7 +3570,8 @@ profile that hides a blocked name behind ECH fails here too rather than
 showing the name to on-path filters. An empty string or `null` asks for no
 ECH and is accepted.
 
-`tlsSettings.alpn` is an array of strings; a non-string entry is rejected with
+`tlsSettings.alpn` is Xray-core's `StringList`: an array of strings, or one
+string split at commas (`"h2,http/1.1"`); a non-string entry is rejected with
 an indexed path. Where the configured list lands follows Xray rather than
 approximating it: uTLS takes ALPN from the fingerprint profile and overwrites
 the configured list, so on this transport the configured list reaches the
@@ -3978,7 +4007,10 @@ Not supported yet:
 
 Supported routing configuration:
 
-- `domainStrategy`: `AsIs`, `IPIfNonMatch`, or `IPOnDemand` (since `0.6.0-dev.0`);
+- `domainStrategy`: `AsIs`, `IPIfNonMatch`, or `IPOnDemand` (since `0.6.0-dev.0`),
+  ignoring case; absent, `null`, empty or any other string is `AsIs`, as
+  Xray-core v26.11.9's `getDomainStrategy` reads it, and an unknown name
+  warns;
 - `domainMatcher` (`hybrid` or `linear` in older releases): accepted with a
   warning and ignored, whatever its value, as Xray-core v26.10.31 does not
   read it; either matcher matched the same names;
@@ -4118,8 +4150,8 @@ The new strategy inherits configured DNS families, single-flight, bounded
 stale service, and cancellation; it does not introduce its own resolver or
 background tasks. Literal IP targets never require DNS.
 
-Balancer selectors use Xray's prefix semantics and accept either one string or
-an array. Tagged outbound candidates are deduplicated through the same
+Balancer selectors use Xray's prefix semantics and, as Xray-core's
+`StringList`, accept an array or one string split at commas. Tagged outbound candidates are deduplicated through the same
 first-tag index used by direct routing and sorted lexicographically before a
 strategy sees them. An empty prefix selects every tagged outbound. At most 256
 balancers and 4,096 selector prefixes are accepted per configuration.

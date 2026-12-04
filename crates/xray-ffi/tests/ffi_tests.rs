@@ -1068,6 +1068,21 @@ fn ffi_atomically_replaces_routing_policy_and_preserves_failed_revision() {
     let retained = read_snapshot_json(core, xray_core_routing_policy_snapshot_json, &mut err);
     assert_eq!(retained["revision"], 1);
 
+    // Comments are stripped as in a whole configuration, scope check included.
+    let commented = CString::new(
+        "# policy\n{\"routing\": { // as Xray-core reads it\n \"domainStrategy\": \"AsIs\", /* none */ \"rules\": []}}",
+    )
+    .unwrap();
+    assert_eq!(
+        unsafe { xray_core_replace_routing_policy_json(core, commented.as_ptr(), &mut err) },
+        XrayStatus::Ok,
+        "{}",
+        error_message(err)
+    );
+    let commented = read_snapshot_json(core, xray_core_routing_policy_snapshot_json, &mut err);
+    assert_eq!(commented["revision"], 2);
+    assert_eq!(commented["domainStrategy"], "asIs");
+
     assert_eq!(unsafe { xray_core_stop(core, &mut err) }, XrayStatus::Ok);
     unsafe { xray_core_free(core) };
 }

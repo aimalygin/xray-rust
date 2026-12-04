@@ -72,6 +72,96 @@ fn parses_reality_mldsa65_verify_key() {
     assert_eq!(reality.mldsa65_verify.as_deref(), Some(&[0x5a; 1952][..]));
 }
 
+fn reality_settings_of(raw: &str) -> xray_config::RealitySettings {
+    let parsed = parse_xray_json(raw).expect("config should parse");
+    let StreamSecurity::Reality(reality) = &parsed.config.outbounds[0].stream.security else {
+        panic!("expected reality security");
+    };
+    reality.clone()
+}
+
+#[test]
+fn reality_password_carries_the_public_key_like_xray_core() {
+    let password = base64url_no_padding(&[7; 32]);
+    let raw = vless_raw_with_reality_settings(&format!(
+        r#""serverName": "server.example", "fingerprint": "chrome",
+           "password": "{password}", "shortId": "02030405""#
+    ));
+    assert_eq!(reality_settings_of(&raw).public_key, [7; 32]);
+}
+
+#[test]
+fn reality_password_wins_over_public_key_and_empty_password_falls_back() {
+    let password = base64url_no_padding(&[7; 32]);
+    let raw = vless_raw_with_reality_settings(&format!(
+        r#""serverName": "server.example", "fingerprint": "chrome",
+           "password": "{password}", "publicKey": "{}", "shortId": """#,
+        valid_public_key()
+    ));
+    assert_eq!(reality_settings_of(&raw).public_key, [7; 32]);
+
+    let raw = vless_raw_with_reality_settings(&format!(
+        r#""serverName": "server.example", "fingerprint": "chrome",
+           "password": "", "publicKey": "{}", "shortId": """#,
+        valid_public_key()
+    ));
+    assert_eq!(reality_settings_of(&raw).public_key, [1; 32]);
+}
+
+#[test]
+fn rejects_invalid_reality_password_with_its_own_path() {
+    let raw = vless_raw_with_reality_settings(&format!(
+        r#""serverName": "server.example", "fingerprint": "chrome",
+           "password": "AQE", "publicKey": "{}", "shortId": """#,
+        valid_public_key()
+    ));
+    assert_parse_error_path(
+        &raw,
+        "$.outbounds[0].streamSettings.realitySettings.password",
+    );
+}
+
+#[test]
+fn rejects_reality_without_password_or_public_key() {
+    let raw = vless_raw_with_reality_settings(
+        r#""serverName": "server.example", "fingerprint": "chrome", "password": "", "shortId": """#,
+    );
+    assert_parse_error_path(
+        &raw,
+        "$.outbounds[0].streamSettings.realitySettings.publicKey",
+    );
+}
+
+#[test]
+fn reality_absent_or_null_short_id_is_the_empty_one_like_xray_core() {
+    for short_id in ["", r#", "shortId": null"#, r#", "shortId": """#] {
+        let raw = vless_raw_with_reality_settings(&format!(
+            r#""serverName": "server.example", "fingerprint": "chrome",
+               "publicKey": "{}"{short_id}"#,
+            valid_public_key()
+        ));
+        assert!(
+            reality_settings_of(&raw).short_id.as_slice().is_empty(),
+            "{short_id}"
+        );
+    }
+}
+
+#[test]
+fn rejects_non_string_or_oversized_reality_short_id() {
+    for short_id in ["1", r#""010203040506070809""#, r#""0g""#] {
+        let raw = vless_raw_with_reality_settings(&format!(
+            r#""serverName": "server.example", "fingerprint": "chrome",
+               "publicKey": "{}", "shortId": {short_id}"#,
+            valid_public_key()
+        ));
+        assert_parse_error_path(
+            &raw,
+            "$.outbounds[0].streamSettings.realitySettings.shortId",
+        );
+    }
+}
+
 #[test]
 fn rejects_invalid_reality_mldsa65_verify_length_with_path() {
     let mldsa65_verify = base64url_no_padding(&[0x5a; 1951]);
@@ -260,6 +350,65 @@ fn parses_tun_inbound_without_port_as_packet_boundary_inbound() {
 
     assert_eq!(parsed.config.inbounds[0].port, 0);
     assert!(parsed.diagnostics.is_empty());
+}
+
+fn socks_inbound_with_port(port: &str) -> String {
+    format!(
+        r#"{{
+        "inbounds": [{{ "tag": "socks-in", "protocol": "socks", "listen": "127.0.0.1", "port": {port} }}],
+        "outbounds": [{{ "tag": "direct", "protocol": "freedom" }}]
+    }}"#
+    )
+}
+
+/// Xray-core's inbound `port` is a `PortList`: a numeric string such as
+/// `"1080"` names that port, trimmed, as a number does.
+#[test]
+fn inbound_port_takes_a_numeric_string_like_xray_core() {
+    for (port, expected) in [
+        (r#""1080""#, 1080),
+        (r#"" 1080 ""#, 1080),
+        (r#""1080,""#, 1080),
+        (r#""65535""#, 65535),
+        ("1080", 1080),
+    ] {
+        let parsed = parse_xray_json(&socks_inbound_with_port(port))
+            .unwrap_or_else(|error| panic!("{port}: {error:?}"));
+        assert_eq!(parsed.config.inbounds[0].port, expected, "{port}");
+    }
+}
+
+/// One inbound listens on one port here: lists, ranges and `env:` stay
+/// refused, as does a string Go would not read as a port.
+#[test]
+fn rejects_inbound_port_lists_ranges_env_and_malformed_strings() {
+    for (port, message) in [
+        (r#""1080,1081""#, "port lists are unsupported"),
+        (r#""1080-1090""#, "ranges"),
+        (r#""env:PORT""#, "ranges"),
+        (r#""""#, "port lists are unsupported"),
+        (r#""65536""#, "invalid inbound port"),
+        (r#""01080""#, "invalid inbound port"),
+        (r#""+1080""#, "invalid inbound port"),
+        (r#""1080.0""#, "invalid inbound port"),
+    ] {
+        let error = parse_xray_json(&socks_inbound_with_port(port)).unwrap_err();
+        let diagnostic = error
+            .diagnostics
+            .iter()
+            .find(|diagnostic| diagnostic.severity == DiagnosticSeverity::Error)
+            .unwrap();
+        assert_eq!(
+            diagnostic.path.as_deref(),
+            Some("$.inbounds[0].port"),
+            "{port}"
+        );
+        assert!(
+            diagnostic.message.contains(message),
+            "{port}: {}",
+            diagnostic.message
+        );
+    }
 }
 
 #[test]
@@ -1269,9 +1418,40 @@ fn parses_ip_on_demand_routing_domain_strategy() {
     );
 }
 
+/// Xray-core's `getDomainStrategy` lowercases the name and reads anything
+/// unknown as AsIs; the parser warns about the unknown one.
 #[test]
-fn rejects_unknown_routing_domain_strategy_with_path() {
-    let raw = raw_with_routing(r#""domainStrategy": "IPAlways""#);
+fn routing_domain_strategy_ignores_case_and_reads_unknown_as_as_is() {
+    for (strategy, expected, warns) in [
+        (
+            r#""ipifnonmatch""#,
+            RoutingDomainStrategy::IpIfNonMatch,
+            false,
+        ),
+        (r#""IpOnDemand""#, RoutingDomainStrategy::IpOnDemand, false),
+        (r#""ASIS""#, RoutingDomainStrategy::AsIs, false),
+        (r#""""#, RoutingDomainStrategy::AsIs, false),
+        ("null", RoutingDomainStrategy::AsIs, false),
+        (r#""IPAlways""#, RoutingDomainStrategy::AsIs, true),
+        (r#""UseIPv4""#, RoutingDomainStrategy::AsIs, true),
+    ] {
+        let raw = raw_with_routing(&format!(r#""domainStrategy": {strategy}"#));
+        let parsed = parse_xray_json(&raw).unwrap_or_else(|error| panic!("{strategy}: {error:?}"));
+        assert_eq!(
+            parsed.config.routing.domain_strategy, expected,
+            "{strategy}"
+        );
+        let warned = parsed.diagnostics.iter().any(|diagnostic| {
+            diagnostic.severity == DiagnosticSeverity::Warning
+                && diagnostic.path.as_deref() == Some("$.routing.domainStrategy")
+        });
+        assert_eq!(warned, warns, "{strategy}");
+    }
+}
+
+#[test]
+fn rejects_non_string_routing_domain_strategy_with_path() {
+    let raw = raw_with_routing(r#""domainStrategy": 1"#);
 
     assert_parse_error_path(&raw, "$.routing.domainStrategy");
 }
@@ -1980,6 +2160,23 @@ fn parses_xray_routing_balancer_and_balancer_rule_target() {
     );
 }
 
+/// `selector` is Xray-core's `StringList`, so one string is split at commas.
+#[test]
+fn routing_balancer_selector_string_splits_at_commas_like_xray_core() {
+    let balancer = |selector: &str| {
+        let raw = raw_with_routing(&format!(
+            r#""balancers": [{{ "tag": "automatic", "selector": {selector} }}],
+            "rules": [{{ "type": "field", "network": "tcp", "balancerTag": "automatic" }}]"#
+        ));
+        parse_xray_json(&raw).map(|parsed| parsed.config.routing.balancers[0].selectors.clone())
+    };
+    assert_eq!(balancer(r#""pro,dir""#).unwrap(), vec!["pro", "dir"]);
+    assert_eq!(balancer(r#"["pro", "dir"]"#).unwrap(), vec!["pro", "dir"]);
+    for rejected in ["null", "[]", "1", "[1]"] {
+        assert!(balancer(rejected).is_err(), "{rejected}");
+    }
+}
+
 #[test]
 fn routing_balancer_defaults_to_random_and_accepts_empty_prefix() {
     let raw = raw_with_routing(r#""balancers": [{ "tag": "all", "selector": [""] }]"#);
@@ -2547,10 +2744,35 @@ fn rejects_non_string_tls_fingerprint_with_path() {
 }
 
 #[test]
-fn rejects_non_array_tls_alpn_with_path() {
-    let raw = raw_with_tls_settings(r#""serverName": "server.example", "alpn": "h2""#);
+fn tls_alpn_takes_a_comma_separated_string_like_xray_core() {
+    for (alpn, expected) in [
+        (r#""h2,http/1.1""#, vec!["h2", "http/1.1"]),
+        (r#""h2""#, vec!["h2"]),
+        (r#"["h2", "http/1.1"]"#, vec!["h2", "http/1.1"]),
+        ("null", vec![]),
+    ] {
+        let raw = raw_with_tls_settings(&format!(
+            r#""serverName": "server.example", "alpn": {alpn}"#
+        ));
+        let parsed = parse_xray_json(&raw).unwrap_or_else(|error| panic!("{alpn}: {error:?}"));
+        let StreamSecurity::Tls(tls) = &parsed.config.outbounds[0].stream.security else {
+            panic!("expected tls security");
+        };
+        assert_eq!(tls.alpn, expected, "{alpn}");
+    }
+}
 
-    assert_parse_error_path(&raw, "$.outbounds[0].streamSettings.tlsSettings.alpn");
+#[test]
+fn rejects_non_list_tls_alpn_with_path() {
+    for alpn in ["42", r#"{"h2": true}"#, "true"] {
+        let raw = raw_with_tls_settings(&format!(
+            r#""serverName": "server.example", "alpn": {alpn}"#
+        ));
+        assert_parse_error_path(&raw, "$.outbounds[0].streamSettings.tlsSettings.alpn");
+    }
+    // `fromMitm` stays refused inside a string list too.
+    let raw = raw_with_tls_settings(r#""serverName": "server.example", "alpn": "h2,fromMitm""#);
+    assert_parse_error_path(&raw, "$.outbounds[0].streamSettings.tlsSettings.alpn[1]");
 }
 
 #[test]
