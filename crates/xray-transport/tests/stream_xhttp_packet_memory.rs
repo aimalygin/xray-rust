@@ -1,22 +1,26 @@
-//! Heap an XHTTP packet-up flow keeps on HTTP/2 and HTTP/3.
+//! Heap an XHTTP packet-up flow keeps.
 //!
 //! A counting allocator tracks the bytes live on the heap of the test
 //! process, which holds the client transport and an in-process server. Each
 //! test runs at the default `scMaxEachPostBytes` of 1,000,000 and measures one
-//! of two things:
+//! of three things:
 //!
 //! - what an open flow holds while it has nothing to send, before its first
 //!   uplink byte and after one small POST has been answered;
 //! - what a POST still holds once its body is uploaded and its response has
 //!   not arrived. A stream collects up to `scMaxBufferedPosts` of those while
-//!   the server answers slower than the client uploads.
+//!   the server answers slower than the client uploads;
+//! - what a flow holds after an upload burst of full POSTs has been answered.
 //!
-//! Both used to cost the POST ceiling: every H2/H3 flow allocated a worker
-//! buffer of `scMaxEachPostBytes` when it opened, and every POST kept its
-//! body until its response had been read. The limits below are a few times
-//! what the transport measures now and a small fraction of that ceiling. The
-//! server's share of a flow or a POST is counted too, so they are not exact
-//! figures for the client. The tests measure one at a time.
+//! All three used to cost the POST ceiling: every H2/H3 flow allocated a
+//! worker buffer of `scMaxEachPostBytes` when it opened, every POST kept its
+//! body until its response had been read, and the pipe between a flow and its
+//! worker grew to the ceiling under a burst and stayed that large until the
+//! flow closed, as did the HTTP/1.1 worker's body buffer. The limits below
+//! are a few times what the transport measures now and a small fraction of
+//! that ceiling. The server's share of a flow or a POST is counted too, so
+//! they are not exact figures for the client. The tests measure one at a
+//! time.
 //!
 //! The measurement is printed with `--nocapture`:
 //!
@@ -35,7 +39,7 @@ use http::{Method, Request, Response, StatusCode};
 use quinn::crypto::rustls::QuicServerConfig;
 use rand::rngs::mock::StepRng;
 use rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, DuplexStream};
 use tokio::sync::{mpsc, watch};
 use tokio::time::{sleep, timeout};
 
@@ -108,19 +112,36 @@ const POST_CEILING: usize = 1_000_000;
 const IDLE_FLOWS: usize = 16;
 
 /// POSTs left unanswered for the stalled-response measurement, after one that
-/// pays for the uplink pipe and the connection's buffers growing to a full
-/// POST.
+/// pays for the connection's buffers growing to a full POST.
 const UNANSWERED_POSTS: usize = 8;
 
-/// Upper bound for an open H2 flow with nothing to send. In a debug build it
-/// measured 25 KiB before the first uplink byte and 27 KiB after one answered
-/// POST, the server's stream included; with the eager worker buffer it was
-/// 1,002 KiB.
+/// Flows that each upload a burst, after one that pays for the connection's
+/// buffers growing to a full POST.
+const BURST_FLOWS: usize = 8;
+
+/// Full POSTs in one flow's burst.
+const BURST_POSTS: usize = 2;
+
+/// Upper bound for an open H1 flow with nothing to send, and for one whose
+/// upload burst has been answered. In a debug build it measured 16 KiB before
+/// the first uplink byte, 22 KiB after one answered POST and 16 KiB after a
+/// burst, its connections and the server's side of them included. With the
+/// pipe and the worker's body buffer kept, a flow held 1,978 KiB after a
+/// burst.
+const IDLE_H1_FLOW_HEAP_LIMIT: isize = 48 * 1024;
+
+/// Upper bound for an open H2 flow with nothing to send, and for one whose
+/// upload burst has been answered. It measured 16 KiB before the first uplink
+/// byte, 18 KiB after one answered POST and 15 KiB after a burst, the
+/// server's stream included. With the eager worker buffer an idle flow held
+/// 1,002 KiB, and with the pipe kept at the size of a full POST a flow held
+/// 1,001 KiB after a burst.
 const IDLE_H2_FLOW_HEAP_LIMIT: isize = 48 * 1024;
 
-/// Upper bound for an open H3 flow with nothing to send. It measured 33 KiB
-/// and 34 KiB, a QUIC stream on both ends included; with the eager worker
-/// buffer it was 1,009 KiB.
+/// Upper bound for an open H3 flow with nothing to send, and for one whose
+/// upload burst has been answered. It measured 24 KiB, 25 KiB and 27 KiB, a
+/// QUIC stream on both ends included; with the eager worker buffer it was
+/// 1,009 KiB, and 1,012 KiB after a burst with the pipe kept.
 const IDLE_H3_FLOW_HEAP_LIMIT: isize = 64 * 1024;
 
 /// Upper bound for what one uploaded and unanswered H2 POST holds. It
@@ -130,6 +151,12 @@ const UNANSWERED_H2_POST_HEAP_LIMIT: isize = 16 * 1024;
 /// Upper bound for what one uploaded and unanswered H3 POST holds. It
 /// measured 17 KiB; with the body kept until the response it was 994 KiB.
 const UNANSWERED_H3_POST_HEAP_LIMIT: isize = 48 * 1024;
+
+#[test]
+fn idle_h1_packet_up_flow_heap() {
+    let idle = measure(XhttpHttpVersion::Http1, idle_flow_heap);
+    idle.assert_within(IDLE_H1_FLOW_HEAP_LIMIT, "HTTP/1.1");
+}
 
 #[test]
 fn idle_h2_packet_up_flow_heap() {
@@ -158,6 +185,35 @@ fn unanswered_h3_packet_up_post_heap() {
     assert!(
         per_post <= UNANSWERED_H3_POST_HEAP_LIMIT,
         "an uploaded HTTP/3 POST awaiting its response holds {per_post} bytes of heap"
+    );
+}
+
+// After its burst a flow is an idle flow again, so the idle limits apply.
+
+#[test]
+fn h1_packet_up_flow_heap_after_a_burst() {
+    let per_flow = measure(XhttpHttpVersion::Http1, burst_flow_heap);
+    assert!(
+        per_flow <= IDLE_H1_FLOW_HEAP_LIMIT,
+        "an HTTP/1.1 packet-up flow holds {per_flow} bytes of heap after its upload burst"
+    );
+}
+
+#[test]
+fn h2_packet_up_flow_heap_after_a_burst() {
+    let per_flow = measure(XhttpHttpVersion::Http2, burst_flow_heap);
+    assert!(
+        per_flow <= IDLE_H2_FLOW_HEAP_LIMIT,
+        "an HTTP/2 packet-up flow holds {per_flow} bytes of heap after its upload burst"
+    );
+}
+
+#[test]
+fn h3_packet_up_flow_heap_after_a_burst() {
+    let per_flow = measure(XhttpHttpVersion::Http3, burst_flow_heap);
+    assert!(
+        per_flow <= IDLE_H3_FLOW_HEAP_LIMIT,
+        "an HTTP/3 packet-up flow holds {per_flow} bytes of heap after its upload burst"
     );
 }
 
@@ -235,11 +291,45 @@ async fn idle_flow_heap(mut carrier: Carrier) -> IdleFlowHeap {
     }
 }
 
+async fn burst_flow_heap(mut carrier: Carrier) -> isize {
+    carrier.answer_posts();
+    let payload = vec![0x5a_u8; POST_CEILING];
+    // One flow first: its burst grows the connection's buffers to a full
+    // POST once, and they stay that large.
+    let mut warm_up = carrier.open().await;
+    for _ in 0..BURST_POSTS {
+        warm_up.write_all(&payload).await.unwrap();
+    }
+    carrier.posted(BURST_POSTS * POST_CEILING).await;
+    settle().await;
+
+    let before = live_bytes();
+    let mut flows = Vec::with_capacity(BURST_FLOWS);
+    for _ in 0..BURST_FLOWS {
+        let mut flow = carrier.open().await;
+        for _ in 0..BURST_POSTS {
+            flow.write_all(&payload).await.unwrap();
+        }
+        carrier.posted(BURST_POSTS * POST_CEILING).await;
+        flows.push(flow);
+    }
+    settle().await;
+    let per_flow = (live_bytes() - before) / BURST_FLOWS as isize;
+
+    println!(
+        "{}: {BURST_FLOWS} packet-up flows that each uploaded {BURST_POSTS} POSTs of \
+         {POST_CEILING} bytes, {:.1} KiB of heap per flow once they were answered",
+        carrier.name(),
+        per_flow as f64 / 1024.0,
+    );
+    per_flow
+}
+
 async fn unanswered_post_heap(mut carrier: Carrier) -> isize {
     let payload = vec![0x5a_u8; POST_CEILING];
     let mut flow = carrier.open().await;
-    // The first full POST grows the uplink pipe and the connection's buffers
-    // to its size once; they stay that large for the flow's life.
+    // The first full POST grows the connection's buffers to its size once;
+    // they stay that large.
     flow.write_all(&payload).await.unwrap();
     let warm_up_posts = carrier.posted(POST_CEILING).await;
     settle().await;
@@ -289,6 +379,7 @@ struct Carrier {
 }
 
 enum CarrierDial {
+    H1(XhttpDial),
     H2(XhttpDial),
     H3(XhttpH3Dial),
 }
@@ -298,6 +389,11 @@ impl Carrier {
         let (posts_tx, posts) = mpsc::unbounded_channel();
         let (release, release_rx) = watch::channel(false);
         let (dial, server, scheme) = match version {
+            XhttpHttpVersion::Http1 => (
+                CarrierDial::H1(h1_dial(posts_tx, release_rx)),
+                None,
+                XhttpScheme::Http,
+            ),
             XhttpHttpVersion::Http2 => (
                 CarrierDial::H2(h2_dial(posts_tx, release_rx)),
                 None,
@@ -307,7 +403,6 @@ impl Carrier {
                 let (dial, endpoint) = h3_dial(posts_tx, release_rx).await;
                 (CarrierDial::H3(dial), Some(endpoint), XhttpScheme::Https)
             }
-            XhttpHttpVersion::Http1 => unreachable!("HTTP/1.1 is measured by xray-bench"),
         };
 
         let config = XhttpConfig::normalize(XhttpConfigInput {
@@ -346,6 +441,7 @@ impl Carrier {
 
     fn name(&self) -> &'static str {
         match self.dial {
+            CarrierDial::H1(_) => "HTTP/1.1",
             CarrierDial::H2(_) => "HTTP/2",
             CarrierDial::H3(_) => "HTTP/3",
         }
@@ -354,7 +450,7 @@ impl Carrier {
     async fn open(&self) -> BoxedTransportStream {
         let opening = async {
             match &self.dial {
-                CarrierDial::H2(dial) => {
+                CarrierDial::H1(dial) | CarrierDial::H2(dial) => {
                     self.transport.open_stream_with_dial(Arc::clone(dial)).await
                 }
                 CarrierDial::H3(dial) => {
@@ -398,6 +494,79 @@ async fn released(mut release: watch::Receiver<bool>) -> bool {
 
 fn ok_response() -> Response<()> {
     Response::builder().status(StatusCode::OK).body(()).unwrap()
+}
+
+/// Every dial is a fresh in-memory HTTP/1.1 connection to its own server
+/// task. The pipe under it is small, because its buffers grow to their size
+/// under a burst and stay, and every flow has its own connections.
+fn h1_dial(posts: mpsc::UnboundedSender<usize>, release: watch::Receiver<bool>) -> XhttpDial {
+    Arc::new(move || {
+        let (client, server) = tokio::io::duplex(8 * 1024);
+        tokio::spawn(serve_h1(server, posts.clone(), release.clone()));
+        Box::pin(async move { Ok(Box::new(client) as BoxedTransportStream) })
+    })
+}
+
+async fn serve_h1(
+    connection: DuplexStream,
+    posts: mpsc::UnboundedSender<usize>,
+    release: watch::Receiver<bool>,
+) {
+    let mut connection = BufReader::with_capacity(4 * 1024, connection);
+    let mut line = String::new();
+    loop {
+        let mut is_get = false;
+        let mut length = 0;
+        let mut first_line = true;
+        loop {
+            line.clear();
+            match connection.read_line(&mut line).await {
+                Ok(read) if read > 0 => {}
+                _ => return,
+            }
+            if first_line {
+                is_get = line.starts_with("GET ");
+                first_line = false;
+            }
+            let Some((name, value)) = line.split_once(':') else {
+                if line == "\r\n" {
+                    break;
+                }
+                continue;
+            };
+            if name.eq_ignore_ascii_case("content-length") {
+                length = value.trim().parse().unwrap();
+            }
+        }
+        if is_get {
+            // The downlink: answered, and kept open with no data.
+            let head = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n";
+            if connection.get_mut().write_all(head).await.is_err() {
+                return;
+            }
+            std::future::pending::<()>().await;
+        }
+        let mut left = length;
+        while left > 0 {
+            let Ok(buffered) = connection.fill_buf().await else {
+                return;
+            };
+            if buffered.is_empty() {
+                return;
+            }
+            let taken = buffered.len().min(left);
+            connection.consume(taken);
+            left -= taken;
+        }
+        let _ = posts.send(length);
+        if !released(release.clone()).await {
+            return;
+        }
+        let answer = b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n";
+        if connection.get_mut().write_all(answer).await.is_err() {
+            return;
+        }
+    }
 }
 
 /// Every dial is a fresh in-memory HTTP/2 connection to its own server task.
