@@ -10,6 +10,14 @@ long-term supported release series.
 
 ## Unreleased
 
+- A configuration may carry comments, as Xray-core v26.11.9's local
+  configuration files may: `//` and `#` to the end of the line and `/* */`
+  blocks outside strings are removed before decoding, by a port of
+  Xray-core's comment reader, in the CLI, the core and every FFI entry point
+  that takes configuration JSON, routing policy replacement included. Such a
+  configuration failed with a JSON syntax error. Comments keep their
+  newlines, so an error still names the input's line, and a configuration
+  without comments is read byte for byte as before.
 - A VMess outbound reads `security` as Xray-core v26.11.9 does: ignoring
   case, `aes-128-gcm` and `chacha20-poly1305` pick that cipher and any other
   string, `none` and `zero` included, means `auto`, where the parser refused

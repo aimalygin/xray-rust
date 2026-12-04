@@ -773,6 +773,21 @@ exposes an unauthenticated proxy to the network.
 
 ## Top-level objects
 
+A configuration may carry comments, as Xray-core's local configuration files
+may: `//` and `#` to the end of the line and `/* */` blocks, outside strings,
+are removed before decoding by a port of Xray-core's reader
+(`infra/conf/json/reader.go`). This holds for the CLI, `xray_core_load_config_json`
+and the other configuration entry points of the core and the FFI, including
+a routing policy replacement. A comment's newlines are kept, so an error's
+line number is that of the input; valid strict JSON is read unchanged. An
+unterminated block comment ends the document, as in Xray-core. The one
+difference: after a `/` that starts no comment, Xray-core's reader prefixes
+every later byte with `/`, and here it does not; such a document is invalid
+JSON either way. Xray-core's `xray.json.strict` switch, which turns comments
+off, has no counterpart, and the profile import request (`schemaVersion`,
+`format`, `text`) stays strict JSON: it is this library's own API, written by
+programs.
+
 | Key | Status |
 | --- | --- |
 | `inbounds` | Supported subset below |

@@ -396,6 +396,20 @@ cases against sing-box, but that run is not yet recorded; no physical-device
 run yet; the legacy fully-base64 `ss://` form and SIP003 plugins are not
 imported.
 
+## Comments in configuration JSON
+
+Comments are stripped as Xray-core strips them from a local configuration
+file ([details](config-compatibility.md#top-level-objects)). Differences:
+
+- After a `/` that starts no comment, Xray-core's reader stays in its slash
+  state and writes `/` before every later byte; here the byte after the `/`
+  is read as content. The document is invalid JSON in both.
+- `xray.json.strict` (`XRAY_JSON_STRICT`), Xray-core's switch to strict
+  decoding, has no counterpart: comments are always accepted.
+- Xray-core's `json.Decoder` reads the first JSON value and ignores what
+  follows it; here anything but whitespace after the value fails, as it did
+  before comments were accepted.
+
 ## VLESS and VMess settings
 
 VLESS and VMess outbound settings are read as Xray-core v26.10.31 reads them,

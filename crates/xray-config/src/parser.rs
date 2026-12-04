@@ -346,9 +346,14 @@ fn parse_xray_json_with_loader_and_limits(
     geodata_loader: GeodataLoader,
     matcher_budget_limits: MatcherBudgetLimits,
 ) -> Result<ParsedConfig, ConfigParseError> {
-    let value = serde_json::from_str::<Value>(raw).map_err(|err| ConfigParseError {
-        diagnostics: vec![Diagnostic::error("$", err.to_string())],
-    })?;
+    // Xray-core strips comments from every local configuration before
+    // decoding it (`infra/conf/serial/loader.go`, `DecodeJSONConfig`).
+    let value =
+        serde_json::from_str::<Value>(&crate::json_comments::strip(raw)).map_err(|err| {
+            ConfigParseError {
+                diagnostics: vec![Diagnostic::error("$", err.to_string())],
+            }
+        })?;
 
     let mut parser = Parser {
         root: &value,
