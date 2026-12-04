@@ -465,6 +465,95 @@ fn wireguard_rejects_hooks_extensions_duplicate_scalars_and_invalid_peers() {
         assert!(import_profile(ProfileFormat::Wireguard, &text, None, &[]).is_err());
     }
 }
+/// Xray-core's `reserved` is one value for the outbound. A `Reserved` line
+/// under [Interface] or [Peer] carries it, as decimal bytes or base64.
+#[test]
+fn wireguard_reserved_lines_become_the_outbound_reserved() {
+    for (text, expected) in [
+        (
+            WG.replace("MTU = 1420", "MTU = 1420\nReserved = 1, 2, 3"),
+            json!([1, 2, 3]),
+        ),
+        (
+            WG.replace("MTU = 1420", "MTU = 1420\nreserved=[209,98,59]"),
+            json!([209, 98, 59]),
+        ),
+        (
+            WG.replace(
+                "PersistentKeepalive = 25",
+                "PersistentKeepalive = 25\nReserved = AQID",
+            ),
+            json!([1, 2, 3]),
+        ),
+        (
+            WG.replace(
+                "PersistentKeepalive = 25",
+                "PersistentKeepalive = 25\nReserved = 1,2,3",
+            )
+            .replace(
+                "AllowedIPs = 198.51.100.7/32",
+                "Reserved = AQID\nAllowedIPs = 198.51.100.7/32",
+            ),
+            json!([1, 2, 3]),
+        ),
+        (
+            WG.replace("MTU = 1420", "MTU = 1420\nReserved = 0,0,0"),
+            json!([0, 0, 0]),
+        ),
+    ] {
+        let root = config(ProfileFormat::Wireguard, &text);
+        assert_eq!(
+            root["outbounds"][1]["settings"]["reserved"], expected,
+            "{text}"
+        );
+        let parsed = xray_config::parse_xray_json(&root.to_string()).unwrap();
+        let xray_config::OutboundSettings::Wireguard(settings) =
+            &parsed.config.outbounds[1].settings
+        else {
+            panic!()
+        };
+        let bytes: Vec<u8> = expected
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|b| b.as_u64().unwrap() as u8)
+            .collect();
+        assert_eq!(
+            settings.reserved,
+            Some([bytes[0], bytes[1], bytes[2]]).filter(|b| *b != [0; 3])
+        );
+    }
+    assert!(
+        config(ProfileFormat::Wireguard, WG)["outbounds"][1]["settings"]
+            .get("reserved")
+            .is_none()
+    );
+    for value in [
+        "1,2", "1,2,3,4", "256,0,0", "-1,0,0", "1,,3", "1.0,2,3", "AQ==", "AQIDBA==", "AQID=",
+        "1 2 3", "",
+    ] {
+        let text = WG.replace("MTU = 1420", &format!("MTU = 1420\nReserved = {value}"));
+        assert!(
+            import_profile(ProfileFormat::Wireguard, &text, None, &[]).is_err(),
+            "{value}"
+        );
+    }
+    // One value for the outbound: peers that disagree are refused, and so
+    // is a second line in one section.
+    for text in [
+        WG.replace("MTU = 1420", "MTU = 1420\nReserved = 1,2,3")
+            .replace(
+                "PersistentKeepalive = 25",
+                "PersistentKeepalive = 25\nReserved = 1,2,4",
+            ),
+        WG.replace(
+            "MTU = 1420",
+            "MTU = 1420\nReserved = 1,2,3\nReserved = 1,2,3",
+        ),
+    ] {
+        assert!(import_profile(ProfileFormat::Wireguard, &text, None, &[]).is_err());
+    }
+}
 #[test]
 fn import_request_limits_unknown_duplicate_fields_and_diagnostics_are_bounded() {
     let request = json!({"format":"hysteria2","text":HY,"name":"Imported"}).to_string();

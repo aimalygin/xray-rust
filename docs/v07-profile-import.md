@@ -151,6 +151,12 @@ and [wg-quick(8)](https://git.zx2c4.com/wireguard-tools/tree/src/man/wg-quick.8)
   `SaveConfig=false` are accepted. Non-default values, hooks, custom table
   policy, unknown sections/fields and Amnezia extensions fail. Import never
   executes hooks. IPv4-mapped IPv6 prefixes and scoped endpoint literals fail.
+- `Reserved`, which WARP profile generators add under `[Interface]` or
+  `[Peer]`, becomes the outbound's `reserved`: three decimal bytes separated by
+  commas, optionally in brackets (`1, 2, 3`, `[1,2,3]`), or padded standard
+  base64 of three bytes (`AQID`). Xray-core's `reserved` belongs to the outbound,
+  so every `Reserved` line in the file must carry the same bytes; other lengths
+  and values fail.
 
 ## DNS and routing
 
