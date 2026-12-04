@@ -10,6 +10,20 @@ long-term supported release series.
 
 ## Unreleased
 
+- An open TUN UDP flow holds 14 KiB of heap instead of 76 KiB. Its task, and
+  that of a SOCKS UDP flow, kept the room for the largest outbound open
+  (Trojan's, 16 KiB, held twice under the handshake timeout) for as long as
+  the flow relayed, and the TUN task held its whole bridge twice. The open now
+  runs in an allocation of its own, freed once the flow is open, and the TUN
+  task holds the bridge once: the TUN flow's task is 10.5 KiB instead of
+  74 KiB and the SOCKS flow's 9.3 KiB instead of 36 KiB. Nothing changes on
+  the datagram path. A test bounds the heap of an open TUN UDP flow at 24 KiB.
+- The macOS `xray-rust` binary is linked with chained fixups, so the loader no
+  longer dirties its `__DATA_CONST` pages at launch: the idle footprint drops
+  from 2208 to 1584 KiB on arm64. An x86_64 build gets them only with
+  `MACOSX_DEPLOYMENT_TARGET` 11.0 or later, since macOS 10.15 and earlier
+  cannot load them; the libraries the Apple hosts link are unchanged.
+
 ## 0.11.0 - 2026-11-29
 
 Published on 2026-12-01 with exact-candidate release evidence and the
