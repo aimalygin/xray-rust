@@ -23,6 +23,67 @@ long-term supported release series.
   from 2208 to 1584 KiB on arm64. An x86_64 build gets them only with
   `MACOSX_DEPLOYMENT_TARGET` 11.0 or later, since macOS 10.15 and earlier
   cannot load them; the libraries the Apple hosts link are unchanged.
+- One TCP flow that only downloads through a MASQUE outbound no longer stops
+  for seconds after a burst loss. Xray-core's MASQUE server drops the tail of
+  its 512-packet tunnel queue once a download outruns it, which leaves
+  hundreds of small holes in what arrives. The userspace TCP/IP stack kept
+  four out-of-order ranges and dropped the data beyond them; the server then
+  resent that data one segment for each acknowledgement, and the stack
+  acknowledged each of those segments 10 ms late, because it arrived in order
+  and alone. The gap was refilled at about 110 KiB/s, and at one segment per
+  round trip plus 10 ms on a real path. The stack now keeps 32 ranges, and it
+  remembers how far its peer has sent, so a segment that refills a gap it had
+  to forget is acknowledged at once, as one that fills a gap it holds data
+  behind always was (RFC 5681, section 4.2). On a loopback one 64 MiB
+  download took 3.2 to 3.8 s (17 to 20 MiB/s) and takes 0.3 s (184 to 224
+  MiB/s; Xray-core's own client: 95 to 170), and one of 512 MiB ran at 91 to
+  108 MiB/s and runs at 241 to 249 (Xray-core: 162 to 184), at the same
+  instructions per byte. This was the known limitation "MASQUE's one-flow
+  download" of 0.10.0 to 0.11.0. The server's queue holds 640 KiB: one flow
+  can overrun it with the 1 MiB receive window of the `Desktop` and
+  `Throughput` profiles, and with the 256 KiB of a phone profile three or
+  more busy flows can together. Uploads, full duplex, eight parallel
+  downloads and latency measure as before. The WireGuard outbound runs the
+  same stack and takes both changes: nothing is dropped on a loopback there,
+  so its numbers are unchanged, and a download that loses a burst on a real
+  network is repaired the same way. TCP that enters through the TUN interface
+  is terminated by other sockets, which acknowledge as before; they keep 32
+  ranges too, 448 bytes more for each flow. The vendored smoltcp gains
+  `Socket::set_quick_ack` for this and becomes `xray-smoltcp` 0.14.2.
+- An XHTTP packet-up flow over HTTP/2 or HTTP/3 no longer allocates
+  `scMaxEachPostBytes` (1,000,000 bytes by default) when it opens, and a POST
+  no longer keeps its body until its response has been read. Every such flow
+  held a zero-filled buffer of the POST ceiling for as long as it lived, used
+  or not, and each uploaded POST held its body until the server answered: up
+  to `scMaxBufferedPosts` (30) of them per flow when the server answers slower
+  than the client uploads. Packet-up is the mode `auto` selects without
+  REALITY. A flow now takes a body buffer when uplink bytes arrive: it starts
+  at 8 KiB and doubles only while more are waiting, and it moves into the
+  request instead of being copied twice. In a release build a client holding
+  32 idle flows measures 5.9 MiB of physical footprint instead of 36.9 MiB
+  over HTTP/2, and 8.3 MiB instead of 39.6 MiB over HTTP/3. In the heap an
+  idle flow measures 25 KiB on HTTP/2 and 33 KiB on HTTP/3 instead of about
+  1,000 KiB, and an uploaded 1,000,000-byte POST awaiting its response 5 KiB
+  and 17 KiB instead of about 990 KiB, the test server's share included. The
+  size of the POSTs, their number and the interval between them are
+  unchanged, and so is HTTP/1.1, whose buffer has grown with the data since
+  0.4.0 (#398).
+- XHTTP packet-up over HTTP/2 works with `uplinkDataPlacement` `header` or
+  `cookie`. The payload then travels in the request head and the POST has no
+  body. Since 0.5.0 the client sent such a request's HEADERS frame and then
+  `RST_STREAM(CANCEL)`, so the flow failed on its first uplink POST. The
+  request now ends on its HEADERS frame, with `END_STREAM` and no DATA frame,
+  as Xray-core's does (#398).
+- `xray-core-rs` compiles for Linux musl targets such as
+  `aarch64-unknown-linux-musl`. musl declares the control-message lengths that
+  the TPROXY UDP path reads from `recvmsg` (`msg_controllen` and `cmsg_len`)
+  as `socklen_t` where glibc has `size_t`, and the build failed on the
+  mismatch. glibc builds are unchanged (#399).
+- Update async-compression to 0.4.54, sha2 to 0.11.3, blake3 to 1.8.8 and zstd
+  to 0.14.5, together with their resolved transitive dependencies. zstd now
+  builds the zstd 1.6.0 C library (1.5.7 before), which fixes memory-safety
+  bugs, CVE-2026-124851 among them; the core uses it to decompress a server's
+  zstd-compressed certificate chain in uTLS-shaped TLS handshakes.
 
 ## 0.11.0 - 2026-11-29
 

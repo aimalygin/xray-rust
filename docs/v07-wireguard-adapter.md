@@ -202,6 +202,12 @@ repeated acknowledgement after lost ACKs. Round-robin socket egress prevents
 bounded packet queues from starving later flows. Negotiated TCP timestamps let
 peers measure RTT during retransmission; tests also cover peers without timestamps.
 SACK reports retained ranges and assembler overflow sends duplicate ACK feedback.
+A socket keeps 32 out-of-order ranges, where smoltcp's default is four, and drops
+what a burst loss leaves beyond them. It remembers how far its peer has sent, so a
+segment that refills a gap it had to forget is acknowledged at once, like one that
+fills a gap it holds data behind (RFC 5681, section 4.2); without that each such
+segment waited for the 10 ms delayed ACK, and a peer that resends one segment per
+ACK, as Xray-core's MASQUE server does, refilled the gap at one segment per delay.
 A flight that loses several segments is repaired without the retransmission
 timer: each ACK that stops short of the flight resends the next missing segment
 (NewReno, RFC 6582), and the peer's SACK blocks show a loss that duplicate ACKs
@@ -211,9 +217,10 @@ second of RFC 6298 for it; there is no tail loss probe.
 The MASQUE outbound runs the same stack with the same settings and one more: its
 timer fires 200 ms past the round trip, as Linux's does. WireGuard can take that
 setting once it is measured on a real network; smoltcp does not undo a timeout
-that turns out spurious. Both are settings of this stack's own sockets. The
-sockets that terminate the TUN link in `xray-core-rs` ask for neither and treat a
-loss as before.
+that turns out spurious. The recovery, the timer and the ACK without delay are
+settings of this stack's own sockets. The sockets that terminate the TUN link in
+`xray-core-rs` ask for none of them and treat a loss as before; the 32 ranges are
+a build setting of smoltcp, and they keep as many.
 The handshake backlog is divided among configured peers, so an unreachable peer
 cannot starve a healthy peer's first UDP packet. Tests saturate one, two and seven
 unreachable peers without losing the healthy peer's response.

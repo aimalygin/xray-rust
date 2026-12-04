@@ -48,3 +48,9 @@ XRAY_VLESS_FULL_BINARY="$TEST_ROOT/xray" XRAY_CORE_CHECKOUT="$CHECKOUT" \
 XRAY_VLESS_FULL_BINARY="$TEST_ROOT/xray" XRAY_CORE_CHECKOUT="$CHECKOUT" \
   cargo test --locked -p xray-core-rs --test local_xray_interop_tests \
     xhttp_options_uplink_interop -- --ignored --nocapture
+
+# With uplinkDataPlacement header or cookie a packet-up POST has no body; an
+# HTTP/2 request then has to end on its HEADERS frame.
+XRAY_VLESS_FULL_BINARY="$TEST_ROOT/xray" XRAY_CORE_CHECKOUT="$CHECKOUT" \
+  cargo test --locked -p xray-core-rs --test local_xray_interop_tests \
+    xhttp_packet_up_uplink_in_headers_and_cookies_interop -- --ignored --nocapture
