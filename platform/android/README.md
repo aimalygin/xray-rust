@@ -480,6 +480,14 @@ event/lifecycle/request behavior, not physical Wi-Fi/cellular recovery. That
 requires a device campaign with active TCP/UDP, both transition directions,
 offline/recovery and rapid stop/restart, recording API level, configuration,
 actual binding/routing, request outcomes and independently measured traffic.
+The release campaigns have not run it on Android: their Samsung has no
+cellular data. A contributor's run, reported in
+[#89](https://github.com/aimalygin/xray-rust/issues/89) on 2026-11-13 from
+the first 0.10.0 candidate `9455450d` on a OnePlus 15 (Android 17, API 37), kept
+the same TCP and UDP flows through Wi-Fi to LTE and back for Hysteria2 and
+for WireGuard under Salamander; plain WireGuard (blocked on that network),
+offline/recovery, stop/restart, a host inside its own VPN and an explicit
+`setUnderlyingNetworks` list were not covered.
 
 To increase Hysteria concurrency, pass
 `hysteriaStreamLimits = XrayHysteriaStreamLimits(maxTcpStreams = 128)`

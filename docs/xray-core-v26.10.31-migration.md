@@ -9,6 +9,11 @@ generators as tools, and `pires/go-proxyproto` 0.16.0. uTLS,
 fixtures reproduce byte for byte. Dated benchmark and device reports keep
 their original source identities.
 
+> Update (2026-12-03): 0.10.0 reads every `sockopt` field of v26.10.31,
+> `tcpMptcp` and `tcpKeepAliveIdle`/`tcpKeepAliveInterval` included (see
+> [socket options](config-compatibility.md#socket-options)); where this record
+> says xray-rust does not accept them, it describes the tree it reviewed.
+
 ## Changes that affect the Rust client
 
 - **Plaintext server exemption narrowed** (`infra/conf/xray.go`,

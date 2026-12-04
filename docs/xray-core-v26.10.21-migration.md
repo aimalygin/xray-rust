@@ -5,6 +5,11 @@ Target: v26.10.21 (`1b1647cd9ddf0abc34b981d4611fc03bcac1ca74`),
 with Go 1.27.3. This is a compatibility migration; the existing dated benchmark
 and device reports retain their original source identities.
 
+> Update (2026-12-03): of Stage 2 below, MASQUE/WARP, XDRIVE, `localOS`,
+> arbitrary Blackhole replies and new XDNS and Finalmask capabilities arrived
+> in 0.10.0; Lua and DNS over HTTPS for xdns remain open (see the
+> [v26.10.31 record](xray-core-v26.10.31-migration.md#still-out-of-scope)).
+
 ## Stage 1: compatibility and security
 
 - [x] Remove distrusted emSign C1/C3 roots with webpki-roots 1.0.11;
