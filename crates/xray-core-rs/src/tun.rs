@@ -4941,11 +4941,14 @@ where
         return false;
     };
     let (to_remote, from_stack) = mpsc::channel(UDP_BRIDGE_CHANNEL_DEPTH);
+    // Boxed so the task holds the bridge once: `close_udp_flow_after` keeps
+    // its argument and the `catch_unwind` wrapper around it, and inline the
+    // bridge would take its size in both.
     let task = udp_tasks.spawn(close_udp_flow_after(
         stack_tx.clone(),
         key,
         generation,
-        bridge(from_stack.into()),
+        Box::pin(bridge(from_stack.into())),
     ));
     flows.insert(
         key,
@@ -5782,15 +5785,16 @@ async fn bridge_udp_vless_flow(
     let opened = tokio::select! {
         biased;
         () = wait_for_connection_close(&mut connection_close) => return,
+        // Boxed so the open does not stay in the flow's task once it relays.
         result = crate::outbound::datagram::within_handshake(
             open_timeout,
-            open_vless_udp_stream_with_resolver_dialer_and_options(
+            Box::pin(open_vless_udp_stream_with_resolver_dialer_and_options(
                 &outbound,
                 &target,
                 context.bootstrap_dns_resolver(),
                 &context.transport_dialer,
                 options,
-            ),
+            )),
         ) => result,
     };
     let (stream, framing) = match opened {

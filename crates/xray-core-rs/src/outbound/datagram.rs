@@ -97,9 +97,19 @@ pub(crate) async fn open_within_handshake(
     if matches!(outbound, UdpOutbound::Masque(_)) {
         handshake = super::masque::open_timeout(handshake);
     }
+    // Boxed: the open of the largest outbound is 16 KiB, and inline it would
+    // stay in the flow's task for as long as the flow relays. The box is
+    // freed once the open is over.
     within_handshake(
         handshake,
-        open(outbound, target, destination, bootstrap, dialer, global_id),
+        Box::pin(open(
+            outbound,
+            target,
+            destination,
+            bootstrap,
+            dialer,
+            global_id,
+        )),
     )
     .await
 }
