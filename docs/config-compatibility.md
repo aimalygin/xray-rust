@@ -624,10 +624,78 @@ close handling reuse the existing handlers. TCP is capped at 1024 concurrent
 connections per listener. UDP uses the shared 1024-flow/64-pending-open global
 budgets, at most 128 flows per listener and four queued packets per flow
 (at most 256 KiB); idle expiry is 60 seconds and all tasks close on core stop.
-Destination rewriting, `portMap`, REDIRECT mode, UNIX sockets and arbitrary
-inbound stream/socket overrides are unsupported. Apple, Android and Windows
-reject this inbound at start; mobile applications continue to use their TUN
-adapter. UDP noise is available through their ordinary JSON configuration.
+Destination rewriting and `portMap` belong to the forwarder form below, not
+to TPROXY. REDIRECT mode (`followRedirect` without `sockopt.tproxy`), UNIX
+sockets and arbitrary inbound stream/socket overrides are unsupported. Apple,
+Android and Windows reject this inbound at start; mobile applications continue
+to use their TUN adapter. UDP noise is available through their ordinary JSON
+configuration.
+
+## dokodemo-door forwarder
+
+```json
+{
+  "inbounds": [{
+    "tag": "dns-in", "protocol": "dokodemo-door",
+    "listen": "127.0.0.1", "port": 10853,
+    "settings": {"address": "1.1.1.1", "port": 53, "network": "tcp,udp"}
+  }],
+  "outbounds": [{"protocol": "freedom", "tag": "direct"},
+                {"protocol": "dns", "tag": "dns-out"}],
+  "routing": {"rules": [{"type": "field", "inboundTag": ["dns-in"], "outboundTag": "dns-out"}]}
+}
+```
+
+Without `followRedirect` (absent, `null` or `false`), `dokodemo-door` and its
+alias `tunnel` are Xray-core's fixed-destination forwarder
+(`infra/conf/dokodemo.go`, `proxy/dokodemo/dokodemo.go`): a TCP and/or UDP
+listener on one port, every flow of which is routed, like a SOCKS flow, to
+`address`:`port`. This is the form v2rayNG writes for its local DNS inbound
+and v2rayN 6.x for its `api` inbound. It runs on every platform, mobile hosts
+included, and `inbound_addr` finds it by tag like any other listener.
+
+- `address` is an IP literal (brackets allowed) or a domain; `rewriteAddress`
+  is read when `address` is absent or `null`. Without either, a flow goes to
+  the loopback address of the family it arrived on (`127.0.0.1` or `::1`), as
+  in Xray-core. An empty address and an `env:` address are refused.
+- `port` is an integer from 0 through 65535; `rewritePort` is read when
+  `port` is absent, `null` or 0. Without either, a flow goes to the port it
+  arrived on.
+- `network`: `tcp`, `udp`, both comma-separated, or an array (`allowedNetwork`
+  when `network` is absent or `null`); TCP by default. Both share the one port.
+- `portMap` maps a listening port to `host:port`, either part of which may be
+  empty. An entry keyed by the inbound's own port replaces the destination's
+  host and/or port with the nonempty parts. Any other key could only match on
+  another listening port, which needs port ranges, and is refused, as is a
+  `portMap` on an inbound with port 0; so is a value Go's `net.SplitHostPort`
+  cannot split, and a port that is not a number from 1 through 65535 (which
+  makes Xray-core panic).
+- `userLevel` selects the policy level, and `sniffing` works as on the SOCKS
+  inbound.
+- `udp` and `allowTransparent`, which v2rayN 6.x writes and Xray-core does not
+  read, are type-checked and ignored with a warning; other unknown fields are
+  refused.
+- `streamSettings` may only name raw transport without security; any socket
+  option is refused, `tproxy` with a pointer to the TPROXY form.
+
+A forwarder relays anyone who reaches it to its destination, so it follows
+the SOCKS/HTTP listen rule: loopback only (the default listen address is
+`127.0.0.1`), unless `settings.allowUnauthenticatedLan` is `true`. The parser
+refuses another address, and the core refuses it again when it binds, also for
+a configuration built in code.
+
+TCP connections and UDP flows reuse the SOCKS handlers, so routing, sniffing,
+DNS/FakeDNS, the `dns` outbound, connection accounting and close handling are
+those of a SOCKS flow. TCP is capped at 1024 concurrent connections per
+listener; a connection beyond it is closed on accept. UDP keeps one flow per
+client address, answered from the listening socket, under a SOCKS
+association's limits: at most 128 flows per listener, the least recently
+active one evicted for a new client, inside the shared 1024-flow and
+64-pending-open global budgets, 32 queued datagrams per flow, and a 60-second
+idle timeout. A destination that routes back to the listener itself through
+`freedom` is bounded by these caps; v2rayN's `api` inbound, routed to the tag
+of an `api` section that no outbound has, has its connections refused by
+routing. REDIRECT mode, UNIX sockets, port ranges and lists stay unsupported.
 
 ## v0.8 client protocols
 
@@ -802,9 +870,10 @@ the host network:
 }
 ```
 
-Keep local inbounds on loopback. A non-loopback SOCKS/HTTP listener is rejected
-unless `settings.allowUnauthenticatedLan` is explicitly `true`; enabling it
-exposes an unauthenticated proxy to the network.
+Keep local inbounds on loopback. A non-loopback SOCKS/HTTP listener or
+`dokodemo-door` forwarder is rejected unless `settings.allowUnauthenticatedLan`
+is explicitly `true`; enabling it exposes an unauthenticated proxy or relay to
+the network.
 
 ## Top-level objects
 
@@ -847,6 +916,7 @@ Other top-level keys are rejected.
 | `socks` (alias `mixed`) | SOCKS5 `CONNECT` (and Tor's `RESOLVE`, as `CONNECT`), `UDP ASSOCIATE` unless `"udp": false`, SOCKS 4/4a `CONNECT`, HTTP `CONNECT` and plain HTTP forwarding on the same port, `userLevel`, sniffing; `auth` `noauth` or `password` with RFC 1929 `accounts` (or `users`) | GSSAPI; SOCKS5 and SOCKS 4 `BIND`; `accounts` with `noauth`; an `auth` other than `noauth` or `password`; an absent `udp` keeps `UDP ASSOCIATE` enabled, unlike Xray-core |
 | `http` | HTTP `CONNECT` and plain HTTP forwarding, `accounts` (Basic), timeout-shaped policy, `userLevel`, sniffing | Transparent proxy mode |
 | `tun` | Platform packet boundary or registered fd; port may be omitted | Platform interface creation and routes are host responsibilities |
+| `dokodemo-door` (alias `tunnel`) | Without `followRedirect`: a [forwarder](#dokodemo-door-forwarder) of TCP and/or UDP on one port to `address`:`port`, `portMap` for its own port, `userLevel`, sniffing. With it: [Linux TPROXY](#v08-linux-tproxy-inbound) | REDIRECT mode; UNIX sockets; port ranges and lists; `portMap` keys for other ports; listening beyond loopback without `allowUnauthenticatedLan` |
 
 `"auth": "password"` requires 1–64 `accounts` entries of `{"user", "pass"}`,
 and makes the inbound offer only RFC 1929 username/password; a client offering
