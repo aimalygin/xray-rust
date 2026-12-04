@@ -266,7 +266,9 @@ With ChromeParrot on, a dial:
   (the newer codepoint) for `h3`, and a GREASE ECH extension whose payload
   takes one of BoringSSL's four lengths, with the extensions in a new random
   order on every connection, drawn as uTLS draws it. Resumption and 0-RTT
-  stay off. `tlsSettings.fingerprint` does not reach QUIC either way;
+  stay off. `tlsSettings.fingerprint` does not reach QUIC either way: on
+  Hysteria a known name is accepted and ignored with a warning, as Xray-core
+  v26.11.9 ignores it, and an unknown one fails, as there;
 - encodes its transport parameters as Chrome does: in a random order, with
   `version_information` (QUIC v1, then v1 and a GREASE version in random
   order), `google_connection_options` "ORIG" and a GREASE parameter with an

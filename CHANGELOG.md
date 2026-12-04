@@ -10,6 +10,11 @@ long-term supported release series.
 
 ## Unreleased
 
+- A Hysteria outbound whose `tlsSettings` name a `fingerprint`, as panel
+  exports often do, parses with a warning that the fingerprint is ignored,
+  as Xray-core v26.11.9 ignores it: its QUIC handshake is not shaped by
+  uTLS. The parser refused the profile. An unknown name still fails, as in
+  Xray-core.
 - An inbound's `port` may be a string naming one port, such as `"1080"`, as
   Xray-core v26.11.9's `PortList` reads it; the parser asked for a number.
   Lists, ranges and `env:` ports, which Xray-core also reads, are still

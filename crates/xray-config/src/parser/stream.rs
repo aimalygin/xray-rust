@@ -16,10 +16,12 @@ impl Parser<'_> {
                 let explicit = stream
                     .and_then(|s| s.get("tlsSettings"))
                     .and_then(|s| s.get("fingerprint"));
+                // Xray-core checks the name and then ignores it: its
+                // Hysteria dialer builds a plain quic-go TLS config.
                 if explicit.is_some_and(|v| !v.is_null() && v.as_str() != Some("")) {
-                    self.error(
+                    self.warning(
                         format!("$.outbounds[{index}].streamSettings.tlsSettings.fingerprint"),
-                        "Hysteria uses stock QUIC TLS; fingerprints are unsupported",
+                        "tls `fingerprint` is ignored on Hysteria, as in Xray-core: its QUIC handshake is not shaped",
                     );
                 }
                 // Generic TCP TLS defaults to Chrome; QUIC is unshaped.

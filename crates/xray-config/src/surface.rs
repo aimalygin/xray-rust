@@ -284,7 +284,7 @@ objects! {
         "Absent or null keeps the defaults (mtu 1350, tti 50, uplinkCapacity 5, downlinkCapacity 20, cwndMultiplier 1, maxSendingWindow 2 MiB); null fields keep theirs. mtu 21..=8192, tti 10..=1000, cwndMultiplier at least 1, maxSendingWindow at least mtu. header and seed are ignored, as by Xray-core v26: mkcp-legacy masks replace them. congestion, readBufferSize and writeBufferSize, which v26 no longer reads, are accepted with a warning."),
     HYSTERIA_TRANSPORT: ("streamSettings.hysteriaSettings",
         ["version", "auth"],
-        "Version 2 and bounded authentication; stock QUIC TLS/h3, default bounded BBR configuration. FinalMask Salamander, UDP noise and udpHop are supported. Other QUIC/socket overrides, fingerprints and bandwidth overrides are rejected."),
+        "Version 2 and bounded authentication; stock QUIC TLS/h3, default bounded BBR configuration. FinalMask Salamander, UDP noise and udpHop are supported. A tlsSettings fingerprint is ignored with a warning, as Xray-core ignores it. Other QUIC/socket overrides and bandwidth overrides are rejected."),
     UDP_HOP: ("streamSettings.finalmask.quicParams.udpHop",
         ["ports", "interval"],
         "Hysteria2 only: numeric or comma/range ports with bounded hop intervals and protected socket replacement. Existing streams survive hops and host rebind. XHTTP H3 rejects nonempty hopping."),

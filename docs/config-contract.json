@@ -1626,7 +1626,7 @@
         "auth"
       ],
       "id": "HYSTERIA_TRANSPORT",
-      "notes": "Version 2 and bounded authentication; stock QUIC TLS/h3, default bounded BBR configuration. FinalMask Salamander, UDP noise and udpHop are supported. Other QUIC/socket overrides, fingerprints and bandwidth overrides are rejected."
+      "notes": "Version 2 and bounded authentication; stock QUIC TLS/h3, default bounded BBR configuration. FinalMask Salamander, UDP noise and udpHop are supported. A tlsSettings fingerprint is ignored with a warning, as Xray-core ignores it. Other QUIC/socket overrides and bandwidth overrides are rejected."
     },
     {
       "context": "streamSettings.finalmask.quicParams.udpHop",
