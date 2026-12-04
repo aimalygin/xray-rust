@@ -1,18 +1,7 @@
 //! Linux TPROXY adapter; all application routing/relaying uses the shared handlers.
 use super::*;
 
-#[derive(Clone)]
-pub(crate) struct Context {
-    pub inbound_tag: Option<String>,
-    pub config: Arc<CoreConfig>,
-    pub router: Arc<OutboundRouter>,
-    pub dns: RuntimeDnsResolvers,
-    pub dialer: Arc<TransportDialer>,
-    pub sniffing: Option<InboundSniffingConfig>,
-    pub policy: EffectivePolicy,
-    pub logger: RuntimeLogger,
-    pub registry: Arc<ConnectionRegistry>,
-}
+pub(crate) use super::ListenerContext as Context;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]

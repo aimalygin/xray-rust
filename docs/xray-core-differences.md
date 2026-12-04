@@ -191,6 +191,57 @@ The parser test `parses_socks_inbound_udp_relay_ip` covers both refusals,
 and `the_ip_setting_names_the_udp_relay` an IPv6 control connection answered
 with the configured IPv4 relay.
 
+## dokodemo-door forwarder
+
+Xray-core v26.11.9 builds `dokodemo-door` (and `tunnel`) in
+`infra/conf/dokodemo.go` and, without `followRedirect`, its `Process` in
+`proxy/dokodemo/dokodemo.go` sends every flow to `address`:`port`, with the
+loopback address of the flow's family and the listening port as defaults and
+a `portMap` entry keyed by the listening port replacing either part. The
+forwarder here reads the same fields and makes the same destination, with
+these differences:
+
+- Listen address. A forwarder relays whoever reaches it, so it takes the
+  SOCKS/HTTP rule: loopback only unless `settings.allowUnauthenticatedLan` is
+  `true`, refused by the parser and again at bind time. Xray-core listens
+  wherever it is told, and on `0.0.0.0` when `listen` is absent; the default
+  here is `127.0.0.1`, as for every inbound.
+- `portMap`. Xray-core silently ignores an entry whose key is not a port the
+  flow arrived on; with one listening port here, such an entry could only
+  match with port ranges, which are unsupported, so it is refused, as is a
+  `portMap` on an inbound with port 0. A port in a value that is not a number
+  makes Xray-core panic on the first flow (`strconv.Atoi` under
+  `common.Must2`); it is refused when the configuration loads.
+- UDP flows. Xray-core's inbound worker (`app/proxyman/inbound/worker.go`)
+  keeps one connection per client address, with no cap, a 16 KiB pipe that
+  drops on overflow, and a two-minute idle timeout checked every minute.
+  Here each client is a flow of the SOCKS UDP bridge with a SOCKS
+  association's bounds: 128 flows per listener, the least recently active
+  evicted for a new client, the shared 1024-flow and 64-pending-open global
+  budgets, 32 queued datagrams per flow, and 60 seconds idle.
+- TCP connections are capped at 1024 per listener, as for TPROXY; Xray-core
+  has no cap.
+- Unknown fields. Go's decoding skips fields `DokodemoConfig` does not have.
+  Here `udp` and `allowTransparent`, which v2rayN 6.x writes on its `api`
+  inbound, are type-checked and ignored with a warning, and any other unknown
+  field is refused, as everywhere in this parser.
+- Not supported: REDIRECT mode (`followRedirect` without
+  `sockopt.tproxy=tproxy`), UNIX socket listeners (Xray-core adds the UNIX
+  network whenever TCP is allowed), `env:` addresses, port ranges and lists,
+  and inbound `streamSettings` other than raw transport without security, so
+  the TLS-terminating `followRedirect` features of Xray-core do not apply.
+
+v2rayN 6.x's `api` inbound forwards to itself and is routed to the tag of
+the top-level `api` section, which Xray-core's commander serves. No API runs
+here and no outbound has that tag, so routing refuses those connections; the
+runtime test `v2rayn_api_inbound_starts_and_its_connections_reach_nothing`
+checks that nothing loops back into the listener. The runtime tests in
+[dokodemo_forward_tests.rs](../crates/xray-core-rs/tests/dokodemo_forward_tests.rs)
+cover TCP, UDP and both on one port, `portMap`, the loopback default, the
+listen rule at start, the flow cap and, by hand (ignored by default), the
+idle timeout; v2rayNG's DNS inbound is answered through the `dns` outbound
+over UDP and TCP. None of this has been run against Xray-core itself.
+
 ## SOCKS outbound: supported subset and evidence
 
 The [parser contract](config-compatibility.md#socks-outbound) records the exact

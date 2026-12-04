@@ -10,6 +10,23 @@ long-term supported release series.
 
 ## Unreleased
 
+- `dokodemo-door` (and its alias `tunnel`) without `followRedirect` is now
+  Xray-core's fixed-destination forwarder: a TCP and/or UDP listener on one
+  port whose every flow is routed to `address`:`port` (or `rewriteAddress`,
+  `rewritePort`), with `network`, `userLevel`, sniffing and a `portMap` entry
+  for the inbound's own port. Whole configurations with v2rayNG's local DNS
+  inbound or v2rayN 6.x's `api` inbound load instead of failing; the `udp`
+  and `allowTransparent` fields v2rayN writes there, which Xray-core does not
+  read, are ignored with a warning. Flows go through the SOCKS handlers, so
+  routing, the `dns` outbound and FakeDNS behave as for SOCKS, and UDP has a
+  SOCKS association's bounds: one flow per client, 128 per listener with the
+  least recently active evicted, the shared global budgets, a 60-second idle
+  timeout. As for SOCKS and HTTP, a listener beyond loopback needs
+  `allowUnauthenticatedLan`. `portMap` keys for other ports, REDIRECT mode,
+  UNIX sockets and port ranges stay refused. The TPROXY form is unchanged.
+  Covered by parser tests and loopback runtime tests, including a DNS query
+  over UDP and TCP answered through the `dns` outbound; not run against
+  Xray-core.
 - A WireGuard outbound takes Xray-core's `reserved`, so Cloudflare WARP
   profiles, which all carry their three-byte client id there, load instead of
   failing. As in Xray-core, the bytes go over bytes 1..3 of every datagram

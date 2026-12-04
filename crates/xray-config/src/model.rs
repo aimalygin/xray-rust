@@ -942,8 +942,8 @@ pub struct InboundConfig {
     pub protocol: InboundProtocol,
     pub listen: String,
     pub port: u16,
-    /// Explicit consent to expose an unauthenticated SOCKS/HTTP listener
-    /// beyond loopback. Runtime code enforces this even for programmatically
+    /// Explicit consent to expose an unauthenticated SOCKS/HTTP listener or
+    /// a dokodemo-door forwarder beyond loopback. Runtime code enforces this even for programmatically
     /// constructed configurations.
     pub allow_unauthenticated_lan: bool,
     pub sniffing: Option<InboundSniffingConfig>,
@@ -983,6 +983,9 @@ pub enum SniffingDestination {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InboundProtocol {
     Tproxy(TproxySettings),
+    /// `dokodemo-door` (or `tunnel`) without `followRedirect`: every flow
+    /// goes to one fixed destination.
+    Forward(ForwardSettings),
     Socks(SocksInboundSettings),
     Http(HttpInboundSettings),
     Tun,
@@ -1019,6 +1022,23 @@ impl Default for SocksInboundSettings {
             udp_address: None,
         }
     }
+}
+
+/// A `dokodemo-door` forwarder, as Xray-core's `proxy/dokodemo` runs one
+/// without `followRedirect`: a TCP and/or UDP listener on one port whose
+/// every flow is routed to `address`:`port`. A `portMap` entry for the
+/// inbound's port is already folded into these two fields.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ForwardSettings {
+    pub tcp: bool,
+    pub udp: bool,
+    /// The destination host. `None` is Xray-core's default: the loopback
+    /// address of the family of the address the flow arrived on (`127.0.0.1`
+    /// or `::1`).
+    pub address: Option<TargetAddr>,
+    /// The destination port; 0 is the port the flow arrived on, the
+    /// inbound's own.
+    pub port: u16,
 }
 
 /// Linux transparent interception; the operator owns routing/firewall rules.

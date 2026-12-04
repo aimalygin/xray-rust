@@ -22,6 +22,13 @@ impl Parser<'_> {
                 "only transparent dokodemo-door with followRedirect=true is supported",
             );
         }
+        let (tcp, udp) = self.dokodemo_networks(settings, &path);
+        self.parse_tproxy_stream(inbound, &path, tcp, udp)
+    }
+
+    /// `network` (or its older name `allowedNetwork`, read when `network` is
+    /// absent or null), Xray-core's `NetworkList`: TCP when neither is given.
+    pub(super) fn dokodemo_networks(&mut self, settings: &Value, path: &str) -> (bool, bool) {
         let network = settings
             .get("network")
             .filter(|v| !v.is_null())
@@ -67,11 +74,21 @@ impl Parser<'_> {
                 "at least one network is required",
             );
         }
+        (tcp, udp)
+    }
+
+    fn parse_tproxy_stream(
+        &mut self,
+        inbound: &Value,
+        path: &str,
+        tcp: bool,
+        udp: bool,
+    ) -> Option<TproxySettings> {
         let stream = inbound.get("streamSettings").filter(|s| s.is_object());
         let Some(stream) = stream else {
             self.error(
                 format!("{path}.streamSettings"),
-                "TPROXY requires streamSettings.sockopt.tproxy=tproxy",
+                "followRedirect=true needs streamSettings.sockopt.tproxy=tproxy: only Linux TPROXY is supported, REDIRECT mode is not",
             );
             return None;
         };

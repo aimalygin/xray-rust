@@ -3694,6 +3694,43 @@
       }
     },
     {
+      "name": "dokodemo-forwarder",
+      "accepted": true,
+      "config": {
+        "inbounds": [
+          {
+            "tag": "dns-in",
+            "protocol": "dokodemo-door",
+            "listen": "127.0.0.1",
+            "port": 10853,
+            "settings": {
+              "address": "192.0.2.53",
+              "port": 53,
+              "network": "tcp,udp",
+              "portMap": {
+                "10853": ":5353"
+              },
+              "userLevel": 0
+            },
+            "streamSettings": {
+              "network": "raw",
+              "security": "none"
+            }
+          }
+        ],
+        "outbounds": [
+          {
+            "protocol": "freedom"
+          }
+        ]
+      },
+      "objects": {
+        "TPROXY_INBOUND": "/inbounds/0",
+        "FORWARD_SETTINGS": "/inbounds/0/settings",
+        "FORWARD_STREAM": "/inbounds/0/streamSettings"
+      }
+    },
+    {
       "name": "udp-hop-mask-261021",
       "accepted": true,
       "config": {

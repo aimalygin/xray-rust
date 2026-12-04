@@ -50,11 +50,11 @@ pub use model::{
 };
 pub use model::{xdrive_default_xmux, XdriveS3Settings, XdriveService, XdriveSettings};
 pub use model::{
-    BlackholeOutboundSettings, BlackholeResponse, HttpInboundSettings, HttpOutboundSettings,
-    NoiseSegment, RealmIpMode, RealmMask, RealmPortMapping, RealmScheme, RealmStunServer,
-    SalamanderMask, SocksInboundSettings, SocksOutboundSettings, TproxySettings, UdpNoiseItem,
-    UdpNoiseSettings, UdpSudoku, XdnsDomain, XdnsMask, XdnsProtocol, XdnsResolver, XicmpMask,
-    XmcMask, XmcProfile,
+    BlackholeOutboundSettings, BlackholeResponse, ForwardSettings, HttpInboundSettings,
+    HttpOutboundSettings, NoiseSegment, RealmIpMode, RealmMask, RealmPortMapping, RealmScheme,
+    RealmStunServer, SalamanderMask, SocksInboundSettings, SocksOutboundSettings, TproxySettings,
+    UdpNoiseItem, UdpNoiseSettings, UdpSudoku, XdnsDomain, XdnsMask, XdnsProtocol, XdnsResolver,
+    XicmpMask, XmcMask, XmcProfile,
 };
 pub use model::{
     BurstObservatoryConfig, BurstPingConfig, DEFAULT_BURST_OBSERVATORY_DESTINATION,

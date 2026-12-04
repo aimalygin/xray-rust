@@ -1093,7 +1093,7 @@
         "streamSettings"
       ],
       "id": "TPROXY_INBOUND",
-      "notes": "Linux transparent TCP/UDP interception only. Xray's protocol name tunnel is an alias. Firewall and policy routes remain operator-owned; no host network mutation."
+      "notes": "Xray's protocol name tunnel is an alias. With settings.followRedirect true: Linux transparent TCP/UDP interception (TPROXY) only, firewall and policy routes operator-owned, no host network mutation. Without it: a forwarder on one port sending every flow to settings.address and settings.port, listening on loopback unless settings.allowUnauthenticatedLan is true."
     },
     {
       "context": "$.inbounds[].settings (dokodemo-door)",
@@ -1104,7 +1104,26 @@
         "userLevel"
       ],
       "id": "TPROXY_SETTINGS",
-      "notes": "followRedirect must be true; network tcp/udp/tcp,udp (default tcp). Destination rewriting and REDIRECT mode are unsupported."
+      "notes": "The TPROXY form: followRedirect is true; network tcp/udp/tcp,udp (default tcp). Destination rewriting and REDIRECT mode (followRedirect without sockopt.tproxy=tproxy) are unsupported."
+    },
+    {
+      "context": "$.inbounds[].settings (dokodemo-door forwarder)",
+      "fields": [
+        "address",
+        "port",
+        "rewriteAddress",
+        "rewritePort",
+        "network",
+        "allowedNetwork",
+        "portMap",
+        "followRedirect",
+        "userLevel",
+        "allowUnauthenticatedLan",
+        "udp",
+        "allowTransparent"
+      ],
+      "id": "FORWARD_SETTINGS",
+      "notes": "Read as Xray-core v26.11.9 reads it, with followRedirect absent, null or false. address (an IP or a domain; rewriteAddress unless address is non-null) and port (a 0..65535 integer; rewritePort unless port is nonzero) are where every flow goes; an absent address is the loopback address of the family the flow arrived on, a zero port the inbound's own. network tcp, udp or both (allowedNetwork when null; default tcp). portMap's entry for the inbound's port replaces the destination host and/or port with its host:port value's nonempty parts; any other key, which could only match on another listening port, is refused, as port ranges are. udp and allowTransparent, which Xray-core does not read, are type-checked and ignored with a warning. allowUnauthenticatedLan, this core's own, permits a listener beyond loopback."
     },
     {
       "context": "$.inbounds[].streamSettings (dokodemo-door)",
@@ -1115,6 +1134,16 @@
       ],
       "id": "TPROXY_STREAM",
       "notes": "Only raw/tcp with none security."
+    },
+    {
+      "context": "$.inbounds[].streamSettings (dokodemo-door forwarder)",
+      "fields": [
+        "network",
+        "security",
+        "sockopt"
+      ],
+      "id": "FORWARD_STREAM",
+      "notes": "Only raw/tcp with none security; sockopt takes no field, and tproxy needs the TPROXY form."
     },
     {
       "context": "$.inbounds[].streamSettings.sockopt (dokodemo-door)",
