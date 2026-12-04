@@ -654,11 +654,15 @@ is no session, response binding or replay window; replies are authenticated
 and the address type's high nibble is ignored, matching the reference client.
 Salts are not replay-filtered on the client, as upstream's client does not.
 
-VMess requires a UUID and `alterId` absent/zero. Body encryption is `auto`
-(default), `aes-128-gcm` or `chacha20-poly1305`; `none`, `zero`, CFB and legacy
-VMess authentication are unsupported. `experiments` recognizes the exact names
+VMess requires a UUID and always uses AEAD authentication: `alterId`, which
+Xray-core v26.11.9's account no longer has, is ignored whatever it holds, and
+a `vmess://` link's `aid` only has to be a number. `security` is read as
+Xray-core's `VMessAccount.Build` reads it, ignoring case: `aes-128-gcm` and
+`chacha20-poly1305` select that body cipher, and every other string, absent,
+`null`, `none`, `zero` and CFB included, is `auto`; a value that is not a
+string fails. `experiments` recognizes the exact names
 `AuthenticatedLength` and `NoTerminationSignal`, separated by `|`, without
-duplicates. Unknown explicit encryption modes fail instead of falling back.
+duplicates.
 VMess record counters stop before nonce reuse; see the record-count bound in
 the implementation evidence. No server-side proxy or response-command support
 is implied by these client additions.

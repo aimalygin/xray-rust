@@ -10,6 +10,13 @@ long-term supported release series.
 
 ## Unreleased
 
+- A VMess outbound reads `security` as Xray-core v26.11.9 does: ignoring
+  case, `aes-128-gcm` and `chacha20-poly1305` pick that cipher and any other
+  string, `none` and `zero` included, means `auto`, where the parser refused
+  everything but the three names. A nonzero `alterId` is ignored, as
+  Xray-core ignores it, instead of failing the configuration: the client
+  always speaks AEAD. `vmess://` links with `scy=none` or `aid=64`, which
+  older panels still write, import the same way.
 - A REALITY outbound reads the server's key from `realitySettings.password`,
   the name Xray-core v26.11.9 documents, as well as from `publicKey`; when
   both are set, a nonempty `password` wins, as in Xray-core. An absent or

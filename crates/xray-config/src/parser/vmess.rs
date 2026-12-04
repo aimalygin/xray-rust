@@ -80,25 +80,17 @@ impl Parser<'_> {
             return None;
         };
         let user_id = zeroize::Zeroizing::new(*id.as_bytes());
-        if self
-            .optional_u32_at(user, "alterId", format!("{user_path}.alterId"))
-            .is_some_and(|n| n != 0)
-        {
-            self.error(
-                format!("{user_path}.alterId"),
-                "legacy VMess alterId is unsupported",
-            );
-        }
+        // Xray-core v26.11.9's `VMessAccount` has no alterId field: whatever
+        // it holds is ignored and the AEAD header is always used.
+        // `VMessAccount.Build` lowercases security and reads every value but
+        // aes-128-gcm and chacha20-poly1305, none and zero included, as auto.
         let security = self
-            .optional_string_at(user, "security", format!("{user_path}.security"))
-            .unwrap_or("auto")
-            .to_lowercase();
-        if xray_proxy::vmess::Cipher::parse(&security).is_err() {
-            self.error(
-                format!("{user_path}.security"),
-                "unsupported VMess AEAD security",
-            );
-        }
+            .nullable_string_at(user, "security", format!("{user_path}.security"))?
+            .to_ascii_lowercase();
+        let security = match security.as_str() {
+            "aes-128-gcm" | "chacha20-poly1305" => security,
+            _ => "auto".to_owned(),
+        };
         let mut options = xray_proxy::vmess::Options::default();
         if let Some(experiments) =
             self.optional_string_at(user, "experiments", format!("{user_path}.experiments"))
