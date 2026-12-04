@@ -545,8 +545,15 @@ async fn a_wrong_password_carries_nothing(alpn: &str) {
         !matches!(result, Ok(Ok(()))),
         "a wrong password must not carry a flow"
     );
-    let logs = fs::read_to_string(&server.stdout_path).unwrap_or_default();
-    assert!(logs.contains("authentication failed"), "{}", server.logs());
+    // Xray-core answers 401 first and logs the refusal after; the client can
+    // give up before the line is written.
+    assert!(
+        server
+            .wait_for_log("authentication failed", Duration::from_secs(5))
+            .await,
+        "{}",
+        server.logs()
+    );
     core.stop().await.unwrap();
 }
 

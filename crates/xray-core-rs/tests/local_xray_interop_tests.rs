@@ -1378,6 +1378,24 @@ impl XrayServer {
             fs::read_to_string(&self.stderr_path).unwrap_or_default()
         )
     }
+
+    /// Whether `text` shows up in the logs within `within`. Xray-core writes
+    /// its log from a goroutine behind a buffered channel, and a handler's
+    /// error only after the handler returns, which can be after the client
+    /// already holds the answer the error follows: a line about what the
+    /// client has just seen is waited for, not read once.
+    async fn wait_for_log(&self, text: &str, within: Duration) -> bool {
+        let deadline = Instant::now() + within;
+        loop {
+            if self.logs().contains(text) {
+                return true;
+            }
+            if Instant::now() >= deadline {
+                return false;
+            }
+            sleep(Duration::from_millis(50)).await;
+        }
+    }
 }
 
 fn resolve_xray_checkout() -> PathBuf {
