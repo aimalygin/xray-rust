@@ -206,9 +206,10 @@ pub(super) fn import(text: &str, dns: &[String]) -> Result<ImportedProfile, Impo
     if crate::xray_uuid::parse(&id).is_none() {
         return Err(ImportError::Configuration);
     }
-    if integer(&take(&mut params, "alterId", "0"))? != 0 {
-        return Err(ImportError::Unsupported);
-    }
+    // Xray-core always speaks AEAD and ignores alterId; a link still has to
+    // spell it as a number. The cipher goes through as written, and the
+    // parser maps it as Xray-core's `VMessAccount.Build` does.
+    integer(&take(&mut params, "alterId", "0"))?;
     let cipher = take(&mut params, "encryption", "auto");
     let experiments = take(&mut params, "experiments", "");
     if params

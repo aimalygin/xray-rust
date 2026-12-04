@@ -86,10 +86,11 @@ fn hysteria2_rejects_unsupported_or_inconsistent_settings_without_exposing_auth(
             "sockopt",
             json!({"dialerProxy":"direct"}),
         ),
+        // A name Xray-core does not know fails there as well.
         (
             "/outbounds/0/streamSettings/tlsSettings",
             "fingerprint",
-            json!("chrome"),
+            json!("no-such-browser"),
         ),
         (
             "/outbounds/0/streamSettings/tlsSettings",
@@ -141,6 +142,31 @@ fn hysteria2_takes_socket_options_for_its_quic_socket() {
         options.domain_strategy,
         xray_config::DomainStrategy::UseIpv4
     );
+}
+
+/// Xray-core validates the fingerprint name and its Hysteria dialer ignores
+/// it, so the profile parses, unshaped, with a warning.
+#[test]
+fn hysteria2_ignores_a_known_fingerprint_with_a_warning() {
+    for fingerprint in ["chrome", "Firefox", "random"] {
+        let mut config = example();
+        config["outbounds"][0]["streamSettings"]["tlsSettings"]["fingerprint"] = json!(fingerprint);
+        let parsed = parse_xray_json(&config.to_string())
+            .unwrap_or_else(|error| panic!("{fingerprint}: {error:?}"));
+        let StreamSecurity::Tls(tls) = &parsed.config.outbounds[0].stream.security else {
+            panic!("expected tls security");
+        };
+        assert!(tls.fingerprint.is_none(), "{fingerprint}");
+        assert_eq!(parsed.diagnostics.len(), 1, "{:?}", parsed.diagnostics);
+        assert_eq!(
+            parsed.diagnostics[0].path.as_deref(),
+            Some("$.outbounds[0].streamSettings.tlsSettings.fingerprint")
+        );
+        assert_eq!(
+            parsed.diagnostics[0].severity,
+            xray_config::DiagnosticSeverity::Warning
+        );
+    }
 }
 
 #[test]
