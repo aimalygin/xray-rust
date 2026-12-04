@@ -3704,7 +3704,7 @@
             "listen": "127.0.0.1",
             "port": 10853,
             "settings": {
-              "address": "1.1.1.1",
+              "address": "192.0.2.53",
               "port": 53,
               "network": "tcp,udp",
               "portMap": {
