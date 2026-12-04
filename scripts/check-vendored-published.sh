@@ -56,6 +56,7 @@ xray-quinn        0.11.1200  fdaab5b088caebdf4ca3bd26496238fa5f15221041dcc431f38
 xray-quinn-proto  0.11.1900  9990bffafe7600ffdac6f264ae71b1afbd704a4e778c2a84440abce7d0ec8683
 xray-smoltcp      0.14.0     dae857ff47fec9de345794a15cb1b646c998b9cc1833dc4d8b1b0e2def14d70f
 xray-smoltcp      0.14.1     f17fda9dc881c59fbd37dd37ebe41ec54f593ddc069639307bf61ff9718b6d9b
+xray-smoltcp      0.14.2     9555aa7e1e99cf6b7a0a41c257dfbf146af2018b71d848bf72b5d316f63b8cac
 '
 
 cargo_files=(.cargo_vcs_info.json Cargo.toml.orig Cargo.toml Cargo.lock)
