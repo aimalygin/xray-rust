@@ -280,18 +280,39 @@ async fn native_persistent_keepalive_and_timed_rekey_preserve_the_live_flow() {
             relay.initiations > initiations,
             "the client must initiate the timed rekey"
         );
-        relay.exchange(&session, b"after timed rekey", 0).await;
-        assert_ne!(
-            &relay.last_reply[4..8],
-            &old[4..8],
-            "new WireGuard receiver index"
-        );
+        // The relay counts the handshake response when it reads it from the
+        // server, before the client has processed it and switched sessions,
+        // and the responder keeps sending on the previous keypair until data
+        // arrives on the new one. The first exchange after the loop may thus
+        // still be answered on the old receiver index, which WireGuard allows.
+        // Keep the flow running, bounded, until a reply uses the new session.
+        let mut attempts = 0;
+        timeout(WAIT, async {
+            loop {
+                attempts += 1;
+                relay.exchange(&session, b"after timed rekey", 0).await;
+                if relay.last_reply[4..8] != old[4..8] {
+                    break;
+                }
+            }
+        })
+        .await
+        .expect("no reply on a new WireGuard receiver index after the timed rekey");
+        let rekeyed = relay.last_reply.clone();
         relay.inject(0, &old).await;
         no_delivery(&session).await;
         relay
             .exchange(&session, b"healthy after old session replay", 0)
             .await;
-        eprintln!("native WireGuard timed rekey: {:?}", started.elapsed());
+        assert_eq!(
+            &relay.last_reply[4..8],
+            &rekeyed[4..8],
+            "the old session replay must not move the flow off the new session"
+        );
+        eprintln!(
+            "native WireGuard timed rekey: {:?}, new receiver index on attempt {attempts}",
+            started.elapsed()
+        );
         shutdown(&client, &protector).await;
     })
     .await
