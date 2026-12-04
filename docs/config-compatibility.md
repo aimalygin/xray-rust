@@ -412,6 +412,39 @@ Nothing closes an idle flow to make room, so once idle keep-alive
 connections hold every place, a new flow waits its three seconds and is
 refused, where before it was refused at once.
 
+## WireGuard reserved bytes
+
+`settings.reserved` is Xray-core's: three bytes the WireGuard outbound writes
+over bytes 1..3 of every datagram it sends, the three zero bytes after the
+message type. Cloudflare WARP's profiles carry the client id there.
+
+```json
+{"protocol": "wireguard",
+ "settings": {"secretKey": "...", "reserved": [209, 98, 59],
+   "peers": [{"publicKey": "...", "endpoint": "engage.cloudflareclient.com:2408"}]}}
+```
+
+- The field takes what Go's `encoding/json` takes for Xray-core's
+  `Reserved []byte`: null, an array of integers 0..255 (a null element is
+  zero), or padded standard base64 (`"0WI7"` for the bytes above, line
+  breaks skipped). Absent, null, `[]` and `""` set nothing. Any length but 0
+  or 3, a number out of range or not an integer, other base64 and any other
+  type fail, as `infra/conf/wireguard.go` fails them.
+- The value is the outbound's, not a peer's: every peer's datagrams carry it.
+  Every datagram the client sends, handshake initiations and responses,
+  cookie replies, data and keepalives, gets the bytes once it is longer than
+  three bytes, as Xray-core's `bind.Send` writes them.
+- Bytes 1..3 of every datagram received are cleared before WireGuard reads
+  it, with `reserved` or without, as Xray-core's bind clears them: a WARP
+  server may answer with its bytes there, and a handshake's mac1 covers them.
+- Under [UDP masks](#udp-masks-on-freedom-and-wireguard) the bytes are on the
+  WireGuard datagram, inside the masks, as in Xray-core, whose bind writes
+  into the socket `FinalMask.DialUDP` returns.
+- A plain WireGuard server, which expects zeros, refuses datagrams with
+  non-zero bytes there; Xray-core's WireGuard inbound and WARP take them.
+- [Profile import](v07-profile-import.md) reads a `Reserved` line of a
+  wg-quick file into this field.
+
 ## v0.8 TLS ClientHello fragmentation
 
 TCP TLS/REALITY carriers accept one `tlshello` FinalMask, after socket
@@ -3303,6 +3336,9 @@ xdns and xicmp.
   second peer fails the core at start. The socket and the masks' state, the
   noise already sent included, open anew at every rebind, as Xray-core opens
   them whenever WireGuard binds again.
+- WireGuard's [`reserved` bytes](#wireguard-reserved-bytes) go on the
+  WireGuard datagram before the masks wrap it and are cleared after the
+  masks unwrap a received one, as in Xray-core.
 - The datagrams keep the system's fragmentation, without the don't-fragment
   bit a QUIC carrier sets. Under Salamander one may exceed 4096 bytes, which
   Xray-core's header masks never write: its server cannot answer one that

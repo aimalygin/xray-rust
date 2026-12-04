@@ -72,8 +72,12 @@ endpoint address for authenticated peer identity when checking decrypted sources
 Endpoint bootstrap DNS stays outside the tunnel, under the selected core resolver
 and protected-socket policy. Target DNS follows the outbound's tunnel/routing
 contract. Do not import v26.9.8-only `remoteDNS` or `dialerProxy` options. Standard
-WireGuard is the initial protocol: Xray reserved-byte extensions and nonstandard
-obfuscation are separate explicitly rejected options until implemented and tested.
+WireGuard was the initial protocol. Xray's `reserved` bytes are supported since
+0.12.0: the adapter writes them over bytes 1..3 of each datagram at its own UDP
+boundary (`crates/xray-wireguard/src/io.rs`) and clears those bytes on each
+datagram received, so the GotaTun engine and fork are unchanged; see
+[reserved bytes](config-compatibility.md#wireguard-reserved-bytes).
+Nonstandard obfuscation beyond the UDP masks stays an explicitly rejected option.
 
 The runtime has real TCP/UDP coverage against pinned Xray and
 [direct official wireguard-go](v07-native-wireguard-interop.md). Both gates cover
