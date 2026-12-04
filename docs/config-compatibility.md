@@ -12,7 +12,7 @@ and later runtime validation.
 
 See [Xray-core differences and verification gaps](xray-core-differences.md)
 for the reference revision, deliberate SOCKS restrictions, mobile integration
-gaps, and pending HTTP decisions from issues #79 and #81.
+gaps, and the decisions on issues #79 and #81 (both closed).
 
 The active compatibility reference is **Xray-core v26.11.9**; see the
 [migration record](xray-core-v26.11.9-migration.md) for checks and limitations.
@@ -368,8 +368,8 @@ import. Port-qualified/hostname DNS, DoH and DoT are outside this field's contra
 ## WireGuard flow limits
 
 A WireGuard device, and each MASQUE tunnel, carries its TCP and UDP flows
-through a userspace TCP/IP stack with fixed bounds, where Xray-core's gVisor
-stack has none. It takes 512 UDP flows and refuses the next. It takes the
+through a userspace TCP/IP stack with fixed bounds, where Xray-core's own
+stack (`proxy/tun`, which replaced gVisor in v26.10.21) has none. It takes 512 UDP flows and refuses the next. It takes the
 TCP flows of the core's TUN runtime profile at once, idle ones included, each
 with its own receive and send buffer:
 
@@ -594,12 +594,12 @@ inbound stream/socket overrides are unsupported. Apple, Android and Windows
 reject this inbound at start; mobile applications continue to use their TUN
 adapter. UDP noise is available through their ordinary JSON configuration.
 
-## v0.8 development client protocols
+## v0.8 client protocols
 
-The current development tree adds Trojan, Shadowsocks 2022 and VMess AEAD.
-These additions are not part of the published 0.7 artifacts. See the
+Release 0.8.0 added Trojan, Shadowsocks 2022 and VMess AEAD; 0.9.0 added the
+classic Shadowsocks AEAD methods to the same outbound. See the
 [implementation evidence](v08-implementation-plan.md) for verified combinations,
-resource bounds and remaining release gates. The active reference is Xray-core v26.11.9; unsupported options fail closed.
+resource bounds and the 0.8 release gates. The active reference is Xray-core v26.11.9; unsupported options fail closed.
 
 | Outbound | Settings | Import |
 | --- | --- | --- |
@@ -1037,7 +1037,7 @@ TLS record boundaries so the outer session never consumes the cleartext that
 follows its last record; a flow without Vision, or one that resolves to
 `End`, drops that alignment.
 
-The development `0.6` line also accepts bounded
+Since `0.6` the parser also accepts bounded
 `mlkem768x25519plus.{native|xorpub|random}.{1rtt|0rtt}` configurations with one
 to eight ordered canonical unpadded base64url X25519 (32-byte) or ML-KEM-768
 (1,184-byte) public keys. Optional padding uses the upstream alternating
@@ -1638,8 +1638,8 @@ and XHTTP (`packet-up`) in plaintext, the same four over TLS (XHTTP
 `stream-up` over HTTP/2), and REALITY over `raw`, gRPC and XHTTP
 (`stream-one`).
 
-Mobile carrier preparation is tracked separately in
-[PR #86](https://github.com/aimalygin/xray-rust/pull/86). UDP support does not
+Mobile carrier preparation arrived with
+[PR #86](https://github.com/aimalygin/xray-rust/pull/86) in 0.9.0. UDP support does not
 remove the requirement to pin proxy hostnames before entering `StaticOnly`
 mode or to install Apple carrier exclusions. The HTTP outbound from #79 is
 described [below](#http-outbound).
@@ -3241,7 +3241,7 @@ Where the sockets come from:
 |---|---|---|
 | macOS | Granted to any process (checked) | Root only |
 | Linux | Granted to the groups in `net.ipv4.ping_group_range`: the kernel's default `1 0` refuses everyone, systemd and Docker set `0 2147483647` (both checked in a container) | `CAP_NET_RAW` |
-| Android | Granted to apps: `init.rc` sets `ping_group_range` to `0 2147483647`; the sockets take the VPN's protection like the core's others (not checked on a device) | Not granted to apps |
+| Android | Granted to apps: `init.rc` sets `ping_group_range` to `0 2147483647`; the sockets take the VPN's protection like the core's others (checked on devices: mKCP under `xicmp` against Xray-core's server on a Samsung SM-A145F, Android 15, in the 0.10.0 and 0.11.0 release campaigns, and on a OnePlus 15, Android 17, in a contributor's run reported in [#236](https://github.com/aimalygin/xray-rust/issues/236)) | Not granted to apps |
 | iOS | Granted without entitlements, as Apple's SimplePing uses them; inside a Network Extension a connected socket fails after its first echo request, so the client's is bound to the wildcard and unconnected (checked on an iPhone), and connected only where the bind is refused, as Apple's forum once reported there (below) | Not granted |
 
 Each server address gets its own socket. On macOS and iOS it is bound to the
@@ -3583,7 +3583,7 @@ browser-profile draw rather than a port of uTLS's randomized-spec generator.
 
 #### What `random` and `randomized` resolve to
 
-For plain TLS, `fingerprint: "random"` draws one of the eleven names in Xray's
+For plain TLS, `fingerprint: "random"` draws one of the twelve names in Xray's
 `ModernFingerprints` table is drawn from the OS CSPRNG the first time the name
 is used, and that draw stands for the rest of the process. Two installs
 therefore send different hellos, while a single install never changes its hello
