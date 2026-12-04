@@ -4941,11 +4941,14 @@ where
         return false;
     };
     let (to_remote, from_stack) = mpsc::channel(UDP_BRIDGE_CHANNEL_DEPTH);
+    // Boxed so the task holds the bridge once: `close_udp_flow_after` keeps
+    // its argument and the `catch_unwind` wrapper around it, and inline the
+    // bridge would take its size in both.
     let task = udp_tasks.spawn(close_udp_flow_after(
         stack_tx.clone(),
         key,
         generation,
-        bridge(from_stack.into()),
+        Box::pin(bridge(from_stack.into())),
     ));
     flows.insert(
         key,
