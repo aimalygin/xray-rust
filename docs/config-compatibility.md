@@ -958,7 +958,12 @@ the same `user`. xray-rust takes at most 64 accounts, as for SOCKS; Xray-core
 has no limit.
 
 Common fields are `tag`, `protocol`, `listen`, `port`, `settings`, and
-`sniffing`. Sniffing reads `enabled`, `destOverride`, `metadataOnly`,
+`sniffing`. `port` is one port: a number from 0 to 65535 or, as Xray-core's
+`PortList` also takes it, a string naming one, such as `"1080"` (spaces
+around it and empty comma-separated entries are ignored, as there). A list of
+several ports, a `from-to` range and an `env:` port, which Xray-core also
+reads, are refused with an error saying so: an inbound listens on one port
+here. Sniffing reads `enabled`, `destOverride`, `metadataOnly`,
 `routeOnly`, `domainsExcluded` and `ipsExcluded` as Xray-core v26.10.31 builds
 them, checking every field even while sniffing is off; a `null` object is no
 sniffing. This is a routing-oriented subset rather than full Xray sniffing

@@ -765,7 +765,7 @@ impl Parser<'_> {
         let port = if matches!(&protocol, InboundProtocol::Tun) && inbound.get("port").is_none() {
             0
         } else {
-            self.u16_at(inbound, "port", port_path).unwrap_or(0)
+            self.inbound_port_at(inbound, port_path).unwrap_or(0)
         };
 
         let listen = self
@@ -2111,6 +2111,43 @@ impl Parser<'_> {
             Ok(port) => Some(port),
             Err(_) => {
                 self.error(path, format!("field `{key}` must fit in u16"));
+                None
+            }
+        }
+    }
+
+    /// An inbound's `port`, Xray-core's `PortList` (`infra/conf/common.go`):
+    /// a number, or a string of comma-separated ports and ranges, each
+    /// trimmed. An inbound listens on one port here, so the string must name
+    /// exactly one, written as Go reads a JSON number into a `uint32`.
+    fn inbound_port_at(&mut self, value: &Value, path: String) -> Option<u16> {
+        let Some(Value::String(text)) = value.get("port") else {
+            return self.u16_at(value, "port", path);
+        };
+        let mut entries = text
+            .split(',')
+            .map(str::trim)
+            .filter(|entry| !entry.is_empty());
+        let (Some(entry), None) = (entries.next(), entries.next()) else {
+            self.error(
+                path,
+                "inbound port must name exactly one port; port lists are unsupported",
+            );
+            return None;
+        };
+        if entry.contains('-') || entry.contains("env:") {
+            self.error(
+                path,
+                "inbound port ranges and `env:` ports are unsupported; give one port",
+            );
+            return None;
+        }
+        let canonical = entry.bytes().all(|byte| byte.is_ascii_digit())
+            && (entry == "0" || !entry.starts_with('0'));
+        match entry.parse::<u16>() {
+            Ok(port) if canonical => Some(port),
+            _ => {
+                self.error(path, format!("invalid inbound port `{entry}`"));
                 None
             }
         }

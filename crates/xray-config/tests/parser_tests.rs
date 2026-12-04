@@ -352,6 +352,65 @@ fn parses_tun_inbound_without_port_as_packet_boundary_inbound() {
     assert!(parsed.diagnostics.is_empty());
 }
 
+fn socks_inbound_with_port(port: &str) -> String {
+    format!(
+        r#"{{
+        "inbounds": [{{ "tag": "socks-in", "protocol": "socks", "listen": "127.0.0.1", "port": {port} }}],
+        "outbounds": [{{ "tag": "direct", "protocol": "freedom" }}]
+    }}"#
+    )
+}
+
+/// Xray-core's inbound `port` is a `PortList`: a numeric string such as
+/// `"1080"` names that port, trimmed, as a number does.
+#[test]
+fn inbound_port_takes_a_numeric_string_like_xray_core() {
+    for (port, expected) in [
+        (r#""1080""#, 1080),
+        (r#"" 1080 ""#, 1080),
+        (r#""1080,""#, 1080),
+        (r#""65535""#, 65535),
+        ("1080", 1080),
+    ] {
+        let parsed = parse_xray_json(&socks_inbound_with_port(port))
+            .unwrap_or_else(|error| panic!("{port}: {error:?}"));
+        assert_eq!(parsed.config.inbounds[0].port, expected, "{port}");
+    }
+}
+
+/// One inbound listens on one port here: lists, ranges and `env:` stay
+/// refused, as does a string Go would not read as a port.
+#[test]
+fn rejects_inbound_port_lists_ranges_env_and_malformed_strings() {
+    for (port, message) in [
+        (r#""1080,1081""#, "port lists are unsupported"),
+        (r#""1080-1090""#, "ranges"),
+        (r#""env:PORT""#, "ranges"),
+        (r#""""#, "port lists are unsupported"),
+        (r#""65536""#, "invalid inbound port"),
+        (r#""01080""#, "invalid inbound port"),
+        (r#""+1080""#, "invalid inbound port"),
+        (r#""1080.0""#, "invalid inbound port"),
+    ] {
+        let error = parse_xray_json(&socks_inbound_with_port(port)).unwrap_err();
+        let diagnostic = error
+            .diagnostics
+            .iter()
+            .find(|diagnostic| diagnostic.severity == DiagnosticSeverity::Error)
+            .unwrap();
+        assert_eq!(
+            diagnostic.path.as_deref(),
+            Some("$.inbounds[0].port"),
+            "{port}"
+        );
+        assert!(
+            diagnostic.message.contains(message),
+            "{port}: {}",
+            diagnostic.message
+        );
+    }
+}
+
 #[test]
 fn parses_the_config_the_apple_vless_url_importer_generates() {
     // Unknown keys are a hard config error, so the importer's sniffing and

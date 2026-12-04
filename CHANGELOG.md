@@ -10,6 +10,10 @@ long-term supported release series.
 
 ## Unreleased
 
+- An inbound's `port` may be a string naming one port, such as `"1080"`, as
+  Xray-core v26.11.9's `PortList` reads it; the parser asked for a number.
+  Lists, ranges and `env:` ports, which Xray-core also reads, are still
+  refused, now with an error that says so.
 - `routing.domainStrategy` ignores case, so `ipifnonmatch` or `IpOnDemand`
   work, and a name it does not know is read as `AsIs` with a warning, as
   Xray-core v26.11.9 reads it, instead of failing the configuration.
