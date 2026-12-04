@@ -10,6 +10,35 @@ long-term supported release series.
 
 ## Unreleased
 
+- An XHTTP packet-up flow over HTTP/2 or HTTP/3 no longer allocates
+  `scMaxEachPostBytes` (1,000,000 bytes by default) when it opens, and a POST
+  no longer keeps its body until its response has been read. Every such flow
+  held a zero-filled buffer of the POST ceiling for as long as it lived, used
+  or not, and each uploaded POST held its body until the server answered: up
+  to `scMaxBufferedPosts` (30) of them per flow when the server answers slower
+  than the client uploads. Packet-up is the mode `auto` selects without
+  REALITY. A flow now takes a body buffer when uplink bytes arrive: it starts
+  at 8 KiB and doubles only while more are waiting, and it moves into the
+  request instead of being copied twice. In a release build a client holding
+  32 idle flows measures 5.9 MiB of physical footprint instead of 36.9 MiB
+  over HTTP/2, and 8.3 MiB instead of 39.6 MiB over HTTP/3. In the heap an
+  idle flow measures 25 KiB on HTTP/2 and 33 KiB on HTTP/3 instead of about
+  1,000 KiB, and an uploaded 1,000,000-byte POST awaiting its response 5 KiB
+  and 17 KiB instead of about 990 KiB, the test server's share included. The
+  size of the POSTs, their number and the interval between them are
+  unchanged, and so is HTTP/1.1, whose buffer has grown with the data since
+  0.4.0 (#398).
+- XHTTP packet-up over HTTP/2 works with `uplinkDataPlacement` `header` or
+  `cookie`. The payload then travels in the request head and the POST has no
+  body. Since 0.5.0 the client sent such a request's HEADERS frame and then
+  `RST_STREAM(CANCEL)`, so the flow failed on its first uplink POST. The
+  request now ends on its HEADERS frame, with `END_STREAM` and no DATA frame,
+  as Xray-core's does (#398).
+- `xray-core-rs` compiles for Linux musl targets such as
+  `aarch64-unknown-linux-musl`. musl declares the control-message lengths that
+  the TPROXY UDP path reads from `recvmsg` (`msg_controllen` and `cmsg_len`)
+  as `socklen_t` where glibc has `size_t`, and the build failed on the
+  mismatch. glibc builds are unchanged (#399).
 - Update async-compression to 0.4.54, sha2 to 0.11.3, blake3 to 1.8.8 and zstd
   to 0.14.5, together with their resolved transitive dependencies. zstd now
   builds the zstd 1.6.0 C library (1.5.7 before), which fixes memory-safety
