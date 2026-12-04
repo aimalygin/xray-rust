@@ -2,6 +2,13 @@
 
 Status: living document, last reviewed 2026-09-30 (America/Chicago).
 
+Update (2026-12-03): since that review 0.8.0, 0.8.1, 0.9.0, 0.10.0, 0.10.1
+and 0.11.0 have been published; the latest is 0.11.0, with C ABI 1.18 and
+Xray-core v26.11.9 as the compatibility reference. The
+[status page](status.md) and the [changelog](../CHANGELOG.md) hold the
+current state. The paragraphs below keep the 2026-09-30 plan; items that
+have shipped since are marked where they are listed.
+
 The current stable core and Mobile SDK versions are `0.7.0`, published on
 2026-09-27. See the [core release](https://github.com/aimalygin/xray-rust/releases/tag/v0.7.0),
 [SDK release](https://github.com/aimalygin/xray-rust-mobile/releases/tag/v0.7.0),
@@ -1089,7 +1096,7 @@ VMess AEAD is required for 0.8 alongside Trojan and SS2022.
 ### Work kept separate from the 0.8 protocol target
 
 The [Android WireGuard diagnostics PR](https://github.com/aimalygin/xray-rust/pull/38)
-remains open/draft as of this review. It separates a reference-fixture defect
+was open/draft as of this review; it was closed without merging on 2026-11-03. It separates a reference-fixture defect
 from a missing carrier response whose cause remains unresolved; it is not a
 confirmed product fix. Review it independently and carry relevant regression
 checks into 0.8. Any reproduced product blocker still requires resolution or
@@ -1099,6 +1106,9 @@ H2/TUN RSS, the remaining Hysteria2 comparison gaps, gRPC/H3 window experiments,
 encrypted-DNS pooling and IPv6 Fake IP remain separate candidates, without an
 automatic 0.8 commitment. Shadowsocks AEAD-2017, legacy VMess authentication,
 MASQUE, XDRIVE and server-side features are outside this selected scope.
+Shipped since: gRPC and XHTTP H3 receive-window growth in 0.9.0, DoH and DoQ
+connection reuse in 0.11.0, the classic Shadowsocks AEAD methods in 0.9.0,
+and the MASQUE and XDRIVE clients in 0.10.0.
 A full upstream migration must be scoped
 explicitly rather than silently added to the protocol implementation.
 
@@ -1125,8 +1135,7 @@ Protocol work is demand-driven and begins only after the previous release
 gates are sustained in CI.
 
 Trojan, Shadowsocks 2022 and VMess AEAD are mandatory in Phase 5. Shadowsocks
-AEAD-2017 is excluded from 0.8 by owner decision and has no assigned future
-release. Other protocols require a separate demand and integration-cost
+AEAD-2017 is excluded from 0.8 by owner decision; it shipped later, in 0.9.0. Other protocols require a separate demand and integration-cost
 decision; no protocol is currently committed to 0.9.
 
 Each protocol requires a pinned reference implementation, fixture corpus,
