@@ -199,27 +199,9 @@ async fn serve_udp(
     local: SocketAddr,
     target: Target,
     context: ListenerContext,
-    shutdown: watch::Receiver<bool>,
-) {
-    serve_udp_with_budgets(
-        socket,
-        local,
-        target,
-        context,
-        shutdown,
-        SocksUdpBudgets::default(),
-    )
-    .await;
-}
-
-async fn serve_udp_with_budgets(
-    socket: Arc<UdpSocket>,
-    local: SocketAddr,
-    target: Target,
-    context: ListenerContext,
     mut shutdown: watch::Receiver<bool>,
-    budgets: SocksUdpBudgets,
 ) {
+    let budgets = SocksUdpBudgets::default();
     let mut buffer = vec![0; SOCKS_UDP_BUFFER_SIZE];
     let mut flows = HashMap::<(SocketAddr, Target), SocksUdpFlowEntry>::new();
     let mut tasks = JoinSet::new();
