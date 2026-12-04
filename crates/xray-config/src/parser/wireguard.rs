@@ -60,14 +60,38 @@ impl Parser<'_> {
             if let Some(value) = settings.get("noKernelTun") {
                 value.as_bool()?;
             }
-            if let Some(value) = settings.get("reserved") {
-                let bytes = value.as_array()?;
-                if !(bytes.is_empty()
-                    || bytes.len() == 3 && bytes.iter().all(|b| b.as_u64() == Some(0)))
-                {
-                    return None;
+            // Xray-core's `Reserved []byte`: null, an array of 0..255 or a
+            // base64 string, as Go's `encoding/json` reads a byte slice, of
+            // 0 or 3 bytes (`infra/conf/wireguard.go`).
+            let reserved = match settings.get("reserved") {
+                None => None,
+                Some(value) => {
+                    let bytes = match value {
+                        // Go leaves a null element at zero.
+                        Value::Array(items) => items
+                            .iter()
+                            .map(|item| match item {
+                                Value::Null => Some(0),
+                                item => item.as_u64().and_then(|byte| u8::try_from(byte).ok()),
+                            })
+                            .collect::<Option<Vec<u8>>>(),
+                        value => super::header_custom::xray_byte_slice(Some(value), ""),
+                    }
+                    .and_then(|bytes| match bytes.len() {
+                        0 => Some(None),
+                        3 => Some(Some([bytes[0], bytes[1], bytes[2]])),
+                        _ => None,
+                    });
+                    let Some(bytes) = bytes else {
+                        self.error(
+                            format!("{path}.reserved"),
+                            "reserved must be empty or 3 bytes: an array of numbers 0..255 or a base64 string",
+                        );
+                        return None;
+                    };
+                    bytes.filter(|bytes| *bytes != [0; 3])
                 }
-            }
+            };
             let secret_key = KeyMaterial::parse(settings.get("secretKey")?.as_str()?).ok()?;
             let values = settings.get("peers")?.as_array()?;
             if values.is_empty() || values.len() > 8 {
@@ -204,6 +228,7 @@ impl Parser<'_> {
                 addresses,
                 mtu,
                 remote_dns,
+                reserved,
             })
         })();
         if parsed.is_none() {

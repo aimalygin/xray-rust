@@ -233,6 +233,7 @@ impl Client {
                 config: config_masks,
                 peer: config.peers[0].endpoint,
             }),
+            reserved: config.reserved,
         };
         let mut device_limits = gotatun::device::DeviceLimits::mobile();
         // Keep queue storage bounded while allowing larger batches to cross

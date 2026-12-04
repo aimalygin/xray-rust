@@ -74,6 +74,7 @@ async fn pinned_reference_multiple_peers_overlaps_and_equal_prefixes_tcp_udp() {
                 peers,
                 addresses: vec!["10.44.0.2".parse().unwrap(), "fd44::2".parse().unwrap()],
                 mtu: 1420,
+                reserved: None,
             },
             Some(protector.clone()),
         )
