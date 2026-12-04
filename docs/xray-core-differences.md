@@ -23,7 +23,7 @@ the [v26.10.31 one](xray-core-v26.10.31-migration.md). The
 and SS2022 changes described next. The dated main evidence below remains
 historical.
 
-REALITY draws `random`/`randomized` from the four hybrid profiles that the new
+REALITY draws `random`/`randomized` from the five hybrid profiles that the new
 server accepts. Explicit X25519-only and draft-Kyber profiles still parse and
 dial, as with Xray-core's client, but with a warning that v26.10.21 servers
 refuse them; only profiles with no X25519 key share are rejected before
@@ -55,8 +55,8 @@ passed rust, android, apple, go-oracles, supply-chain, and secrets after #85,
 not every protocol/platform/transport/API combination or physical-device routing.
 The tests described below are now integrated in that main revision.
 
-These changes are in main; this evidence is not a release qualification.
-The [changelog](../CHANGELOG.md#unreleased) tracks them as unreleased.
+These changes shipped in 0.9.0; this evidence is not a release qualification.
+The [changelog](../CHANGELOG.md) lists them under 0.9.0.
 
 ### Integrated follow-ups
 
@@ -675,7 +675,8 @@ keepalive. Deliberate differences:
   it, and the dial that resumes one would not show a fresh certificate.
 - Unknown fields in `warp` fail the configuration, as everywhere; Go's
   JSON ignores them.
-- The stack is the WireGuard outbound's smoltcp stack, not gVisor: its
+- The stack is the WireGuard outbound's smoltcp stack, not Xray-core's own
+  `proxy/tun` stack (which replaced gVisor in v26.10.21): its
   [flow limits](config-compatibility.md#wireguard-flow-limits) (512 UDP
   flows a tunnel and 32 to 128 TCP flows by runtime profile, a TCP flow past
   them waiting for a place), its buffers and its TCP. smoltcp does not act
@@ -888,7 +889,7 @@ answers, whose 19 requests the tests compare one by one (method, path and
 query, content type, token, body). The tests replay them all, and
 `scripts/check-xdrive-interop.sh` regenerates them each run, byte for byte.
 228 configuration cases carry `xray run -test` verdicts, rechecked with the
-binary each run: 217 match and 11 differ as listed above; every case both
+binary each run: 218 match and 10 differ as listed above; every case both
 accept also builds a core, but the 4 the core refuses as listed above. Live
 against Xray-core's XDRIVE server, the two meeting in a temporary folder:
 TCP with a 128 KiB echo and UDP to IPv4 and IPv6 through Mux, eight parallel
@@ -1537,7 +1538,7 @@ differences:
   by runtime profile, with fixed buffers; a TCP flow past them waits up to
   three seconds for a place and is then refused, and an idle flow is never
   closed to make room ([flow limits](config-compatibility.md#wireguard-flow-limits)).
-  Xray-core's gVisor stack sets no such bound.
+  Xray-core's own `proxy/tun` stack sets no such bound.
 - A WireGuard device that has had no flow for five minutes is closed, and
   the next flow starts a new one with a new handshake. A started device runs
   its timers every 250 ms, which on a phone is four wake-ups a second for a
@@ -2091,7 +2092,7 @@ what it receives, as Xray-core's does. Source-derived from the reference;
   `proxySettings` / `sockopt.dialerProxy`, and `probeOutboundUrl` coverage. The
   TCP cases are separate from UDP TLS-control coverage; see the evidence above.
 - [x] Resolve and implement the HTTP scope above; HTTP/2 `CONNECT` and custom
-  `headers` remain unimplemented extensions.
+  `headers` followed in 0.10.0 (see [HTTP/2 `CONNECT`](config-compatibility.md#http2-connect)).
 - [x] Add bounded SOCKS share-link import separately from outbound protocol
   support, with native SDK capability checks; see [the contract](socks-profile-import.md).
 - [ ] Decide whether an absent SOCKS inbound `udp` should follow Xray-core's
