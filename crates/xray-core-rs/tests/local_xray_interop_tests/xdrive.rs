@@ -726,8 +726,12 @@ async fn xdrive_template_meets_xray_in_a_rest_store() {
 /// went every way of the REST store over HTTP/2: tokens fetched again,
 /// objects as JSON, links redirected and followed, retries after rate
 /// limits by reason and by status, and new tokens after forgotten ones.
+/// The stand-in refuses at fixed places of each caller's own requests, so a
+/// client meets every refusal within 40 storage requests of its own.
 fn template_paths_crossed(storage: &Standin, mark: usize, who: &str) {
     let host = " storage.test ";
+    let requests = storage.served_after(mark, &["HTTP/2.0", host, " /api/"]);
+    eprintln!("XDRIVE template, {who}: {requests} storage requests over HTTP/2");
     for (what, parts) in [
         (
             "tokens fetched again",

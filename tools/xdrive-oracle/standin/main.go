@@ -15,7 +15,9 @@
 // JSON carrying it in base64; a GET that answers with a link to fetch, which
 // redirects to the bytes; DELETE; and a flat listing. It refuses some
 // requests on purpose, as services do: a 403 naming a rate limit, a 429, and
-// tokens it forgets, so that both clients retry and refresh.
+// tokens it forgets, so that both clients retry and refresh. It counts each
+// caller's requests apart, so that every caller meets every refusal within a
+// fixed number of its own requests, however often the others ask.
 package main
 
 import (
@@ -375,13 +377,31 @@ func (s *store) serveS3(w http.ResponseWriter, r *http.Request) {
 
 // templateStore is the "template" service: objects by folder and name.
 type templateStore struct {
-	mu       sync.Mutex
-	objects  map[string][]byte
-	links    map[string]string
-	tokens   map[string]bool
-	issued   int
-	requests int
+	mu      sync.Mutex
+	objects map[string][]byte
+	links   map[string]string
+	tokens  map[string]bool
+	issued  int
+	// requests counts the storage requests of each caller, a protocol and a
+	// host as the log line names them: Xray-core's server over HTTP/1.1 asks
+	// several times as often as a client over HTTP/2, and with one count for
+	// all of them the refusals would fall where the busiest caller happened
+	// to be.
+	requests map[string]int
 }
+
+// Where a caller's own storage requests meet the refusals, in a cycle of
+// refusalCycle: a 403 naming a rate limit, a 429, then the token the request
+// carries forgotten, so it is answered 401. The other requests already sent
+// with that token are answered 401 as well until the caller has a new one;
+// that ends long before the cycle comes round to its 403 again, so any
+// refusalCycle requests in a row of one caller meet all three.
+const (
+	refusalCycle = 40
+	rateLimitAt  = 10
+	tooManyAt    = 20
+	forgetAt     = 30
+)
 
 func jsonAnswer(w http.ResponseWriter, status int, value any) {
 	w.Header().Set("Content-Type", "application/json")
@@ -423,7 +443,8 @@ func (s *templateStore) token(w http.ResponseWriter, r *http.Request) {
 }
 
 // api answers the storage requests, after the refusals that come at fixed
-// counts: a forgotten token, a rate limit by reason and one by status.
+// counts of the caller's own requests: a rate limit by reason, one by
+// status and a forgotten token.
 func (s *templateStore) api(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(io.LimitReader(r.Body, 64<<20))
 	if err != nil {
@@ -431,11 +452,14 @@ func (s *templateStore) api(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	bearer, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	caller := r.Proto + " " + r.Host
 	s.mu.Lock()
-	s.requests++
-	n := s.requests
-	if n%47 == 0 {
-		s.tokens = map[string]bool{}
+	s.requests[caller]++
+	step := s.requests[caller] % refusalCycle
+	if step == forgetAt {
+		// Only the token this request carries: another caller's is not
+		// its to lose. A static token is never forgotten.
+		delete(s.tokens, bearer)
 	}
 	known := s.tokens[bearer] || (*static != "" && bearer == *static)
 	s.mu.Unlock()
@@ -443,10 +467,10 @@ func (s *templateStore) api(w http.ResponseWriter, r *http.Request) {
 	case !known:
 		jsonAnswer(w, http.StatusUnauthorized, map[string]string{"error": "invalid_token"})
 		return
-	case n%29 == 0:
+	case step == rateLimitAt:
 		jsonAnswer(w, http.StatusForbidden, map[string]any{"error": map[string]string{"reason": "rateLimitExceeded"}})
 		return
-	case n%31 == 0:
+	case step == tooManyAt:
 		w.WriteHeader(http.StatusTooManyRequests)
 		return
 	}
@@ -612,7 +636,7 @@ func main() {
 			os.Exit(2)
 		}
 		handler = &templateStore{objects: map[string][]byte{}, links: map[string]string{},
-			tokens: map[string]bool{}}
+			tokens: map[string]bool{}, requests: map[string]int{}}
 	default:
 		fmt.Fprintln(os.Stderr, "unknown -mode", *mode)
 		os.Exit(2)
