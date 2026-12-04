@@ -443,18 +443,25 @@ impl Parser<'_> {
     }
 
     fn parse_routing_domain_strategy(&mut self, routing: &Value) -> RoutingDomainStrategy {
-        match self.optional_string_at(
+        // Xray-core's `getDomainStrategy` (`infra/conf/router.go`) ignores
+        // case and reads anything it does not know as AsIs.
+        let Some(strategy) = self.nullable_string_at(
             routing,
             "domainStrategy",
             "$.routing.domainStrategy".to_owned(),
-        ) {
-            None | Some("AsIs") => RoutingDomainStrategy::AsIs,
-            Some("IPIfNonMatch") => RoutingDomainStrategy::IpIfNonMatch,
-            Some("IPOnDemand") => RoutingDomainStrategy::IpOnDemand,
-            Some(strategy) => {
-                self.error(
+        ) else {
+            return RoutingDomainStrategy::AsIs;
+        };
+        match strategy.to_ascii_lowercase().as_str() {
+            "" | "asis" => RoutingDomainStrategy::AsIs,
+            "ipifnonmatch" => RoutingDomainStrategy::IpIfNonMatch,
+            "ipondemand" => RoutingDomainStrategy::IpOnDemand,
+            _ => {
+                self.warning(
                     "$.routing.domainStrategy",
-                    format!("unsupported routing domainStrategy `{strategy}`"),
+                    format!(
+                        "unknown routing domainStrategy `{strategy}` is read as AsIs, as Xray-core reads it; use AsIs, IPIfNonMatch or IPOnDemand"
+                    ),
                 );
                 RoutingDomainStrategy::AsIs
             }

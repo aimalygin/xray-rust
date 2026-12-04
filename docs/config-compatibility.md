@@ -3964,7 +3964,10 @@ Not supported yet:
 
 Supported routing configuration:
 
-- `domainStrategy`: `AsIs`, `IPIfNonMatch`, or `IPOnDemand` (since `0.6.0-dev.0`);
+- `domainStrategy`: `AsIs`, `IPIfNonMatch`, or `IPOnDemand` (since `0.6.0-dev.0`),
+  ignoring case; absent, `null`, empty or any other string is `AsIs`, as
+  Xray-core v26.11.9's `getDomainStrategy` reads it, and an unknown name
+  warns;
 - `domainMatcher` (`hybrid` or `linear` in older releases): accepted with a
   warning and ignored, whatever its value, as Xray-core v26.10.31 does not
   read it; either matcher matched the same names;

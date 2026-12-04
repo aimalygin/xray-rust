@@ -10,6 +10,9 @@ long-term supported release series.
 
 ## Unreleased
 
+- `routing.domainStrategy` ignores case, so `ipifnonmatch` or `IpOnDemand`
+  work, and a name it does not know is read as `AsIs` with a warning, as
+  Xray-core v26.11.9 reads it, instead of failing the configuration.
 - `tlsSettings.alpn` may be one comma-separated string, such as
   `"h2,http/1.1"`, as Xray-core v26.11.9 reads its `StringList` fields; the
   parser asked for an array. A routing balancer's `selector` given as one

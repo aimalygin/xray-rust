@@ -4773,7 +4773,7 @@ mod tests {
         let handle = unsafe { loaded_routing_test_core() };
         for invalid in [
             r#"{"routing":{"rules":[]},"dns":{}}"#,
-            r#"{"routing":{"domainStrategy":"IPAlways","rules":[]}}"#,
+            r#"{"routing":{"domainStrategy":1,"rules":[]}}"#,
             r#"{"routing":{"rules":[{"type":"field","network":"tcp","outboundTag":"missing"}]}}"#,
         ] {
             let invalid = CString::new(invalid).unwrap();

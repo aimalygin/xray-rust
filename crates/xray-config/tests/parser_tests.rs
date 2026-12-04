@@ -1359,9 +1359,40 @@ fn parses_ip_on_demand_routing_domain_strategy() {
     );
 }
 
+/// Xray-core's `getDomainStrategy` lowercases the name and reads anything
+/// unknown as AsIs; the parser warns about the unknown one.
 #[test]
-fn rejects_unknown_routing_domain_strategy_with_path() {
-    let raw = raw_with_routing(r#""domainStrategy": "IPAlways""#);
+fn routing_domain_strategy_ignores_case_and_reads_unknown_as_as_is() {
+    for (strategy, expected, warns) in [
+        (
+            r#""ipifnonmatch""#,
+            RoutingDomainStrategy::IpIfNonMatch,
+            false,
+        ),
+        (r#""IpOnDemand""#, RoutingDomainStrategy::IpOnDemand, false),
+        (r#""ASIS""#, RoutingDomainStrategy::AsIs, false),
+        (r#""""#, RoutingDomainStrategy::AsIs, false),
+        ("null", RoutingDomainStrategy::AsIs, false),
+        (r#""IPAlways""#, RoutingDomainStrategy::AsIs, true),
+        (r#""UseIPv4""#, RoutingDomainStrategy::AsIs, true),
+    ] {
+        let raw = raw_with_routing(&format!(r#""domainStrategy": {strategy}"#));
+        let parsed = parse_xray_json(&raw).unwrap_or_else(|error| panic!("{strategy}: {error:?}"));
+        assert_eq!(
+            parsed.config.routing.domain_strategy, expected,
+            "{strategy}"
+        );
+        let warned = parsed.diagnostics.iter().any(|diagnostic| {
+            diagnostic.severity == DiagnosticSeverity::Warning
+                && diagnostic.path.as_deref() == Some("$.routing.domainStrategy")
+        });
+        assert_eq!(warned, warns, "{strategy}");
+    }
+}
+
+#[test]
+fn rejects_non_string_routing_domain_strategy_with_path() {
+    let raw = raw_with_routing(r#""domainStrategy": 1"#);
 
     assert_parse_error_path(&raw, "$.routing.domainStrategy");
 }
