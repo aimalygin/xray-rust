@@ -10,6 +10,12 @@ long-term supported release series.
 
 ## Unreleased
 
+- A REALITY outbound reads the server's key from `realitySettings.password`,
+  the name Xray-core v26.11.9 documents, as well as from `publicKey`; when
+  both are set, a nonempty `password` wins, as in Xray-core. An absent or
+  `null` `shortId` is the empty short id, as Xray-core reads it, instead of
+  failing the configuration. A `trojan://` link with `security=reality` and
+  no `sid` now imports too, as a `vless://` link already did.
 - An open TUN UDP flow holds 14 KiB of heap instead of 76 KiB. Its task, and
   that of a SOCKS UDP flow, kept the room for the largest outbound open
   (Trojan's, 16 KiB, held twice under the handshake timeout) for as long as

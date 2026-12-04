@@ -2181,8 +2181,7 @@ impl Parser<'_> {
     ) -> Option<RealitySettings> {
         let settings = stream.and_then(|stream| stream.get("realitySettings"));
         let base_path = format!("$.outbounds[{index}].streamSettings.realitySettings");
-        let public_key_path = format!("{base_path}.publicKey");
-        let public_key = self.parse_reality_public_key(settings, &public_key_path)?;
+        let public_key = self.parse_reality_public_key(settings, &base_path)?;
         let short_id = self.parse_reality_short_id(settings, &format!("{base_path}.shortId"))?;
         let server_name_path = format!("{base_path}.serverName");
         let Some(server_name) =
@@ -2279,18 +2278,33 @@ impl Parser<'_> {
         Some(Some(bytes))
     }
 
+    /// Xray-core's client reads the server's X25519 key from `password` and
+    /// falls back to `publicKey` when `password` is empty or absent
+    /// (`infra/conf/transport_security.go`, `REALITYConfig.Build`).
     pub(super) fn parse_reality_public_key(
         &mut self,
         settings: Option<&Value>,
-        path: &str,
+        base_path: &str,
     ) -> Option<[u8; 32]> {
-        let Some(encoded) = settings
-            .and_then(|settings| settings.get("publicKey"))
-            .and_then(Value::as_str)
-        else {
-            self.error(path, "missing reality public key");
-            return None;
+        let text = |key: &str| {
+            settings
+                .and_then(|settings| settings.get(key))
+                .and_then(Value::as_str)
         };
+        let (encoded, path) = match (text("password"), text("publicKey")) {
+            (Some(password), _) if !password.is_empty() => {
+                (password, format!("{base_path}.password"))
+            }
+            (_, Some(public_key)) => (public_key, format!("{base_path}.publicKey")),
+            _ => {
+                self.error(
+                    format!("{base_path}.publicKey"),
+                    "missing reality public key (`password` or `publicKey`)",
+                );
+                return None;
+            }
+        };
+        let path = path.as_str();
         let bytes = match decode_base64url_no_padding(encoded) {
             Ok(bytes) => bytes,
             Err(message) => {
@@ -2312,12 +2326,14 @@ impl Parser<'_> {
         settings: Option<&Value>,
         path: &str,
     ) -> Option<RealityShortId> {
-        let Some(encoded) = settings
-            .and_then(|settings| settings.get("shortId"))
-            .and_then(Value::as_str)
-        else {
-            self.error(path, "missing reality short id");
-            return None;
+        // Xray-core reads an absent or null shortId as the empty one.
+        let encoded = match settings.and_then(|settings| settings.get("shortId")) {
+            None | Some(Value::Null) => "",
+            Some(Value::String(encoded)) => encoded.as_str(),
+            Some(_) => {
+                self.error(path, "reality short id must be a string");
+                return None;
+            }
         };
         let bytes = match decode_hex(encoded) {
             Ok(bytes) => bytes,

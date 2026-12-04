@@ -16,6 +16,7 @@
       "fields": [
         "serverName",
         "fingerprint",
+        "password",
         "publicKey",
         "shortId",
         "spiderX",

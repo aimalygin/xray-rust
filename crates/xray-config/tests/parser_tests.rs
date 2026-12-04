@@ -72,6 +72,96 @@ fn parses_reality_mldsa65_verify_key() {
     assert_eq!(reality.mldsa65_verify.as_deref(), Some(&[0x5a; 1952][..]));
 }
 
+fn reality_settings_of(raw: &str) -> xray_config::RealitySettings {
+    let parsed = parse_xray_json(raw).expect("config should parse");
+    let StreamSecurity::Reality(reality) = &parsed.config.outbounds[0].stream.security else {
+        panic!("expected reality security");
+    };
+    reality.clone()
+}
+
+#[test]
+fn reality_password_carries_the_public_key_like_xray_core() {
+    let password = base64url_no_padding(&[7; 32]);
+    let raw = vless_raw_with_reality_settings(&format!(
+        r#""serverName": "server.example", "fingerprint": "chrome",
+           "password": "{password}", "shortId": "02030405""#
+    ));
+    assert_eq!(reality_settings_of(&raw).public_key, [7; 32]);
+}
+
+#[test]
+fn reality_password_wins_over_public_key_and_empty_password_falls_back() {
+    let password = base64url_no_padding(&[7; 32]);
+    let raw = vless_raw_with_reality_settings(&format!(
+        r#""serverName": "server.example", "fingerprint": "chrome",
+           "password": "{password}", "publicKey": "{}", "shortId": """#,
+        valid_public_key()
+    ));
+    assert_eq!(reality_settings_of(&raw).public_key, [7; 32]);
+
+    let raw = vless_raw_with_reality_settings(&format!(
+        r#""serverName": "server.example", "fingerprint": "chrome",
+           "password": "", "publicKey": "{}", "shortId": """#,
+        valid_public_key()
+    ));
+    assert_eq!(reality_settings_of(&raw).public_key, [1; 32]);
+}
+
+#[test]
+fn rejects_invalid_reality_password_with_its_own_path() {
+    let raw = vless_raw_with_reality_settings(&format!(
+        r#""serverName": "server.example", "fingerprint": "chrome",
+           "password": "AQE", "publicKey": "{}", "shortId": """#,
+        valid_public_key()
+    ));
+    assert_parse_error_path(
+        &raw,
+        "$.outbounds[0].streamSettings.realitySettings.password",
+    );
+}
+
+#[test]
+fn rejects_reality_without_password_or_public_key() {
+    let raw = vless_raw_with_reality_settings(
+        r#""serverName": "server.example", "fingerprint": "chrome", "password": "", "shortId": """#,
+    );
+    assert_parse_error_path(
+        &raw,
+        "$.outbounds[0].streamSettings.realitySettings.publicKey",
+    );
+}
+
+#[test]
+fn reality_absent_or_null_short_id_is_the_empty_one_like_xray_core() {
+    for short_id in ["", r#", "shortId": null"#, r#", "shortId": """#] {
+        let raw = vless_raw_with_reality_settings(&format!(
+            r#""serverName": "server.example", "fingerprint": "chrome",
+               "publicKey": "{}"{short_id}"#,
+            valid_public_key()
+        ));
+        assert!(
+            reality_settings_of(&raw).short_id.as_slice().is_empty(),
+            "{short_id}"
+        );
+    }
+}
+
+#[test]
+fn rejects_non_string_or_oversized_reality_short_id() {
+    for short_id in ["1", r#""010203040506070809""#, r#""0g""#] {
+        let raw = vless_raw_with_reality_settings(&format!(
+            r#""serverName": "server.example", "fingerprint": "chrome",
+               "publicKey": "{}", "shortId": {short_id}"#,
+            valid_public_key()
+        ));
+        assert_parse_error_path(
+            &raw,
+            "$.outbounds[0].streamSettings.realitySettings.shortId",
+        );
+    }
+}
+
 #[test]
 fn rejects_invalid_reality_mldsa65_verify_length_with_path() {
     let mldsa65_verify = base64url_no_padding(&[0x5a; 1951]);
