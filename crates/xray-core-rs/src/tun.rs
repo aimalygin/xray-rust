@@ -5785,15 +5785,16 @@ async fn bridge_udp_vless_flow(
     let opened = tokio::select! {
         biased;
         () = wait_for_connection_close(&mut connection_close) => return,
+        // Boxed so the open does not stay in the flow's task once it relays.
         result = crate::outbound::datagram::within_handshake(
             open_timeout,
-            open_vless_udp_stream_with_resolver_dialer_and_options(
+            Box::pin(open_vless_udp_stream_with_resolver_dialer_and_options(
                 &outbound,
                 &target,
                 context.bootstrap_dns_resolver(),
                 &context.transport_dialer,
                 options,
-            ),
+            )),
         ) => result,
     };
     let (stream, framing) = match opened {
