@@ -3527,7 +3527,8 @@ profile that hides a blocked name behind ECH fails here too rather than
 showing the name to on-path filters. An empty string or `null` asks for no
 ECH and is accepted.
 
-`tlsSettings.alpn` is an array of strings; a non-string entry is rejected with
+`tlsSettings.alpn` is Xray-core's `StringList`: an array of strings, or one
+string split at commas (`"h2,http/1.1"`); a non-string entry is rejected with
 an indexed path. Where the configured list lands follows Xray rather than
 approximating it: uTLS takes ALPN from the fingerprint profile and overwrites
 the configured list, so on this transport the configured list reaches the
@@ -4103,8 +4104,8 @@ The new strategy inherits configured DNS families, single-flight, bounded
 stale service, and cancellation; it does not introduce its own resolver or
 background tasks. Literal IP targets never require DNS.
 
-Balancer selectors use Xray's prefix semantics and accept either one string or
-an array. Tagged outbound candidates are deduplicated through the same
+Balancer selectors use Xray's prefix semantics and, as Xray-core's
+`StringList`, accept an array or one string split at commas. Tagged outbound candidates are deduplicated through the same
 first-tag index used by direct routing and sorted lexicographically before a
 strategy sees them. An empty prefix selects every tagged outbound. At most 256
 balancers and 4,096 selector prefixes are accepted per configuration.

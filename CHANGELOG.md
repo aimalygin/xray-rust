@@ -10,6 +10,11 @@ long-term supported release series.
 
 ## Unreleased
 
+- `tlsSettings.alpn` may be one comma-separated string, such as
+  `"h2,http/1.1"`, as Xray-core v26.11.9 reads its `StringList` fields; the
+  parser asked for an array. A routing balancer's `selector` given as one
+  string is split at commas in the same way, where it was read as a single
+  prefix.
 - A configuration may carry comments, as Xray-core v26.11.9's local
   configuration files may: `//` and `#` to the end of the line and `/* */`
   blocks outside strings are removed before decoding, by a port of

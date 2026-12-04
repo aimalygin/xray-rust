@@ -1656,17 +1656,7 @@ impl Parser<'_> {
                 None
             }
         };
-        let alpn = tls_settings
-            .and_then(|settings| settings.get("alpn"))
-            .and_then(Value::as_array)
-            .map(|values| {
-                values
-                    .iter()
-                    .filter_map(Value::as_str)
-                    .map(ToOwned::to_owned)
-                    .collect()
-            })
-            .unwrap_or_default();
+        let alpn = self.parse_tls_alpn(tls_settings, path);
 
         TlsSettings {
             server_name: tls_settings
@@ -1753,33 +1743,34 @@ impl Parser<'_> {
                 "field `enableSessionResumption` must be a boolean",
             );
         }
+    }
 
-        if let Some(alpn) = settings.get("alpn").filter(|alpn| !alpn.is_null()) {
-            match alpn.as_array() {
-                None => self.error(format!("{settings_path}.alpn"), "tls alpn must be an array"),
-                // Xray unmarshals `alpn` into a `[]string` and fails outright on
-                // an entry that is not one; dropping it silently would put a
-                // list on the wire that the config never asked for.
-                Some(values) => {
-                    for (index, value) in values.iter().enumerate() {
-                        if !value.is_string() {
-                            self.error(
-                                format!("{settings_path}.alpn[{index}]"),
-                                "tls alpn entry must be a string",
-                            );
-                        } else if value
-                            .as_str()
-                            .is_some_and(|protocol| protocol.eq_ignore_ascii_case("frommitm"))
-                        {
-                            self.error(
-                                format!("{settings_path}.alpn[{index}]"),
-                                "tls alpn `fromMitm` requires Xray's MITM context and is not supported",
-                            );
-                        }
-                    }
-                }
+    /// `alpn`, an Xray-core `StringList` (`infra/conf/common.go`): an array
+    /// of strings or one string split at commas, absent or `null` empty. Go
+    /// fails the whole decode on an entry of another type; dropping it
+    /// silently would put a list on the wire that the config never asked for.
+    fn parse_tls_alpn(&mut self, settings: Option<&Value>, path: &str) -> Vec<String> {
+        let Some(settings) = settings.filter(|settings| settings.is_object()) else {
+            return Vec::new();
+        };
+        let Some(entries) = self
+            .string_list(settings.get("alpn"), &format!("{path}.alpn"))
+            .flatten()
+        else {
+            return Vec::new();
+        };
+        let mut alpn = Vec::with_capacity(entries.len());
+        for entry in entries {
+            if entry.text.eq_ignore_ascii_case("frommitm") {
+                self.error(
+                    entry.path,
+                    "tls alpn `fromMitm` requires Xray's MITM context and is not supported",
+                );
+            } else {
+                alpn.push(entry.text.to_owned());
             }
         }
+        alpn
     }
 
     /// `tlsSettings` fields Xray-core accepts that change nothing here.

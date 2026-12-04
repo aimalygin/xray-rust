@@ -114,34 +114,18 @@ impl Parser<'_> {
         }
 
         let selector_path = format!("{path}.selector");
-        let selectors = match balancer.get("selector") {
-            Some(Value::String(selector)) => vec![selector.clone()],
-            Some(Value::Array(values)) => {
-                let mut selectors = Vec::with_capacity(values.len());
-                for (selector_index, selector) in values.iter().enumerate() {
-                    let Some(selector) = selector.as_str() else {
-                        self.error(
-                            format!("{selector_path}[{selector_index}]"),
-                            "routing balancer selector must be a string",
-                        );
-                        return None;
-                    };
-                    selectors.push(selector.to_owned());
+        // A `StringList`, as in Xray-core: one string is split at commas.
+        let selectors: Vec<String> =
+            match self.string_list(balancer.get("selector"), &selector_path)? {
+                Some(entries) => entries
+                    .into_iter()
+                    .map(|entry| entry.text.to_owned())
+                    .collect(),
+                None => {
+                    self.error(selector_path, "missing routing balancer selector");
+                    return None;
                 }
-                selectors
-            }
-            Some(_) => {
-                self.error(
-                    selector_path,
-                    "routing balancer selector must be a string or array",
-                );
-                return None;
-            }
-            None => {
-                self.error(selector_path, "missing routing balancer selector");
-                return None;
-            }
-        };
+            };
         if selectors.is_empty() {
             self.error(
                 format!("{path}.selector"),

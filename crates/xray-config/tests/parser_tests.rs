@@ -2070,6 +2070,23 @@ fn parses_xray_routing_balancer_and_balancer_rule_target() {
     );
 }
 
+/// `selector` is Xray-core's `StringList`, so one string is split at commas.
+#[test]
+fn routing_balancer_selector_string_splits_at_commas_like_xray_core() {
+    let balancer = |selector: &str| {
+        let raw = raw_with_routing(&format!(
+            r#""balancers": [{{ "tag": "automatic", "selector": {selector} }}],
+            "rules": [{{ "type": "field", "network": "tcp", "balancerTag": "automatic" }}]"#
+        ));
+        parse_xray_json(&raw).map(|parsed| parsed.config.routing.balancers[0].selectors.clone())
+    };
+    assert_eq!(balancer(r#""pro,dir""#).unwrap(), vec!["pro", "dir"]);
+    assert_eq!(balancer(r#"["pro", "dir"]"#).unwrap(), vec!["pro", "dir"]);
+    for rejected in ["null", "[]", "1", "[1]"] {
+        assert!(balancer(rejected).is_err(), "{rejected}");
+    }
+}
+
 #[test]
 fn routing_balancer_defaults_to_random_and_accepts_empty_prefix() {
     let raw = raw_with_routing(r#""balancers": [{ "tag": "all", "selector": [""] }]"#);
@@ -2637,10 +2654,35 @@ fn rejects_non_string_tls_fingerprint_with_path() {
 }
 
 #[test]
-fn rejects_non_array_tls_alpn_with_path() {
-    let raw = raw_with_tls_settings(r#""serverName": "server.example", "alpn": "h2""#);
+fn tls_alpn_takes_a_comma_separated_string_like_xray_core() {
+    for (alpn, expected) in [
+        (r#""h2,http/1.1""#, vec!["h2", "http/1.1"]),
+        (r#""h2""#, vec!["h2"]),
+        (r#"["h2", "http/1.1"]"#, vec!["h2", "http/1.1"]),
+        ("null", vec![]),
+    ] {
+        let raw = raw_with_tls_settings(&format!(
+            r#""serverName": "server.example", "alpn": {alpn}"#
+        ));
+        let parsed = parse_xray_json(&raw).unwrap_or_else(|error| panic!("{alpn}: {error:?}"));
+        let StreamSecurity::Tls(tls) = &parsed.config.outbounds[0].stream.security else {
+            panic!("expected tls security");
+        };
+        assert_eq!(tls.alpn, expected, "{alpn}");
+    }
+}
 
-    assert_parse_error_path(&raw, "$.outbounds[0].streamSettings.tlsSettings.alpn");
+#[test]
+fn rejects_non_list_tls_alpn_with_path() {
+    for alpn in ["42", r#"{"h2": true}"#, "true"] {
+        let raw = raw_with_tls_settings(&format!(
+            r#""serverName": "server.example", "alpn": {alpn}"#
+        ));
+        assert_parse_error_path(&raw, "$.outbounds[0].streamSettings.tlsSettings.alpn");
+    }
+    // `fromMitm` stays refused inside a string list too.
+    let raw = raw_with_tls_settings(r#""serverName": "server.example", "alpn": "h2,fromMitm""#);
+    assert_parse_error_path(&raw, "$.outbounds[0].streamSettings.tlsSettings.alpn[1]");
 }
 
 #[test]
