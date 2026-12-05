@@ -5097,7 +5097,15 @@ starts at 4 KiB and doubles while its reads fill. Up to 128 KiB, the memory
 past those first 4 KiB is lent by the process and given back whenever the
 direction finds nothing to read, so a connection that is open but quiet does
 not keep it. The process keeps up to 64 such buffers free, 16 on a phone (the
-constrained memory class), and each worker thread one more. A larger
+constrained memory class), and each worker thread one more. A free buffer
+that no direction takes for five to ten seconds is given up, so a burst of
+parallel transfers does not stay in the process's memory: every five seconds,
+for as long as free buffers exist and no longer, the process drops those
+nobody took since it last looked. The one buffer a worker thread holds stays.
+On unix each lent buffer is an anonymous mapping of its own and is unmapped
+when given up, because an allocator may keep freed blocks of this size (on
+macOS they stay in `phys_footprint`); a memory tool shows these buffers as
+mapped regions of 128 KiB, untagged in `vmmap`, and not as heap. A larger
 `bufferSize` gives each direction a buffer of its own that grows the same way
 and stays until the connection closes. TUN TCP flows do not use this buffer.
 

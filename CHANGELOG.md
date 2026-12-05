@@ -10,6 +10,36 @@ long-term supported release series.
 
 ## Unreleased
 
+- A burst of parallel transfers through a SOCKS, HTTP, `dokodemo-door` or
+  transparent-proxy inbound, or through a reverse session, no longer stays in
+  the process's memory. Each relay direction that moves bulk borrows a 128 KiB
+  buffer from the process, and the process kept up to 64 free ones (16 on the
+  constrained memory class) for the rest of its life. A free buffer that no
+  direction takes for five to ten seconds is now given up. Measured on macOS
+  as `phys_footprint` of the CLI, which is 1.6 MiB idle: after 48 parallel
+  downloads whose readers start a second late, so that every direction holds
+  a full buffer, the process held 8.9 MiB a minute later and holds 3.0 MiB
+  fifteen seconds later now, where 48 quiet connections alone take 2.7 MiB;
+  on the constrained class 5.2 MiB before and 3.0 MiB now; after 8 such
+  downloads 2.9 MiB before and 2.1 MiB now. The peak is the same 8.9 MiB, and
+  each worker thread still keeps one buffer. Giving a buffer back to the
+  allocator was not enough: macOS went on counting freed blocks of this size
+  in the footprint, so on unix each lent buffer is now an anonymous mapping of
+  its own, unmapped when given up. A read does nothing it did not do before:
+  for 1 and 8 flows, download and upload, to freedom and over VLESS with TLS
+  against Xray-core v26.11.9, instructions per GiB differ from main by -0.9%
+  to +1.1%, where the same binary under another name differs by -0.3% to
+  +1.3%. A burst that starts after the buffers are gone costs what it cost
+  with them kept: three bursts of 8 downloads twelve seconds apart took 992,
+  985 and 977 million instructions per GiB, against 1002, 990 and 975 on
+  main, and the same time; a new buffer costs about 6 microseconds, a kept
+  one 1. The pool looks at its free buffers every five seconds only while it
+  has any: an idle process had no wake-up in 60 seconds before a burst or
+  after one, and the minute in which a burst's buffers go has five to seven.
+  TUN flows do not use these buffers and are unchanged. Covered by a test
+  that measures the memory its own process is charged for on macOS and Linux
+  and fails with the pool as it was. See
+  [Policy](docs/config-compatibility.md#policy).
 - `dokodemo-door` (and its alias `tunnel`) without `followRedirect` is now
   Xray-core's fixed-destination forwarder: a TCP and/or UDP listener on one
   port whose every flow is routed to `address`:`port` (or `rewriteAddress`,
