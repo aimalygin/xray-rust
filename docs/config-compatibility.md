@@ -2095,7 +2095,10 @@ All three modes are active on HTTP/1.1, HTTP/2, and HTTP/3:
 - `packet-up` opens one session downlink and sends numbered, bounded uplink
   requests. HTTP/1.1 waits for and drains each response before safely reusing
   that upload socket; H2/H3 may monitor bounded responses concurrently after
-  the corresponding request body has uploaded.
+  the corresponding request body has uploaded. Uplink bytes wait in a pipe
+  that holds at most the flow's `scMaxEachPostBytes` and leave it whole as the
+  next request's body, as Xray-core's pipe hands over its buffers; between
+  requests a flow owns no body buffer, whatever it has uploaded before.
 - `stream-up` opens a separate session downlink and streaming uplink. H1 uses
   chunked transfer encoding; H2/H3 use streaming DATA. The upload response is
   drained in the background and participates in cancellation/error teardown.

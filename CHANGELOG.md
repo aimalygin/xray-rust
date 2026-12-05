@@ -10,6 +10,35 @@ long-term supported release series.
 
 ## Unreleased
 
+- An XHTTP packet-up flow no longer keeps a buffer of `scMaxEachPostBytes`
+  (1,000,000 bytes by default) once it has uploaded. The pipe between a flow
+  and the worker that sends its POSTs was `tokio::io::duplex`, whose buffer
+  grows to the pipe's capacity under an upload and is freed only when the
+  flow closes; over HTTP/1.1 the worker kept its own body buffer of that size
+  beside it. The pipe now hands what was written to the worker as the next
+  POST's body, as Xray-core's pipe hands over its buffers: between POSTs a
+  flow owns no body buffer, and an uplink byte is copied once on its way into
+  a request where it was copied twice. A body is allocated at the length of
+  the one before it, and HTTP/1.1, which gets a sent body back, carries the
+  body after next in its buffer for as long as the flow keeps uploading. The
+  worker's task is also 8,800 bytes smaller on every HTTP version, for every
+  open flow: it held the HTTP/1.1 send twice. A release client whose 16 flows
+  each upload 8 MiB in turn through Xray-core v26.11.9 and then stay open
+  measures 7.9 MiB of physical footprint instead of 26.3 MiB over HTTP/2,
+  7.0 MiB instead of 52.8 MiB over HTTP/1.1 and 7.7 MiB instead of 38.8 MiB
+  over HTTP/3; five seconds later 4.6, 5.1 and 6.6 MiB instead of 25.9, 52.8
+  and 36.1 MiB. In the heap a flow whose burst of two full POSTs has been
+  answered holds 15 KiB over HTTP/2, 16 KiB over HTTP/1.1 and 27 KiB over
+  HTTP/3 instead of 1,001, 1,978 and 1,012 KiB, and an idle one 16, 16 and
+  24 KiB instead of 25, 25 and 33 KiB, the test server's share included. One
+  uploading flow executes 3 to 5% fewer instructions per GiB over HTTP/2 and
+  7 to 9% fewer over HTTP/1.1; over HTTP/3 the 1% it measures fewer is the
+  spread of repeated runs. Its speed and the 32 ms round trip of one byte
+  are unchanged. Its peak footprint is 5.5 to 5.8 MiB instead of 5.7 to
+  6.3 MiB over HTTP/1.1 and 7.9 to 8.8 MiB instead of 11.1 MiB over HTTP/3;
+  over HTTP/2 it is 9.2 to 10.7 MiB against 9.0 to 9.5 MiB, inside the 7.3
+  to 11.8 MiB that single runs spread over on both sides. The size of the
+  POSTs, their number and the interval between them are unchanged.
 - `dokodemo-door` (and its alias `tunnel`) without `followRedirect` is now
   Xray-core's fixed-destination forwarder: a TCP and/or UDP listener on one
   port whose every flow is routed to `address`:`port` (or `rewriteAddress`,

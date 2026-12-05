@@ -11,6 +11,7 @@ mod padding;
 mod request;
 mod session;
 mod transport;
+mod uplink_pipe;
 
 pub use config::{
     XhttpConfig, XhttpConfigInput, XhttpEndpoint, XhttpMetadataPlacement, XhttpMode,
