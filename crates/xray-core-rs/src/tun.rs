@@ -3332,10 +3332,6 @@ enum OpenTcpFlow {
 }
 
 /// A TCP flow's task: [`open_tcp_flow`], then what that returns.
-///
-/// The open is boxed and the box is gone when the relay starts, so the task
-/// is no larger than a relay for as long as the flow lives; see
-/// [`bridge_tcp_flow_inner`].
 #[expect(
     clippy::too_many_arguments,
     reason = "a TUN TCP flow receives its identity and shared runtime state explicitly"
@@ -3350,7 +3346,7 @@ fn bridge_tcp_flow(
     permits: TcpBridgePermits,
     client: Option<SocketAddr>,
 ) -> impl std::future::Future<Output = ()> + Send + 'static {
-    let open = Box::pin(open_tcp_flow(
+    serve_tcp_flow(open_tcp_flow(
         handle,
         generation,
         destination,
@@ -3359,7 +3355,21 @@ fn bridge_tcp_flow(
         shutdown,
         permits,
         client,
-    ));
+    ))
+}
+
+/// A TCP flow's task: `open` makes the flow, and what it returns carries it.
+///
+/// The open is boxed and the box is gone when the relay starts, so the task
+/// is no larger than a relay for as long as the flow lives; see
+/// [`bridge_tcp_flow_inner`].
+fn serve_tcp_flow<F>(open: F) -> impl std::future::Future<Output = ()> + Send + 'static
+where
+    F: std::future::Future<Output = Option<OpenTcpFlow>> + Send + 'static,
+{
+    // Boxed here and not in the task: an argument of the task's future would
+    // stay in it, moved out of and empty, for as long as the task lives.
+    let open = Box::pin(open);
     async move {
         // The box ends with this statement.
         let mut flow = open.await;
@@ -3786,6 +3796,12 @@ impl OpenTcpBridge {
                 .await
             }
         };
+        // The relay is over, and the stack is told so before anything else:
+        // it finds the queue closed and resets a client that still sends,
+        // instead of queueing bytes nobody will take, and what was queued
+        // gives its share of the upload budget back.
+        self.from_stack.close();
+        while self.from_stack.try_recv().is_ok() {}
         match termination {
             TcpBridgeTermination::Graceful => {
                 let _ =
@@ -7370,6 +7386,23 @@ mod tests {
             })
         );
         assert_eq!(tun.poll_tcp_slow_flow_event(), None);
+    }
+
+    /// The most the future of a TCP flow's task may take: what the task holds
+    /// for as long as the flow is open. It is the relay, 2,112 bytes; it was
+    /// 10,320 while the task ran the open too. The allocator rounds it up
+    /// with the task's header, to 2,560 bytes.
+    const TCP_FLOW_TASK_LIMIT: usize = 2304;
+
+    #[test]
+    fn a_tcp_flow_task_is_no_larger_than_its_relay() {
+        let task = serve_tcp_flow(std::future::pending::<Option<OpenTcpFlow>>());
+        let size = std::mem::size_of_val(&task);
+        println!("the future of a TCP flow's task takes {size} bytes");
+        assert!(
+            size <= TCP_FLOW_TASK_LIMIT,
+            "the future of a TCP flow's task takes {size} bytes"
+        );
     }
 
     #[test]

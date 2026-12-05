@@ -667,8 +667,9 @@ pub(crate) struct TcpRelay {
     /// close finds the registry without it.
     connection: ConnectionLease,
     close: watch::Receiver<bool>,
-    inbound: TcpStream,
+    /// The outbound's stream closes before the client's, as it did.
     outbound: xray_transport::BoxedTransportStream,
+    inbound: TcpStream,
     timeouts: RelayTimeouts,
     buffer_size: usize,
 }
@@ -2618,6 +2619,32 @@ mod tests {
         assert_eq!(
             result.protocol,
             Some(crate::sniffing::SniffedProtocol::Quic)
+        );
+    }
+
+    /// The most the future of a connection's task may take: what the task
+    /// holds for as long as the connection is open, whatever made it. It is
+    /// the relay: 1,600 bytes where a download is copied (1,608 in a debug
+    /// build) and 1,936 on Linux, where it is spliced. It was 9,152 while
+    /// the task ran the handshake too. With the task's header of 192 bytes,
+    /// 1,600 is the most that fits the allocation of 1,792 bytes macOS and
+    /// iOS make for it; a byte more takes the next size, 2,048.
+    const CONNECTION_TASK_LIMIT: usize = if cfg!(target_os = "linux") {
+        2048
+    } else {
+        1664
+    };
+
+    #[test]
+    fn a_connection_task_is_no_larger_than_its_relay() {
+        use super::{serve_connection, Established};
+
+        let task = serve_connection(std::future::pending::<Option<Established>>());
+        let size = std::mem::size_of_val(&task);
+        println!("the future of a connection's task takes {size} bytes");
+        assert!(
+            size <= CONNECTION_TASK_LIMIT,
+            "the future of a connection's task takes {size} bytes"
         );
     }
 

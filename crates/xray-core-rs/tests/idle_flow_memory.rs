@@ -14,7 +14,7 @@
 //! I/O driver; the connection's entry in the registry, with the channel that
 //! closes it; and the outbound's stream. On macOS the mutexes among these are
 //! boxed and add a few hundred bytes. On Linux a download to a TCP inbound is
-//! spliced, and the relay is another future of about the same size.
+//! spliced, and the relay is another future, a few hundred bytes larger.
 //!
 //! The figures are requested bytes, the same in every allocator, and the
 //! tests measure one at a time. `--nocapture` prints them:
@@ -102,12 +102,13 @@ const FLOWS: usize = 64;
 
 /// Upper bound the runtime's heap per idle connection is held to.
 ///
-/// It measured about 21 KiB on macOS and 16 KiB on Linux while the task of a
-/// connection was as large as the handshake that made it (9 KiB) and each
-/// direction of its relay kept a 4 KiB read buffer (one of them on Linux,
-/// where the download is spliced); and about 5 KiB on either since the task
-/// is a relay and a direction that waits has no buffer.
-const IDLE_FLOW_HEAP_LIMIT: isize = 8 * 1024;
+/// It measured 20.0 KiB on macOS while the task of a connection was as large
+/// as the handshake that made it (9 KiB), each direction of its relay kept a
+/// 4 KiB read buffer, and the relay had a channel of its own (0.8 KiB). It
+/// measures 3.5 KiB there, and 3.2 KiB on Linux, since the task is the relay,
+/// a direction that waits has no buffer and the relay has no channel. One
+/// 4 KiB buffer kept by one direction would be past the bound.
+const IDLE_FLOW_HEAP_LIMIT: isize = 5 * 1024;
 
 /// What the runtime's heap may have gained once every connection is closed:
 /// what stays of 64 connections is the registry's and the I/O driver's own
