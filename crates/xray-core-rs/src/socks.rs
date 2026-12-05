@@ -504,7 +504,11 @@ async fn handle_socks_connection(
 
     match command {
         SocksCommand::Connect => {
-            handle_socks_connect::<true>(
+            // Boxed, here and for SOCKS 4: a connection that turns out to
+            // carry plain HTTP requests holds this future for as long as it
+            // is kept alive, and has no room in it for a tunnel it never
+            // makes.
+            Box::pin(handle_socks_connect::<true>(
                 inbound,
                 target,
                 user,
@@ -517,7 +521,7 @@ async fn handle_socks_connection(
                 policy,
                 runtime_logger,
                 connection_registry,
-            )
+            ))
             .await
         }
         SocksCommand::UdpAssociate => {
@@ -589,7 +593,7 @@ async fn handle_socks4_connection(
     if inbound.write_all(&SOCKS4_GRANTED).await.is_err() {
         return None;
     }
-    handle_socks_connect::<false>(
+    Box::pin(handle_socks_connect::<false>(
         inbound,
         target,
         None,
@@ -602,7 +606,7 @@ async fn handle_socks4_connection(
         policy,
         runtime_logger,
         connection_registry,
-    )
+    ))
     .await
 }
 

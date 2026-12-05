@@ -169,7 +169,10 @@ pub(crate) async fn serve_http_proxy_connection(
             if inbound.write_all(HTTP_CONNECT_ESTABLISHED).await.is_err() {
                 return None;
             }
-            return crate::socks::handle_socks_connect::<false>(
+            // Boxed, so that a connection that carries plain requests, which
+            // holds this future for as long as it is kept alive, has no room
+            // in it for a tunnel it never makes.
+            return Box::pin(crate::socks::handle_socks_connect::<false>(
                 inbound,
                 target,
                 user,
@@ -182,7 +185,7 @@ pub(crate) async fn serve_http_proxy_connection(
                 policy,
                 runtime_logger,
                 connection_registry,
-            )
+            ))
             .await;
         }
         let request = match PlainHttpRequest::new(&head) {
@@ -206,7 +209,10 @@ pub(crate) async fn serve_http_proxy_connection(
             logger: &runtime_logger,
             registry: &connection_registry,
         };
-        let reusable = forward_plain_request(&mut inbound, &request, user.as_ref(), &context).await;
+        // Boxed for the time of the request: between two requests a
+        // connection that is kept alive holds no room for a forward.
+        let forward = forward_plain_request(&mut inbound, &request, user.as_ref(), &context);
+        let reusable = Box::pin(forward).await;
         if !(reusable && request.keep_alive) {
             return None;
         }
