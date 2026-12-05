@@ -10,6 +10,45 @@ long-term supported release series.
 
 ## Unreleased
 
+- A burst of parallel transfers through a SOCKS, HTTP, `dokodemo-door` or
+  transparent-proxy inbound, or through a reverse session, no longer stays in
+  the process's memory. Each relay direction that moves bulk borrows a 128 KiB
+  buffer from the process, and the process kept up to 64 free ones (16 on the
+  constrained memory class) for the rest of its life. It now looks at its free
+  buffers every five seconds, gives up those no direction took since its last
+  look and keeps at most 64 or 16 of the others, so a free buffer nobody takes
+  is gone in five to ten seconds. Measured on macOS as `phys_footprint` of the
+  CLI, which is 1.7 MiB idle: after 48 parallel downloads whose readers start
+  a second late, so that every direction holds a full buffer, the process
+  held 8.9 MiB a minute later and holds 3.1 MiB fifteen seconds later now,
+  where 48 quiet connections alone take 2.8 MiB; on the constrained class 5.2
+  to 8.9 MiB before, as the allocator did or did not return what the process
+  freed past its 16, and 3.1 MiB now; after 8 such downloads 3.0 MiB before
+  and 2.1 MiB now. The peak is the same 8.9 MiB, and each worker thread still
+  keeps one buffer. Giving a buffer back to the allocator was not enough:
+  macOS went on counting freed blocks of this size in the footprint, so on
+  unix each lent buffer is now an anonymous mapping of its own, unmapped when
+  given up. A read does nothing it did not do before: for 1 and 8 flows,
+  download and upload, to freedom and over VLESS with TLS against Xray-core
+  v26.11.9, instructions per GiB differ from main by -1.2% to +0.3%, where
+  the same binary under another name differs by -1.1% to +0.3%. A burst that
+  starts after the buffers are gone costs what it cost with them kept: three
+  bursts of 8 downloads twelve seconds apart took 957, 953 and 949 million
+  instructions per GiB, against 955, 954 and 944 on main, and the same time;
+  a new buffer costs about 6 microseconds, a kept one 1. Between two looks
+  the process keeps every buffer that comes back, so transfers that stop and
+  start together do not have their buffers unmapped and mapped at each turn:
+  128 downloads that each receive 1 MiB every 200 ms and are read only
+  between those bursts took 829 million instructions per GiB, against 822 and
+  830 for two series of main's binary, with a footprint of 20.4 MiB at its
+  highest, where main's reached 32.7 MiB because the buffers it frees past
+  its 64 stay charged while it allocates new ones. The pool looks at its free
+  buffers only while it has any: an idle process had no wake-up in 60 seconds
+  before a burst or after one, and the minute in which a burst's buffers go
+  has six. TUN flows do not use these buffers and are unchanged. Covered by a
+  test that measures the memory its own process is charged for on macOS and
+  Linux and fails with the pool as it was. See
+  [Policy](docs/config-compatibility.md#policy).
 - An XHTTP packet-up flow no longer keeps a buffer of `scMaxEachPostBytes`
   (1,000,000 bytes by default) once it has uploaded. The pipe between a flow
   and the worker that sends its POSTs was `tokio::io::duplex`, whose buffer

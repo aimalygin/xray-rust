@@ -5099,8 +5099,20 @@ Missing values default to Xray-core's `connIdle` 300 s and `uplinkOnly` and
 starts at 4 KiB and doubles while its reads fill. Up to 128 KiB, the memory
 past those first 4 KiB is lent by the process and given back whenever the
 direction finds nothing to read, so a connection that is open but quiet does
-not keep it. The process keeps up to 64 such buffers free, 16 on a phone (the
-constrained memory class), and each worker thread one more. A larger
+not keep it. Every five seconds, for as long as free buffers exist and no
+longer, the process looks at them: it gives up those no direction took since
+its last look, and of the others keeps at most 64, 16 on a phone (the
+constrained memory class). A free buffer that no direction takes is therefore
+gone in five to ten seconds, and a burst of parallel transfers does not stay
+in the process's memory. Between two looks the process keeps every buffer
+that comes back, so transfers that stop and start together take the same
+buffers again instead of having them unmapped and mapped at each turn; that
+is never more than those transfers held a moment before. Each worker thread
+keeps one buffer more, which stays.
+On unix each lent buffer is an anonymous mapping of its own and is unmapped
+when given up, because an allocator may keep freed blocks of this size (on
+macOS they stay in `phys_footprint`); a memory tool shows these buffers as
+mapped regions of 128 KiB, untagged in `vmmap`, and not as heap. A larger
 `bufferSize` gives each direction a buffer of its own that grows the same way
 and stays until the connection closes. TUN TCP flows do not use this buffer.
 
