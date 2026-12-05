@@ -19,8 +19,9 @@
 //! flow closed, as did the HTTP/1.1 worker's body buffer. The limits below
 //! are a few times what the transport measures now and a small fraction of
 //! that ceiling. The server's share of a flow or a POST is counted too, so
-//! they are not exact figures for the client. The tests measure one at a
-//! time.
+//! they are not exact figures for the client; [`SERVER_STREAM_WINDOW`] keeps
+//! the HTTP/3 server's share from depending on how far it fell behind. The
+//! tests measure one at a time.
 //!
 //! The measurement is printed with `--nocapture`:
 //!
@@ -138,18 +139,33 @@ const IDLE_H1_FLOW_HEAP_LIMIT: isize = 48 * 1024;
 /// 1,001 KiB after a burst.
 const IDLE_H2_FLOW_HEAP_LIMIT: isize = 48 * 1024;
 
-/// Upper bound for an open H3 flow with nothing to send, and for one whose
-/// upload burst has been answered. It measured 24 KiB, 25 KiB and 27 KiB, a
-/// QUIC stream on both ends included; with the eager worker buffer it was
-/// 1,009 KiB, and 1,012 KiB after a burst with the pipe kept.
+/// Upper bound for an open H3 flow with nothing to send. It measured 24 KiB
+/// before the first uplink byte and 25 KiB after one answered POST, on macOS
+/// and on Linux, a QUIC stream on both ends included; with the eager worker
+/// buffer it was 1,009 KiB.
 const IDLE_H3_FLOW_HEAP_LIMIT: isize = 64 * 1024;
+
+/// Upper bound for an H3 flow whose upload burst has been answered. With the
+/// pipe kept at the size of a full POST it measured 1,012 KiB.
+///
+/// It measures 29.5 to 30.5 KiB on Linux in thirty runs and 26.3 to 27.3 KiB
+/// on macOS in ten, of which the client holds 18.0 KiB, the same in every
+/// run: measured with the server on a thread of its own. The rest is the
+/// server's: 5.5 KiB for the flow's open GET, and the two heaps in which its
+/// QUIC connection ordered the chunks of the flow's two POSTs, which quinn
+/// keeps for later streams of the connection at the size they grew to. Those
+/// are 3.5 KiB each on Linux and half of that on macOS, where fewer
+/// datagrams arrive at once; [`SERVER_STREAM_WINDOW`] is what bounds them.
+/// The limit is twice the Linux figure: it holds if both heaps grow fourfold.
+const BURST_H3_FLOW_HEAP_LIMIT: isize = 64 * 1024;
 
 /// Upper bound for what one uploaded and unanswered H2 POST holds. It
 /// measured 5 KiB; with the body kept until the response it was 983 KiB.
 const UNANSWERED_H2_POST_HEAP_LIMIT: isize = 16 * 1024;
 
 /// Upper bound for what one uploaded and unanswered H3 POST holds. It
-/// measured 17 KiB; with the body kept until the response it was 994 KiB.
+/// measured 17 KiB on macOS and 19 KiB on Linux; with the body kept until
+/// the response it was 994 KiB.
 const UNANSWERED_H3_POST_HEAP_LIMIT: isize = 48 * 1024;
 
 #[test]
@@ -188,7 +204,8 @@ fn unanswered_h3_packet_up_post_heap() {
     );
 }
 
-// After its burst a flow is an idle flow again, so the idle limits apply.
+// After its burst an H1 or H2 flow is an idle flow again, so the idle limits
+// apply. An H3 flow has also left state in the server's QUIC connection.
 
 #[test]
 fn h1_packet_up_flow_heap_after_a_burst() {
@@ -212,7 +229,7 @@ fn h2_packet_up_flow_heap_after_a_burst() {
 fn h3_packet_up_flow_heap_after_a_burst() {
     let per_flow = measure(XhttpHttpVersion::Http3, burst_flow_heap);
     assert!(
-        per_flow <= IDLE_H3_FLOW_HEAP_LIMIT,
+        per_flow <= BURST_H3_FLOW_HEAP_LIMIT,
         "an HTTP/3 packet-up flow holds {per_flow} bytes of heap after its upload burst"
     );
 }
@@ -606,6 +623,22 @@ fn h2_dial(posts: mpsc::UnboundedSender<usize>, release: watch::Receiver<bool>) 
 
 type H3ServerStream = h3::server::RequestStream<h3_quinn::BidiStream<Bytes>, Bytes>;
 
+/// The stream receive window of the HTTP/3 test server, where quinn's default
+/// is 1.25 MB.
+///
+/// When a receive stream ends, quinn keeps its state for a later stream of
+/// the connection, and with it the heap that ordered the stream's chunks, at
+/// the capacity it grew to: 56 bytes for every chunk that was waiting at once
+/// (`Assembler::reinit` and `StreamsState::free_recv` in quinn-proto). The
+/// default window takes a whole 1,000,000-byte POST, so that capacity was
+/// however far the server had fallen behind the client: 64 to 512 chunks,
+/// 3.5 to 28 KiB for each POST of a burst. On Linux, where datagrams arrive
+/// in large batches, the burst measurement came to anything from 38 to
+/// 80 KiB per flow in ten runs, all of the difference on the server's side,
+/// against 27 KiB on macOS. 64 KiB is at most some 55 datagrams of a body,
+/// so a heap stops at 64 chunks whatever the timing.
+const SERVER_STREAM_WINDOW: u32 = 64 * 1024;
+
 /// One QUIC connection to a loopback HTTP/3 server, shared by every dial.
 async fn h3_dial(
     posts: mpsc::UnboundedSender<usize>,
@@ -624,8 +657,11 @@ async fn h3_dial(
         .with_single_cert(vec![certificate.clone()], key)
         .unwrap();
     server_tls.alpn_protocols = vec![b"h3".to_vec()];
-    let server_config =
+    let mut server_config =
         quinn::ServerConfig::with_crypto(Arc::new(QuicServerConfig::try_from(server_tls).unwrap()));
+    let mut server_transport = quinn::TransportConfig::default();
+    server_transport.stream_receive_window(SERVER_STREAM_WINDOW.into());
+    server_config.transport_config(Arc::new(server_transport));
     let endpoint = quinn::Endpoint::server(
         server_config,
         SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0),
