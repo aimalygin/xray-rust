@@ -1895,7 +1895,9 @@ section 8.5), opened as Xray-core v26.10.31 opens it with Go's HTTP/2 client:
 
 - The connection opens with Go's SETTINGS: push disabled, a 4 MiB stream
   window, a 1 MiB frame and a 10 MiB header list. It grants 16 MiB of
-  connection receive credit, as XHTTP does, where Go grants 1 GiB.
+  connection receive credit, as XHTTP does, where Go grants 1 GiB. With the
+  mobile and low-memory profiles the stream window opens at 1 MiB and grows
+  to 2 MiB for a reader that keeps up, as XHTTP's does.
 - The request carries `:method` and `:authority` only, and the fields of the
   HTTP/1.1 request under Go's HTTP/2 rules. Names are lowercase. `Host`,
   `Content-Length`, `Proxy-Connection` and the other connection-specific fields
@@ -2173,6 +2175,14 @@ process-memory budget, and separate H2 connections have separate limits.
 The 4 MiB default retains the issue #28 policy. See the
 [window audit](transport-window-audit.md) for measured tradeoffs and the
 [deferred protocol decisions](transport-window-followups.md).
+
+With the mobile and low-memory profiles an absent field does not select a
+fixed 4 MiB: a stream opens at 1 MiB and a reader that keeps up grows the
+window to 2 MiB, for every stream of that connection. One stream then
+downloads at up to about 155 Mbit/s over a 100 ms round trip and 78 Mbit/s
+over 200 ms, and a download whose reader stops pins at most 2 MiB. Until
+0.12.0 the window grew to 4 MiB. Setting the field, to 4194304 or any other
+value, gives a fixed window of that size on every profile.
 
 An empty `sessionIDTable` selects Xray's lowercase UUID v4 fallback. A non-empty
 table selects target-compatible custom IDs after Xray's ASCII, positive-length,
