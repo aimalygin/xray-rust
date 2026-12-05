@@ -2513,6 +2513,9 @@ where
         return tasks.spawn(bridge);
     };
     let stack_tx = context.stack_tx.clone();
+    // Boxed: held by the task below as it is, the bridge would be in it
+    // twice, once as the task received it and once where it awaits it.
+    let bridge = Box::pin(bridge);
     tasks.spawn(async move {
         let mut guard = TcpBridgeCloseGuard::new(handle, generation, stack_tx);
         let allowed = match flow {
@@ -3320,11 +3323,64 @@ fn socket_addr_has_nonzero_scope(addr: SocketAddr) -> bool {
     matches!(addr, SocketAddr::V6(addr) if addr.scope_id() != 0)
 }
 
+/// What a TCP flow is once it is open, for the rest of its life.
+enum OpenTcpFlow {
+    /// A relay to the outbound's stream.
+    Bridge(OpenTcpBridge),
+    /// A flow the DNS outbound serves.
+    Dns(std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>),
+}
+
+/// A TCP flow's task: [`open_tcp_flow`], then what that returns.
+///
+/// The open is boxed and the box is gone when the relay starts, so the task
+/// is no larger than a relay for as long as the flow lives; see
+/// [`bridge_tcp_flow_inner`].
 #[expect(
     clippy::too_many_arguments,
     reason = "a TUN TCP flow receives its identity and shared runtime state explicitly"
 )]
-async fn bridge_tcp_flow(
+fn bridge_tcp_flow(
+    handle: SocketHandle,
+    generation: u64,
+    destination: TcpBridgeDestination,
+    context: TunRuntimeContext,
+    from_stack: mpsc::Receiver<StackToRemoteData>,
+    shutdown: watch::Receiver<bool>,
+    permits: TcpBridgePermits,
+    client: Option<SocketAddr>,
+) -> impl std::future::Future<Output = ()> + Send + 'static {
+    let open = Box::pin(open_tcp_flow(
+        handle,
+        generation,
+        destination,
+        context,
+        from_stack,
+        shutdown,
+        permits,
+        client,
+    ));
+    async move {
+        // The box ends with this statement.
+        let mut flow = open.await;
+        // Run where it is: moved into the arm, the relay's state would be in
+        // the task twice.
+        match &mut flow {
+            Some(OpenTcpFlow::Bridge(bridge)) => bridge.run().await,
+            Some(OpenTcpFlow::Dns(served)) => served.await,
+            None => {}
+        }
+    }
+}
+
+/// Everything of a TCP flow up to its relay: sniffs it when the inbound asks
+/// for that, hands it to the DNS outbound when routing sends it there, and
+/// otherwise opens its outbound. `None` when the flow ended there.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a TUN TCP flow receives its identity and shared runtime state explicitly"
+)]
+async fn open_tcp_flow(
     handle: SocketHandle,
     generation: u64,
     mut destination: TcpBridgeDestination,
@@ -3333,7 +3389,7 @@ async fn bridge_tcp_flow(
     mut shutdown: watch::Receiver<bool>,
     permits: TcpBridgePermits,
     client: Option<SocketAddr>,
-) {
+) -> Option<OpenTcpFlow> {
     let mut client_already_opened = false;
     let mut initial_upload = VecDeque::new();
     let mut protocol = None;
@@ -3355,7 +3411,7 @@ async fn bridge_tcp_flow(
                 ) => matches!(result, Ok(Ok(()))),
             };
             if !opened {
-                return;
+                return None;
             }
             client_already_opened = true;
             let Some((upload, sniffed)) = read_tun_tcp_sniff_payload(
@@ -3370,7 +3426,7 @@ async fn bridge_tcp_flow(
                 let mut close_guard =
                     TcpBridgeCloseGuard::new(handle, generation, context.stack_tx.clone());
                 close_guard.close().await;
-                return;
+                return None;
             };
             initial_upload = upload;
             attributes = sniffed.attributes;
@@ -3404,7 +3460,7 @@ async fn bridge_tcp_flow(
         };
         let selected_dns_outbound = tokio::select! {
             biased;
-            () = wait_for_tun_shutdown(&mut shutdown) => return,
+            () = wait_for_tun_shutdown(&mut shutdown) => return None,
             result = context
                 .outbound_router
                 .select_dns_outbound_for_route_with_resolver(
@@ -3432,24 +3488,24 @@ async fn bridge_tcp_flow(
                         let mut close_guard =
                             TcpBridgeCloseGuard::new(handle, generation, context.stack_tx.clone());
                         close_guard.abort().await;
-                        return;
+                        return None;
                     }
                 };
-                dns_proxy::bridge_dns_outbound_tcp_flow(
-                    handle,
-                    generation,
-                    client_target.clone(),
-                    outbound,
-                    context,
-                    from_stack,
-                    shutdown,
-                    Some(pending_open),
-                    Some(dns_flow),
-                    client_already_opened,
-                    initial_upload,
-                )
-                .await;
-                return;
+                return Some(OpenTcpFlow::Dns(Box::pin(
+                    dns_proxy::bridge_dns_outbound_tcp_flow(
+                        handle,
+                        generation,
+                        client_target.clone(),
+                        outbound,
+                        context,
+                        from_stack,
+                        shutdown,
+                        Some(pending_open),
+                        Some(dns_flow),
+                        client_already_opened,
+                        initial_upload,
+                    ),
+                )));
             }
             Ok(None) => {}
             Err(_) => {
@@ -3461,7 +3517,7 @@ async fn bridge_tcp_flow(
                 let mut close_guard =
                     TcpBridgeCloseGuard::new(handle, generation, context.stack_tx.clone());
                 close_guard.abort().await;
-                return;
+                return None;
             }
         }
     }
@@ -3470,7 +3526,7 @@ async fn bridge_tcp_flow(
         dns_flow: dns_flow_permit,
     } = permits;
     let close_guard = TcpBridgeCloseGuard::new(handle, generation, context.stack_tx.clone());
-    bridge_tcp_flow_inner(
+    open_tcp_bridge(
         handle,
         generation,
         destination,
@@ -3489,7 +3545,8 @@ async fn bridge_tcp_flow(
         protocol,
         attributes,
     )
-    .await;
+    .await
+    .map(OpenTcpFlow::Bridge)
 }
 
 /// TUN opens a TCP flow before routing to sniff it, as Xray-core's
@@ -3644,11 +3701,174 @@ async fn bridge_preopened_dns_tcp_flow(
     .await;
 }
 
+/// What a TCP relay uses of the runtime. The whole of [`TunRuntimeContext`] is
+/// several times this, and with the inbound's tag and sniffing settings it
+/// holds heap of its own, copied for each flow: the open needs it, and it
+/// ends with the open.
+struct TcpBridgeRuntime {
+    tun: Arc<TunEndpoint>,
+    stack_tx: mpsc::Sender<StackEvent>,
+    download_serial: Arc<tokio::sync::Mutex<()>>,
+    upload_policy: TcpUploadBridgePolicy,
+    /// The inbound's bound on a flow whose client has finished sending.
+    downlink_only: Duration,
+}
+
+/// A TCP flow whose outbound is open: what its relay holds for as long as the
+/// flow lives, and all that its task holds once the open is over.
+struct OpenTcpBridge {
+    /// Held until the flow ends, when dropping it takes the connection out
+    /// of the registry. The first field, so that it is the first dropped:
+    /// the connection leaves the registry before its stream closes.
+    _connection: ConnectionLease,
+    connection_close: watch::Receiver<bool>,
+    traffic: Arc<ConnectionTraffic>,
+    handle: SocketHandle,
+    generation: u64,
+    client_target: Target,
+    runtime: TcpBridgeRuntime,
+    from_stack: mpsc::Receiver<StackToRemoteData>,
+    shutdown: watch::Receiver<bool>,
+    remote_reader: tokio::io::ReadHalf<xray_transport::BoxedTransportStream>,
+    remote_writer: tokio::io::WriteHalf<xray_transport::BoxedTransportStream>,
+    outbound_tag: Option<String>,
+    /// Only a runtime asked for TCP timings has them.
+    timing: Option<Box<TcpFirstByteTimingEnabled>>,
+    idle_timeout: Duration,
+    operation_timeout: Option<Duration>,
+    client_upload_allowed: bool,
+    close_guard: TcpBridgeCloseGuard,
+    _dns_flow_permit: Option<OwnedSemaphorePermit>,
+}
+
+impl OpenTcpBridge {
+    /// Relays until the flow ends, then closes its socket in the stack.
+    async fn run(&mut self) {
+        let termination = match &mut self.timing {
+            Some(timing) => {
+                bridge_tcp_flow_loop(
+                    self.handle,
+                    self.generation,
+                    &self.client_target,
+                    &self.runtime,
+                    &mut self.from_stack,
+                    &mut self.shutdown,
+                    &mut self.remote_reader,
+                    &mut self.remote_writer,
+                    self.outbound_tag.as_deref(),
+                    timing.as_mut(),
+                    self.idle_timeout,
+                    self.operation_timeout,
+                    self.client_upload_allowed,
+                    &mut self.connection_close,
+                    &self.traffic,
+                )
+                .await
+            }
+            None => {
+                bridge_tcp_flow_loop(
+                    self.handle,
+                    self.generation,
+                    &self.client_target,
+                    &self.runtime,
+                    &mut self.from_stack,
+                    &mut self.shutdown,
+                    &mut self.remote_reader,
+                    &mut self.remote_writer,
+                    self.outbound_tag.as_deref(),
+                    &mut TcpFirstByteTimingDisabled,
+                    self.idle_timeout,
+                    self.operation_timeout,
+                    self.client_upload_allowed,
+                    &mut self.connection_close,
+                    &self.traffic,
+                )
+                .await
+            }
+        };
+        match termination {
+            TcpBridgeTermination::Graceful => {
+                let _ =
+                    await_with_optional_timeout(self.operation_timeout, self.close_guard.close())
+                        .await;
+            }
+            TcpBridgeTermination::HostClosed => {
+                let _ =
+                    await_with_optional_timeout(self.operation_timeout, self.close_guard.abort())
+                        .await;
+            }
+        }
+    }
+}
+
+/// Opens a flow's outbound and relays it: [`open_tcp_bridge`], then
+/// [`OpenTcpBridge::run`].
+///
+/// The open is boxed and the box is gone when the relay starts. Routing, the
+/// dial and every handshake on its way take several times the room a relay
+/// does, and a future that ran them and then the relay stayed that large for
+/// as long as the flow lived.
 #[expect(
     clippy::too_many_arguments,
     reason = "generic bridge state is shared with the pre-opened transparent DNS handoff"
 )]
-async fn bridge_tcp_flow_inner(
+fn bridge_tcp_flow_inner(
+    handle: SocketHandle,
+    generation: u64,
+    destination: TcpBridgeDestination,
+    context: TunRuntimeContext,
+    from_stack: mpsc::Receiver<StackToRemoteData>,
+    shutdown: watch::Receiver<bool>,
+    pending_open: Option<OwnedSemaphorePermit>,
+    dns_flow_permit: Option<OwnedSemaphorePermit>,
+    close_guard: TcpBridgeCloseGuard,
+    client_already_opened: bool,
+    client_upload_allowed: bool,
+    idle_timeout_override: Option<Duration>,
+    operation_timeout_override: Option<Duration>,
+    initial_upload: VecDeque<StackToRemoteData>,
+    source: Option<InboundSource>,
+    protocol: Option<crate::sniffing::SniffedProtocol>,
+    attributes: Option<xray_config::ContentAttributes>,
+) -> impl std::future::Future<Output = ()> + Send {
+    // Boxed here: as arguments of the returned future these would stay in
+    // it, moved out of and empty, for as long as the flow lives.
+    let open = Box::pin(open_tcp_bridge(
+        handle,
+        generation,
+        destination,
+        context,
+        from_stack,
+        shutdown,
+        pending_open,
+        dns_flow_permit,
+        close_guard,
+        client_already_opened,
+        client_upload_allowed,
+        idle_timeout_override,
+        operation_timeout_override,
+        initial_upload,
+        source,
+        protocol,
+        attributes,
+    ));
+    async move {
+        // The box ends with this statement.
+        let mut bridge = open.await;
+        if let Some(bridge) = &mut bridge {
+            bridge.run().await;
+        }
+    }
+}
+
+/// Everything of a TCP flow up to its relay: routes it, opens its outbound,
+/// tells the stack, and sends on what the client sent while it waited.
+/// `None` when the flow ended there.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "generic bridge state is shared with the pre-opened transparent DNS handoff"
+)]
+async fn open_tcp_bridge(
     handle: SocketHandle,
     generation: u64,
     destination: TcpBridgeDestination,
@@ -3656,7 +3876,7 @@ async fn bridge_tcp_flow_inner(
     from_stack: mpsc::Receiver<StackToRemoteData>,
     mut shutdown: watch::Receiver<bool>,
     pending_open: Option<OwnedSemaphorePermit>,
-    _dns_flow_permit: Option<OwnedSemaphorePermit>,
+    dns_flow_permit: Option<OwnedSemaphorePermit>,
     mut close_guard: TcpBridgeCloseGuard,
     client_already_opened: bool,
     client_upload_allowed: bool,
@@ -3666,7 +3886,7 @@ async fn bridge_tcp_flow_inner(
     source: Option<InboundSource>,
     protocol: Option<crate::sniffing::SniffedProtocol>,
     attributes: Option<xray_config::ContentAttributes>,
-) {
+) -> Option<OpenTcpBridge> {
     let collect_tcp_timings = context.tun_runtime_options.collect_tcp_timings;
     let tcp_timing_start = collect_tcp_timings.then(StdInstant::now);
     let client_target = destination.client_target().clone();
@@ -3725,7 +3945,7 @@ async fn bridge_tcp_flow_inner(
         } else {
             tokio::select! {
                 biased;
-                () = wait_for_tun_shutdown(&mut shutdown) => return,
+                () = wait_for_tun_shutdown(&mut shutdown) => return None,
                 result = async {
                     let select = async {
                         if is_dns_proxy {
@@ -3789,7 +4009,7 @@ async fn bridge_tcp_flow_inner(
                     close_guard,
                 )
                 .await;
-                return;
+                return None;
             }
             // A DNS handler is not a byte-stream transport for this flow.
             Ok((TcpSessionOutbound::Dns(_), _, _)) => {
@@ -3862,8 +4082,8 @@ async fn bridge_tcp_flow_inner(
         };
         let open_result = tokio::select! {
             biased;
-            () = wait_for_tun_shutdown(&mut shutdown) => return,
-            () = wait_for_connection_close(&mut connection_close) => return,
+            () = wait_for_tun_shutdown(&mut shutdown) => return None,
+            () = wait_for_connection_close(&mut connection_close) => return None,
             result = tokio::time::timeout(
                 open_timeout,
                 open_tcp_bridge_stream(
@@ -3958,7 +4178,7 @@ async fn bridge_tcp_flow_inner(
         } else {
             close_guard.close().await;
         }
-        return;
+        return None;
     };
     let bridge_idle_timeout = idle_timeout_override.unwrap_or_else(|| match outbound.primary() {
         // Freedom's own timer runs at its level beside the inbound's.
@@ -3993,7 +4213,7 @@ async fn bridge_tcp_flow_inner(
             Some(Ok(()))
         )
     {
-        return;
+        return None;
     }
     if context.runtime_logger.is_enabled() {
         let outbound_label = outbound_tag
@@ -4033,7 +4253,7 @@ async fn bridge_tcp_flow_inner(
         None
     };
     let connection_traffic = connection.traffic();
-    let (mut remote_reader, mut remote_writer) = tokio::io::split(stream);
+    let (remote_reader, mut remote_writer) = tokio::io::split(stream);
     if !initial_upload.is_empty()
         && !matches!(
             tokio::select! {
@@ -4056,77 +4276,53 @@ async fn bridge_tcp_flow_inner(
     {
         context.tun.record_tcp_remote_write_error();
         let _ = await_with_optional_timeout(bridge_operation_timeout, close_guard.close()).await;
-        return;
+        return None;
     }
-    let mut context = context;
+    let mut upload_policy = context.runtime_policy.tcp_upload;
     if packet_transport {
         // These transports already buffer and packetize writes. Multi-megabyte
         // bridge batches only duplicate their queued data and retain large
         // allocations until the last packet is acknowledged.
-        context.runtime_policy.tcp_upload.max_batch_bytes = context
-            .runtime_policy
-            .tcp_upload
+        upload_policy.max_batch_bytes = upload_policy
             .max_batch_bytes
             .min(PACKET_TRANSPORT_UPLOAD_BATCH_BYTES);
     }
-    let termination;
-    if let (Some(start), Some(open_duration_ms)) = (tcp_timing_start, tcp_open_duration_ms) {
-        let mut timing = TcpFirstByteTimingEnabled::new(
+    let runtime = TcpBridgeRuntime {
+        tun: context.tun,
+        stack_tx: context.stack_tx,
+        download_serial: context.tcp_download_serial,
+        upload_policy,
+        downlink_only: context.inbound_policy.downlink_only,
+    };
+    let timing = match (tcp_timing_start, tcp_open_duration_ms) {
+        (Some(start), Some(open_duration_ms)) => Some(Box::new(TcpFirstByteTimingEnabled::new(
             start,
             is_tcp443,
             open_duration_ms,
             outbound_tag.clone(),
-        );
-        termination = bridge_tcp_flow_loop(
-            handle,
-            generation,
-            &client_target,
-            context,
-            from_stack,
-            shutdown,
-            &mut remote_reader,
-            &mut remote_writer,
-            outbound_tag.as_deref(),
-            &mut timing,
-            bridge_idle_timeout,
-            bridge_operation_timeout,
-            client_upload_allowed,
-            connection_close,
-            Arc::clone(&connection_traffic),
-        )
-        .await;
-    } else {
-        let mut timing = TcpFirstByteTimingDisabled;
-        termination = bridge_tcp_flow_loop(
-            handle,
-            generation,
-            &client_target,
-            context,
-            from_stack,
-            shutdown,
-            &mut remote_reader,
-            &mut remote_writer,
-            outbound_tag.as_deref(),
-            &mut timing,
-            bridge_idle_timeout,
-            bridge_operation_timeout,
-            client_upload_allowed,
-            connection_close,
-            Arc::clone(&connection_traffic),
-        )
-        .await;
-    }
-    match termination {
-        TcpBridgeTermination::Graceful => {
-            let _ =
-                await_with_optional_timeout(bridge_operation_timeout, close_guard.close()).await;
-        }
-        TcpBridgeTermination::HostClosed => {
-            let _ =
-                await_with_optional_timeout(bridge_operation_timeout, close_guard.abort()).await;
-        }
-    }
-    connection.finish();
+        ))),
+        _ => None,
+    };
+    Some(OpenTcpBridge {
+        _connection: connection,
+        connection_close,
+        traffic: connection_traffic,
+        handle,
+        generation,
+        client_target,
+        runtime,
+        from_stack,
+        shutdown,
+        remote_reader,
+        remote_writer,
+        outbound_tag,
+        timing,
+        idle_timeout: bridge_idle_timeout,
+        operation_timeout: bridge_operation_timeout,
+        client_upload_allowed,
+        close_guard,
+        _dns_flow_permit: dns_flow_permit,
+    })
 }
 
 async fn wait_for_tun_shutdown(shutdown: &mut watch::Receiver<bool>) {
@@ -4140,13 +4336,25 @@ async fn wait_for_tun_shutdown(shutdown: &mut watch::Receiver<bool>) {
     }
 }
 
-async fn await_with_optional_timeout<F>(timeout: Option<Duration>, future: F) -> Option<F::Output>
+/// `future` under `timeout`, or to its end without one: `None` when the
+/// timeout ran out first.
+///
+/// What it returns is `future` itself with the timer beside it. An `async fn`
+/// here held `future` twice, as its argument and where it awaited it, and
+/// every flow kept the largest future it passes through here at that size.
+fn await_with_optional_timeout<F>(
+    timeout: Option<Duration>,
+    future: F,
+) -> impl std::future::Future<Output = Option<F::Output>>
 where
     F: std::future::Future,
 {
+    use futures_util::future::Either;
+    use futures_util::FutureExt as _;
+
     match timeout {
-        Some(timeout) => tokio::time::timeout(timeout, future).await.ok(),
-        None => Some(future.await),
+        Some(timeout) => Either::Left(tokio::time::timeout(timeout, future).map(Result::ok)),
+        None => Either::Right(future.map(Some)),
     }
 }
 
@@ -4198,9 +4406,9 @@ async fn bridge_tcp_flow_loop<R, W, T>(
     handle: SocketHandle,
     generation: u64,
     target: &Target,
-    context: TunRuntimeContext,
-    mut from_stack: mpsc::Receiver<StackToRemoteData>,
-    mut shutdown: watch::Receiver<bool>,
+    runtime: &TcpBridgeRuntime,
+    from_stack: &mut mpsc::Receiver<StackToRemoteData>,
+    shutdown: &mut watch::Receiver<bool>,
     remote_reader: &mut R,
     remote_writer: &mut W,
     outbound_tag: Option<&str>,
@@ -4208,8 +4416,8 @@ async fn bridge_tcp_flow_loop<R, W, T>(
     idle_timeout: Duration,
     operation_timeout: Option<Duration>,
     client_upload_allowed: bool,
-    mut connection_close: watch::Receiver<bool>,
-    traffic: Arc<ConnectionTraffic>,
+    connection_close: &mut watch::Receiver<bool>,
+    traffic: &ConnectionTraffic,
 ) -> TcpBridgeTermination
 where
     R: AsyncRead + Unpin,
@@ -4220,7 +4428,7 @@ where
     let mut remote_read_end = None;
     let mut upload_open = true;
     let mut active_idle_timeout = idle_timeout;
-    let upload_policy = context.runtime_policy.tcp_upload;
+    let upload_policy = runtime.upload_policy;
     let mut upload_batch = BytesMut::new();
     let mut upload_reservations = Vec::new();
     // Keep the current upload batch alive across download/cancellation polls,
@@ -4231,7 +4439,7 @@ where
 
     let termination = 'bridge: loop {
         let upload = async {
-            let Some(data) = recv_stack_upload(&mut from_stack, &mut upload_batch).await else {
+            let Some(data) = recv_stack_upload(from_stack, &mut upload_batch).await else {
                 // Half-close the transport after its queued upload drains. Keep
                 // reading: a server may generate its response only after EOF.
                 return match await_with_optional_timeout(
@@ -4242,7 +4450,7 @@ where
                 {
                     Some(Ok(())) => Ok(false),
                     _ => {
-                        context.tun.record_tcp_remote_write_error();
+                        runtime.tun.record_tcp_remote_write_error();
                         Err(())
                     }
                 };
@@ -4257,17 +4465,17 @@ where
                     target,
                     outbound_tag,
                     data,
-                    &mut from_stack,
-                    context.tun.as_ref(),
+                    from_stack,
+                    runtime.tun.as_ref(),
                     upload_policy,
                     &mut upload_batch,
                     &mut upload_reservations,
-                    Some(traffic.as_ref()),
+                    Some(traffic),
                 ),
             )
             .await;
             if !matches!(write, Some(Ok(()))) {
-                context.tun.record_tcp_remote_write_error();
+                runtime.tun.record_tcp_remote_write_error();
                 return Err(());
             }
             Ok(true)
@@ -4277,8 +4485,8 @@ where
             if pending_download.is_none() {
                 if let Some(end) = remote_read_end.take() {
                     match end {
-                        RemoteReadEnd::Closed => context.tun.record_tcp_remote_closed(),
-                        RemoteReadEnd::Failed => context.tun.record_tcp_remote_read_error(),
+                        RemoteReadEnd::Closed => runtime.tun.record_tcp_remote_closed(),
+                        RemoteReadEnd::Failed => runtime.tun.record_tcp_remote_read_error(),
                     }
                     break 'bridge TcpBridgeTermination::Graceful;
                 }
@@ -4289,7 +4497,7 @@ where
                         break 'bridge TcpBridgeTermination::Graceful;
                     }
                 }
-                () = wait_for_connection_close(&mut connection_close) => {
+                () = wait_for_connection_close(connection_close) => {
                     break 'bridge TcpBridgeTermination::HostClosed;
                 }
                 () = &mut idle_sleep => break 'bridge TcpBridgeTermination::Graceful,
@@ -4301,7 +4509,7 @@ where
                             // Packet-up transports may leave their independent
                             // download open after upload EOF. Apply the configured
                             // one-direction inactivity bound, refreshed by replies.
-                            active_idle_timeout = idle_timeout.min(context.inbound_policy.downlink_only);
+                            active_idle_timeout = idle_timeout.min(runtime.downlink_only);
                         },
                         Err(()) => break 'bridge TcpBridgeTermination::Graceful,
                     }
@@ -4321,13 +4529,19 @@ where
                     if read == 0 {
                         continue;
                     }
-                    timing.record_first_byte(context.tun.as_ref(), target);
-                    context.tun.record_tcp_remote_read(read);
+                    timing.record_first_byte(runtime.tun.as_ref(), target);
+                    runtime.tun.record_tcp_remote_read(read);
                     traffic.record_downlink(read as u64);
-                    timing.record_remote_read(context.tun.as_ref(), target, read);
+                    timing.record_remote_read(runtime.tun.as_ref(), target, read);
                     pending_download = Some(Box::pin(await_with_optional_timeout(
                         operation_timeout,
-                        context.send_remote_data(handle, generation, data),
+                        send_remote_data(
+                            &runtime.stack_tx,
+                            &runtime.download_serial,
+                            handle,
+                            generation,
+                            data,
+                        ),
                     )));
                     idle_sleep
                         .as_mut()
@@ -4337,7 +4551,7 @@ where
         }
     };
 
-    timing.record_flow_summary(context.tun.as_ref(), target, true);
+    timing.record_flow_summary(runtime.tun.as_ref(), target, true);
     termination
 }
 
