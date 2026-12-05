@@ -95,23 +95,21 @@ pub(crate) async fn copy_bidirectional_with_splice(
     let outbound = SharedStream(Mutex::new(outbound));
     let (activity_tx, activity_rx) = mpsc::channel(1);
     let upload_activity = activity_tx.clone();
-    let upload = async {
-        copy_direction_with_counter(
-            &mut inbound_read,
-            &mut WriteSide(&outbound),
-            upload_activity,
-            buffer_size,
-            Some(&traffic.uplink_bytes),
-        )
-        .await
-    };
-    let download = copy_download(
+    let mut upload_write = WriteSide(&outbound);
+    let upload = std::pin::pin!(copy_direction_with_counter(
+        &mut inbound_read,
+        &mut upload_write,
+        upload_activity,
+        buffer_size,
+        Some(&traffic.uplink_bytes),
+    ));
+    let download = std::pin::pin!(copy_download(
         &outbound,
         &mut inbound_write,
         activity_tx,
         buffer_size,
         &traffic.downlink_bytes,
-    );
+    ));
     relay_until_done_or_idle(upload, download, activity_rx, timeouts).await
 }
 

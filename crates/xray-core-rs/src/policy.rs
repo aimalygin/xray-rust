@@ -200,32 +200,36 @@ where
     let (mut a_read, mut a_write) = split(a);
     let (mut b_read, mut b_write) = split(b);
     let (activity_tx, activity_rx) = mpsc::channel(1);
-    let a_to_b = copy_direction_with_counter(
+    let a_to_b = std::pin::pin!(copy_direction_with_counter(
         &mut a_read,
         &mut b_write,
         activity_tx.clone(),
         buffer_size,
         traffic.map(|traffic| &traffic.uplink_bytes),
-    );
-    let b_to_a = copy_direction_with_counter(
+    ));
+    let b_to_a = std::pin::pin!(copy_direction_with_counter(
         &mut b_read,
         &mut a_write,
         activity_tx,
         buffer_size,
         traffic.map(|traffic| &traffic.downlink_bytes),
-    );
+    ));
     relay_until_done_or_idle(a_to_b, b_to_a, activity_rx, timeouts).await
 }
 
 /// Runs the two directions of a relay to their ends under its inactivity
 /// bounds. Each direction reports what it moved on `activity_rx`.
+///
+/// The directions are pinned where their relay made them. Taken by value they
+/// would be held twice for as long as the relay runs, once as this function
+/// received them and once where it pinned them: two more of the largest
+/// things a connection that carries nothing keeps.
 async fn relay_until_done_or_idle(
-    a_to_b: impl std::future::Future<Output = io::Result<u64>>,
-    b_to_a: impl std::future::Future<Output = io::Result<u64>>,
+    mut a_to_b: std::pin::Pin<&mut impl std::future::Future<Output = io::Result<u64>>>,
+    mut b_to_a: std::pin::Pin<&mut impl std::future::Future<Output = io::Result<u64>>>,
     mut activity_rx: mpsc::Receiver<()>,
     timeouts: RelayTimeouts,
 ) -> io::Result<(u64, u64)> {
-    tokio::pin!(a_to_b, b_to_a);
     let mut a_to_b_result = None;
     let mut b_to_a_result = None;
     let mut idle = timeouts.conn_idle;
