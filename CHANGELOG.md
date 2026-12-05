@@ -10,6 +10,28 @@ long-term supported release series.
 
 ## Unreleased
 
+- With the mobile and low-memory profiles the receive window of an XHTTP H2
+  stream, and of an HTTP/2 CONNECT tunnel, grows from its opening 1 MiB to
+  2 MiB for a reader that keeps up, where it grew to Go's 4 MiB. A grown
+  window is the connection's `SETTINGS_INITIAL_WINDOW_SIZE`: every stream of
+  that connection had 4 MiB from then on and pinned as much once its reader
+  stopped, which is what the smaller opening window was there to prevent.
+  Measured with a release client on the mobile profile through Xray-core
+  v26.11.9 and 100 ms of added round trip: eight downloads that each read
+  24 MiB at speed and then stop hold 19.3 MiB of physical footprint five
+  seconds later, and 21.1 MiB at their peak, where two series of the previous
+  policy held 25.2 and 30.2 MiB and peaked at 27.6 and 34.6 MiB. The window
+  bounds one download on such a link: 155 Mbit/s instead of 291 at 100 ms,
+  294 instead of 533 at 50 ms and 78 instead of 144 at 200 ms. Through a
+  100 Mbit/s link a download is unchanged at 100 ms (98 Mbit/s) and reaches
+  78 Mbit/s instead of 94 at 200 ms. Not growing at all was measured as
+  well and not taken: it holds 15.8 MiB, but gives 79 Mbit/s at 100 ms and
+  40 at 200 ms, 77 and 39 through the 100 Mbit/s link. On loopback the
+  window of one download does not grow and nothing changes: 1,051 MiB/s
+  against 1,063 and 1,065 for the previous policy measured twice, and 9,302
+  million instructions per GiB against 9,304 and 9,275. A configured
+  `h2StreamReceiveWindow` stays fixed at its value, 4 MiB included, and the
+  desktop profiles keep Go's fixed 4 MiB.
 - An XHTTP packet-up flow no longer keeps a buffer of `scMaxEachPostBytes`
   (1,000,000 bytes by default) once it has uploaded. The pipe between a flow
   and the worker that sends its POSTs was `tokio::io::duplex`, whose buffer

@@ -57,8 +57,21 @@ const MIN_STREAM_WINDOW_UPDATE: u32 = 4 * 1024;
 
 /// The stream window a constrained host opens with: a quarter of Go's, so
 /// that eight stalled downloads pin 8 MiB rather than 32. A reader that keeps
-/// up grows it back to [`STREAM_WINDOW_SIZE`] within two round trips.
+/// up grows it to [`CONSTRAINED_STREAM_WINDOW_LIMIT`] within two round trips.
 const CONSTRAINED_STREAM_WINDOW_SIZE: u32 = 1024 * 1024;
+
+/// Where growth stops on a constrained host: half of Go's window, which is
+/// also where XHTTP H3 holds a stream there.
+///
+/// A grown window is the connection's `SETTINGS_INITIAL_WINDOW_SIZE`: every
+/// stream of the connection has it from then on, and pins that much once its
+/// reader stops. When growth went to [`STREAM_WINDOW_SIZE`], eight downloads
+/// that stalled after running at speed over a 100 ms round trip held 25.2 to
+/// 30.2 MiB of footprint; with this limit they hold 19.3 MiB. One stream
+/// then downloads at up to 155 Mbit/s at 100 ms and 78 at 200 ms, where
+/// 4 MiB gave 291 and 144. Not growing at all holds 15.8 MiB and gives 79 and
+/// 40 Mbit/s, less than a 100 Mbit/s link carries at 100 ms.
+const CONSTRAINED_STREAM_WINDOW_LIMIT: u32 = 2 * 1024 * 1024;
 
 /// Go's client never pings to grow a window, and a CDN sees every PING, so
 /// sampling also stops once three samples in a row leave the window alone.
@@ -75,27 +88,25 @@ pub enum H2ReceiveWindow {
 
 impl H2ReceiveWindow {
     /// A configured window stays as configured. Otherwise a constrained host
-    /// opens at [`CONSTRAINED_STREAM_WINDOW_SIZE`] and grows to the default.
+    /// opens at [`CONSTRAINED_STREAM_WINDOW_SIZE`] and grows to
+    /// [`CONSTRAINED_STREAM_WINDOW_LIMIT`].
     pub(crate) fn for_config(config: &XhttpConfig, class: MemoryClass) -> Self {
         match class {
             MemoryClass::Constrained if !config.h2_stream_receive_window_configured => {
-                Self::Adaptive {
-                    initial: CONSTRAINED_STREAM_WINDOW_SIZE.min(config.h2_stream_receive_window),
-                    max: config.h2_stream_receive_window,
-                }
+                Self::for_host(class)
             }
             _ => Self::Fixed(config.h2_stream_receive_window),
         }
     }
 
     /// The window of a connection no XHTTP config shapes, opened as XHTTP
-    /// opens one without a configured window: Go's 4 MiB, or a quarter of it
-    /// growing back to 4 MiB on a constrained host.
-    pub(crate) fn for_host(class: MemoryClass) -> Self {
+    /// opens one without a configured window: Go's 4 MiB, or on a constrained
+    /// host a quarter of it that grows to half.
+    pub fn for_host(class: MemoryClass) -> Self {
         match class {
             MemoryClass::Constrained => Self::Adaptive {
                 initial: CONSTRAINED_STREAM_WINDOW_SIZE,
-                max: STREAM_WINDOW_SIZE,
+                max: CONSTRAINED_STREAM_WINDOW_LIMIT,
             },
             MemoryClass::Standard => Self::Fixed(STREAM_WINDOW_SIZE),
         }
@@ -1174,13 +1185,22 @@ mod tests {
     }
 
     #[test]
-    fn a_constrained_host_opens_smaller_and_grows_to_the_default() {
+    fn a_constrained_host_opens_at_a_quarter_and_grows_to_half_of_gos_window() {
+        let constrained = H2ReceiveWindow::Adaptive {
+            initial: 1 << 20,
+            max: 2 << 20,
+        };
         assert_eq!(
             H2ReceiveWindow::for_config(&config(None), MemoryClass::Constrained),
-            H2ReceiveWindow::Adaptive {
-                initial: 1 << 20,
-                max: 4 << 20
-            }
+            constrained
+        );
+        assert_eq!(
+            H2ReceiveWindow::for_host(MemoryClass::Constrained),
+            constrained
+        );
+        assert_eq!(
+            H2ReceiveWindow::for_host(MemoryClass::Standard),
+            H2ReceiveWindow::Fixed(4 << 20)
         );
     }
 

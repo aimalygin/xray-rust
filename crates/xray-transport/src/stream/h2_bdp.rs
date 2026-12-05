@@ -22,10 +22,10 @@
 //! for the server policy that depends on it.
 //!
 //! XHTTP uses the same estimator on a [`MemoryClass::Constrained`] host, where
-//! it opens with a smaller window than Go's 4 MiB and grows to it only for a
-//! reader that keeps up (see `super::xhttp::h2`). That is why XHTTP counts what
-//! its reader takes instead; Go's HTTP/2 server, unlike grpc-go's, has no ping
-//! policy to trip.
+//! it opens with a quarter of Go's 4 MiB window and grows to half of it, only
+//! for a reader that keeps up (see `super::xhttp::h2`). That is why XHTTP
+//! counts what its reader takes instead; Go's HTTP/2 server, unlike grpc-go's,
+//! has no ping policy to trip.
 //!
 //! Nothing is sent before data arrives, so an opening burst is unchanged.
 //! Two differences from grpc-go remain:

@@ -473,3 +473,60 @@ async fn an_adaptive_window_grows_for_a_reader_that_keeps_up() {
         "adaptive took {adaptive:?}"
     );
 }
+
+/// Sends until flow control stops the sender, and returns what it sent.
+async fn send_until_blocked(send: &mut SendStream<Bytes>) -> usize {
+    let chunk = Bytes::from(vec![0xa5; 16 * 1024]);
+    let mut sent = 0;
+    loop {
+        send.reserve_capacity(chunk.len());
+        // Longer than the link's round trip: credit still on its way counts.
+        let granted = timeout(
+            Duration::from_millis(500),
+            poll_fn(|cx| send.poll_capacity(cx)),
+        )
+        .await;
+        let Ok(granted) = granted else {
+            send.reserve_capacity(0);
+            return sent;
+        };
+        let take = granted.unwrap().unwrap().min(chunk.len());
+        send.send_data(chunk.slice(..take), false).unwrap();
+        sent += take;
+    }
+}
+
+/// What a download pins on a constrained host once its reader, having kept
+/// up so that the window has grown as far as it goes, stops: 2 MiB. The
+/// window used to grow to Go's 4 MiB, for every stream of the connection,
+/// and this test then measured 4,194,304 bytes.
+#[tokio::test(start_paused = true)]
+async fn a_constrained_host_bounds_what_a_download_pins_after_its_reader_kept_up() {
+    const KEPT_UP: usize = 16 * 1024 * 1024;
+    const LIMIT: usize = 2 * 1024 * 1024;
+
+    let window = H2ReceiveWindow::for_host(MemoryClass::Constrained);
+    let (client_io, server_io) = delayed_link(Duration::from_millis(20));
+    let (client, mut server) = pair_over(client_io, server_io, window).await;
+    let (mut body, mut send) = response_pair(&client, &mut server).await;
+    let sender = tokio::spawn(async move {
+        send_bytes(&mut send, KEPT_UP).await;
+        send
+    });
+    let mut received = vec![0; KEPT_UP];
+    timeout(DEADLINE, body.read_exact(&mut received))
+        .await
+        .unwrap()
+        .unwrap();
+    let mut send = sender.await.unwrap();
+
+    let pinned = send_until_blocked(&mut send).await;
+    assert!(
+        pinned <= LIMIT,
+        "a stalled reader pins {pinned} bytes after keeping up"
+    );
+    // The bound is the grown window, not the opening one.
+    assert!(pinned > LIMIT - 64 * 1024, "the window grew to {pinned}");
+    drop(body);
+    server.close().await;
+}
