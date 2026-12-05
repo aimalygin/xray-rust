@@ -2,12 +2,12 @@
 //!
 //! A relay direction that moves bulk reads into a 128 KiB buffer the process
 //! lends it, and the process keeps the buffers that come back for the next
-//! direction: up to 64 of them, 8 MiB. Kept for good, they are what one busy
-//! moment costs a process for the rest of its life. The test runs 64
-//! directions through a SOCKS inbound and a freedom outbound whose readers
-//! start late, so that every direction holds a full buffer at once; then it
-//! closes the flows and waits for the process to hold no more than it held
-//! before them, within [`MAY_STAY`].
+//! direction. Kept for good, as up to 64 of them (8 MiB) once were, they are
+//! what one busy moment costs a process for the rest of its life. The test
+//! runs 64 directions through a SOCKS inbound and a freedom outbound whose
+//! readers start late, so that every direction holds a full buffer at once;
+//! then it closes the flows and waits for the process to hold no more than it
+//! held before them, within [`MAY_STAY`].
 //!
 //! What it measures is the memory the system charges the process for, not
 //! what an allocator reports: `phys_footprint` on macOS, which is the figure

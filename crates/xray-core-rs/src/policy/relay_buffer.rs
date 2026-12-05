@@ -33,8 +33,9 @@ use xray_transport::MemoryClass;
 /// The size of a lent buffer: the default cap of one read.
 pub(super) const LENT_BUFFER_SIZE: usize = super::DEFAULT_COPY_BUFFER_SIZE;
 
-/// Free buffers the process keeps for the next direction that needs one, by
-/// memory class: 8 MiB and 2 MiB. One given back beyond that is given up.
+/// Free buffers the process keeps from one look at them to the next, by
+/// memory class: 8 MiB and 2 MiB. Between two looks it keeps every buffer
+/// that comes back.
 const KEPT_BUFFERS: usize = 64;
 const KEPT_BUFFERS_CONSTRAINED: usize = 16;
 
@@ -151,9 +152,17 @@ impl DerefMut for LentBuffer {
 /// process whose relays are quiet has neither the buffers nor the timer, and
 /// a direction pays nothing for either: it reads no clock, and what it adds
 /// to the list's count is done under the lock the list always took.
+///
+/// A look also leaves no more buffers than the pool may keep. Until the next
+/// one the list takes every buffer that comes back, however many. Directions
+/// that stop together and start together would otherwise have a buffer
+/// unmapped at each stop and another mapped at each start, a pair of system
+/// calls and a page fault for every page where a kept buffer costs neither.
+/// The list never holds more that way than those directions held a moment
+/// before: a buffer is made only when the list is empty.
 pub(super) struct Pool {
     free: Mutex<Free>,
-    /// How many free buffers to keep.
+    /// How many free buffers a look leaves.
     keep: fn() -> usize,
     /// Whether each thread keeps the buffer it got back last beside those.
     thread_spare: bool,
@@ -240,10 +249,6 @@ impl Pool {
             buffer
         };
         let mut free = self.free();
-        if free.buffers.len() >= (self.keep)() {
-            drop(free);
-            return;
-        }
         free.buffers.push(buffer);
         let unattended = !std::mem::replace(&mut free.ageing, true);
         drop(free);
@@ -262,12 +267,15 @@ impl Pool {
         }
     }
 
-    /// Gives up the free buffers no direction took since the last call.
+    /// Gives up the free buffers no direction took since the last call, and
+    /// of the others those past what the pool may keep, the oldest first.
     /// Returns whether any are left; with none, the pool is not ageing.
     fn age(&self) -> bool {
+        let keep = (self.keep)();
         let mut free = self.free();
-        let untaken = free.untaken;
-        let stale: Vec<LentBuffer> = free.buffers.drain(..untaken).collect();
+        let past_keep = free.buffers.len().saturating_sub(keep);
+        let stale = free.untaken.max(past_keep);
+        let stale: Vec<LentBuffer> = free.buffers.drain(..stale).collect();
         free.untaken = free.buffers.len();
         let left = !free.buffers.is_empty();
         if !left {
@@ -631,15 +639,47 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn the_pool_keeps_no_more_free_buffers_than_it_may() {
+    async fn a_look_leaves_no_more_free_buffers_than_the_pool_may_keep() {
         static POOL: Pool = Pool::new(keep_two);
         let pool = &POOL;
-        let mut directions: Vec<_> = (0..5).map(|_| grown(pool)).collect();
+        let directions: Vec<_> = (0..5).map(|_| grown(pool)).collect();
         assert_eq!(pool.free_buffers(), 0);
-        directions.truncate(1);
+        let mut made: Vec<_> = directions
+            .iter()
+            .map(|direction| match &direction.large {
+                Large::Lent(lent) => lent.as_ptr(),
+                _ => panic!("a grown direction holds a lent buffer"),
+            })
+            .collect();
+        made.sort();
+
+        // Until the pool looks, every buffer that came back is on the list,
+        // past what it may keep.
+        drop(directions);
+        assert_eq!(pool.free_buffers(), 5);
+
+        // So directions that stop together and start together take the
+        // buffers they had, and none is made or given up at either turn.
+        let taken: Vec<_> = (0..5).map(|_| pool.take()).collect();
+        assert_eq!(pool.free_buffers(), 0);
+        let mut again: Vec<_> = taken.iter().map(|buffer| buffer.as_ptr()).collect();
+        again.sort();
+        assert_eq!(again, made);
+        for buffer in taken {
+            pool.give_back(buffer);
+        }
+        assert_eq!(pool.free_buffers(), 5);
+
+        // The look finds that all five were taken since the last one, and
+        // leaves the two the pool may keep.
+        tokio::time::sleep(ONE_LOOK).await;
         assert_eq!(pool.free_buffers(), 2);
-        directions.clear();
-        assert_eq!(pool.free_buffers(), 2);
+        assert!(pool.is_ageing());
+
+        // Nobody takes those, and the next look gives them up.
+        tokio::time::sleep(AGEING_PERIOD).await;
+        assert_eq!(pool.free_buffers(), 0);
+        assert!(!pool.is_ageing());
     }
 
     #[test]
