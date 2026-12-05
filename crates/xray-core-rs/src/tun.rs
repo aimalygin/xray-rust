@@ -3324,6 +3324,11 @@ fn socket_addr_has_nonzero_scope(addr: SocketAddr) -> bool {
 }
 
 /// What a TCP flow is once it is open, for the rest of its life.
+#[expect(
+    clippy::large_enum_variant,
+    reason = "the relay's state lives in the flow's task, which has room for it either way; \
+              boxed, every flow would hold one allocation more"
+)]
 enum OpenTcpFlow {
     /// A relay to the outbound's stream.
     Bridge(OpenTcpBridge),
