@@ -1086,22 +1086,98 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_read_returns_one_record_however_much_room_it_has() {
+    async fn a_read_returns_every_record_already_there_up_to_its_room() {
         let (mut client, mut server) = connect_pair(TLS12_AND_TLS13, 64 * 1024).await;
 
-        // Two records, both in the pipe before the client reads.
-        server.write_all(b"one").await.expect("write");
-        server.flush().await.expect("flush");
-        server.write_all(b"two").await.expect("write");
-        server.flush().await.expect("flush");
-
+        // Three records, all in the pipe before the client reads.
+        for part in [&b"one"[..], b"two", b"three"] {
+            server.write_all(part).await.expect("write");
+            server.flush().await.expect("flush");
+        }
         let mut output = [0; 1024];
-        let read = client.read(&mut output).await.expect("first read");
-        assert_eq!(&output[..read], b"one");
-        let read = client.read(&mut output).await.expect("second read");
-        assert_eq!(&output[..read], b"two");
+        let read = client.read(&mut output).await.expect("read");
+        assert_eq!(&output[..read], b"onetwothree");
+
+        // A read takes no more than its room; the rest is the next read's.
+        for part in [&b"aaaa"[..], b"bbbb"] {
+            server.write_all(part).await.expect("write");
+            server.flush().await.expect("flush");
+        }
+        let mut output = [0; 6];
+        let read = client.read(&mut output).await.expect("read");
+        assert_eq!(&output[..read], b"aaaabb");
+        let read = client.read(&mut output).await.expect("read");
+        assert_eq!(&output[..read], b"bb");
     }
 
+    #[tokio::test]
+    async fn a_read_returns_at_most_max_read_len() {
+        let (mut client, mut server) = connect_pair(TLS12_AND_TLS13, 256 * 1024).await;
+        let payload = pattern(MAX_READ_LEN + 40_000);
+        server.write_all(&payload).await.expect("write");
+        server.flush().await.expect("flush");
+
+        let mut output = vec![0; 2 * payload.len()];
+        let first = client.read(&mut output).await.expect("read");
+        assert_eq!(first, MAX_READ_LEN);
+        let second = client.read(&mut output[first..]).await.expect("read");
+        assert_eq!(&output[..first + second], &payload[..]);
+    }
+
+    #[tokio::test]
+    async fn a_record_that_fails_after_others_is_reported_after_their_plaintext() {
+        let (mut client, mut server) = connect_pair(TLS12_AND_TLS13, 64 * 1024).await;
+        for part in [&b"good"[..], b" and more"] {
+            server.write_all(part).await.expect("write");
+            server.flush().await.expect("flush");
+        }
+        // Then an application-data record no key opens.
+        let (mut raw_server, _) = server.into_inner();
+        let forged = [&[0x17, 0x03, 0x03, 0x00, 0x20][..], &[0x5a; 32]].concat();
+        raw_server.write_all(&forged).await.expect("write");
+        raw_server.flush().await.expect("flush");
+
+        let mut output = [0; 1024];
+        let read = client.read(&mut output).await.expect("the plaintext first");
+        assert_eq!(&output[..read], b"good and more");
+        let error = client.read(&mut output).await.expect_err("then the failure");
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+    }
+
+    #[tokio::test]
+    async fn the_end_of_the_carrier_after_records_is_reported_after_their_plaintext() {
+        let (mut client, mut server) = connect_pair(TLS12_AND_TLS13, 64 * 1024).await;
+        for part in [&b"one"[..], b"two"] {
+            server.write_all(part).await.expect("write");
+            server.flush().await.expect("flush");
+        }
+        let (server_io, _) = server.into_inner();
+        drop(server_io);
+
+        let mut output = [0; 1024];
+        let read = client.read(&mut output).await.expect("the plaintext first");
+        assert_eq!(&output[..read], b"onetwo");
+        let error = client.read(&mut output).await.expect_err("then the cut");
+        assert_eq!(error.kind(), io::ErrorKind::UnexpectedEof);
+    }
+
+    #[tokio::test]
+    async fn close_notify_after_records_is_reported_after_their_plaintext() {
+        let (mut client, mut server) = connect_pair(TLS12_AND_TLS13, 64 * 1024).await;
+        for part in [&b"one"[..], b"two"] {
+            server.write_all(part).await.expect("write");
+            server.flush().await.expect("flush");
+        }
+        server.shutdown().await.expect("server shutdown");
+
+        let mut output = [0; 1024];
+        let read = client.read(&mut output).await.expect("the plaintext first");
+        assert_eq!(&output[..read], b"onetwo");
+        assert_eq!(client.read(&mut output).await.expect("then the end"), 0);
+    }
+
+    /// Until the alignment is released a read returns one record, whatever
+    /// else is in the carrier and however much room it has.
     #[tokio::test]
     async fn a_record_aligned_read_leaves_the_next_record_in_the_carrier() {
         let (mut client, mut server, reads) = connect_traced(None).await;
