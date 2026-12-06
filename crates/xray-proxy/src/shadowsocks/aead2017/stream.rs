@@ -526,4 +526,100 @@ mod tests {
         let udp = Target::new(TargetAddr::Domain("example.test".into()), 443, Network::Udp);
         assert!(ClientStream::new(tokio::io::sink(), method(case), &udp).is_err());
     }
+
+    #[tokio::test]
+    async fn one_write_seals_a_batch_of_records_that_the_reader_decodes() {
+        for case in fixtures() {
+            let method = method(&case);
+            let (inner, peer) = tokio::io::duplex(1 << 20);
+            let mut stream = ClientStream::new(inner, method.clone(), &target()).unwrap();
+            stream.flush().await.unwrap();
+            let input: Vec<u8> = (0..200_000u32).map(|i| (i % 251) as u8).collect();
+            // One call takes at most the batch, sealed into one buffer.
+            let n = stream.write(&input).await.unwrap();
+            assert_eq!(n, WRITE_BATCH_RECORDS * MAX_WRITE_PAYLOAD);
+            assert_eq!(stream.pending.len(), WRITE_BATCH_RECORDS * MAX_RECORD);
+            stream.write_all(&input[n..]).await.unwrap();
+            stream.flush().await.unwrap();
+            // A flushed flow keeps no more room than one record's.
+            assert!(stream.pending.capacity() <= MAX_RECORD);
+            stream.shutdown().await.unwrap();
+            drop(stream);
+            // The request is a salt and records, the shape of a response:
+            // the reader decodes the address record and then every byte.
+            let peer = tokio::io::join(peer, tokio::io::sink());
+            let mut reader = ClientStream::new(peer, method, &target()).unwrap();
+            let mut out = Vec::new();
+            let mut room = vec![0; 1 << 17];
+            loop {
+                match reader.read(&mut room).await.unwrap() {
+                    0 => break,
+                    n => out.extend_from_slice(&room[..n]),
+                }
+            }
+            let header = address::encode(&target()).unwrap();
+            assert_eq!(&out[..header.len()], &header[..]);
+            assert!(out[header.len()..] == input[..]);
+        }
+    }
+
+    async fn buffered(wire: &[u8], close: bool) -> ClientStream<tokio::io::DuplexStream> {
+        let case = &fixtures()[0];
+        let (inner, mut peer) = tokio::io::duplex(1 << 20);
+        let salt = vec![4; method(case).cipher.key_len()];
+        let mut stream = ClientStream::with_salt(inner, method(case), &target(), &salt).unwrap();
+        stream.flush().await.unwrap();
+        peer.write_all(wire).await.unwrap();
+        if close {
+            peer.shutdown().await.unwrap();
+        }
+        // Keep the peer open unless closed: dropping it would end the stream.
+        std::mem::forget(peer);
+        stream
+    }
+
+    #[tokio::test]
+    async fn a_read_returns_every_buffered_record_up_to_its_room() {
+        let method = method(&fixtures()[0]);
+        let records: Vec<Vec<u8>> = (0..12u8).map(|i| vec![i; 3000 + i as usize]).collect();
+        let refs: Vec<&[u8]> = records.iter().map(Vec::as_slice).collect();
+        let plain = records.concat();
+        let wire = response(&method, &refs);
+        // A large room takes them all at once; a small one is filled exactly.
+        for room in [1 << 17, 20_000, 10_000, 5_000] {
+            let mut stream = buffered(&wire, true).await;
+            let mut buf = vec![0; room];
+            let mut out = Vec::new();
+            let n = stream.read(&mut buf).await.unwrap();
+            assert_eq!(n, room.min(plain.len()), "room {room}");
+            out.extend_from_slice(&buf[..n]);
+            stream.read_to_end(&mut out).await.unwrap();
+            assert_eq!(out, plain, "room {room}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_bad_later_record_fails_the_read_after_the_bytes_before_it() {
+        let method = method(&fixtures()[0]);
+        let first = vec![1; 1000];
+        let second = vec![2; 2000];
+        let wire = response(&method, &[&first, &second]);
+        for room in [1 << 17, 8_000] {
+            for (forged, truncated) in [(true, false), (false, true)] {
+                let mut wire = wire.clone();
+                if forged {
+                    *wire.last_mut().unwrap() ^= 1;
+                }
+                if truncated {
+                    wire.pop();
+                }
+                let mut stream = buffered(&wire, true).await;
+                let mut buf = vec![0; room];
+                assert_eq!(stream.read(&mut buf).await.unwrap(), first.len());
+                assert_eq!(buf[..first.len()], first[..]);
+                assert!(stream.read(&mut buf).await.is_err(), "room {room}");
+                assert!(stream.read(&mut buf).await.is_err());
+            }
+        }
+    }
 }
