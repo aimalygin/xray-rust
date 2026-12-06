@@ -11,15 +11,23 @@
 //! This was a `tokio::io::duplex` of the same bound. Its buffer grew to four
 //! times the bound under a bulk transfer, 256 KiB for each direction that
 //! carried one, and kept that until the flow closed.
+//!
+//! Like the duplex, a read and a write take a unit of the task's cooperative
+//! budget when they are ready: a relay that never finds a pipe empty or full
+//! still yields to the tasks it shares a thread with, and so does the stack,
+//! which reads and writes the other end for every flow in one turn.
 
 use crate::ring::RingMemory;
 use std::{
     io,
     pin::Pin,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
-    task::{Context, Poll, Waker},
+    task::{ready, Context, Poll, Waker},
 };
-use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+use tokio::{
+    io::{AsyncRead, AsyncWrite, ReadBuf},
+    task::coop,
+};
 
 /// The most one direction holds.
 pub(crate) const PIPE_FULL: usize = 64 * 1024;
@@ -195,7 +203,9 @@ impl Bridge {
 
     /// Whether the other end has written bytes this one has not read:
     /// `true`, or `false` once it has finished and none are left. A read
-    /// tells the same but needs somewhere to put the bytes.
+    /// tells the same but needs somewhere to put the bytes. It moves no
+    /// bytes and takes none of the task's budget, so a read that follows a
+    /// `true` may still be pending: see `poll_read`.
     pub(crate) fn poll_readable(&self, cx: &Context<'_>) -> Poll<bool> {
         let mut pipe = self.incoming();
         if pipe.len != 0 {
@@ -222,12 +232,8 @@ impl Bridge {
     }
 }
 
-impl AsyncRead for Bridge {
-    fn poll_read(
-        self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        buf: &mut ReadBuf<'_>,
-    ) -> Poll<io::Result<()>> {
+impl Bridge {
+    fn read_ready(&self, cx: &Context<'_>, buf: &mut ReadBuf<'_>) -> Poll<io::Result<()>> {
         if buf.remaining() == 0 {
             return Poll::Ready(Ok(()));
         }
@@ -247,14 +253,8 @@ impl AsyncRead for Bridge {
             Poll::Pending
         }
     }
-}
 
-impl AsyncWrite for Bridge {
-    fn poll_write(
-        self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        data: &[u8],
-    ) -> Poll<io::Result<usize>> {
+    fn write_ready(&self, cx: &Context<'_>, data: &[u8]) -> Poll<io::Result<usize>> {
         let mut pipe = self.outgoing();
         if pipe.closed {
             return Poll::Ready(Err(io::ErrorKind::BrokenPipe.into()));
@@ -273,6 +273,40 @@ impl AsyncWrite for Bridge {
             reader.wake();
         }
         Poll::Ready(Ok(count))
+    }
+}
+
+impl AsyncRead for Bridge {
+    /// Pending also when the task has used up its budget, whatever waits in
+    /// the pipe. The pipe then holds no waker of this task: tokio wakes the
+    /// task itself, which is to poll again.
+    fn poll_read(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        let coop = ready!(coop::poll_proceed(cx));
+        let result = self.read_ready(cx, buf);
+        if result.is_ready() {
+            coop.made_progress();
+        }
+        result
+    }
+}
+
+impl AsyncWrite for Bridge {
+    /// Pending also when the task has used up its budget, as `poll_read`.
+    fn poll_write(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        data: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        let coop = ready!(coop::poll_proceed(cx));
+        let result = self.write_ready(cx, data);
+        if result.is_ready() {
+            coop.made_progress();
+        }
+        result
     }
     fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
         Poll::Ready(Ok(()))
@@ -341,6 +375,43 @@ mod tests {
         far.write_all(b"done").await.unwrap();
         drop(far);
         assert_eq!(writer.await.unwrap(), b"done");
+    }
+
+    #[tokio::test]
+    async fn a_task_that_never_waits_on_a_pipe_still_yields() {
+        let (mut near, mut far) = bridge();
+        let (mut wrote, mut read) = (0, 0);
+        // One turn of this task. Each byte is read as soon as it is written,
+        // so no pipe is ever full or empty when it is asked.
+        let stopped = std::future::poll_fn(|cx| {
+            let mut byte = [0];
+            while read < 10_000 {
+                if Pin::new(&mut near).poll_write(cx, &[7]).is_pending() {
+                    return Poll::Ready(true);
+                }
+                wrote += 1;
+                let mut buf = ReadBuf::new(&mut byte);
+                if Pin::new(&mut far).poll_read(cx, &mut buf).is_pending() {
+                    return Poll::Ready(true);
+                }
+                read += 1;
+            }
+            Poll::Ready(false)
+        })
+        .await;
+        assert!(stopped, "the task's budget ends its turn");
+        assert!((1..10_000).contains(&read));
+
+        // The turn that ended lost nothing, and the next one goes on.
+        tokio::task::yield_now().await;
+        let mut byte = [0];
+        if wrote > read {
+            assert_eq!(far.read(&mut byte).await.unwrap(), 1);
+            assert_eq!(byte, [7]);
+        }
+        near.write_all(&[9]).await.unwrap();
+        assert_eq!(far.read(&mut byte).await.unwrap(), 1);
+        assert_eq!(byte, [9]);
     }
 
     #[tokio::test]

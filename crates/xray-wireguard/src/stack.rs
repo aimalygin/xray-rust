@@ -582,6 +582,11 @@ impl<P: IpPacket> Stack<P> {
                         if read.is_pending() && socket.can_send() {
                             // Read only available shared budget; a zero-length read
                             // must never be mistaken for the application's EOF.
+                            // Pending is also what a read answers once this
+                            // task has used up its cooperative budget, even
+                            // right after the pipe said it has bytes: they
+                            // stay in the pipe, tokio wakes the task itself,
+                            // and the next turn reads them.
                             read = socket
                                 .send(|bytes| {
                                     let limit = bytes.len().min(allowance);
