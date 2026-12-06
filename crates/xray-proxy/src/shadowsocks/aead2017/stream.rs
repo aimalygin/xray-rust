@@ -18,6 +18,14 @@ const MAX_RECORD: usize = 2 + 2 * TAG_LENGTH + MAX_WRITE_PAYLOAD;
 /// A read with this much room takes records straight into the caller's buffer.
 const DIRECT_READ: usize = 16 * 1024;
 
+thread_local! {
+    /// The batch room a flush gave back on this thread, for the next write
+    /// that needs one: a stream that moves bulk holds a batch only between
+    /// its write and its flush, and the allocator is not asked for a new one
+    /// each time (freed blocks of this size stay in the footprint).
+    static SPARE_BATCH: std::cell::Cell<Vec<u8>> = const { std::cell::Cell::new(Vec::new()) };
+}
+
 fn invalid(message: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)
 }
@@ -330,8 +338,15 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for ClientStream<S> {
         // record of one read to a single writev; each is the size it was.
         let n = input.len().min(WRITE_BATCH_RECORDS * MAX_WRITE_PAYLOAD);
         let records = n.div_ceil(MAX_WRITE_PAYLOAD);
-        this.pending
-            .reserve_exact(records * (2 + 2 * TAG_LENGTH) + n);
+        let room = records * (2 + 2 * TAG_LENGTH) + n;
+        if room > this.pending.capacity() && records > 1 {
+            let spare = SPARE_BATCH
+                .try_with(std::cell::Cell::take)
+                .unwrap_or_default();
+            // Pending is empty here; either buffer held only ciphertext.
+            *this.pending = spare;
+        }
+        this.pending.reserve_exact(room);
         let result = input[..n].chunks(MAX_WRITE_PAYLOAD).try_for_each(|chunk| {
             let start = this.pending.len();
             this.pending
@@ -358,8 +373,9 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for ClientStream<S> {
         if this.pending.capacity() > MAX_RECORD {
             // A batch's room is not kept past the flush that sent it: a flow
             // that went quiet holds no more than one record's, as before.
-            // Ciphertext only, so it is dropped without a wipe.
-            drop(std::mem::take(&mut *this.pending));
+            // Ciphertext only, so it is handed on without a wipe.
+            let batch = std::mem::take(&mut *this.pending);
+            let _ = SPARE_BATCH.try_with(|spare| spare.set(batch));
         }
         let result = ready!(Pin::new(&mut this.inner).poll_flush(cx));
         if result.is_err() {
