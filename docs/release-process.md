@@ -16,7 +16,9 @@ gate and publishes the GitHub prerelease itself.
    `python3 scripts/changelog.py release X.Y.Z YYYY-MM-DD` (it writes the
    section into `CHANGELOG.md` from the files in `changelog.d/` and the
    entries already under Unreleased, then deletes those files; tag CI fails
-   while any remain), regenerate the configuration contract
+   while any remain; for a later candidate, the same command folds the fixes'
+   new files into the top of that section and keeps its date), regenerate the
+   configuration contract
    (`cargo run -p xray-config --example config_contract > docs/config-contract.json`)
    and merge. That commit is the candidate; every later step binds to its
    revision and tree.

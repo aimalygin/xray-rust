@@ -3,7 +3,9 @@
 
   check                  every fragment is well formed
   unreleased             print the Unreleased section as it will read at release
-  release VERSION DATE   fold the fragments into a dated section and delete them
+  release VERSION DATE   fold the fragments into a dated section and delete them;
+                         if VERSION has a section (a later candidate), fold them
+                         into its top and keep its date
 
 Order, newest first: a fragment's place is the newest commit on the
 first-parent chain of HEAD that added it, which on main is the merge, squash
@@ -98,10 +100,14 @@ def split_changelog(text: str) -> tuple[list[str], list[str], list[str], list[st
     return lines[:start + 1], section[:first], entries, lines[end:]
 
 
+def fragment_lines(root: Path) -> list[str]:
+    return [line for p in ordered_fragments(root)
+            for line in p.read_text(encoding="utf-8").rstrip("\n").split("\n")]
+
+
 def unreleased_entries(root: Path) -> list[str]:
-    entries = [p.read_text(encoding="utf-8").rstrip("\n") for p in ordered_fragments(root)]
     _, _, existing, _ = split_changelog((root / "CHANGELOG.md").read_text(encoding="utf-8"))
-    return [line for entry in entries for line in entry.split("\n")] + existing
+    return fragment_lines(root) + existing
 
 
 def check(root: Path) -> int:
@@ -120,20 +126,35 @@ def release(root: Path, version: str, date: str) -> int:
         return 1
     changelog = root / "CHANGELOG.md"
     text = changelog.read_text(encoding="utf-8")
-    if re.search(rf"^## \[?{re.escape(version)}\]? - ", text, re.M):
-        sys.exit(f"CHANGELOG.md already has a section for {version}")
-    entries = unreleased_entries(root)
-    if not entries:
-        sys.exit("nothing to release: no fragments and no Unreleased entries")
-    head, preamble, _, rest = split_changelog(text)
-    while preamble and not preamble[-1].strip():
-        preamble.pop()
-    section = [f"## {version} - {date}", ""] + entries + [""]
-    changelog.write_text("\n".join(head + preamble + [""] + section + rest), encoding="utf-8")
+    v = re.escape(version)
+    existing = re.search(rf"^## (?:\[{v}\]|{v}) - (\d{{4}}-\d{{2}}-\d{{2}})$", text, re.M)
     folded = fragment_paths(root)
+    if existing:
+        # A later candidate: its fixes go on top of the section, whose date
+        # stays the first candidate's, as for 0.10.1 and 0.11.0.
+        if not folded:
+            sys.exit(f"CHANGELOG.md already has a section for {version} "
+                     f"and {FRAGMENTS}/ holds no entries to fold into it")
+        lines = text.split("\n")
+        at = text[:existing.start()].count("\n") + 1
+        while at < len(lines) and not lines[at].strip():
+            at += 1
+        text = "\n".join(lines[:at] + fragment_lines(root) + lines[at:])
+        done = f"into the top of the existing section, keeping its date {existing[1]}"
+    else:
+        entries = unreleased_entries(root)
+        if not entries:
+            sys.exit("nothing to release: no fragments and no Unreleased entries")
+        head, preamble, _, rest = split_changelog(text)
+        while preamble and not preamble[-1].strip():
+            preamble.pop()
+        section = [f"## {version} - {date}", ""] + entries + [""]
+        text = "\n".join(head + preamble + [""] + section + rest)
+        done = f"and the Unreleased entries into a new section dated {date}"
+    changelog.write_text(text, encoding="utf-8")
     for path in folded:
         path.unlink()
-    print(f"folded {len(folded)} fragments into {version}; "
+    print(f"folded {len(folded)} fragments {done} for {version}; "
           f"commit CHANGELOG.md and the deletions in {FRAGMENTS}/", file=sys.stderr)
     return 0
 

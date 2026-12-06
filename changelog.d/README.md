@@ -19,4 +19,6 @@ python3 scripts/changelog.py release 0.12.0 2026-12-20   # at release
 ```
 
 `release` writes the dated section into `CHANGELOG.md` and deletes the
-fragments; see [the release process](../docs/release-process.md).
+fragments; see [the release process](../docs/release-process.md). Run again
+for the same version, for a later candidate's fixes, it puts the new fragments
+at the top of that section and keeps the section's date.

@@ -140,6 +140,45 @@ New entries are files in changelog.d/.
         with self.assertRaises(SystemExit):
             self.run_main("release", "0.2.0", "2026-02-03")
 
+    def test_later_candidate_folds_into_existing_section(self):
+        self.fragment("first.md", "- First fragment.\n")
+        self.commit("first")
+        self.run_main("release", "0.2.0", "2026-02-02")
+        self.commit("release commit")
+        before = (self.root / "CHANGELOG.md").read_text()
+        self.fragment("fix-one.md", "- Fix one.\n")
+        self.commit("fix one")
+        self.fragment("fix-two.md", "- Fix two,\n  wrapped.\n")
+        self.commit("fix two")
+        code, _, err = self.run_main("release", "0.2.0", "2026-02-05")
+        self.assertEqual(code, 0)
+        self.assertIn("keeping its date 2026-02-02", err)
+        anchor = "## 0.2.0 - 2026-02-02\n\n"
+        self.assertEqual((self.root / "CHANGELOG.md").read_text(), before.replace(
+            anchor, anchor + "- Fix two,\n  wrapped.\n- Fix one.\n"))
+        self.assertEqual(sorted(p.name for p in (self.root / "changelog.d").iterdir()),
+                         ["README.md"])
+
+    def test_existing_section_without_fragments_is_refused(self):
+        self.fragment("first.md", "- First fragment.\n")
+        self.run_main("release", "0.2.0", "2026-02-02")
+        before = (self.root / "CHANGELOG.md").read_text()
+        with self.assertRaises(SystemExit) as raised:
+            self.run_main("release", "0.2.0", "2026-02-05")
+        self.assertIn("holds no entries", str(raised.exception))
+        self.assertEqual((self.root / "CHANGELOG.md").read_text(), before)
+
+    def test_version_prefix_does_not_match_a_prerelease_section(self):
+        self.fragment("rc.md", "- In the candidate.\n")
+        self.run_main("release", "0.2.0-rc.1", "2026-02-02")
+        self.fragment("final.md", "- In the release.\n")
+        code, _, err = self.run_main("release", "0.2.0", "2026-02-09")
+        self.assertEqual(code, 0)
+        self.assertIn("new section dated 2026-02-09", err)
+        text = (self.root / "CHANGELOG.md").read_text()
+        self.assertIn("## 0.2.0 - 2026-02-09\n\n- In the release.\n\n"
+                      "## 0.2.0-rc.1 - 2026-02-02\n\n- In the candidate.\n", text)
+
     def test_release_refuses_malformed_fragment(self):
         self.fragment("bad.md", "no bullet\n")
         code, _, _ = self.run_main("release", "0.2.0", "2026-02-02")
