@@ -60,6 +60,11 @@ impl RecordBuffer {
         self.needed = needed;
     }
 
+    /// How many bytes [`Self::take_unread`] would hand back.
+    pub(crate) fn unread_len(&self) -> usize {
+        self.filled - self.start
+    }
+
     /// Takes the bytes read past the current frame's start: ciphertext only,
     /// since the caller erased the plaintext it delivered. The buffer is empty
     /// afterwards.

@@ -11,18 +11,30 @@ use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use xray_routing::{Network, Target};
 use zeroize::{Zeroize, Zeroizing};
 
-/// The most records one write seals: 8 records of 8192 bytes, 64 KiB.
-const WRITE_BATCH_RECORDS: usize = 8;
-/// A whole record on the wire: sealed length, payload and its tag.
+/// The most records one write seals: 4 records of 8192 bytes, 32 KiB. Eight
+/// (64 KiB) cut 4 more points of instructions from 8 uploading flows and
+/// cost three times the peak memory.
+const WRITE_BATCH_RECORDS: usize = 4;
+/// A whole record as this stream writes it: sealed length, payload and tag.
 const MAX_RECORD: usize = 2 + 2 * TAG_LENGTH + MAX_WRITE_PAYLOAD;
-/// A read with this much room takes records straight into the caller's buffer.
-const DIRECT_READ: usize = 16 * 1024;
+/// The largest record a peer may send: a 0x3FFF payload.
+const MAX_WIRE_RECORD: usize = 2 + 2 * TAG_LENGTH + MAX_PAYLOAD_LENGTH;
+/// The most plaintext one read delivers. A read takes records straight into
+/// the caller's room only when that room holds what the record buffer hands
+/// back as unread plus one whole largest record, so a direct read always
+/// opens a record; otherwise the frame path reads, which also progresses.
+/// The bound exceeds the largest unread tail (one largest record's frame
+/// buffer, rounded) plus one largest record, so a bounded read can always
+/// take the direct path.
+const READ_BOUND: usize = 64 * 1024;
+const _: () =
+    assert!(READ_BOUND > (MAX_WIRE_RECORD + 2 + TAG_LENGTH).next_multiple_of(64) + MAX_WIRE_RECORD);
 
 thread_local! {
-    /// The batch room a flush gave back on this thread, for the next write
-    /// that needs one: a stream that moves bulk holds a batch only between
-    /// its write and its flush, and the allocator is not asked for a new one
-    /// each time (freed blocks of this size stay in the footprint).
+    /// The batch room (32 KiB) a flush gave back on this thread, for the next
+    /// write that needs one: a stream that moves bulk holds a batch only
+    /// between its write and its flush, and the allocator is not asked for a
+    /// new one each time (freed blocks of this size stay in the footprint).
     static SPARE_BATCH: std::cell::Cell<Vec<u8>> = const { std::cell::Cell::new(Vec::new()) };
 }
 
@@ -254,6 +266,27 @@ impl<S: AsyncRead + AsyncWrite + Unpin> AsyncRead for ClientStream<S> {
         out: &mut ReadBuf<'_>,
     ) -> Poll<io::Result<()>> {
         let this = self.get_mut();
+        if out.remaining() <= READ_BOUND {
+            return this.read_records(cx, out);
+        }
+        // One read fills at most READ_BOUND bytes of the caller's room and
+        // touches nothing past them, so a large relay buffer is not dirtied
+        // to its end by every read.
+        let mut part = ReadBuf::new(out.initialize_unfilled_to(READ_BOUND));
+        let polled = this.read_records(cx, &mut part);
+        let n = part.filled().len();
+        out.advance(n);
+        polled
+    }
+}
+
+impl<S: AsyncRead + AsyncWrite + Unpin> ClientStream<S> {
+    fn read_records(
+        &mut self,
+        cx: &mut Context<'_>,
+        out: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        let this = self;
         if this.failed {
             let error = this.deferred.take();
             return Poll::Ready(Err(
@@ -288,7 +321,9 @@ impl<S: AsyncRead + AsyncWrite + Unpin> AsyncRead for ClientStream<S> {
                 }
                 this.require_body(2 + TAG_LENGTH, Phase::Length);
             }
-            let step = if matches!(this.phase, Phase::Length) && out.remaining() >= DIRECT_READ {
+            let step = if matches!(this.phase, Phase::Length)
+                && out.remaining() >= this.body.unread_len() + MAX_WIRE_RECORD
+            {
                 this.read_direct(cx, out)
             } else {
                 this.body
@@ -620,6 +655,32 @@ mod tests {
             stream.read_to_end(&mut out).await.unwrap();
             assert_eq!(out, plain, "room {room}");
         }
+    }
+
+    #[tokio::test]
+    async fn one_read_delivers_at_most_its_bound_and_nothing_is_lost() {
+        let method = method(&fixtures()[0]);
+        let records: Vec<Vec<u8>> = (0..40u8).map(|i| vec![i; 3000 + i as usize]).collect();
+        let refs: Vec<&[u8]> = records.iter().map(Vec::as_slice).collect();
+        let plain = records.concat();
+        assert!(plain.len() > READ_BOUND);
+        let mut stream = buffered(&response(&method, &refs), true).await;
+        let mut buf = vec![0xee; 1 << 17];
+        let n = stream.read(&mut buf).await.unwrap();
+        assert!(n > 0 && n <= READ_BOUND, "{n}");
+        // Nothing past the bound was written, erased or zeroed.
+        assert!(buf[READ_BOUND..].iter().all(|&b| b == 0xee));
+        let mut out = buf[..n].to_vec();
+        loop {
+            match stream.read(&mut buf).await.unwrap() {
+                0 => break,
+                n => {
+                    assert!(n <= READ_BOUND);
+                    out.extend_from_slice(&buf[..n]);
+                }
+            }
+        }
+        assert!(out == plain);
     }
 
     #[tokio::test]
