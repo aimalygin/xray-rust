@@ -10,6 +10,34 @@ long-term supported release series.
 
 ## Unreleased
 
+- A Hysteria2 upload holds about 2 MiB less at its peak. Every byte written
+  to a QUIC connection stays in quinn's send buffer until the server
+  acknowledges it, up to the connection's send window, and that window never
+  went below 2 MiB; on a path whose congestion window is smaller, as on a
+  loopback or a slow uplink, the upload kept 2 MiB queued that the path could
+  not use. The floor is now 1 MiB. The window still grows to twice the
+  congestion window and at most 10 MB, and it now follows the congestion
+  window down as well, so a path that slowed does not keep queued what its
+  faster stretch allowed. Measured on macOS as `phys_footprint` of the CLI
+  against Xray-core v26.11.9 on loopback, peak during a 256 MiB upload, two
+  runs on each memory class: one upload 7.0-7.5 MiB before and 4.9-5.4 MiB
+  now; eight uploads on one connection 10.6-10.8 MiB before and 7.0-8.3 MiB
+  now; an open connection is 2.5-2.8 MiB either way. What the process keeps
+  15 s after the upload depends on the allocator from run to run (2.9-7.3 MiB
+  before, 2.9-5.2 MiB now) and no gain is claimed there. Uploads cost what
+  they cost: the instructions per GiB of one upload differ from main by
+  +0.7% (+0.9% on the constrained class, `XRAY_TUN_PROFILE=mobile`) in
+  medians of five interleaved runs, where the same binary under another name
+  differs by +0.7% (+1.1%). Behind a 100 ms round trip a 4 MiB upload on a
+  fresh connection takes 0.82 s and a 64 MiB one 1.84-1.92 s, against
+  0.80-0.83 s and 1.84-1.96 s before. Not changed: XHTTP over HTTP/3, whose
+  `stream-up` uploads measured 1.7% more instructions at the same floor and
+  keep 2 MiB; MASQUE and DNS over QUIC, which keep a fixed 2 MiB send
+  window; the 10 MB ceiling; how much one write hands quinn (writes of at
+  most 16 KiB lowered the peak by another megabyte but left it allocated
+  after the upload). A 512 KiB floor for the constrained memory class was
+  measured and not taken: 1.2% more instructions per GiB where the control
+  differed by 0.2%.
 - A transfer through a WireGuard or MASQUE outbound no longer stays in the
   process's memory after it ends. Each TCP flow of the tunnel had a receive
   and a send buffer of the profile's size (1 MiB each on the desktop

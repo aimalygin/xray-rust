@@ -682,36 +682,48 @@ impl H3ConnectionDriver {
 
 /// Bytes a QUIC connection may hold written but not yet acknowledged. quinn's
 /// default is 10 MB per connection; with one connection per XHTTP H3 request,
-/// a slow uplink made that 10 MB of memory per upload.
+/// a slow uplink made that 10 MB of memory per upload. The transport config
+/// starts every connection here; Hysteria then sets [`QUIC_SEND_WINDOW_FLOOR`].
 pub(crate) const QUIC_INITIAL_SEND_WINDOW: u64 = 2 * 1024 * 1024;
+/// The send window a Hysteria connection never goes below.
+///
+/// Every written byte stays in quinn's send buffer until it is acknowledged,
+/// so the window is the upload's memory. On a path where twice the
+/// congestion window is smaller, as on a loopback or a slow uplink, the
+/// window stays at this floor, and a 2 MiB floor held 2 MiB per uploading
+/// connection that such a path could not use. A Hysteria upload costs the
+/// same instructions per byte at 1 MiB as at 2 MiB; at 512 KiB it measured
+/// 1.2% more and a slower start behind a 100 ms round trip. An XHTTP H3
+/// upload, which writes in pieces of 16 KiB, measured 1.7% more at 1 MiB and
+/// 3.4% more at 512 KiB, so it keeps [`QUIC_INITIAL_SEND_WINDOW`].
+pub(crate) const QUIC_SEND_WINDOW_FLOOR: u64 = 1024 * 1024;
 /// High bandwidth-delay paths may still grow to quinn's former 10 MB.
 pub(crate) const QUIC_MAX_SEND_WINDOW: u64 = 10_000_000;
-/// Uploaded bytes between send-window growth samples.
+/// Uploaded bytes between send-window samples.
 pub(crate) const QUIC_SEND_WINDOW_SAMPLE_BYTES: usize = 1024 * 1024;
 
-/// One connection's send window, grown toward twice its congestion window.
+/// One Hysteria connection's send window: twice its congestion window,
+/// between [`QUIC_SEND_WINDOW_FLOOR`] and [`QUIC_MAX_SEND_WINDOW`].
 #[derive(Debug)]
 pub(crate) struct QuicSendWindow(AtomicU64);
 
 impl QuicSendWindow {
     pub(crate) fn new() -> Self {
-        Self(AtomicU64::new(QUIC_INITIAL_SEND_WINDOW))
+        Self(AtomicU64::new(QUIC_SEND_WINDOW_FLOOR))
     }
 
     /// Called after another sample of uploaded bytes, never from an idle
-    /// timer, so a quiet connection keeps its small window.
-    pub(crate) fn grow(&self, connection: &quinn::Connection) {
-        let current = self.0.load(Ordering::Relaxed);
-        if current == QUIC_MAX_SEND_WINDOW {
-            return;
-        }
+    /// timer: an idle window holds nothing. A sample can lower the window as
+    /// well as raise it, so a path that slowed does not keep queued what its
+    /// faster stretch allowed.
+    pub(crate) fn track(&self, connection: &quinn::Connection) {
         let target = connection
             .stats()
             .path
             .cwnd
             .saturating_mul(2)
-            .clamp(QUIC_INITIAL_SEND_WINDOW, QUIC_MAX_SEND_WINDOW);
-        if target > current {
+            .clamp(QUIC_SEND_WINDOW_FLOOR, QUIC_MAX_SEND_WINDOW);
+        if target != self.0.load(Ordering::Relaxed) {
             connection.set_send_window(target);
             self.0.store(target, Ordering::Relaxed);
         }
