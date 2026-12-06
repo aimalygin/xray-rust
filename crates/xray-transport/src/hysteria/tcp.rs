@@ -20,6 +20,10 @@ use crate::stream::QUIC_SEND_WINDOW_SAMPLE_BYTES;
 use crate::TransportStream;
 
 const RESPONSE_HEADER_LIMIT: usize = 1 + 8 + MAX_MESSAGE_LENGTH + 8 + MAX_PADDING_LENGTH;
+/// The most one write hands quinn. quinn copies each write into one buffer
+/// it frees only when every byte of it is acknowledged; the relay writes
+/// 128 KiB at a time, which the allocator rounds up to 144 KiB.
+pub(crate) const MAX_QUIC_WRITE: usize = 16 * 1024;
 
 struct PendingStream {
     streams: Option<(SendStream, RecvStream)>,
@@ -143,12 +147,13 @@ impl AsyncWrite for HysteriaTcpStream {
         input: &[u8],
     ) -> Poll<io::Result<usize>> {
         let this = self.get_mut();
+        let input = &input[..input.len().min(MAX_QUIC_WRITE)];
         let result = redact_io(AsyncWrite::poll_write(Pin::new(&mut this.send), cx, input));
         if let Poll::Ready(Ok(written)) = result {
             this.bytes_since_window_sample += written;
             if this.bytes_since_window_sample >= QUIC_SEND_WINDOW_SAMPLE_BYTES {
                 this.bytes_since_window_sample = 0;
-                this._connection.grow_send_window();
+                this._connection.track_send_window();
             }
         }
         result
