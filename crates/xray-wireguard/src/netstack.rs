@@ -34,7 +34,7 @@ impl Drop for Owner {
 
 /// A userspace TCP/IP interface over raw IP packets, with the bounds of the
 /// WireGuard client's: the TCP flows of its [`FlowLimits`], 512 UDP flows,
-/// and the same buffers.
+/// and the same buffers, held as far as a flow uses them.
 #[derive(Clone)]
 pub struct Netstack(Arc<Owner>);
 impl fmt::Debug for Netstack {
@@ -303,7 +303,7 @@ mod tests {
             incoming,
         } = packets;
         tokio::spawn(async move {
-            let mut wire = Wire::default();
+            let mut wire = crate::test_wire::Wire::default();
             let mut interface =
                 Interface::new(Config::new(HardwareAddress::Ip), &mut wire, Instant::ZERO);
             interface.update_ip_addrs(|ips| ips.push(IpCidr::new(address.into(), 32)).unwrap());
@@ -381,47 +381,6 @@ mod tests {
             }
         })
     }
-    #[derive(Default)]
-    struct Wire {
-        rx: std::collections::VecDeque<Bytes>,
-        tx: Vec<Bytes>,
-    }
-    struct WireRx(Bytes);
-    struct WireTx<'a>(&'a mut Vec<Bytes>);
-    impl smoltcp::phy::Device for Wire {
-        type RxToken<'a> = WireRx;
-        type TxToken<'a> = WireTx<'a>;
-        fn receive(
-            &mut self,
-            _: smoltcp::time::Instant,
-        ) -> Option<(Self::RxToken<'_>, Self::TxToken<'_>)> {
-            let packet = self.rx.pop_front()?;
-            Some((WireRx(packet), WireTx(&mut self.tx)))
-        }
-        fn transmit(&mut self, _: smoltcp::time::Instant) -> Option<Self::TxToken<'_>> {
-            Some(WireTx(&mut self.tx))
-        }
-        fn capabilities(&self) -> smoltcp::phy::DeviceCapabilities {
-            let mut caps = smoltcp::phy::DeviceCapabilities::default();
-            caps.medium = smoltcp::phy::Medium::Ip;
-            caps.max_transmission_unit = 1280;
-            caps
-        }
-    }
-    impl smoltcp::phy::RxToken for WireRx {
-        fn consume<R, F: FnOnce(&[u8]) -> R>(self, f: F) -> R {
-            f(&self.0)
-        }
-    }
-    impl smoltcp::phy::TxToken for WireTx<'_> {
-        fn consume<R, F: FnOnce(&mut [u8]) -> R>(self, len: usize, f: F) -> R {
-            let mut bytes = bytes::BytesMut::zeroed(len);
-            let result = f(&mut bytes);
-            self.0.push(bytes.freeze());
-            result
-        }
-    }
-
     const ECHO: SocketAddr =
         SocketAddr::new(IpAddr::V4(std::net::Ipv4Addr::new(192, 0, 2, 10)), 80);
     fn echo_stack(limits: FlowLimits, listeners: usize) -> Netstack {

@@ -148,7 +148,7 @@ impl AsyncWrite for HysteriaTcpStream {
             this.bytes_since_window_sample += written;
             if this.bytes_since_window_sample >= QUIC_SEND_WINDOW_SAMPLE_BYTES {
                 this.bytes_since_window_sample = 0;
-                this._connection.grow_send_window();
+                this._connection.track_send_window();
             }
         }
         result
