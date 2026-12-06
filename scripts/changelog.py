@@ -64,7 +64,7 @@ def git_order(root: Path) -> dict[str, int]:
     """Fragment path -> position of the newest commit that added it (0 = HEAD)."""
     result = subprocess.run(
         ["git", "-C", str(root), "log", "--first-parent", "--diff-merges=first-parent",
-         "--diff-filter=A", "--name-only", "--format=%x00", "HEAD", "--", FRAGMENTS],
+         "--no-renames", "--diff-filter=A", "--name-only", "--format=%x00", "HEAD", "--", FRAGMENTS],
         capture_output=True, text=True)
     if result.returncode != 0:
         return {}
