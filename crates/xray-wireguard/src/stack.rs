@@ -478,8 +478,8 @@ impl<P: IpPacket> Stack<P> {
         let review = self
             .buffer_review
             .is_some_and(|review| activity_now >= review);
-        // Whether any flow holds a send ring or memory in its pipes.
-        let mut held = false;
+        // Whether bytes crossed a flow's pipes on this turn.
+        let mut bridged = false;
         let active_receivers =
             self.flows
                 .values()
@@ -536,8 +536,6 @@ impl<P: IpPacket> Stack<P> {
                     };
                     progress |= socket.set_receive_window_limit(window);
                     let allowance = send_budget.saturating_sub(socket.send_queue());
-                    // Whether bytes crossed the flow's pipes on this turn.
-                    let mut bridged = false;
                     if !flow.write_eof && socket.may_send() && allowance != 0 {
                         let mut read = Poll::Pending;
                         let capacity = socket.send_capacity();
@@ -593,12 +591,13 @@ impl<P: IpPacket> Stack<P> {
                             Poll::Pending => {}
                         }
                     }
-                    let queued = socket.send_queue();
-                    flow.send_peak = flow.send_peak.max(queued);
-                    if review {
-                        flow.review_send_ring(queued);
+                    // Most flows a turn visits have no send ring: one that
+                    // finished sending, or is idle, or waits for its peer.
+                    if flow.send_ring.is_some() {
+                        let queued = socket.send_queue();
+                        flow.send_peak = flow.send_peak.max(queued);
+                        flow.fit_send_ring(socket, queued);
                     }
-                    flow.fit_send_ring(socket, queued);
                     let mut failed = false;
                     if socket.can_recv() {
                         let _ = socket.recv(|bytes| {
@@ -629,13 +628,6 @@ impl<P: IpPacket> Stack<P> {
                         removed.push(id);
                         continue;
                     }
-                    // The pipes hold memory for the bytes that crossed them; a
-                    // turn on which the stack looks asks them, and lets them
-                    // give back what they no longer use.
-                    if review {
-                        bridged = flow.bridge.review();
-                    }
-                    held |= bridged || flow.send_ring.is_some();
                     if socket.state() == tcp::State::Closed && !flow.read_eof {
                         flow.flow.reset.store(true, Ordering::Release);
                     }
@@ -669,8 +661,11 @@ impl<P: IpPacket> Stack<P> {
                 }
             }
         }
-        if review || self.buffer_review.is_none() {
-            self.buffer_review = held.then(|| activity_now + self.buffer_review_period);
+        if review {
+            self.review_buffers(activity_now);
+        } else if bridged && self.buffer_review.is_none() {
+            // Memory a flow holds came with bytes that crossed its pipes.
+            self.buffer_review = Some(activity_now + self.buffer_review_period);
         }
         // Give TCP aborts a chance to emit RST before removing socket storage.
         let now = self.now();
@@ -691,6 +686,24 @@ impl<P: IpPacket> Stack<P> {
         } else {
             Poll::Pending
         }
+    }
+    /// The look at what the flows hold: each one's send ring and pipes give
+    /// back what they no longer use, and the next look is set while any of
+    /// them still holds memory. Apart from the turn's visit of every flow,
+    /// which then does nothing for the many that hold none.
+    fn review_buffers(&mut self, now: Clock) {
+        let mut held = false;
+        for entry in self.flows.values_mut() {
+            let Entry::Tcp(flow) = entry else {
+                continue;
+            };
+            let socket = self.sockets.get_mut::<tcp::Socket>(flow.handle);
+            let queued = socket.send_queue();
+            flow.review_send_ring(queued);
+            flow.fit_send_ring(socket, queued);
+            held |= flow.bridge.review() | flow.send_ring.is_some();
+        }
+        self.buffer_review = held.then(|| now + self.buffer_review_period);
     }
     fn command(&mut self, command: Command) {
         match command {

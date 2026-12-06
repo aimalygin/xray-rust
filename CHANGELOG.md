@@ -53,13 +53,17 @@ long-term supported release series.
   instructions per GiB are +0.6% for download and +0.4% for upload against
   main, where the same binary under another name differs by -0.1% and
   +0.0% and main's own four runs span 2.7% and 0.8%; throughput +0.2% and
-  -3.5%, against 0.0% and -3.4%. A short flow costs more: one that opens,
-  exchanges one message and closes took 2.25 million instructions against
-  2.18 million, +3%, in eleven runs of each (2.20 to 2.32 million against
-  2.13 to 2.24 million; the same binary under another name 2.13 to 2.25
-  million), and after 480 of them the process held 7.7 to 7.8 MiB where
-  main's held 10.8 to 12.1 MiB. The stack's look is a timer only while a
-  flow holds a send buffer or pipe memory: the process had 245 wake-ups in
+  -3.5%, against 0.0% and -3.4%. A short flow, one that opens, exchanges
+  one message and closes, took 2.19 million instructions against main's
+  2.16 million, +1.4% (median +1.0%), in eight interleaved runs of each
+  (2.14 to 2.30 million against 2.14 to 2.19 million; the same binary
+  under another name 2.10 to 2.19 million, -0.5%), and after 480 of them
+  the process held 7.7 to 7.8 MiB where main's held 10.7 to 11.2 MiB. The
+  stack visits every flow on every turn, and does nothing there for the
+  buffers of one that holds none, such as a flow waiting for its peer's
+  FIN; the look gives back what the rings and pipes no longer use in a
+  pass of its own. The stack's look is a timer only while a flow holds a
+  send buffer or pipe memory: the process had 245 wake-ups in
   an idle 30 seconds against main's 243, 249 against 249 to 250 in the 30
   seconds after a burst of eight downloads, and 241 to 242 against 240 to
   241 in the 30 seconds after those. Covered by a test that fills the send
