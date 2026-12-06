@@ -11,6 +11,13 @@ use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use xray_routing::{Network, Target};
 use zeroize::{Zeroize, Zeroizing};
 
+/// The most records one write seals: 8 records of 8192 bytes, 64 KiB.
+const WRITE_BATCH_RECORDS: usize = 8;
+/// A whole record on the wire: sealed length, payload and its tag.
+const MAX_RECORD: usize = 2 + 2 * TAG_LENGTH + MAX_WRITE_PAYLOAD;
+/// A read with this much room takes records straight into the caller's buffer.
+const DIRECT_READ: usize = 16 * 1024;
+
 fn invalid(message: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)
 }
@@ -130,6 +137,80 @@ impl<S> ClientStream<S> {
     }
 }
 
+impl<S: AsyncRead + Unpin> ClientStream<S> {
+    /// Reads ciphertext into the caller's free room, after what the record
+    /// buffer held, and opens every whole record there in place, the
+    /// plaintext moved down to the end of what is filled. A trailing partial
+    /// record goes back to the record buffer; the rest of the room is erased.
+    /// No second buffer holds the batch.
+    fn read_direct(&mut self, cx: &mut Context<'_>, out: &mut ReadBuf<'_>) -> Poll<io::Result<()>> {
+        let room = out.initialize_unfilled();
+        let unread = self.body.take_unread();
+        let held = unread.len();
+        room[..held].copy_from_slice(unread);
+        let mut read = ReadBuf::new(&mut room[held..]);
+        let (pending, mut result) = match Pin::new(&mut self.inner).poll_read(cx, &mut read) {
+            Poll::Pending => (true, Ok(())),
+            Poll::Ready(result) => (false, result),
+        };
+        let end = held + read.filled().len();
+        let closed = !pending && result.is_ok() && end == held;
+        if closed && end == 0 {
+            self.eof = true;
+            return Poll::Ready(Ok(()));
+        }
+        let (mut pos, mut put, mut needed) = (0, 0, 2 + TAG_LENGTH);
+        let reader = self.reader.as_mut().unwrap();
+        while result.is_ok() && end - pos >= 2 + TAG_LENGTH {
+            let frame = &mut room[pos..pos + 2 + TAG_LENGTH];
+            if let Err(e) = reader.open(frame) {
+                result = Err(e);
+                break;
+            }
+            let length = u16::from_be_bytes([frame[0], frame[1]]) as usize;
+            if length == 0 {
+                // Xray's reader ends the stream here and never reads past it.
+                self.eof = true;
+                pos = end;
+                break;
+            }
+            if length > MAX_PAYLOAD_LENGTH {
+                result = Err(invalid("Shadowsocks AEAD record exceeds 0x3FFF"));
+                break;
+            }
+            pos += 2 + TAG_LENGTH;
+            if end - pos < length + TAG_LENGTH {
+                // A partial payload whose length record is already open.
+                needed = length + TAG_LENGTH;
+                break;
+            }
+            if let Err(e) = reader.open(&mut room[pos..pos + length + TAG_LENGTH]) {
+                result = Err(e);
+                break;
+            }
+            room.copy_within(pos..pos + length, put);
+            put += length;
+            pos += length + TAG_LENGTH;
+        }
+        if result.is_ok() && (pos < end || needed > 2 + TAG_LENGTH) {
+            if closed {
+                result = Err(io::ErrorKind::UnexpectedEof.into());
+            } else {
+                self.body.load(&room[pos..end], needed);
+                if needed > 2 + TAG_LENGTH {
+                    self.phase = Phase::Payload;
+                }
+            }
+        }
+        crate::erase::erase(&mut room[put..end]);
+        out.advance(put);
+        if pending && put == 0 && result.is_ok() && !self.eof {
+            return Poll::Pending;
+        }
+        Poll::Ready(result)
+    }
+}
+
 impl<S: AsyncWrite + Unpin> ClientStream<S> {
     fn drain(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
         while self.pending_pos < self.pending.len() {
@@ -172,6 +253,13 @@ impl<S: AsyncRead + AsyncWrite + Unpin> AsyncRead for ClientStream<S> {
         if let Poll::Ready(result) = this.drain(cx) {
             result?;
         }
+        // Every record already here is delivered while the caller has room;
+        // what stops the loop after some bytes were delivered (no more data,
+        // an error, the end) returns those bytes first. A failure is then
+        // reported by the next read.
+        let start = out.filled().len();
+        let delivered = |out: &ReadBuf<'_>| out.filled().len() > start;
+        let mut result = Ok(());
         for _ in 0..16 {
             if matches!(this.phase, Phase::Plain) {
                 if this.plain_pos < this.plain_len {
@@ -179,33 +267,47 @@ impl<S: AsyncRead + AsyncWrite + Unpin> AsyncRead for ClientStream<S> {
                     out.put_slice(&this.body.frame()[this.plain_pos..this.plain_pos + n]);
                     crate::erase::erase(&mut this.body.frame()[this.plain_pos..this.plain_pos + n]);
                     this.plain_pos += n;
-                    return Poll::Ready(Ok(()));
+                    if out.remaining() == 0 {
+                        return Poll::Ready(Ok(()));
+                    }
                 }
                 this.require_body(2 + TAG_LENGTH, Phase::Length);
             }
-            match ready!(this.body.poll_frame(&mut this.inner, cx)) {
-                Ok(true) => {}
-                Ok(false) if matches!(this.phase, Phase::Length) => {
-                    this.eof = true;
-                    return Poll::Ready(Ok(()));
-                }
-                result => {
+            let step = if matches!(this.phase, Phase::Length) && out.remaining() >= DIRECT_READ {
+                this.read_direct(cx, out)
+            } else {
+                this.body
+                    .poll_frame(&mut this.inner, cx)
+                    .map(|ready| match ready {
+                        Ok(true) => this.process_body(),
+                        Ok(false) if matches!(this.phase, Phase::Length) => {
+                            this.eof = true;
+                            Ok(())
+                        }
+                        Ok(false) => Err(io::ErrorKind::UnexpectedEof.into()),
+                        Err(e) => Err(e),
+                    })
+            };
+            match step {
+                Poll::Pending if delivered(out) => break,
+                Poll::Pending => return Poll::Pending,
+                Poll::Ready(Ok(())) if this.eof || out.remaining() == 0 => break,
+                Poll::Ready(Ok(())) => {}
+                Poll::Ready(Err(e)) => {
                     this.failed = true;
-                    return Poll::Ready(Err(result
-                        .err()
-                        .unwrap_or_else(|| io::ErrorKind::UnexpectedEof.into())));
+                    result = Err(e);
+                    break;
                 }
-            }
-            if let Err(e) = this.process_body() {
-                this.failed = true;
-                return Poll::Ready(Err(e));
-            }
-            if this.eof {
-                return Poll::Ready(Ok(()));
             }
         }
-        cx.waker().wake_by_ref();
-        Poll::Pending
+        if delivered(out) || this.eof {
+            return Poll::Ready(Ok(()));
+        }
+        if result.is_ok() {
+            cx.waker().wake_by_ref();
+            return Poll::Pending;
+        }
+        Poll::Ready(result)
     }
 }
 
@@ -224,12 +326,19 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for ClientStream<S> {
         if input.is_empty() {
             return Poll::Ready(Ok(0));
         }
-        let n = input.len().min(MAX_WRITE_PAYLOAD);
-        this.pending.reserve_exact(2 + TAG_LENGTH + n + TAG_LENGTH);
-        this.pending.extend_from_slice(&(n as u16).to_be_bytes());
-        let result = this.writer.seal(&mut this.pending).and_then(|_| {
+        // Several records go out in one write, as Xray's writer hands every
+        // record of one read to a single writev; each is the size it was.
+        let n = input.len().min(WRITE_BATCH_RECORDS * MAX_WRITE_PAYLOAD);
+        let records = n.div_ceil(MAX_WRITE_PAYLOAD);
+        this.pending
+            .reserve_exact(records * (2 + 2 * TAG_LENGTH) + n);
+        let result = input[..n].chunks(MAX_WRITE_PAYLOAD).try_for_each(|chunk| {
             let start = this.pending.len();
-            this.pending.extend_from_slice(&input[..n]);
+            this.pending
+                .extend_from_slice(&(chunk.len() as u16).to_be_bytes());
+            this.writer.seal_from(&mut this.pending, start)?;
+            let start = this.pending.len();
+            this.pending.extend_from_slice(chunk);
             this.writer.seal_from(&mut this.pending, start)
         });
         if let Err(e) = result {
@@ -246,6 +355,12 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for ClientStream<S> {
             return Poll::Ready(Err(io::ErrorKind::BrokenPipe.into()));
         }
         ready!(this.drain(cx))?;
+        if this.pending.capacity() > MAX_RECORD {
+            // A batch's room is not kept past the flush that sent it: a flow
+            // that went quiet holds no more than one record's, as before.
+            // Ciphertext only, so it is dropped without a wipe.
+            drop(std::mem::take(&mut *this.pending));
+        }
         let result = ready!(Pin::new(&mut this.inner).poll_flush(cx));
         if result.is_err() {
             this.failed = true;

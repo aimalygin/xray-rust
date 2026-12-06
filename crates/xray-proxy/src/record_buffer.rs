@@ -60,18 +60,31 @@ impl RecordBuffer {
         self.needed = needed;
     }
 
-    /// false is a clean boundary EOF; a partial frame is always an error.
-    pub(crate) fn poll_frame<S: AsyncRead + Unpin>(
-        &mut self,
-        inner: &mut S,
-        cx: &mut Context<'_>,
-    ) -> Poll<io::Result<bool>> {
-        if self.filled - self.start >= self.needed {
-            return Poll::Ready(Ok(true));
-        }
-        // A prefix plus the current body fits in the same allocation. Round
-        // by 64 bytes to avoid repeated growth for VMess's random padding.
-        // No eager full-record buffer, second plaintext buffer or global pool.
+    /// Takes the bytes read past the current frame's start: ciphertext only,
+    /// since the caller erased the plaintext it delivered. The buffer is empty
+    /// afterwards.
+    pub(crate) fn take_unread(&mut self) -> &[u8] {
+        let (start, filled) = (self.start, self.filled);
+        self.start = 0;
+        self.filled = 0;
+        &self.bytes[start..filled]
+    }
+
+    /// Starts a frame of `needed` bytes from the first bytes of it, read by
+    /// the caller. The buffer must be empty.
+    pub(crate) fn load(&mut self, bytes: &[u8], needed: usize) {
+        assert!(self.start == self.filled && bytes.len() < needed && needed <= MAX_FRAME);
+        self.needed = needed;
+        self.grow();
+        self.bytes[..bytes.len()].copy_from_slice(bytes);
+        self.start = 0;
+        self.filled = bytes.len();
+    }
+
+    /// A prefix plus the current body fits in the same allocation. Round
+    /// by 64 bytes to avoid repeated growth for VMess's random padding.
+    /// No eager full-record buffer, second plaintext buffer or global pool.
+    fn grow(&mut self) {
         let size = (self.needed + self.prefix)
             .next_multiple_of(64)
             .max(self.read_ahead)
@@ -81,6 +94,18 @@ impl RecordBuffer {
             self.bytes.reserve_exact(extra);
             self.bytes.resize(size, 0);
         }
+    }
+
+    /// false is a clean boundary EOF; a partial frame is always an error.
+    pub(crate) fn poll_frame<S: AsyncRead + Unpin>(
+        &mut self,
+        inner: &mut S,
+        cx: &mut Context<'_>,
+    ) -> Poll<io::Result<bool>> {
+        if self.filled - self.start >= self.needed {
+            return Poll::Ready(Ok(true));
+        }
+        self.grow();
         if self.start + self.needed > self.bytes.len() {
             self.bytes.copy_within(self.start..self.filled, 0);
             self.filled -= self.start;
