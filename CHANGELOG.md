@@ -10,6 +10,41 @@ long-term supported release series.
 
 ## Unreleased
 
+- An upload through Hysteria2, or through XHTTP over HTTP/3 in `stream-up`
+  or `stream-one` mode, holds less memory while it runs. Every byte written
+  to a QUIC connection stays in quinn's send buffer until the server
+  acknowledges it, up to the connection's send window, and that window never
+  went below 2 MiB; on a path whose congestion window is smaller, as on a
+  loopback or a slow uplink, the upload kept 2 MiB queued that the path could
+  not use. The floor is now 1 MiB, and 512 KiB on the constrained memory
+  class (`XRAY_TUN_PROFILE=mobile`, phones); the window still grows to twice
+  the congestion window and at most 10 MB, and a window an upload grew is
+  brought back toward the floor by the next upload's first sample instead of
+  being kept for the connection's life. Measured on macOS as `phys_footprint`
+  of the CLI against Xray-core v26.11.9 on loopback, peak during a 256 MiB
+  upload, two runs each: one Hysteria2 upload 7.0-7.1 MiB before and
+  5.0-5.2 MiB now (4.1-4.6 MiB on the constrained class, 6.7-7.0 before);
+  eight Hysteria2 uploads on one connection 10.7 MiB before and 8.5-8.6 MiB
+  now (6.3-8.0 MiB constrained, 10.5-10.8 before); one XHTTP H3 `stream-up`
+  upload 5.8-5.9 MiB before and 4.5-4.6 MiB now (4.0 MiB constrained, 5.8-5.9
+  before). An open connection is 2.5-3.1 MiB in every case. What the process
+  keeps 15 s after the upload is not changed: the allocator returns or keeps
+  the freed blocks from run to run (2.9-7.3 MiB before, 3.0-5.2 MiB now).
+  Uploads cost what they cost: instructions per GiB for one and eight
+  Hysteria2 uploads, one Hysteria2 download and one XHTTP H3 upload differ
+  from main by -1.6% to +1.5% (medians of five interleaved runs), where the
+  same binary under another name differs by -2.5% to +0.7%. Behind a 100 ms
+  round trip a 4 MiB Hysteria2 upload on a fresh connection takes 0.81 s as
+  before (0.82-0.83 s on the constrained class, 0.81-0.82 before) and a 64
+  MiB one 1.84-1.85 s, 1.85 before (1.85-1.89 s constrained, 1.84-1.85
+  before):
+  the congestion window, not the floor, sets the pace while it grows. Not
+  changed: XHTTP H3 `packet-up` uploads, the default with plain TLS, whose
+  memory is the posts being assembled rather than quinn's buffer; MASQUE
+  and DNS over QUIC, which keep a fixed 2 MiB send window; the 10 MB
+  ceiling; how much one write hands quinn (writes of at most 16 KiB lowered
+  the peak by another megabyte but left it allocated after the upload).
+
 - A burst of parallel transfers through a SOCKS, HTTP, `dokodemo-door` or
   transparent-proxy inbound, or through a reverse session, no longer stays in
   the process's memory. Each relay direction that moves bulk borrows a 128 KiB
