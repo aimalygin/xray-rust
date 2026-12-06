@@ -374,8 +374,8 @@ where
     fn read_ready_records(&mut self, cx: &mut Context<'_>, output: &mut ReadBuf<'_>, stop: usize) {
         while output.filled().len() < stop {
             match self.session.reader().into_first_chunk() {
-                // The peer's `close_notify`, or the carrier's end of file:
-                // the next read reports it.
+                // The peer's `close_notify`: the session wants no more
+                // reads, and the next one reports the end.
                 Ok([]) => return,
                 Ok(chunk) => {
                     let len = chunk.len().min(stop - output.filled().len());
@@ -384,13 +384,19 @@ where
                     continue;
                 }
                 Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
-                Err(_) => return,
+                // A carrier that ended without `close_notify`: the next read
+                // reports it without reading the carrier again.
+                Err(error) => {
+                    self.read_error.get_or_insert(error);
+                    return;
+                }
             }
             if self.read_error.is_some() || !self.session.wants_read() {
                 return;
             }
             match self.read_io(cx) {
-                Poll::Ready(Ok(0)) | Poll::Pending => return,
+                Poll::Pending => return,
+                // At the carrier's end the session's verdict is the next chunk.
                 Poll::Ready(Ok(_)) => {}
                 // Take what the records before it held, then stop.
                 Poll::Ready(Err(error)) => self.read_error = Some(error),
@@ -1177,6 +1183,100 @@ mod tests {
         let read = client.read(&mut output).await.expect("the plaintext first");
         assert_eq!(&output[..read], b"onetwo");
         assert_eq!(client.read(&mut output).await.expect("then the end"), 0);
+    }
+
+    /// A carrier that counts the reads it is asked for after it reported its
+    /// end.
+    struct EndCountingCarrier {
+        io: DuplexStream,
+        ended: bool,
+        reads_after_end: Arc<Mutex<usize>>,
+    }
+
+    impl AsyncRead for EndCountingCarrier {
+        fn poll_read(
+            self: Pin<&mut Self>,
+            cx: &mut Context<'_>,
+            output: &mut ReadBuf<'_>,
+        ) -> Poll<io::Result<()>> {
+            let this = self.get_mut();
+            if this.ended {
+                *this.reads_after_end.lock().unwrap() += 1;
+            }
+            let before = output.filled().len();
+            ready!(Pin::new(&mut this.io).poll_read(cx, output))?;
+            this.ended |= output.filled().len() == before;
+            Poll::Ready(Ok(()))
+        }
+    }
+
+    impl AsyncWrite for EndCountingCarrier {
+        fn poll_write(
+            self: Pin<&mut Self>,
+            cx: &mut Context<'_>,
+            input: &[u8],
+        ) -> Poll<io::Result<usize>> {
+            Pin::new(&mut self.get_mut().io).poll_write(cx, input)
+        }
+
+        fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+            Pin::new(&mut self.get_mut().io).poll_flush(cx)
+        }
+
+        fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+            Pin::new(&mut self.get_mut().io).poll_shutdown(cx)
+        }
+    }
+
+    /// The end of the session is the session's verdict on what it has, not
+    /// a second read of a carrier that already ended: one that answered
+    /// `Pending` there would hang the stream.
+    #[tokio::test]
+    async fn the_end_after_records_is_reported_without_reading_the_carrier_again() {
+        for close_notify in [false, true] {
+            let (client, server) = configs(TLS12_AND_TLS13);
+            let (client_io, server_io) = duplex(64 * 1024);
+            let server = tokio::spawn(TlsAcceptor::from(server).accept(server_io));
+            let reads_after_end = Arc::new(Mutex::new(0));
+            let carrier = EndCountingCarrier {
+                io: client_io,
+                ended: false,
+                reads_after_end: reads_after_end.clone(),
+            };
+            let mut client = ClientTlsStream::connect(client, server_name(), carrier)
+                .await
+                .expect("client handshake");
+            let mut server = server
+                .await
+                .expect("server task")
+                .expect("server handshake");
+            for part in [&b"one"[..], b"two"] {
+                server.write_all(part).await.expect("write");
+                server.flush().await.expect("flush");
+            }
+            if close_notify {
+                server.shutdown().await.expect("server shutdown");
+            }
+            drop(server);
+
+            let mut output = [0; 1024];
+            let read = client.read(&mut output).await.expect("the plaintext first");
+            assert_eq!(&output[..read], b"onetwo");
+            let end = client.read(&mut output).await;
+            if close_notify {
+                assert_eq!(end.expect("a clean end"), 0);
+            } else {
+                assert_eq!(
+                    end.expect_err("a truncated session").kind(),
+                    io::ErrorKind::UnexpectedEof
+                );
+            }
+            assert_eq!(
+                *reads_after_end.lock().unwrap(),
+                0,
+                "close_notify: {close_notify}"
+            );
+        }
     }
 
     /// Until the alignment is released a read returns one record, whatever
