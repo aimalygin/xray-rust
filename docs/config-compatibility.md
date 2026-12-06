@@ -413,30 +413,28 @@ them. An open flow that is idle holds no buffer.
   way at most, 2 KiB for a short exchange, and are given back in the same
   five to ten seconds.
 
-Memory of 16 KiB and more is a mapping of its own on unix and leaves the
-process when it is given up; less is a block of the allocator's. The stack
-keeps up to eight receive buffers of flows that are gone for the flows that
-come next, each no more than a flow with the initial 64 KiB window wrote
-to, and gives up those no flow takes between two looks.
+Memory of 16 KiB and more is a mapping of its own on unix: zero when a flow
+takes it, and gone from the process when the flow gives it up. Less is a
+block of the allocator's.
 
 Through 0.11.0 every flow had both buffers at their full size from its first
 byte until it closed, and each pipe grew to 256 KiB under a transfer and
 stayed. Measured on macOS as `phys_footprint` of the CLI, which is 2.2 MiB
 idle, against Xray-core v26.11.9's WireGuard server on a loopback, eight
-flows of 16 MiB each, two runs of each binary:
+flows of 16 MiB each, two or three runs of each binary:
 
 | Footprint, MiB | 0.11.0 | 0.12.0 |
 | --- | --- | --- |
 | Eight flows open, nothing sent | 2.7 | 2.7 |
-| Uploads, `Desktop` limits: at the highest | 14.4 | 6.0 to 6.4 |
-| 12 s after they end, flows open | 13.6 to 13.7 | 3.7 |
+| Uploads, `Desktop` limits: at the highest | 14.4 | 6.1 to 6.2 |
+| 12 s after they end, flows open | 13.6 to 13.7 | 3.6 to 3.8 |
 | 30 s after the flows close | 13.6 to 13.7, once 3.0 | 3.5 to 3.6 |
-| Uploads, `Mobile` limits: at the highest | 8.2 to 8.6 | 6.0 to 6.4 |
-| 12 s after they end, flows open | 7.5 to 7.8 | 3.6 |
-| 30 s after the flows close | 7.8 or 3.0 | 3.5 |
-| Downloads: at the highest | 4.5 | 3.8 |
-| 12 s after they end, flows open | 4.5 | 3.3 |
-| 30 s after the flows close | 4.5, once 3.1 | 3.0 |
+| Uploads, `Mobile` limits: at the highest | 8.2 to 8.6 | 6.1 to 6.6 |
+| 12 s after they end, flows open | 7.5 to 7.8 | 3.7 to 3.8 |
+| 30 s after the flows close | 7.8 or 3.0 | 3.5 to 3.7 |
+| Downloads: at the highest | 4.5 | 3.8 to 4.0 |
+| 12 s after they end, flows open | 4.5 | 3.4 to 3.5 |
+| 30 s after the flows close | 4.5, once 3.1 | 3.0 to 3.1 |
 | Downloads read two seconds late: at the highest | 6.3 to 6.6 | 5.3 to 5.4 |
 | 12 s after they end, flows open | 5.8 to 6.2 | 4.4 to 4.5 |
 | 30 s after the flows close | 6.2 or 3.0 | 3.0 |

@@ -287,13 +287,6 @@ impl Rig {
         });
     }
 
-    fn receive_ring(&self, index: usize) -> usize {
-        let Some(Entry::Tcp(flow)) = self.stack.flows.get(&(index as u64 + 1)) else {
-            panic!("the flow is open");
-        };
-        flow.receive_ring.address()
-    }
-
     /// The flow's socket and its own record, which agree on the ring.
     fn send_ring(&self, index: usize) -> usize {
         let Some(Entry::Tcp(flow)) = self.stack.flows.get(&(index as u64 + 1)) else {
@@ -550,40 +543,25 @@ fn ring_sizes_follow_the_queue() {
 }
 
 #[test]
-fn the_receive_ring_of_a_flow_that_is_gone_serves_the_next_and_goes_if_none_comes() {
-    let mut rig = Rig::new(256 * 1024, 3);
+fn a_flow_that_goes_with_its_rings_leaves_the_stack_nothing_to_look_at() {
+    let mut rig = Rig::new(256 * 1024, 2);
     let (first, mut app) = rig.open();
     rig.write(&mut app, b"request");
     rig.answers[0].extend(b"answer");
     assert_eq!(rig.read(&mut app, 6), b"answer");
-    let ring = rig.receive_ring(first);
-    assert!(rig.stack.spare_receive_rings.is_empty());
+    // It goes while it has a send ring and memory in its pipes.
+    assert_ne!(rig.send_ring(first), 0);
+    assert!(rig.stack.buffer_review.is_some());
     rig.close(first, app);
-    assert_eq!(rig.stack.spare_receive_rings.len(), 1);
+    rig.look();
+    assert!(rig.stack.buffer_review.is_none());
 
-    // The next flow has it, and reads its own bytes from it.
+    // The next flow's rings are its own, and it reads its own bytes.
     let (second, mut app) = rig.open();
-    assert_eq!(rig.receive_ring(second), ring);
-    assert!(rig.stack.spare_receive_rings.is_empty());
+    assert_eq!(rig.send_ring(second), 0);
     rig.answers[1].extend(pattern(5, 0..3000));
     assert!(rig.read(&mut app, 3000) == pattern(5, 0..3000));
     rig.close(second, app);
-    assert_eq!(rig.stack.spare_receive_rings.len(), 1);
-    assert!(rig.stack.buffer_review.is_some());
-
-    // No flow comes for it between two looks.
     rig.look();
-    assert_eq!(rig.stack.spare_receive_rings.len(), 1);
-    rig.look();
-    assert!(rig.stack.spare_receive_rings.is_empty());
     assert!(rig.stack.buffer_review.is_none());
-
-    // A flow that took a bulk download had its window opened, and may have
-    // written to all of its ring: that one is not kept.
-    let (third, mut app) = rig.open();
-    assert_ne!(rig.receive_ring(third), 0);
-    rig.answers[2].extend(pattern(6, 0..200_000));
-    assert!(rig.read(&mut app, 200_000) == pattern(6, 0..200_000));
-    rig.close(third, app);
-    assert!(rig.stack.spare_receive_rings.is_empty());
 }
