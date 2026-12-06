@@ -10,6 +10,30 @@ long-term supported release series.
 
 ## Unreleased
 
+- A download over TLS or REALITY costs a sixth less CPU. A read of a TLS
+  session returned the plaintext of one record (at most 16 KiB) whatever
+  room the relay had, so the relay sent each record on by itself; it now also
+  takes the records that are already in the socket, up to the room it has or
+  64 KiB, and stops as soon as the socket has nothing more, so a small reply
+  is not held back. Reads beneath a Vision flow still stop at each record
+  until Vision resolves to `End`, so the cleartext after `Direct` is never
+  taken by the session. A failure or end of the session met after some
+  records is reported by the next read, after their plaintext. Measured on
+  macOS against Xray-core v26.11.9, one flow of 1 GiB, instructions of the
+  CLI per GiB (an identical copy of the old binary differs by 0.2% or less):
+  VLESS+REALITY+Vision download 6,194 -> 5,209 M (-16%) with half the system
+  calls (240 k -> 121 k per GiB), the same in both directions at once
+  4,823 -> 4,218 M (-13%), Trojan over TLS download 6,210 -> 5,082 M (-18%),
+  VLESS over TLS download 6,176 -> 5,201 M (-16%) and with eight flows
+  5,632 -> 4,520 M (-20%, 198 k -> 83 k system calls per GiB). Uploads and
+  the cost of a 1 KiB request and its reply (about 155 k instructions and
+  7.3 system calls) do not change. The relay's lent 128 KiB buffer is filled
+  further while a download runs: a REALITY download's peak footprint is
+  about 90 KiB higher with one flow (2.60 -> 2.69 MiB) and 0.5 MiB higher
+  with eight (3.62 -> 4.10 MiB); without the 64 KiB bound it was 0.2 and
+  0.9 MiB, for 0.1 to 1.6% fewer instructions than with it. Idle connections
+  hold nothing more. The copy of each record inside the TLS library is
+  unchanged.
 - A Hysteria2 upload holds about 2 MiB less at its peak. Every byte written
   to a QUIC connection stays in quinn's send buffer until the server
   acknowledges it, up to the connection's send window, and that window never

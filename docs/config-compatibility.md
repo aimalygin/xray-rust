@@ -1218,7 +1218,9 @@ under `proxySettings` — while the uplink stays inside the session until this
 side sends its own `Direct`. Until then, reads beneath a Vision flow stop at
 TLS record boundaries so the outer session never consumes the cleartext that
 follows its last record; a flow without Vision, or one that resolves to
-`End`, drops that alignment.
+`End`, drops that alignment. A read of a session without it returns the
+plaintext of every record already received, up to 64 KiB, rather than of one
+record; a read of an aligned session returns at most one record.
 
 Since `0.6` the parser also accepts bounded
 `mlkem768x25519plus.{native|xorpub|random}.{1rtt|0rtt}` configurations with one
