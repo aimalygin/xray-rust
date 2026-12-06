@@ -18,7 +18,7 @@ use tokio::time::timeout;
 use xray_proxy::hysteria::{decode_tcp_request, decode_udp_message};
 use xray_routing::{Network, Target, TargetAddr};
 use xray_transport::hysteria::{HysteriaClient, HysteriaConfig, HysteriaError};
-use xray_transport::{set_memory_class, MemoryClass, SocketHandle, SocketProtector, TlsConnector};
+use xray_transport::{SocketHandle, SocketProtector, TlsConnector};
 
 #[derive(Clone, Copy)]
 enum Mode {
@@ -544,13 +544,15 @@ async fn rebind_protection_failure_closes_live_connection() {
     assert_eq!(protector.0.load(Ordering::SeqCst), 2);
 }
 
-/// Bytes one upload may leave unacknowledged in quinn's send buffer before
-/// its writes wait: the connection's send window. The peer acknowledges
-/// nothing while this single-threaded runtime is busy writing, so the figure
-/// is quinn's own count of buffered bytes (the TCP request header included),
-/// not anything an allocator or the peer holds.
-async fn bytes_written_before_the_window_fills(class: MemoryClass) -> usize {
-    set_memory_class(Some(class));
+/// An upload leaves at most the connection's send window unacknowledged in
+/// quinn's send buffer before its writes wait, and that window opens at
+/// 1 MiB (2 MiB before 0.12.0). The peer acknowledges nothing while this
+/// single-threaded runtime is busy writing, so the figure is quinn's own
+/// count of buffered bytes (the TCP request header included), not anything
+/// an allocator or the peer holds.
+#[tokio::test]
+async fn an_upload_buffers_at_most_the_send_window_floor() {
+    const KIB: usize = 1024;
     let (server, tls) = Mock::start(Mode::Sink);
     let client = HysteriaClient::connect(server.config(), &tls)
         .await
@@ -567,22 +569,9 @@ async fn bytes_written_before_the_window_fills(class: MemoryClass) -> usize {
     })
     .await;
     client.close();
-    written
-}
-
-#[tokio::test]
-async fn an_upload_buffers_at_most_the_send_window_floor_of_its_memory_class() {
-    const KIB: usize = 1024;
-    let standard = bytes_written_before_the_window_fills(MemoryClass::Standard).await;
-    let constrained = bytes_written_before_the_window_fills(MemoryClass::Constrained).await;
-    set_memory_class(None);
     // The TCP request header may still wait for its acknowledgement.
     assert!(
-        (1024 * KIB - 4 * KIB..=1024 * KIB).contains(&standard),
-        "Standard buffered {standard} bytes"
-    );
-    assert!(
-        (512 * KIB - 4 * KIB..=512 * KIB).contains(&constrained),
-        "Constrained buffered {constrained} bytes"
+        (1024 * KIB - 4 * KIB..=1024 * KIB).contains(&written),
+        "the upload buffered {written} bytes"
     );
 }

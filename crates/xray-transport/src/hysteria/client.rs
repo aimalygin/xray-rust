@@ -18,7 +18,7 @@ use zeroize::Zeroizing;
 use crate::quic_congestion::ControllerSwitch;
 use crate::stream::{
     configure_quic_datagram_socket, connect_quic_transport_with_datagrams, H3ConnectConfig,
-    H3Error, H3QuicConfig, QuicSendWindow,
+    H3Error, H3QuicConfig, QuicSendWindow, QUIC_SEND_WINDOW_FLOOR,
 };
 use crate::{TlsClientConfig, TlsConnector, TransportError};
 
@@ -456,8 +456,7 @@ impl HysteriaClient {
             }
             _ => HysteriaError::Connect,
         })?;
-        let send_window = QuicSendWindow::new(crate::memory_class());
-        connection.set_send_window(send_window.floor());
+        connection.set_send_window(QUIC_SEND_WINDOW_FLOOR);
         let mut pending = Connecting {
             endpoint: Some(endpoint),
             connection,
@@ -511,7 +510,7 @@ impl HysteriaClient {
         let rebind = Arc::new(RebindRequest::default());
         let shared = Arc::new(Shared {
             connection: Mutex::new(Some(pending.connection.clone())),
-            send_window,
+            send_window: QuicSendWindow::new(),
             endpoint: Mutex::new(pending.endpoint.take()),
             auth_sender: Mutex::new(Some(sender)),
             h3_driver: pending.driver.take().expect("started H3 driver"),

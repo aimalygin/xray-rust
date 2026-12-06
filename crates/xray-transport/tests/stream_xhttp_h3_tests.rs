@@ -751,8 +751,7 @@ async fn slow_path_uploads_buffer_only_their_share_of_the_send_budget() {
     // The server grants 16 MiB of stream credit, but a 100 ms round trip keeps
     // the congestion window small, so accepted bytes wait in the client's own
     // QUIC send buffer. quinn's default window let one request buffer 10 MB;
-    // a lone upload keeps the 1 MiB floor of a Standard host (2 MiB before
-    // 0.12.0) and grows only with its congestion window.
+    // a lone upload keeps 2 MiB and grows only with its congestion window.
     let (client_tls, server_addr, server) = server_with_options(Some(16 * 1024 * 1024)).await;
     let (relay_addr, relay) = udp_delay_relay(server_addr, Duration::from_millis(50)).await;
     let client = connect_h3(H3ConnectConfig {
@@ -793,19 +792,20 @@ async fn slow_path_uploads_buffer_only_their_share_of_the_send_budget() {
         }
     }
     assert!(
-        accepted >= 3 * 1024 * 1024 / 4,
+        accepted >= 3 * 1024 * 1024 / 2,
         "the initial window must still be usable: {accepted} bytes"
     );
     assert!(
-        accepted < 3 * 1024 * 1024 / 2,
+        accepted < 3 * 1024 * 1024,
         "a slow-path upload buffered {accepted} bytes"
     );
     handler.abort();
     relay.abort();
 
     // Sixteen uploads, each with its own connection and a 400 ms round trip,
-    // share the budget: each keeps its 1 MiB share, about 16 MiB in all,
-    // where every connection used to keep 2 MiB (32 MiB).
+    // share the budget. The first to sample take up to 2 MiB before the rest
+    // count, and each narrows to its 1 MiB share at its next sample: about
+    // 16 MiB in all, where every connection used to keep 2 MiB (32 MiB).
     const UPLOADS: usize = 16;
     let holder = tokio::spawn({
         let server = server.clone();

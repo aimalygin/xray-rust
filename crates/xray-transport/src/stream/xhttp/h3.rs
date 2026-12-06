@@ -683,67 +683,55 @@ impl H3ConnectionDriver {
 /// Bytes a QUIC connection may hold written but not yet acknowledged. quinn's
 /// default is 10 MB per connection; with one connection per XHTTP H3 request,
 /// a slow uplink made that 10 MB of memory per upload. The transport config
-/// starts every connection here; Hysteria and XHTTP then set their own.
+/// starts every connection here; Hysteria then sets [`QUIC_SEND_WINDOW_FLOOR`].
 pub(crate) const QUIC_INITIAL_SEND_WINDOW: u64 = 2 * 1024 * 1024;
-/// High bandwidth-delay paths may still grow to quinn's former 10 MB.
-pub(crate) const QUIC_MAX_SEND_WINDOW: u64 = 10_000_000;
-/// Uploaded bytes between send-window growth samples.
-pub(crate) const QUIC_SEND_WINDOW_SAMPLE_BYTES: usize = 1024 * 1024;
-
-/// The send window an uploading connection never goes below.
+/// The send window a Hysteria connection never goes below.
 ///
 /// Every written byte stays in quinn's send buffer until it is acknowledged,
 /// so the window is the upload's memory. On a path where twice the
 /// congestion window is smaller, as on a loopback or a slow uplink, the
-/// window stays at this floor; a 2 MiB floor held 2 MiB per uploading
-/// connection that such a path could not use.
-pub(crate) fn quic_send_window_floor(class: MemoryClass) -> u64 {
-    match class {
-        MemoryClass::Standard => 1024 * 1024,
-        MemoryClass::Constrained => 512 * 1024,
-    }
-}
+/// window stays at this floor, and a 2 MiB floor held 2 MiB per uploading
+/// connection that such a path could not use. A Hysteria upload costs the
+/// same instructions per byte at 1 MiB as at 2 MiB; at 512 KiB it measured
+/// 1.2% more and a slower start behind a 100 ms round trip. An XHTTP H3
+/// upload, which writes in pieces of 16 KiB, measured 1.7% more at 1 MiB and
+/// 3.4% more at 512 KiB, so it keeps [`QUIC_INITIAL_SEND_WINDOW`].
+pub(crate) const QUIC_SEND_WINDOW_FLOOR: u64 = 1024 * 1024;
+/// High bandwidth-delay paths may still grow to quinn's former 10 MB.
+pub(crate) const QUIC_MAX_SEND_WINDOW: u64 = 10_000_000;
+/// Uploaded bytes between send-window samples.
+pub(crate) const QUIC_SEND_WINDOW_SAMPLE_BYTES: usize = 1024 * 1024;
 
-/// One connection's send window, twice its congestion window between the
-/// class floor and 10 MB.
+/// One Hysteria connection's send window: twice its congestion window,
+/// between [`QUIC_SEND_WINDOW_FLOOR`] and [`QUIC_MAX_SEND_WINDOW`].
 #[derive(Debug)]
-pub(crate) struct QuicSendWindow {
-    window: AtomicU64,
-    floor: u64,
-}
+pub(crate) struct QuicSendWindow(AtomicU64);
 
 impl QuicSendWindow {
-    pub(crate) fn new(class: MemoryClass) -> Self {
-        let floor = quic_send_window_floor(class);
-        Self {
-            window: AtomicU64::new(floor),
-            floor,
-        }
-    }
-
-    pub(crate) fn floor(&self) -> u64 {
-        self.floor
+    pub(crate) fn new() -> Self {
+        Self(AtomicU64::new(QUIC_SEND_WINDOW_FLOOR))
     }
 
     /// Called after another sample of uploaded bytes, never from an idle
-    /// timer: an idle window holds nothing, and the next upload's first
-    /// sample brings a window an earlier upload grew back toward the floor.
+    /// timer: an idle window holds nothing. A sample can lower the window as
+    /// well as raise it, so a path that slowed does not keep queued what its
+    /// faster stretch allowed.
     pub(crate) fn track(&self, connection: &quinn::Connection) {
         let target = connection
             .stats()
             .path
             .cwnd
             .saturating_mul(2)
-            .clamp(self.floor, QUIC_MAX_SEND_WINDOW);
-        if target != self.window.load(Ordering::Relaxed) {
+            .clamp(QUIC_SEND_WINDOW_FLOOR, QUIC_MAX_SEND_WINDOW);
+        if target != self.0.load(Ordering::Relaxed) {
             connection.set_send_window(target);
-            self.window.store(target, Ordering::Relaxed);
+            self.0.store(target, Ordering::Relaxed);
         }
     }
 }
 
-/// Bytes the send windows of uploading XHTTP H3 connections share: sixteen
-/// uploads keep the 1 MiB floor a lone one has.
+/// Bytes the send windows of uploading XHTTP H3 connections share: eight
+/// uploads keep the 2 MiB a lone one has.
 const XHTTP_SEND_BUDGET: u64 = 16 * 1024 * 1024;
 /// A constrained host shares a quarter as much and never grows past it.
 const CONSTRAINED_XHTTP_SEND_BUDGET: u64 = 4 * 1024 * 1024;
@@ -764,12 +752,12 @@ static XHTTP_UPLOADS: TransferActivity = TransferActivity::new();
 /// drained slower than they wrote filled every one: 71 MiB of a 95 MiB heap
 /// waited in QUIC send buffers, while their congestion windows (243 KB
 /// median) could send a fraction of it. While `n` connections upload, each
-/// now keeps an `n`th of the budget, between 128 KiB and the class floor of
-/// [`quic_send_window_floor`], and grows toward twice its congestion window
-/// up to an `n`th of 10 MB. A lone upload keeps the floor to 10 MB range: a
-/// single fast loopback upload has less than 128 KiB in flight, but a window
-/// that small cost it 12–32% more CPU per byte. Eight lossless uploads
-/// sharing 8 MiB cost 2–4% more CPU per byte than with 2 MiB each.
+/// now keeps an `n`th of the budget, between 128 KiB and 2 MiB, and grows
+/// toward twice its congestion window up to an `n`th of 10 MB. A lone upload
+/// keeps the former 2 MiB to 10 MB range: a single fast loopback upload has
+/// less than 128 KiB in flight, but a window that small cost it 12–32% more
+/// CPU per byte. Eight lossless uploads sharing 8 MiB cost 2–4% more CPU
+/// per byte than with 2 MiB each.
 struct XhttpSendWindow {
     window: AtomicU64,
     /// The activity period in which this connection last counted.
@@ -814,7 +802,7 @@ fn xhttp_send_window(cwnd: u64, uploading: u64, class: MemoryClass) -> u64 {
         MemoryClass::Standard => (XHTTP_SEND_BUDGET, QUIC_MAX_SEND_WINDOW),
         MemoryClass::Constrained => (CONSTRAINED_XHTTP_SEND_BUDGET, CONSTRAINED_XHTTP_SEND_BUDGET),
     };
-    let floor = (budget / uploading).clamp(XHTTP_MIN_SEND_WINDOW, quic_send_window_floor(class));
+    let floor = (budget / uploading).clamp(XHTTP_MIN_SEND_WINDOW, QUIC_INITIAL_SEND_WINDOW);
     let cap = (ceiling / uploading).max(floor);
     cwnd.saturating_mul(2).clamp(floor, cap)
 }
@@ -2574,22 +2562,25 @@ mod send_window_tests {
     const MIB: u64 = 1024 * 1024;
 
     #[test]
-    fn one_upload_starts_at_the_class_floor_and_grows_with_its_congestion_window() {
+    fn one_upload_keeps_the_former_window_range() {
         let window = |cwnd| xhttp_send_window(cwnd, 1, MemoryClass::Standard);
-        assert_eq!(window(64 * 1024), MIB);
+        assert_eq!(window(64 * 1024), 2 * MIB);
         assert_eq!(window(3_000_000), 6_000_000);
         assert_eq!(window(8_000_000), QUIC_MAX_SEND_WINDOW);
-        assert_eq!(xhttp_send_window(64 * 1024, 0, MemoryClass::Standard), MIB);
+        assert_eq!(
+            xhttp_send_window(64 * 1024, 0, MemoryClass::Standard),
+            2 * MIB
+        );
     }
 
     #[test]
     fn concurrent_uploads_split_the_budget_and_the_ceiling() {
         let window = |cwnd, uploading| xhttp_send_window(cwnd, uploading, MemoryClass::Standard);
         assert_eq!(window(1_500_000, 2), 3_000_000);
-        assert_eq!(window(0, 4), MIB);
+        assert_eq!(window(0, 4), 2 * MIB);
         assert_eq!(window(u64::MAX, 4), 2_500_000);
-        assert_eq!(window(0, 8), MIB);
-        assert_eq!(window(u64::MAX, 8), 1_250_000);
+        assert_eq!(window(0, 8), 2 * MIB);
+        assert_eq!(window(u64::MAX, 8), 2 * MIB);
         assert_eq!(window(0, 16), MIB);
         assert_eq!(window(0, 32), 512 * 1024);
         assert_eq!(window(u64::MAX, 32), 512 * 1024);
@@ -2597,13 +2588,12 @@ mod send_window_tests {
     }
 
     #[test]
-    fn a_constrained_host_starts_lower_and_never_grows_past_its_budget() {
+    fn a_constrained_host_shares_half_and_never_grows_past_it() {
         let window = |cwnd, uploading| xhttp_send_window(cwnd, uploading, MemoryClass::Constrained);
-        assert_eq!(window(0, 1), 512 * 1024);
+        assert_eq!(window(0, 1), 2 * MIB);
         assert_eq!(window(u64::MAX, 1), 4 * MIB);
         assert_eq!(window(u64::MAX, 2), 2 * MIB);
         assert_eq!(window(u64::MAX, 8), 512 * 1024);
-        assert_eq!(window(0, 16), 256 * 1024);
     }
 
     #[test]
