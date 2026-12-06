@@ -195,10 +195,26 @@ full size when the bridge reads the client's first data, the send buffer to
 what it read at its own size, so a flow waiting for its remote keeps no read
 buffer. The upload side keeps the buffer it coalesces chunks in while the
 client keeps uploading, and gives it back after a second without a chunk. A
-freedom UDP flow reads its replies through the stack as well. With these an
-idle TUN TCP flow holds about 80 KiB of heap, 64 KiB of it the socket's two
-buffers, against about 146 KiB before, and a flow that has carried nothing
-about 24 KiB (`crates/xray-core-rs/tests/tun_flow_memory.rs` measures both).
+freedom UDP flow reads its replies through the stack as well.
+
+The task of a TCP flow is its relay and nothing else. What opens a flow
+(sniffing, routing, the outbound's dial and every handshake on its way) is a
+future of about 10 KiB; it is boxed, and the box is freed when the relay
+starts. The relay keeps what it uses of the runtime, three handles and the
+upload policy, and not the runtime context, which is half a KiB and holds
+copies of the inbound's tag and sniffing settings. The task is 2.3 KiB,
+where it was the 10.2 KiB of the open for as long as the flow lived (12 KiB
+in the size the allocator of macOS and iOS has for it). A flow under an
+admission callback has a task of 0.8 KiB beside its bridge, where the task
+held the bridge twice (21 KiB).
+
+With these an idle TUN TCP flow holds about 72 KiB of heap, 64 KiB of it the
+socket's two buffers; one that has been quiet for a few seconds, and has
+given back its send buffer, about 40 KiB; and one that has carried nothing
+about 16 KiB. They were 80, 48 and 24 KiB while the task kept the size of
+the open, and an idle flow about 146 KiB before it stopped keeping a read
+buffer (`crates/xray-core-rs/tests/tun_flow_memory.rs` measures the three and
+holds them to 76, 44 and 20 KiB).
 
 The smoltcp device computes IPv4 and TCP checksums for what it sends but does
 not verify them on what the host writes, as Xray-core's TUN inbound verifies

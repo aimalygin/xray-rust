@@ -286,20 +286,26 @@ fn profile_from_env() -> (TunRuntimeProfile, &'static str) {
 
 /// Upper bound the runtime's heap per idle TCP flow is held to. It measured
 /// 146 KiB in a release build while every flow kept a 64 KiB download
-/// buffer, and 80 KiB without it, 64 KiB of which are the smoltcp socket's
-/// receive and send buffers.
-const IDLE_TCP_FLOW_HEAP_LIMIT: isize = 96 * 1024;
+/// buffer, 80.5 KiB without it while the flow's task was as large as the
+/// open that made it (10.2 KiB), and 72.5 KiB (71.7 on Linux) since the task
+/// is the relay (2.3 KiB). 64 KiB of it are the smoltcp socket's receive and
+/// send buffers; about 1 KiB is this test's own, the server's task and
+/// socket for the flow.
+const IDLE_TCP_FLOW_HEAP_LIMIT: isize = 76 * 1024;
 
 /// Upper bound for a flow that has carried nothing: its socket keeps the
 /// 8 KiB receive buffer it starts with and has no send buffer. It measured
-/// about 24 KiB in a release build; with the two full buffers it would be
-/// about 80 KiB.
-const SILENT_TCP_FLOW_HEAP_LIMIT: isize = 32 * 1024;
+/// 24.1 KiB with the task as large as the open and measures 16.1 KiB (15.5
+/// on Linux) with the relay alone; with the two full buffers it would be
+/// about 72 KiB.
+const SILENT_TCP_FLOW_HEAP_LIMIT: isize = 20 * 1024;
 
 /// Upper bound for a flow that carried data and has then been quiet for a few
 /// seconds: the runtime has given back its 32 KiB send buffer, and it keeps
-/// its receive buffer, whose advertised window cannot be taken back.
-const QUIET_TCP_FLOW_HEAP_LIMIT: isize = 64 * 1024;
+/// its receive buffer, whose advertised window cannot be taken back. It
+/// measured 48.0 KiB with the task as large as the open and measures 40.0 KiB
+/// (39.2 on Linux) with the relay alone.
+const QUIET_TCP_FLOW_HEAP_LIMIT: isize = 44 * 1024;
 
 /// Longer than the runtime waits before it gives back a quiet flow's send
 /// buffer.

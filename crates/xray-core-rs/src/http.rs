@@ -13,6 +13,7 @@ use xray_transport::TransportDialer;
 use crate::dns::RuntimeDnsResolvers;
 use crate::http_forward::{forward_plain_request, ForwardContext};
 use crate::policy::{accept_error_wants_backoff, AcceptBackoff, EffectivePolicy};
+use crate::socks::Established;
 use crate::{ConnectionRegistry, OutboundRouter, RuntimeLogger};
 
 /// Xray's answer to `CONNECT`, byte for byte, sent before routing.
@@ -92,7 +93,7 @@ pub async fn serve_http_listener(
                 let sniffing = sniffing.clone();
                 let runtime_logger = runtime_logger.clone();
                 let connection_registry = Arc::clone(&connection_registry);
-                connections.spawn(async move {
+                connections.spawn(crate::socks::serve_connection(async move {
                     serve_http_proxy_connection(
                         stream,
                         tokio::time::Instant::now() + policy.handshake,
@@ -106,8 +107,8 @@ pub async fn serve_http_listener(
                         policy,
                         runtime_logger,
                         connection_registry,
-                    ).await;
-                });
+                    ).await
+                }));
             }
             joined = connections.join_next(), if !connections.is_empty() => {
                 let _ = joined;
@@ -146,29 +147,32 @@ pub(crate) async fn serve_http_proxy_connection(
     policy: EffectivePolicy,
     runtime_logger: RuntimeLogger,
     connection_registry: Arc<ConnectionRegistry>,
-) {
+) -> Option<Established> {
     loop {
         let Ok(Ok(head)) =
             tokio::time::timeout_at(deadline, read_http_request_head(&mut inbound)).await
         else {
             drain_arrived(&inbound);
-            return;
+            return None;
         };
         let Some(user) =
             accounts.basic_user(head.proxy_authorization.as_deref().map(Vec::as_slice))
         else {
             let _ = inbound.write_all(HTTP_PROXY_AUTH_REQUIRED).await;
-            return;
+            return None;
         };
         if let Some(target) = head.connect_target() {
             let Ok(target) = target else {
                 drain_arrived(&inbound);
-                return;
+                return None;
             };
             if inbound.write_all(HTTP_CONNECT_ESTABLISHED).await.is_err() {
-                return;
+                return None;
             }
-            crate::socks::handle_socks_connect::<false>(
+            // Boxed, so that a connection that carries plain requests, which
+            // holds this future for as long as it is kept alive, has no room
+            // in it for a tunnel it never makes.
+            return Box::pin(crate::socks::handle_socks_connect::<false>(
                 inbound,
                 target,
                 user,
@@ -181,19 +185,18 @@ pub(crate) async fn serve_http_proxy_connection(
                 policy,
                 runtime_logger,
                 connection_registry,
-            )
+            ))
             .await;
-            return;
         }
         let request = match PlainHttpRequest::new(&head) {
             Ok(request) => request,
             Err(PlainHttpError::NoHost) => {
                 let _ = inbound.write_all(HTTP_BAD_REQUEST).await;
-                return;
+                return None;
             }
             Err(PlainHttpError::Malformed) => {
                 drain_arrived(&inbound);
-                return;
+                return None;
             }
         };
         let context = ForwardContext {
@@ -206,9 +209,12 @@ pub(crate) async fn serve_http_proxy_connection(
             logger: &runtime_logger,
             registry: &connection_registry,
         };
-        let reusable = forward_plain_request(&mut inbound, &request, user.as_ref(), &context).await;
+        // Boxed for the time of the request: between two requests a
+        // connection that is kept alive holds no room for a forward.
+        let forward = forward_plain_request(&mut inbound, &request, user.as_ref(), &context);
+        let reusable = Box::pin(forward).await;
         if !(reusable && request.keep_alive) {
-            return;
+            return None;
         }
         deadline = tokio::time::Instant::now() + policy.handshake;
     }
