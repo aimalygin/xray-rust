@@ -34,7 +34,7 @@ impl Drop for Owner {
 
 /// A userspace TCP/IP interface over raw IP packets, with the bounds of the
 /// WireGuard client's: the TCP flows of its [`FlowLimits`], 512 UDP flows,
-/// and the same buffers.
+/// and the same buffers, held as far as a flow uses them.
 #[derive(Clone)]
 pub struct Netstack(Arc<Owner>);
 impl fmt::Debug for Netstack {

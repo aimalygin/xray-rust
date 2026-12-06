@@ -24,8 +24,9 @@ use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 /// The most one direction holds.
 pub(crate) const PIPE_FULL: usize = 64 * 1024;
 /// What a direction holds until more than this is waiting in it: a request
-/// or a short answer fits, in a block of the allocator's.
-const PIPE_SMALL: usize = 4 * 1024;
+/// or a short answer fits, and a TLS hello with a post-quantum key share, in
+/// a block of the allocator's.
+pub(crate) const PIPE_SMALL: usize = 2 * 1024;
 
 /// One direction.
 #[derive(Default)]
@@ -434,8 +435,9 @@ mod tests {
 
         // More than the small storage holds takes the full one, with what
         // already waits.
-        near.write_all(&pattern(0..3000)).await.unwrap();
-        near.write_all(&pattern(3000..9000)).await.unwrap();
+        near.write_all(&pattern(0..1500)).await.unwrap();
+        assert_eq!(near.held(), [PIPE_SMALL, 0]);
+        near.write_all(&pattern(1500..9000)).await.unwrap();
         assert_eq!(near.held(), [PIPE_FULL, 0]);
         far.read_exact(&mut buffer[..9000]).await.unwrap();
         assert!(buffer[..9000] == pattern(0..9000));

@@ -5,9 +5,10 @@
 //!
 //! The stack is driven by hand, one turn of its loop at a time, against a
 //! smoltcp interface on the far side of its packet channels, so a test reads
-//! the ring a socket holds between any two turns.
+//! the ring a socket holds between any two turns. Its timer never comes due
+//! here: a test says when the stack looks at what its flows hold.
 use super::*;
-use crate::bridge::{Bridge, PIPE_FULL};
+use crate::bridge::{Bridge, PIPE_FULL, PIPE_SMALL};
 use crate::client::COMMAND_QUEUE;
 use crate::test_wire::Wire;
 use smoltcp::wire::Ipv4Address;
@@ -19,8 +20,6 @@ use tokio::sync::Semaphore;
 const LOCAL: Ipv4Address = Ipv4Address::new(10, 66, 0, 2);
 const REMOTE: Ipv4Address = Ipv4Address::new(192, 0, 2, 10);
 const PORT: u16 = 80;
-/// How often these stacks look at what their flows hold.
-const REVIEW: Duration = Duration::from_millis(40);
 const STEP: usize = TCP_SEND_RING_STEP;
 
 /// The bytes `range` of the stream flow `flow` sends.
@@ -48,6 +47,8 @@ struct Rig {
     /// What each has read, and whether it has read the stream's end.
     received: Vec<Vec<u8>>,
     finished: Vec<bool>,
+    /// What each has still to send.
+    answers: Vec<VecDeque<u8>>,
     replies: VecDeque<Bytes>,
     started: Clock,
 }
@@ -67,7 +68,7 @@ impl Rig {
             requests,
             wake.clone(),
         );
-        stack.buffer_review_period = REVIEW;
+        stack.buffer_review_period = Duration::from_secs(3600);
         let mut wire = Wire::default();
         let mut interface = Interface::new(
             InterfaceConfig::new(HardwareAddress::Ip),
@@ -106,6 +107,7 @@ impl Rig {
             sockets,
             received: vec![Vec::new(); listeners.len()],
             finished: vec![false; listeners.len()],
+            answers: vec![VecDeque::new(); listeners.len()],
             listeners,
             replies: VecDeque::new(),
             started: Clock::now(),
@@ -145,6 +147,12 @@ impl Rig {
                             (bytes.len(), !bytes.is_empty())
                         })
                         .unwrap();
+                }
+                let answer = &mut self.answers[index];
+                if !answer.is_empty() && socket.can_send() {
+                    let sent = socket.send_slice(answer.make_contiguous()).unwrap();
+                    answer.drain(..sent);
+                    read |= sent != 0;
                 }
                 if socket.state() == tcp::State::CloseWait {
                     self.finished[index] = true;
@@ -186,14 +194,11 @@ impl Rig {
         }
     }
 
-    /// Turns for `time`, with nothing asked of the flows.
-    fn idle(&mut self, time: Duration) {
-        let end = Clock::now() + time;
-        while Clock::now() < end {
-            if !self.step() {
-                std::thread::sleep(Duration::from_millis(1));
-            }
-        }
+    /// A turn on which the stack looks at what its flows hold, as it does
+    /// when its timer is due.
+    fn look(&mut self) {
+        self.stack.buffer_review = Some(Clock::now());
+        self.step();
     }
 
     /// Opens a flow to the far end's next socket: its index and the
@@ -257,6 +262,38 @@ impl Rig {
         written
     }
 
+    /// Reads `count` bytes as the application.
+    fn read(&mut self, app: &mut Bridge, count: usize) -> Vec<u8> {
+        let mut cx = Context::from_waker(Waker::noop());
+        let mut data = vec![0; count];
+        let mut buf = ReadBuf::new(&mut data);
+        self.until("the application has its bytes", |_| {
+            assert!(!matches!(
+                Pin::new(&mut *app).poll_read(&mut cx, &mut buf),
+                Poll::Ready(Err(_))
+            ));
+            buf.remaining() == 0
+        });
+        data
+    }
+
+    /// Drops the application's end and waits for the stack to let the flow
+    /// go.
+    fn close(&mut self, index: usize, app: Bridge) {
+        drop(app);
+        self.flows[index].closed.store(true, Ordering::Release);
+        self.until("the flow is gone", |rig| {
+            !rig.stack.flows.contains_key(&(index as u64 + 1))
+        });
+    }
+
+    fn receive_ring(&self, index: usize) -> usize {
+        let Some(Entry::Tcp(flow)) = self.stack.flows.get(&(index as u64 + 1)) else {
+            panic!("the flow is open");
+        };
+        flow.receive_ring.address()
+    }
+
     /// The flow's socket and its own record, which agree on the ring.
     fn send_ring(&self, index: usize) -> usize {
         let Some(Entry::Tcp(flow)) = self.stack.flows.get(&(index as u64 + 1)) else {
@@ -299,7 +336,7 @@ impl Rig {
 fn an_open_flow_has_no_send_ring_until_it_sends_and_gives_it_up_when_quiet() {
     let mut rig = Rig::new(256 * 1024, 1);
     let (flow, mut app) = rig.open();
-    rig.idle(3 * REVIEW);
+    rig.look();
     assert_eq!(rig.send_ring(flow), 0, "an idle flow holds no send ring");
     assert_eq!(rig.pipes(flow), [0, 0], "and nothing in its pipes");
     assert!(
@@ -308,14 +345,18 @@ fn an_open_flow_has_no_send_ring_until_it_sends_and_gives_it_up_when_quiet() {
     );
 
     rig.write(&mut app, &pattern(0, 0..700));
-    rig.until("the far end has the request", |rig| {
-        rig.received[0].len() == 700
+    rig.until("the far end has the request and has said so", |rig| {
+        rig.received[0].len() == 700 && rig.queued(flow) == 0
     });
     assert_eq!(rig.send_ring(flow), STEP);
-    assert_eq!(rig.pipes(flow), [0, PIPE_FULL / 16]);
+    assert_eq!(rig.pipes(flow), [0, PIPE_SMALL]);
     assert!(rig.stack.buffer_review.is_some());
 
-    rig.idle(3 * REVIEW);
+    // The first look sees that bytes passed; the second, that none did.
+    rig.look();
+    assert_eq!(rig.send_ring(flow), STEP);
+    assert_eq!(rig.pipes(flow), [0, PIPE_SMALL]);
+    rig.look();
     assert_eq!(
         rig.send_ring(flow),
         0,
@@ -326,13 +367,14 @@ fn an_open_flow_has_no_send_ring_until_it_sends_and_gives_it_up_when_quiet() {
 
     // The flow sends again as if it had never had a ring.
     rig.write(&mut app, &pattern(0, 700..90_000));
-    rig.until("the far end has the rest", |rig| {
-        rig.received[0].len() == 90_000
+    rig.until("the far end has the rest and has said so", |rig| {
+        rig.received[0].len() == 90_000 && rig.queued(flow) == 0
     });
     assert!(rig.received[0] == pattern(0, 0..90_000));
     assert!((STEP..=128 * 1024).contains(&rig.send_ring(flow)));
     assert_eq!(rig.pipes(flow), [0, PIPE_FULL]);
-    rig.idle(3 * REVIEW);
+    rig.look();
+    rig.look();
     assert_eq!((rig.send_ring(flow), rig.pipes(flow)), (0, [0, 0]));
 }
 
@@ -349,7 +391,9 @@ fn a_send_ring_grows_for_bytes_the_application_has_and_to_the_flow_s_share() {
     rig.write(&mut first_app, &pattern(1, 0..STEP));
     rig.until("the ring is full", |rig| rig.queued(first) == STEP);
     assert_eq!(rig.send_ring(first), STEP);
-    rig.idle(REVIEW / 2);
+    for _ in 0..50 {
+        rig.step();
+    }
     assert_eq!(rig.send_ring(first), STEP);
     // One byte more is what it grows for.
     rig.write(&mut first_app, &pattern(1, STEP..STEP + 1));
@@ -397,7 +441,7 @@ fn a_send_ring_grows_for_bytes_the_application_has_and_to_the_flow_s_share() {
     assert_eq!((rig.queued(first), rig.queued(second)), (share, share));
 
     // Every byte the flows took arrives, in order, from rings that were
-    // moved seven times under them.
+    // moved under them at every step.
     rig.delivering = true;
     rig.until("the far end has what both flows took", |rig| {
         rig.received[0].len() == first_sent && rig.received[1].len() == second_sent
@@ -425,26 +469,41 @@ fn a_send_ring_larger_than_the_flow_still_needs_is_replaced_by_a_smaller_one() {
     rig.delivering = true;
     rig.write(&mut app, &data[sent..]);
     sent = data.len();
-    rig.until("the far end has the bulk", |rig| {
-        rig.received[0].len() == sent
+    rig.until("the far end has the bulk and has said so", |rig| {
+        rig.received[0].len() == sent && rig.queued(flow) == 0
     });
+    // This look still sees the bulk.
+    rig.look();
+    assert_eq!(rig.send_ring(flow), buffer);
 
-    // The flow goes on sending a little, often: its ring is never quiet for
-    // a whole look, and is no longer the one the bulk needed.
+    // The flow goes on sending a little, and the next look finds bytes of
+    // it in the ring: the ring is marked for a smaller one, which it takes
+    // once the peer has acknowledged them, not at a look that happens to
+    // find it empty.
     let mut stream = data;
-    for _ in 0..12 {
-        let more = pattern(3, stream.len()..stream.len() + 300);
-        rig.write(&mut app, &more);
-        stream.extend_from_slice(&more);
-        rig.idle(REVIEW / 3);
-    }
-    assert_eq!(rig.send_ring(flow), STEP);
-    rig.until("the far end has the trickle", |rig| {
-        rig.received[0].len() == stream.len()
+    let more = pattern(3, stream.len()..stream.len() + 300);
+    rig.delivering = false;
+    rig.write(&mut app, &more);
+    stream.extend_from_slice(&more);
+    rig.until("the bytes are queued", |rig| rig.queued(flow) == 300);
+    rig.look();
+    assert_eq!(rig.send_ring(flow), buffer);
+    rig.delivering = true;
+    rig.until("the ring is the smaller one", |rig| {
+        rig.send_ring(flow) == STEP
+    });
+    // The smaller ring carries what follows.
+    let more = pattern(3, stream.len()..stream.len() + 1500);
+    rig.write(&mut app, &more);
+    stream.extend_from_slice(&more);
+    rig.until("the far end has the trickle and has said so", |rig| {
+        rig.received[0].len() == stream.len() && rig.queued(flow) == 0
     });
     assert!(rig.received[0] == stream);
 
-    rig.idle(3 * REVIEW);
+    rig.look();
+    assert_eq!(rig.send_ring(flow), STEP);
+    rig.look();
     assert_eq!(rig.send_ring(flow), 0);
 }
 
@@ -469,9 +528,9 @@ fn an_application_that_closes_is_seen_with_and_without_a_send_ring() {
         rig.finished[1]
     });
     assert_eq!(rig.received[1], b"hello");
-    // A flow that will send nothing more needs no ring.
-    rig.idle(3 * REVIEW);
-    assert_eq!(rig.send_ring(brief), 0);
+    // A flow that will send nothing more gives its ring up as soon as its
+    // bytes are acknowledged, without a look.
+    rig.until("the ring is gone", |rig| rig.send_ring(brief) == 0);
 }
 
 #[test]
@@ -488,4 +547,43 @@ fn ring_sizes_follow_the_queue() {
     assert_eq!(fitting_send_ring(STEP / 2), STEP);
     assert_eq!(fitting_send_ring(STEP / 2 + 1), 2 * STEP);
     assert_eq!(fitting_send_ring(100_000), 256 * 1024);
+}
+
+#[test]
+fn the_receive_ring_of_a_flow_that_is_gone_serves_the_next_and_goes_if_none_comes() {
+    let mut rig = Rig::new(256 * 1024, 3);
+    let (first, mut app) = rig.open();
+    rig.write(&mut app, b"request");
+    rig.answers[0].extend(b"answer");
+    assert_eq!(rig.read(&mut app, 6), b"answer");
+    let ring = rig.receive_ring(first);
+    assert!(rig.stack.spare_receive_rings.is_empty());
+    rig.close(first, app);
+    assert_eq!(rig.stack.spare_receive_rings.len(), 1);
+
+    // The next flow has it, and reads its own bytes from it.
+    let (second, mut app) = rig.open();
+    assert_eq!(rig.receive_ring(second), ring);
+    assert!(rig.stack.spare_receive_rings.is_empty());
+    rig.answers[1].extend(pattern(5, 0..3000));
+    assert!(rig.read(&mut app, 3000) == pattern(5, 0..3000));
+    rig.close(second, app);
+    assert_eq!(rig.stack.spare_receive_rings.len(), 1);
+    assert!(rig.stack.buffer_review.is_some());
+
+    // No flow comes for it between two looks.
+    rig.look();
+    assert_eq!(rig.stack.spare_receive_rings.len(), 1);
+    rig.look();
+    assert!(rig.stack.spare_receive_rings.is_empty());
+    assert!(rig.stack.buffer_review.is_none());
+
+    // A flow that took a bulk download had its window opened, and may have
+    // written to all of its ring: that one is not kept.
+    let (third, mut app) = rig.open();
+    assert_ne!(rig.receive_ring(third), 0);
+    rig.answers[2].extend(pattern(6, 0..200_000));
+    assert!(rig.read(&mut app, 200_000) == pattern(6, 0..200_000));
+    rig.close(third, app);
+    assert!(rig.stack.spare_receive_rings.is_empty());
 }

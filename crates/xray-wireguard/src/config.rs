@@ -64,14 +64,23 @@ impl Config {
 }
 
 /// How many TCP flows one stack carries at once, how many more may wait for a
-/// place, and how much each one buffers.
+/// place, and how much each one may buffer.
 ///
-/// Each admitted TCP flow owns a receive and a send buffer of
-/// [`Self::tcp_buffer`] bytes for as long as it is open, idle or not, and a
-/// long transfer touches all of it, so the admitted flows' buffers are bounded
-/// by `2 × tcp × tcp_buffer`. A flow past [`Self::tcp`] waits, in arrival
-/// order, for an earlier one to close, for at most three seconds; giving up
-/// its wait leaves the queue at once. One that would make more than
+/// [`Self::tcp_buffer`] is the most an admitted TCP flow buffers each way:
+/// the size of its receive ring, which bounds the window it advertises, and
+/// the most its send ring grows to. So `2 × tcp × tcp_buffer` bounds the
+/// admitted flows' buffers, and a flow holds its part of that only as far as
+/// it uses it. The receive ring is address space from the start, of which
+/// the pages that data has reached are memory, until the flow closes. The
+/// send ring is there from the first bytes the flow sends: 2 KiB that double
+/// while more waits to be sent than the ring holds, up to the flow's share
+/// of the 1 MiB of send credit a stack's flows divide. Every five seconds
+/// the stack looks at the send rings, and one that held little or nothing
+/// since the last look is replaced by a smaller one or given up as soon as
+/// the peer has acknowledged what is in it. An open flow that is idle holds
+/// neither ring. A flow past [`Self::tcp`] waits, in arrival order, for an
+/// earlier one to close, for at most three seconds; giving up its wait
+/// leaves the queue at once. One that would make more than
 /// [`Self::tcp_waiting`] waiters is refused at once with [`Error::Busy`], and
 /// so is one whose wait runs out. Nothing closes an idle flow to make room,
 /// so the wait helps a burst of short flows; once idle connections hold
@@ -98,14 +107,15 @@ impl FlowLimits {
     /// credit among its flows, so a larger buffer would never fill.
     pub const MAX_TCP_BUFFER: usize = 1024 * 1024;
 
-    /// 32 TCP flows of 256 KiB each way, 16 MiB in all; 16 may wait.
+    /// 32 TCP flows of up to 256 KiB each way, 16 MiB at most in all; 16 may
+    /// wait.
     pub const LOW_MEMORY: Self = Self {
         tcp: 32,
         tcp_waiting: 16,
         tcp_buffer: 256 * 1024,
     };
-    /// 64 TCP flows of 256 KiB each way: 32 MiB in all, what 16 flows of
-    /// 1 MiB took before; 32 may wait. A phone browser opens more than 16
+    /// 64 TCP flows of up to 256 KiB each way: 32 MiB at most in all, the
+    /// bound 16 flows of 1 MiB had before; 32 may wait. A phone browser opens more than 16
     /// connections for one page and keeps them open while idle. One flow's
     /// receive window, and so its download, is at most 256 KiB a round trip:
     /// about 21 Mbit/s at 100 ms, where 1 MiB allowed about 84.
@@ -114,7 +124,8 @@ impl FlowLimits {
         tcp_waiting: 32,
         tcp_buffer: 256 * 1024,
     };
-    /// 128 TCP flows of 1 MiB each way, 256 MiB in all; 256 may wait.
+    /// 128 TCP flows of up to 1 MiB each way, 256 MiB at most in all; 256 may
+    /// wait.
     pub const DESKTOP: Self = Self {
         tcp: 128,
         tcp_waiting: 256,

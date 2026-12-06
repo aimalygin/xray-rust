@@ -68,6 +68,12 @@ impl RingMemory {
         self.len
     }
 
+    /// Where the memory is, to tell one from another.
+    #[cfg(test)]
+    pub(crate) fn address(&self) -> usize {
+        self.start.as_ptr() as usize
+    }
+
     pub(crate) fn as_mut_slice(&mut self) -> &mut [u8] {
         // SAFETY: `start` is `len` initialised bytes for as long as `self`
         // lives, and `self` is borrowed alone; a slice `lend` gave is, by its

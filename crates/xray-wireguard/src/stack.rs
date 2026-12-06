@@ -36,16 +36,22 @@ const TCP_RECEIVE_BUDGET: usize = crate::FlowLimits::MAX_TCP_BUFFER;
 const TCP_INITIAL_RECEIVE_WINDOW: usize = 64 * 1024;
 const TCP_SEND_BUDGET: usize = crate::FlowLimits::MAX_TCP_BUFFER;
 // The send ring a flow is given with the first bytes its application writes,
-// and the step its largest size is rounded to. A request fits, in a block of
-// the allocator's; a ring of four steps and more is a mapping (see
-// `RingMemory`).
-const TCP_SEND_RING_STEP: usize = 4 * 1024;
+// and the step its largest size is rounded to. A request fits, and a TLS
+// hello with a post-quantum key share, in a block of the allocator's; a ring
+// of 16 KiB and more is a mapping (see `RingMemory`).
+const TCP_SEND_RING_STEP: usize = 2 * 1024;
 // How often the stack looks at what its flows hold: each flow's send ring,
 // and the pipes between the flow's application and the stack. One that held
 // little or nothing since the last look is replaced by a smaller one or
 // given up; so the memory of a flow that went quiet is gone after this long
 // at least and twice this long at most.
 const TCP_BUFFER_REVIEW: Duration = Duration::from_secs(5);
+// How many receive rings of flows that are gone the stack keeps for the
+// flows that come next. Short flows that follow one another then cost no
+// mapping each, and the pages one touched serve the next. Only the ring of a
+// flow whose window never grew past the initial one is kept, so a kept ring
+// has little in it; and one no flow takes between two looks is given up.
+const TCP_SPARE_RECEIVE_RINGS: usize = 8;
 // How long past a round trip the retransmission timer of a CONNECT-IP stack
 // waits at least. RFC 6298 says a second; Linux uses this value. It stays
 // above the delayed ACK of the common stacks, so a peer that is only slow to
@@ -158,7 +164,9 @@ struct TcpFlow {
     last_read: Option<Clock>,
     /// The memory of the socket's receive ring, which the socket holds
     /// until the flow is removed: the socket leaves the set first.
-    _receive_ring: RingMemory,
+    receive_ring: RingMemory,
+    /// Whether the flow's receive window ever grew past the initial one.
+    received_bulk: bool,
     /// The memory of the socket's send ring, while it has one. The socket
     /// has taken another, or none, before this one is dropped.
     send_ring: Option<RingMemory>,
@@ -278,8 +286,15 @@ pub(crate) struct Stack<P: IpPacket = Packet<Ip>> {
     mtu: usize,
     /// Each TCP flow's receive ring, and the most its send ring grows to.
     tcp_buffer: usize,
+    /// Receive rings of flows that are gone, the newest last (see
+    /// `TCP_SPARE_RECEIVE_RINGS`).
+    spare_receive_rings: Vec<RingMemory>,
+    /// The fewest of them the stack held since it last looked: that many,
+    /// the oldest, no flow took in that time.
+    spares_untaken: usize,
     /// When the stack next looks at the send rings and the pipes its flows
-    /// hold; `None` while no flow holds any, and then no timer runs for it.
+    /// hold and at its spare receive rings; `None` while there are none of
+    /// any, and then no timer runs for it.
     buffer_review: Option<Clock>,
     buffer_review_period: Duration,
 }
@@ -342,6 +357,8 @@ impl<P: IpPacket> Stack<P> {
             port: rand::random::<u16>() | 0xc000,
             mtu: usize::from(mtu),
             tcp_buffer,
+            spare_receive_rings: Vec::new(),
+            spares_untaken: 0,
             buffer_review: None,
             buffer_review_period: TCP_BUFFER_REVIEW,
         }
@@ -359,7 +376,20 @@ impl<P: IpPacket> Stack<P> {
     }
     pub(crate) async fn run(mut self, stop: Stop) {
         let tx = self.device.tx.clone();
+        // A flow that went quiet wakes nobody, and what it holds is given up
+        // only when the stack looks: this timer brings the loop round for
+        // that. It is one timer set once for each look, apart from the wait
+        // below, which is made anew on every turn that finds nothing to do.
+        let review = tokio::time::sleep(Duration::ZERO);
+        tokio::pin!(review);
+        let mut review_set = None;
         loop {
+            if review_set != self.buffer_review {
+                review_set = self.buffer_review;
+                if let Some(at) = review_set {
+                    review.as_mut().reset(at.into());
+                }
+            }
             // A full transmit queue stops everything that needs a packet
             // slot: egress, and ingress too, which takes a slot for its
             // reply before it reads. Nothing else then wakes the loop: no
@@ -385,12 +415,6 @@ impl<P: IpPacket> Stack<P> {
                     delay = Some(delay.map_or(remaining, |d| d.min(remaining)));
                 }
             }
-            // A flow that went quiet wakes nobody, and what it holds is given
-            // up only when the stack looks.
-            if let Some(review) = self.buffer_review {
-                let remaining = review.saturating_duration_since(Clock::now());
-                delay = Some(delay.map_or(remaining, |d| d.min(remaining)));
-            }
             let wake = self.wake.clone();
             tokio::select! { biased;
                 _ = stop.cancelled() => return,
@@ -401,6 +425,9 @@ impl<P: IpPacket> Stack<P> {
                 },
                 result = poll_fn(|cx| self.drive(cx)) => if !result { return; },
                 _ = wake.notified() => {},
+                // Due: the next turn looks, and sets or clears the time of
+                // the look after it.
+                _ = &mut review, if review_set.is_some() => {},
                 _ = async { match delay { Some(d) => tokio::time::sleep(d).await, None => std::future::pending().await } } => {},
             }
             tokio::task::yield_now().await;
@@ -467,8 +494,13 @@ impl<P: IpPacket> Stack<P> {
         let review = self
             .buffer_review
             .is_some_and(|review| activity_now >= review);
-        // Whether any flow holds a send ring or memory in its pipes.
-        let mut held = false;
+        if review {
+            self.spare_receive_rings.drain(..self.spares_untaken);
+            self.spares_untaken = self.spare_receive_rings.len();
+        }
+        // Whether the stack holds a spare receive ring, or any flow a send
+        // ring or memory in its pipes.
+        let mut held = !self.spare_receive_rings.is_empty();
         let active_receivers =
             self.flows
                 .values()
@@ -519,6 +551,7 @@ impl<P: IpPacket> Stack<P> {
                     // budget. Rebalancing preserves outstanding advertised credit
                     // until it drains, including data sent before a new flow opens.
                     let window = if flow.receives_bulk(socket, activity_now) {
+                        flow.received_bulk = true;
                         receive_budget
                     } else {
                         TCP_INITIAL_RECEIVE_WINDOW
@@ -665,7 +698,16 @@ impl<P: IpPacket> Stack<P> {
         progress |= !removed.is_empty();
         for id in removed {
             if let Some(entry) = self.flows.remove(&id) {
+                // The socket goes first, and with it the last use of the
+                // flow's rings.
                 self.sockets.remove(entry.handle());
+                if let Entry::Tcp(flow) = entry {
+                    if !flow.received_bulk
+                        && self.spare_receive_rings.len() < TCP_SPARE_RECEIVE_RINGS
+                    {
+                        self.spare_receive_rings.push(flow.receive_ring);
+                    }
+                }
             }
         }
         if progress {
@@ -691,12 +733,19 @@ impl<P: IpPacket> Stack<P> {
                 // the flow has no send ring until its application writes: an
                 // open flow that is idle holds neither. Declared before the
                 // socket, which a failed open drops first.
-                let mut receive_ring = RingMemory::new(self.tcp_buffer);
+                let mut receive_ring = match self.spare_receive_rings.pop() {
+                    Some(ring) => {
+                        self.spares_untaken =
+                            self.spares_untaken.min(self.spare_receive_rings.len());
+                        ring
+                    }
+                    None => RingMemory::new(self.tcp_buffer),
+                };
                 // This TCP crosses a real UDP path; respect congestion instead
                 // of sending every flow's entire window into bounded queues.
                 let mut socket = tcp_socket(
                     // SAFETY: the flow keeps the memory until its socket has
-                    // left the set (see `TcpFlow::_receive_ring`).
+                    // left the set (see `TcpFlow::receive_ring`).
                     tcp::SocketBuffer::new(unsafe { receive_ring.lend() }),
                     tcp::SocketBuffer::new(Vec::new()),
                     P::TCP_RETRANSMISSION_FLOOR,
@@ -727,7 +776,8 @@ impl<P: IpPacket> Stack<P> {
                         read_eof: false,
                         read_bytes: 0,
                         last_read: None,
-                        _receive_ring: receive_ring,
+                        receive_ring,
+                        received_bulk: false,
                         send_ring: None,
                         send_peak: 0,
                         send_ring_fit: None,
