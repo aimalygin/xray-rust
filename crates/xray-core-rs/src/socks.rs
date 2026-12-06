@@ -2632,7 +2632,7 @@ mod tests {
     /// build) and 1,936 on Linux, where it is spliced. It was 9,152 while
     /// the task ran the handshake too. With the task's header of 192 bytes,
     /// 1,600 is the most that fits the allocation of 1,792 bytes macOS and
-    /// iOS make for it; a byte more takes the next size, 2,048.
+    /// iOS make for it; past that the allocation is 2,048 bytes.
     const CONNECTION_TASK_LIMIT: usize = if cfg!(target_os = "linux") {
         2048
     } else {

@@ -7394,9 +7394,11 @@ mod tests {
     }
 
     /// The most the future of a TCP flow's task may take: what the task holds
-    /// for as long as the flow is open. It is the relay, 2,112 bytes; it was
-    /// 10,320 while the task ran the open too. The allocator rounds it up
-    /// with the task's header, to 2,560 bytes.
+    /// for as long as the flow is open. It is the relay: 2,112 bytes in the
+    /// library and 2,200 in this test build, on macOS and Linux alike. It
+    /// was 10,320 while the task ran the open too. With the task's header of
+    /// 192 bytes the allocator of macOS and iOS makes it 2,560 bytes, which
+    /// holds up to 2,368.
     const TCP_FLOW_TASK_LIMIT: usize = 2304;
 
     #[test]

@@ -215,6 +215,17 @@ fn settled_heap() -> isize {
     last
 }
 
+/// Waits until the runtime has no connection left. A connection whose client
+/// closed ends when its server closes too, or a second later at the latest;
+/// until then its heap is not what a closed connection leaves.
+fn wait_until_closed(core: &Core) {
+    let deadline = Instant::now() + STEP;
+    while !core.connection_snapshot().connections.is_empty() {
+        assert!(Instant::now() < deadline, "the connections never closed");
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
 /// Heap the runtime holds per idle connection, and what its heap has gained
 /// once they are all closed.
 fn measure(inbound: Inbound) -> (isize, isize) {
@@ -242,6 +253,7 @@ fn measure(inbound: Inbound) -> (isize, isize) {
         .map(|_| open_flow(inbound, proxy, target))
         .collect();
     drop(warmed);
+    wait_until_closed(&core);
     let before = settled_heap();
 
     let flows: Vec<_> = (0..FLOWS)
@@ -255,8 +267,8 @@ fn measure(inbound: Inbound) -> (isize, isize) {
     );
 
     drop(flows);
+    wait_until_closed(&core);
     let closed = settled_heap();
-    assert!(core.connection_snapshot().connections.is_empty());
 
     runtime.block_on(core.stop()).unwrap();
     let per_flow = (open - before) / FLOWS as isize;
