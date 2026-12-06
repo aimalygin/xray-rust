@@ -20,23 +20,24 @@ long-term supported release series.
   window down as well, so a path that slowed does not keep queued what its
   faster stretch allowed. Measured on macOS as `phys_footprint` of the CLI
   against Xray-core v26.11.9 on loopback, peak during a 256 MiB upload, two
-  runs each: one upload 7.0-7.1 MiB before and 5.0-5.2 MiB now; eight
-  uploads on one connection 10.7 MiB before and 8.5-8.6 MiB now; an open
-  connection is 2.5-2.8 MiB either way. What the process keeps 15 s after
-  the upload is not changed: the allocator returns or keeps the freed blocks
-  from run to run. Uploads cost what they cost: over ten interleaved runs the
-  instructions per GiB of one upload differ from main by +1.5%, where the
-  same binary under another name differs by +1.8%; eight uploads and one
-  download are inside the same spread. Behind a 100 ms round trip a 4 MiB
-  upload on a fresh connection takes 0.81-0.82 s and a 64 MiB one
-  1.84-1.85 s, as before. Not changed: XHTTP over HTTP/3, whose `stream-up`
-  uploads measured 1.7% more instructions at the same floor and keep 2 MiB;
-  MASQUE and DNS over QUIC, which keep a fixed 2 MiB send window; the 10 MB
-  ceiling; how much one write hands quinn (writes of at most 16 KiB lowered
-  the peak by another megabyte but left it allocated after the upload). A
-  512 KiB floor for the constrained memory class was measured and not taken:
-  1.2% more instructions per GiB and a slower start behind the 100 ms round
-  trip.
+  runs on each memory class: one upload 7.0-7.5 MiB before and 4.9-5.4 MiB
+  now; eight uploads on one connection 10.6-10.8 MiB before and 7.0-8.3 MiB
+  now; an open connection is 2.5-2.8 MiB either way. What the process keeps
+  15 s after the upload depends on the allocator from run to run (2.9-7.3 MiB
+  before, 2.9-5.2 MiB now) and no gain is claimed there. Uploads cost what
+  they cost: the instructions per GiB of one upload differ from main by
+  +0.7% (+0.9% on the constrained class, `XRAY_TUN_PROFILE=mobile`) in
+  medians of five interleaved runs, where the same binary under another name
+  differs by +0.7% (+1.1%). Behind a 100 ms round trip a 4 MiB upload on a
+  fresh connection takes 0.82 s and a 64 MiB one 1.84-1.92 s, against
+  0.80-0.83 s and 1.84-1.96 s before. Not changed: XHTTP over HTTP/3, whose
+  `stream-up` uploads measured 1.7% more instructions at the same floor and
+  keep 2 MiB; MASQUE and DNS over QUIC, which keep a fixed 2 MiB send
+  window; the 10 MB ceiling; how much one write hands quinn (writes of at
+  most 16 KiB lowered the peak by another megabyte but left it allocated
+  after the upload). A 512 KiB floor for the constrained memory class was
+  measured and not taken: 1.2% more instructions per GiB where the control
+  differed by 0.2%.
 - A connection that is open and carries nothing holds a sixth of the memory
   it held. Through a SOCKS, HTTP, `dokodemo-door` or transparent-proxy
   inbound to a freedom outbound, an idle connection kept 21.1 KiB of heap in
