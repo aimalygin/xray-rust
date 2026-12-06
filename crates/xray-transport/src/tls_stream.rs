@@ -23,6 +23,9 @@ use crate::TransportStream;
 
 const TLS_RECORD_HEADER_LEN: usize = 5;
 
+/// The most plaintext one read returns once it goes past the first record.
+const MAX_READ_LEN: usize = 64 * 1024;
+
 /// Every byte read from the server, until whoever holds the other end takes
 /// the buffer. REALITY's ML-DSA-65 check reads the ServerHello out of it.
 pub(crate) type ServerReadLog = Arc<Mutex<Option<Vec<u8>>>>;
@@ -39,6 +42,9 @@ pub(crate) struct ClientTlsStream<IO> {
     /// Present while carrier reads stop at TLS record boundaries.
     records: Option<RecordMeter>,
     server_read_log: Option<ServerReadLog>,
+    /// What a carrier read met after plaintext that a read returned first;
+    /// the next read that finds no plaintext reports it.
+    read_error: Option<io::Error>,
 }
 
 impl<IO> ClientTlsStream<IO>
@@ -95,6 +101,7 @@ where
             write_closed: false,
             records,
             server_read_log,
+            read_error: None,
         };
         let mut need_flush = false;
         poll_fn(|cx| stream.poll_handshake(cx, &mut need_flush)).await?;
@@ -279,9 +286,12 @@ impl<IO> AsyncRead for ClientTlsStream<IO>
 where
     IO: AsyncRead + AsyncWrite + Unpin,
 {
-    /// Returns plaintext from at most one record, and reads the carrier only
-    /// while the session has none to return: a read never goes past the
-    /// record that satisfied it, however much room `output` has.
+    /// Returns the plaintext the session has, reading the carrier while it
+    /// has none. A record-aligned read stops there, so it never goes past the
+    /// record that satisfied it. Otherwise the read goes on with the records
+    /// already in the carrier, up to the room in `output` or
+    /// [`MAX_READ_LEN`], and stops as soon as the carrier has nothing more;
+    /// an error or end of file met on the way is the next read's result.
     fn poll_read(
         self: Pin<&mut Self>,
         cx: &mut Context<'_>,
@@ -292,11 +302,21 @@ where
             return Poll::Ready(Ok(()));
         }
 
+        let stop = output.filled().len() + output.remaining().min(MAX_READ_LEN);
         let mut io_pending = false;
         while this.session.wants_read() {
-            match this.read_io(cx) {
+            let read = match this.read_error.take() {
+                Some(error) => Poll::Ready(Err(error)),
+                None => this.read_io(cx),
+            };
+            match read {
                 Poll::Ready(Ok(0)) => break,
                 Poll::Ready(Ok(_)) => {}
+                // The records before the one that failed go out first.
+                Poll::Ready(Err(error)) if !this.session.wants_read() => {
+                    this.read_error = Some(error);
+                    break;
+                }
                 Poll::Ready(Err(error)) => {
                     if error.kind() == io::ErrorKind::ConnectionAborted {
                         this.read_closed = true;
@@ -337,7 +357,45 @@ where
             }
         };
         this.session.reader().consume(taken);
+        if this.records.is_none() {
+            this.read_ready_records(cx, output, stop);
+        }
         Poll::Ready(Ok(()))
+    }
+}
+
+impl<IO> ClientTlsStream<IO>
+where
+    IO: AsyncRead + AsyncWrite + Unpin,
+{
+    /// Fills `output` up to `stop` with the plaintext of the records that are
+    /// already in the carrier. Only for a session whose reads no longer stop
+    /// at record boundaries: nothing can ask for the carrier's raw bytes.
+    fn read_ready_records(&mut self, cx: &mut Context<'_>, output: &mut ReadBuf<'_>, stop: usize) {
+        while output.filled().len() < stop {
+            match self.session.reader().into_first_chunk() {
+                // The peer's `close_notify`, or the carrier's end of file:
+                // the next read reports it.
+                Ok([]) => return,
+                Ok(chunk) => {
+                    let len = chunk.len().min(stop - output.filled().len());
+                    output.put_slice(&chunk[..len]);
+                    self.session.reader().consume(len);
+                    continue;
+                }
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
+                Err(_) => return,
+            }
+            if self.read_error.is_some() || !self.session.wants_read() {
+                return;
+            }
+            match self.read_io(cx) {
+                Poll::Ready(Ok(0)) | Poll::Pending => return,
+                Poll::Ready(Ok(_)) => {}
+                // Take what the records before it held, then stop.
+                Poll::Ready(Err(error)) => self.read_error = Some(error),
+            }
+        }
     }
 }
 
