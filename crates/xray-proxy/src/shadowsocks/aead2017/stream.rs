@@ -173,17 +173,20 @@ impl<S: AsyncRead + Unpin> ClientStream<S> {
         let held = unread.len();
         room[..held].copy_from_slice(unread);
         let mut read = ReadBuf::new(&mut room[held..]);
-        let (pending, mut result) = match Pin::new(&mut self.inner).poll_read(cx, &mut read) {
+        // The carrier's outcome is kept apart: whole records the record
+        // buffer handed back come first in the stream, so they are opened
+        // and delivered before a carrier error or end is acted on.
+        let (pending, carrier) = match Pin::new(&mut self.inner).poll_read(cx, &mut read) {
             Poll::Pending => (true, Ok(())),
             Poll::Ready(result) => (false, result),
         };
         let end = held + read.filled().len();
-        let closed = !pending && result.is_ok() && end == held;
+        let closed = !pending && carrier.is_ok() && end == held;
         if closed && end == 0 {
             self.eof = true;
             return Poll::Ready(Ok(()));
         }
-        let (mut pos, mut put, mut needed) = (0, 0, 2 + TAG_LENGTH);
+        let (mut pos, mut put, mut needed, mut result) = (0, 0, 2 + TAG_LENGTH, Ok(()));
         let reader = self.reader.as_mut().unwrap();
         while result.is_ok() && end - pos >= 2 + TAG_LENGTH {
             let frame = &mut room[pos..pos + 2 + TAG_LENGTH];
@@ -216,15 +219,29 @@ impl<S: AsyncRead + Unpin> ClientStream<S> {
             put += length;
             pos += length + TAG_LENGTH;
         }
-        if result.is_ok() && (pos < end || needed > 2 + TAG_LENGTH) {
-            if closed {
-                result = Err(io::ErrorKind::UnexpectedEof.into());
-            } else {
-                self.body.load(&room[pos..end], needed);
-                if needed > 2 + TAG_LENGTH {
-                    self.phase = Phase::Payload;
+        // A record failure comes first in the stream and wins; then the
+        // carrier's error, the end (an error inside a record, clean at a
+        // record boundary, after which the carrier is not read again), or a
+        // partial record kept for the next read.
+        let partial = pos < end || needed > 2 + TAG_LENGTH;
+        if result.is_ok() && !self.eof {
+            result = match carrier {
+                Err(e) => Err(e),
+                Ok(()) if closed && partial => Err(io::ErrorKind::UnexpectedEof.into()),
+                Ok(()) if closed => {
+                    self.eof = true;
+                    Ok(())
                 }
-            }
+                Ok(()) => {
+                    if partial {
+                        self.body.load(&room[pos..end], needed);
+                        if needed > 2 + TAG_LENGTH {
+                            self.phase = Phase::Payload;
+                        }
+                    }
+                    Ok(())
+                }
+            };
         }
         crate::erase::erase(&mut room[put..end]);
         out.advance(put);
@@ -725,5 +742,107 @@ mod tests {
                 assert_eq!(after.to_string(), "Shadowsocks AEAD stream failed");
             }
         }
+    }
+
+    /// A carrier that hands out a script, then ends or fails, and counts the
+    /// reads it gets after that.
+    struct Script {
+        data: Vec<u8>,
+        pos: usize,
+        failure: Option<io::ErrorKind>,
+        ended: bool,
+        reads_after_end: Arc<std::sync::atomic::AtomicUsize>,
+    }
+    impl AsyncRead for Script {
+        fn poll_read(
+            mut self: Pin<&mut Self>,
+            _: &mut Context<'_>,
+            out: &mut ReadBuf<'_>,
+        ) -> Poll<io::Result<()>> {
+            if self.pos < self.data.len() {
+                let n = out.remaining().min(self.data.len() - self.pos);
+                let pos = self.pos;
+                out.put_slice(&self.data[pos..pos + n]);
+                self.pos += n;
+                return Poll::Ready(Ok(()));
+            }
+            if self.ended {
+                self.reads_after_end
+                    .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }
+            self.ended = true;
+            Poll::Ready(match self.failure {
+                Some(kind) => Err(io::Error::new(kind, "carrier reset")),
+                None => Ok(()),
+            })
+        }
+    }
+    impl AsyncWrite for Script {
+        fn poll_write(
+            self: Pin<&mut Self>,
+            _: &mut Context<'_>,
+            b: &[u8],
+        ) -> Poll<io::Result<usize>> {
+            Poll::Ready(Ok(b.len()))
+        }
+        fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
+            Poll::Ready(Ok(()))
+        }
+        fn poll_shutdown(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
+            Poll::Ready(Ok(()))
+        }
+    }
+
+    /// Reads one large record and three small ones through the frame path
+    /// (small rooms), which leaves two whole small records read ahead in the
+    /// record buffer; the carrier has nothing more.
+    async fn whole_records_held(
+        failure: Option<io::ErrorKind>,
+    ) -> (ClientStream<Script>, Arc<std::sync::atomic::AtomicUsize>) {
+        let case = &fixtures()[0];
+        let method = method(case);
+        let small: Vec<Vec<u8>> = (2..7u8).map(|i| vec![i; 100]).collect();
+        let large = vec![1; 8000];
+        let mut records: Vec<&[u8]> = vec![&large];
+        records.extend(small.iter().map(Vec::as_slice));
+        let counter = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let carrier = Script {
+            data: response(&method, &records),
+            pos: 0,
+            failure,
+            ended: false,
+            reads_after_end: counter.clone(),
+        };
+        let salt = vec![4; method.cipher.key_len()];
+        let mut stream = ClientStream::with_salt(carrier, method, &target(), &salt).unwrap();
+        let mut buf = vec![0; 8000];
+        assert_eq!(stream.read(&mut buf).await.unwrap(), 8000);
+        let mut buf = vec![0; 300];
+        assert_eq!(stream.read(&mut buf).await.unwrap(), 300);
+        assert!(stream.body.unread_len() >= 2 * (2 + 2 * TAG_LENGTH + 100));
+        (stream, counter)
+    }
+
+    #[tokio::test]
+    async fn records_read_ahead_are_delivered_before_a_carrier_error() {
+        let (mut stream, _) = whole_records_held(Some(io::ErrorKind::ConnectionReset)).await;
+        let mut buf = vec![0; 1 << 17];
+        assert_eq!(stream.read(&mut buf).await.unwrap(), 200);
+        assert!(buf[..100].iter().all(|&b| b == 5) && buf[100..200].iter().all(|&b| b == 6));
+        let error = stream.read(&mut buf).await.unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::ConnectionReset);
+        assert_eq!(error.to_string(), "carrier reset");
+        let after = stream.read(&mut buf).await.unwrap_err();
+        assert_eq!(after.to_string(), "Shadowsocks AEAD stream failed");
+    }
+
+    #[tokio::test]
+    async fn an_end_at_a_record_boundary_is_not_read_again() {
+        let (mut stream, reads_after_end) = whole_records_held(None).await;
+        let mut buf = vec![0; 1 << 17];
+        assert_eq!(stream.read(&mut buf).await.unwrap(), 200);
+        assert_eq!(stream.read(&mut buf).await.unwrap(), 0);
+        assert_eq!(stream.read(&mut buf).await.unwrap(), 0);
+        assert_eq!(reads_after_end.load(std::sync::atomic::Ordering::SeqCst), 0);
     }
 }
