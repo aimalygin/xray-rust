@@ -10,6 +10,77 @@ long-term supported release series.
 
 ## Unreleased
 
+- A connection that is open and carries nothing holds a sixth of the memory
+  it held. Through a SOCKS, HTTP, `dokodemo-door` or transparent-proxy
+  inbound to a freedom outbound, an idle connection kept 21.1 KiB of heap in
+  24 allocations and keeps 3.7 KiB in 17. Three things it kept are gone. The
+  task of a connection was as large as what made the connection (the
+  client's request, sniffing, routing, the outbound's dial and every
+  handshake on its way, 9 KiB as one future) for as long as the connection
+  stayed open; that is now two futures of their own, freed when the relay
+  starts, and the task is the relay, 1.8 KiB. Each direction of a relay kept
+  a 4 KiB read buffer; a direction now has one from a read until what it
+  read is written and the next read finds nothing, and the thread that runs
+  it keeps the buffer for the direction it runs next, so a direction that
+  waits has none and neither asks the allocator for anything. And each relay
+  had a channel on which its directions told its idle timer that bytes had
+  moved, 0.8 KiB; they now set a mark that the timer reads once it has
+  polled them, which also spares the task a wake-up for every burst it
+  relays. Measured on macOS as `phys_footprint` of the CLI, which is 1.6 MiB
+  idle: 100 idle connections add 0.6 MiB where they added 2.2 MiB, and 1,000
+  add 3.7 MiB where they added 21.0 MiB, on the constrained memory class as
+  on the standard one. Over VLESS with TLS against Xray-core v26.11.9 an
+  idle connection keeps 29.3 KiB of heap where it kept 46.6 KiB, and 1,000 of
+  them add 30.4 MiB where they added 47.7 MiB; 20 KiB of what is left is the
+  TLS session's record buffer, which this change does not touch. A SOCKS UDP
+  association keeps 69.7 KiB where it kept 76.6 KiB, 64 KiB of either its
+  datagram buffer.
+  A TUN TCP flow's task is its relay as well: 2.3 KiB where it was the
+  10.2 KiB of the flow's open (2.5 KiB against 12 KiB in the sizes the
+  allocator of macOS and iOS has for them), and, by the size of its type,
+  0.8 KiB beside the bridge under an admission callback, where it held the
+  bridge twice, 21 KiB. A
+  flow that has carried nothing holds 16.1 KiB of heap where it held
+  24.1 KiB, one that has been quiet for a few seconds 40.0 KiB against
+  48.0 KiB, and one that has just carried data 72.5 KiB against 80.5 KiB;
+  the rest is the stack's socket buffers, which are unchanged.
+  A relay does less work than it did, by the instructions the CLI retires
+  against the same binary under another name as the control, medians of
+  five runs. A connection that goes idle between exchanges of 1 KiB each way
+  costs 12 to 29% fewer instructions an exchange, on 1 connection and on 64,
+  back to back and with 5 ms between them, to freedom and over VLESS with
+  TLS, where the control differs by -1 to +3%: the wake-up the channel cost
+  is gone, and taking and leaving the thread's buffer costs less than that.
+  (One of the eight cases, 64 connections to freedom back to back, shows 7%
+  fewer with the control at +6% and runs of one binary 15% apart, which is
+  no finding.) A connection that is made, carries a byte each way and is
+  closed costs 6 to 9% fewer instructions to freedom and 2 to 6% fewer over
+  TLS (control -1.7 to +1.2%). Bulk is unchanged: for 1 and 8 flows,
+  download and upload, instructions per GiB differ by -1.0 to -0.1% over TLS
+  (control -0.2 to +1.1%), and by -2.1 to +5.9% to freedom, where the
+  control differs by +0.4 to +8.8% and runs of one binary are 5 to 23%
+  apart. A 256 MiB download through a TUN TCP flow is unchanged as well
+  (-7% in the test's process, control -2%, runs of one binary 7 to 20%
+  apart).
+  Once connections close, the heap is back at its idle size at once, as it
+  was. What the footprint then shows is the allocator's doing: macOS marked
+  freed memory as reclaimable at once only where more than some 30 MiB of it
+  was free together, and otherwise kept it for half a minute or longer. So
+  1,000 closed connections to freedom leave a footprint of 5.3 MiB where
+  they left 22.6 MiB, but 1,000 closed connections over TLS leave their
+  32.4 MiB for at least half a minute, where the 49.8 MiB they used to take
+  fell to 10 to 12 MiB within three seconds. The code as it was does the
+  same below that size, where 500 such connections leave their 26.3 MiB,
+  and the new code crosses it later, where 2,000 fall from 62.0 MiB to
+  16.7 MiB.
+  UDP flows, the 128 KiB buffers a relay borrows for bulk, the timeouts and
+  the bytes on the wire are unchanged. Covered by a test that counts the
+  heap of the runtime's own threads for 64 idle SOCKS and HTTP `CONNECT`
+  connections and holds it to 5 KiB each, which one kept 4 KiB buffer
+  exceeds; by bounds on the two task futures; and by the TUN flow tests,
+  whose bounds are now 76, 44 and 20 KiB. Each fails on the code as it was.
+  See [Policy](docs/config-compatibility.md#policy) and
+  [Architecture](docs/architecture.md).
 - A burst of parallel transfers through a SOCKS, HTTP, `dokodemo-door` or
   transparent-proxy inbound, or through a reverse session, no longer stays in
   the process's memory. Each relay direction that moves bulk borrows a 128 KiB
