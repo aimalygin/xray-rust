@@ -10,6 +10,11 @@ long-term supported release series.
 
 ## Unreleased
 
+New entries are files in [`changelog.d/`](changelog.d/), one per entry, and
+are folded into this file when a release is prepared. This command prints
+this section as it will read at release, those files first, newest first,
+then the entries below: `python3 scripts/changelog.py unreleased`.
+
 - A transfer through a WireGuard or MASQUE outbound no longer stays in the
   process's memory after it ends. Each TCP flow of the tunnel had a receive
   and a send buffer of the profile's size (1 MiB each on the desktop

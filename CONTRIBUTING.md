@@ -52,6 +52,21 @@ new commits — remove the value instead.
 - Use synthetic values from RFC documentation ranges in examples and tests.
 - Update user-facing documentation in the same pull request.
 
+A user-visible change gets a changelog entry as a new file in `changelog.d/`
+rather than an edit to `CHANGELOG.md`, so pull requests do not conflict on
+it; the release folds the files in, newest merge first. Name it after the
+change, for example `changelog.d/xhttp-upload-buffering.md`, and write one
+`- ` bullet in the changelog's style, continuation lines indented by two
+spaces:
+
+```markdown
+- XHTTP uploads no longer hold a second copy of each chunk while it is
+  sent.
+```
+
+`python3 scripts/changelog.py check` validates the files and
+`python3 scripts/changelog.py unreleased` prints the section as it will read.
+
 Performance pull requests should include the command, workload, build profile,
 hardware context, and before/after measurements. Do not infer improvements from
 debug builds.
