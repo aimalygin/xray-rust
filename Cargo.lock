@@ -3204,6 +3204,7 @@ version = "0.11.0"
 dependencies = [
  "base64 0.23.1",
  "bytes",
+ "libc",
  "rand 0.8.8",
  "serde_json",
  "socket2",

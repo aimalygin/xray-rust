@@ -24,6 +24,9 @@ x25519-dalek.workspace = true
 xray-proxy = { path = "../xray-proxy" }
 xray-transport = { path = "../xray-transport" }
 
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
 [dev-dependencies]
 base64.workspace = true
 serde_json.workspace = true
