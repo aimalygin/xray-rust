@@ -10,6 +10,34 @@ long-term supported release series.
 
 ## Unreleased
 
+- A Shadowsocks connection with a classic AEAD method (`aes-128-gcm`,
+  `aes-256-gcm`, `chacha20-poly1305`, `xchacha20-poly1305`) costs a third
+  less CPU in bulk. A write sealed one record of at most 8,158 bytes and
+  sent it by itself, and a read handed over one record; a write now seals
+  up to eight records, 64 KiB, which go to the socket in one send, as
+  Xray-core's writer hands every record of one read to one `writev`, and a
+  read reads into the caller's buffer and opens there every record that has
+  arrived, so the plaintext needs no buffer of its own. The records on the
+  wire are the ones they were, and a write of 1 KiB still leaves as one
+  record at once. Measured on macOS against Xray-core v26.11.9 as the
+  server, by the instructions the CLI retires against the same binary under
+  another name as the control (which differs by -0.5 to +2.0%), medians of
+  five runs, 256 MiB a run: with `aes-128-gcm` 32% fewer instructions per
+  GiB on one flow both ways at once (5,640 against 3,814 million), 34% fewer
+  downloading, 20% fewer uploading and 25% fewer uploading on 8 flows, and
+  73 to 86% fewer system calls; with `chacha20-poly1305` 15% fewer
+  downloading and 10% fewer uploading. A request of 1 KiB answered with
+  1 KiB costs what it cost. The room of a batch is held from the write that
+  fills it to the flush that sends it and then waits on its thread for the
+  next batch, so an idle connection holds what it held (5.6 KiB of heap
+  over 100 idle connections, before and after), and a process keeps one
+  such room, 64 KiB, for each thread that has sent a batch. While data
+  moves it costs memory: 8 flows uploading peaked 0.7 to 1.3 MiB higher in
+  `phys_footprint` and 8 downloading 1.0 MiB higher, the latter because a
+  read now fills the relay's buffer, which then grows to its 128 KiB as for
+  other protocols; 15 seconds after the transfer, with the connections still
+  open, the process held 0.2 to 0.3 MiB more than before. Shadowsocks 2022,
+  UDP and every other protocol are unchanged.
 - A connection that is open and carries nothing holds a sixth of the memory
   it held. Through a SOCKS, HTTP, `dokodemo-door` or transparent-proxy
   inbound to a freedom outbound, an idle connection kept 21.1 KiB of heap in
