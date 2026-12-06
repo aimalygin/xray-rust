@@ -1,4 +1,6 @@
+use crate::bridge::Bridge;
 use crate::client::{Command, Error, Flow, Stop, IP_PACKET_QUEUE, OPEN_TIMEOUT, PACKET_QUEUE};
+use crate::ring::RingMemory;
 use bytes::{Bytes, BytesMut};
 use gotatun::packet::{Ip, Packet};
 use smoltcp::{
@@ -21,17 +23,29 @@ use std::{
     time::{Duration, Instant as Clock},
 };
 use tokio::{
-    io::{AsyncRead, AsyncWrite, DuplexStream, ReadBuf},
+    io::{AsyncRead, AsyncWrite, ReadBuf},
     sync::{mpsc, oneshot, Notify, OwnedSemaphorePermit},
 };
 
 // Bound receive bursts independently of the send window for delayed paths.
 // The receive and send credit every TCP flow of a stack shares (see `drive`).
-// Each flow's own buffers, `FlowLimits::tcp_buffer` each way, are at most this
-// size and bound its share; active windows start smaller.
+// Neither is memory: a flow's receive ring is `FlowLimits::tcp_buffer` of
+// address space, and its send ring grows to that at most; both are at most
+// this size and bound the flow's share. Active windows start smaller.
 const TCP_RECEIVE_BUDGET: usize = crate::FlowLimits::MAX_TCP_BUFFER;
 const TCP_INITIAL_RECEIVE_WINDOW: usize = 64 * 1024;
 const TCP_SEND_BUDGET: usize = crate::FlowLimits::MAX_TCP_BUFFER;
+// The send ring a flow is given with the first bytes its application writes,
+// and the step its largest size is rounded to. A request fits, and a TLS
+// hello with a post-quantum key share, in a block of the allocator's; a ring
+// of 16 KiB and more is a mapping (see `RingMemory`).
+const TCP_SEND_RING_STEP: usize = 2 * 1024;
+// How often the stack looks at what its flows hold: each flow's send ring,
+// and the pipes between the flow's application and the stack. One that held
+// little or nothing since the last look is replaced by a smaller one or
+// given up; so the memory of a flow that went quiet is gone after this long
+// at least and twice this long at most.
+const TCP_BUFFER_REVIEW: Duration = Duration::from_secs(5);
 // How long past a round trip the retransmission timer of a CONNECT-IP stack
 // waits at least. RFC 6298 says a second; Linux uses this value. It stays
 // above the delayed ACK of the common stacks, so a peer that is only slow to
@@ -44,15 +58,15 @@ fn tcp_timestamp() -> u32 {
     (EPOCH.get_or_init(Clock::now).elapsed().as_millis() as u32).wrapping_add(1)
 }
 
+/// A socket over the two rings given. The receive ring fixes the window
+/// scale the SYN offers, so it has its full size from the start; the send
+/// ring may be empty and grow later.
 fn tcp_socket(
-    buffer: usize,
+    receive: tcp::SocketBuffer<'static>,
+    send: tcp::SocketBuffer<'static>,
     retransmission_floor: Option<smoltcp::time::Duration>,
 ) -> tcp::Socket<'static> {
-    // Zeroed allocations: pages a flow has not yet used cost no memory.
-    let mut socket = tcp::Socket::new(
-        tcp::SocketBuffer::new(vec![0; buffer]),
-        tcp::SocketBuffer::new(vec![0; buffer]),
-    );
+    let mut socket = tcp::Socket::new(receive, send);
     assert!(socket.set_receive_window_limit(TCP_INITIAL_RECEIVE_WINDOW));
     socket.set_congestion_control(tcp::CongestionControl::Reno);
     assert!(socket.set_reno_initial_window(10));
@@ -74,6 +88,27 @@ fn tcp_socket(
     // segments at once, or the gap is refilled at one segment per ACK delay.
     socket.set_quick_ack(true);
     socket
+}
+
+/// The size a send ring of `capacity` bytes that is full grows to, `limit`
+/// at most: twice as much, or the first step.
+fn grown_send_ring(capacity: usize, limit: usize) -> usize {
+    capacity
+        .saturating_mul(2)
+        .max(TCP_SEND_RING_STEP)
+        .min(limit)
+}
+
+/// The send ring for a flow whose ring held `peak` bytes at most since the
+/// stack last looked: room for twice that, and none for a flow that sent
+/// nothing.
+fn fitting_send_ring(peak: usize) -> usize {
+    if peak == 0 {
+        return 0;
+    }
+    peak.saturating_mul(2)
+        .next_power_of_two()
+        .max(TCP_SEND_RING_STEP)
 }
 /// An IP packet crossing the stack's channels: WireGuard's engine passes its
 /// own packet type, a CONNECT-IP tunnel plain bytes.
@@ -114,15 +149,87 @@ struct TcpFlow {
     flow: Arc<Flow>,
     _permit: OwnedSemaphorePermit,
     port: u16,
-    bridge: DuplexStream,
+    bridge: Bridge,
     reply: Option<oneshot::Sender<Result<(), Error>>>,
     deadline: Clock,
     write_eof: bool,
     read_eof: bool,
     read_bytes: usize,
     last_read: Option<Clock>,
+    /// The memory of the socket's receive ring, which the socket holds
+    /// until the flow is removed: the socket leaves the set first. Nothing
+    /// reads it here; the flow owns it so that it goes with the flow.
+    _receive_ring: RingMemory,
+    /// The memory of the socket's send ring, while it has one. The socket
+    /// has taken another, or none, before this one is dropped.
+    send_ring: Option<RingMemory>,
+    /// The most the send ring held at once since the stack last looked.
+    send_peak: usize,
+    /// The smaller ring that look found enough, zero for none, until the
+    /// flow has it.
+    send_ring_fit: Option<usize>,
 }
 impl TcpFlow {
+    /// Gives the socket a send ring of `capacity` bytes, more than it has,
+    /// with what its ring holds.
+    fn grow_send_ring(&mut self, socket: &mut tcp::Socket<'static>, capacity: usize) {
+        let mut ring = RingMemory::new(capacity);
+        // SAFETY: the socket holds the slice until it is given another ring
+        // or leaves the set, and `send_ring` keeps the memory until then.
+        if socket.grow_send_buffer(unsafe { ring.lend() }) {
+            self.send_ring = Some(ring);
+        }
+    }
+    /// The stack's look at the send ring: one that held less than it could
+    /// since the last look is marked for a ring that fits what it held, or
+    /// for none, which `fit_send_ring` gives the flow once the ring is
+    /// empty. `queued` is what the ring holds now.
+    fn review_send_ring(&mut self, queued: usize) {
+        let Some(ring) = &self.send_ring else {
+            return;
+        };
+        let peak = std::mem::replace(&mut self.send_peak, queued);
+        let fitting = fitting_send_ring(peak);
+        self.send_ring_fit = (fitting < ring.len()).then_some(fitting);
+    }
+    /// Replaces the send ring by the smaller one the last look found
+    /// enough, or by none, at the first moment the peer has acknowledged
+    /// every byte in it: a ring is its storage, and a byte's place in it is
+    /// its sequence number. A flow that has more queued again than the
+    /// smaller ring is for keeps the one it has, and one whose application
+    /// has finished gives its ring up without waiting for a look.
+    fn fit_send_ring(&mut self, socket: &mut tcp::Socket<'static>, queued: usize) {
+        if self.send_ring.is_none() {
+            return;
+        }
+        let fitting = if self.write_eof {
+            0
+        } else {
+            match self.send_ring_fit {
+                Some(fitting) if queued <= fitting / 2 => fitting,
+                Some(_) => {
+                    self.send_ring_fit = None;
+                    return;
+                }
+                None => return,
+            }
+        };
+        if queued != 0 {
+            return;
+        }
+        self.send_ring_fit = None;
+        if fitting == 0 {
+            if socket.shrink_send_buffer(Vec::new()) {
+                self.send_ring = None;
+            }
+            return;
+        }
+        let mut smaller = RingMemory::new(fitting);
+        // SAFETY: as in `grow_send_ring`.
+        if socket.shrink_send_buffer(unsafe { smaller.lend() }) {
+            self.send_ring = Some(smaller);
+        }
+    }
     fn receives_bulk(&self, socket: &tcp::Socket<'_>, now: Clock) -> bool {
         !self.read_eof
             && self.read_bytes.saturating_add(socket.recv_queue()) >= TCP_INITIAL_RECEIVE_WINDOW / 2
@@ -170,8 +277,12 @@ pub(crate) struct Stack<P: IpPacket = Packet<Ip>> {
     start: Clock,
     port: u16,
     mtu: usize,
-    /// Each TCP flow's receive and send buffer.
+    /// Each TCP flow's receive ring, and the most its send ring grows to.
     tcp_buffer: usize,
+    /// When the stack next looks at the send rings and the pipes its flows
+    /// hold; `None` while there are none, and then no timer runs for it.
+    buffer_review: Option<Clock>,
+    buffer_review_period: Duration,
 }
 impl<P: IpPacket> Stack<P> {
     pub(crate) fn new(
@@ -232,6 +343,8 @@ impl<P: IpPacket> Stack<P> {
             port: rand::random::<u16>() | 0xc000,
             mtu: usize::from(mtu),
             tcp_buffer,
+            buffer_review: None,
+            buffer_review_period: TCP_BUFFER_REVIEW,
         }
     }
     fn now(&self) -> Instant {
@@ -247,7 +360,20 @@ impl<P: IpPacket> Stack<P> {
     }
     pub(crate) async fn run(mut self, stop: Stop) {
         let tx = self.device.tx.clone();
+        // A flow that went quiet wakes nobody, and what it holds is given up
+        // only when the stack looks: this timer brings the loop round for
+        // that. It is one timer set once for each look, apart from the wait
+        // below, which is made anew on every turn that finds nothing to do.
+        let review = tokio::time::sleep(Duration::ZERO);
+        tokio::pin!(review);
+        let mut review_set = None;
         loop {
+            if review_set != self.buffer_review {
+                review_set = self.buffer_review;
+                if let Some(at) = review_set {
+                    review.as_mut().reset(at.into());
+                }
+            }
             // A full transmit queue stops everything that needs a packet
             // slot: egress, and ingress too, which takes a slot for its
             // reply before it reads. Nothing else then wakes the loop: no
@@ -283,6 +409,9 @@ impl<P: IpPacket> Stack<P> {
                 },
                 result = poll_fn(|cx| self.drive(cx)) => if !result { return; },
                 _ = wake.notified() => {},
+                // Due: the next turn looks, and sets or clears the time of
+                // the look after it.
+                _ = &mut review, if review_set.is_some() => {},
                 _ = async { match delay { Some(d) => tokio::time::sleep(d).await, None => std::future::pending().await } } => {},
             }
             tokio::task::yield_now().await;
@@ -340,7 +469,17 @@ impl<P: IpPacket> Stack<P> {
             .count()
             .max(1);
         let send_budget = TCP_SEND_BUDGET / active_senders;
+        // A send ring holds no more than the flow's share of the budget, so
+        // it need not grow past it.
+        let send_ring_limit = self
+            .tcp_buffer
+            .min(send_budget.next_multiple_of(TCP_SEND_RING_STEP));
         let activity_now = Clock::now();
+        let review = self
+            .buffer_review
+            .is_some_and(|review| activity_now >= review);
+        // Whether bytes crossed a flow's pipes on this turn.
+        let mut bridged = false;
         let active_receivers =
             self.flows
                 .values()
@@ -397,18 +536,43 @@ impl<P: IpPacket> Stack<P> {
                     };
                     progress |= socket.set_receive_window_limit(window);
                     let allowance = send_budget.saturating_sub(socket.send_queue());
-                    if !flow.write_eof && socket.can_send() && allowance != 0 {
-                        // Read only available shared budget; a zero-length read
-                        // must never be mistaken for the application's EOF.
-                        let read = socket
-                            .send(|bytes| {
-                                let limit = bytes.len().min(allowance);
-                                let mut buf = ReadBuf::new(&mut bytes[..limit]);
-                                let result = Pin::new(&mut flow.bridge).poll_read(cx, &mut buf);
-                                let n = buf.filled().len();
-                                (n, result.map_ok(|()| n))
-                            })
-                            .expect("send capacity checked");
+                    if !flow.write_eof && socket.may_send() && allowance != 0 {
+                        let mut read = Poll::Pending;
+                        let capacity = socket.send_capacity();
+                        if !socket.can_send() && capacity < send_ring_limit {
+                            // The flow has no send ring, or a full one that may
+                            // be larger. It gets the room once the application
+                            // is seen to have bytes for it: an open flow that
+                            // sends nothing holds no ring, and a ring that is
+                            // full because the peer is slow does not grow for
+                            // an application that has no more to send.
+                            match flow.bridge.poll_readable(cx) {
+                                Poll::Ready(true) => flow.grow_send_ring(
+                                    socket,
+                                    grown_send_ring(capacity, send_ring_limit),
+                                ),
+                                Poll::Ready(false) => read = Poll::Ready(Ok(0)),
+                                Poll::Pending => {}
+                            }
+                        }
+                        if read.is_pending() && socket.can_send() {
+                            // Read only available shared budget; a zero-length read
+                            // must never be mistaken for the application's EOF.
+                            // Pending is also what a read answers once this
+                            // task has used up its cooperative budget, even
+                            // right after the pipe said it has bytes: they
+                            // stay in the pipe, tokio wakes the task itself,
+                            // and the next turn reads them.
+                            read = socket
+                                .send(|bytes| {
+                                    let limit = bytes.len().min(allowance);
+                                    let mut buf = ReadBuf::new(&mut bytes[..limit]);
+                                    let result = Pin::new(&mut flow.bridge).poll_read(cx, &mut buf);
+                                    let n = buf.filled().len();
+                                    (n, result.map_ok(|()| n))
+                                })
+                                .expect("send capacity checked");
+                        }
                         match read {
                             Poll::Ready(Ok(0)) => {
                                 flow.write_eof = true;
@@ -417,6 +581,7 @@ impl<P: IpPacket> Stack<P> {
                             }
                             Poll::Ready(Ok(_)) => {
                                 progress = true;
+                                bridged = true;
                             }
                             Poll::Ready(Err(_)) => {
                                 socket.abort();
@@ -426,12 +591,20 @@ impl<P: IpPacket> Stack<P> {
                             Poll::Pending => {}
                         }
                     }
+                    // Most flows a turn visits have no send ring: one that
+                    // finished sending, or is idle, or waits for its peer.
+                    if flow.send_ring.is_some() {
+                        let queued = socket.send_queue();
+                        flow.send_peak = flow.send_peak.max(queued);
+                        flow.fit_send_ring(socket, queued);
+                    }
                     let mut failed = false;
                     if socket.can_recv() {
                         let _ = socket.recv(|bytes| {
                             match Pin::new(&mut flow.bridge).poll_write(cx, bytes) {
                                 Poll::Ready(Ok(n)) if n != 0 => {
                                     progress = true;
+                                    bridged = true;
                                     if flow.last_read.is_some_and(|last| {
                                         activity_now.saturating_duration_since(last)
                                             > Duration::from_secs(1)
@@ -488,6 +661,12 @@ impl<P: IpPacket> Stack<P> {
                 }
             }
         }
+        if review {
+            self.review_buffers(activity_now);
+        } else if bridged && self.buffer_review.is_none() {
+            // Memory a flow holds came with bytes that crossed its pipes.
+            self.buffer_review = Some(activity_now + self.buffer_review_period);
+        }
         // Give TCP aborts a chance to emit RST before removing socket storage.
         let now = self.now();
         progress |= self
@@ -497,6 +676,8 @@ impl<P: IpPacket> Stack<P> {
         progress |= !removed.is_empty();
         for id in removed {
             if let Some(entry) = self.flows.remove(&id) {
+                // The socket goes first, and with it the last use of the
+                // flow's rings.
                 self.sockets.remove(entry.handle());
             }
         }
@@ -505,6 +686,24 @@ impl<P: IpPacket> Stack<P> {
         } else {
             Poll::Pending
         }
+    }
+    /// The look at what the flows hold: each one's send ring and pipes give
+    /// back what they no longer use, and the next look is set while any of
+    /// them still holds memory. Apart from the turn's visit of every flow,
+    /// which then does nothing for the many that hold none.
+    fn review_buffers(&mut self, now: Clock) {
+        let mut held = false;
+        for entry in self.flows.values_mut() {
+            let Entry::Tcp(flow) = entry else {
+                continue;
+            };
+            let socket = self.sockets.get_mut::<tcp::Socket>(flow.handle);
+            let queued = socket.send_queue();
+            flow.review_send_ring(queued);
+            flow.fit_send_ring(socket, queued);
+            held |= flow.bridge.review() | flow.send_ring.is_some();
+        }
+        self.buffer_review = held.then(|| now + self.buffer_review_period);
     }
     fn command(&mut self, command: Command) {
         match command {
@@ -519,9 +718,21 @@ impl<P: IpPacket> Stack<P> {
                 if flow.closed.load(Ordering::Acquire) || reply.is_closed() {
                     return;
                 }
+                // The receive ring is address space until data lands in it, and
+                // the flow has no send ring until its application writes: an
+                // open flow that is idle holds neither. Declared before the
+                // socket, which a failed open drops first. A new mapping is
+                // zero: no flow starts with bytes another left.
+                let mut receive_ring = RingMemory::new(self.tcp_buffer);
                 // This TCP crosses a real UDP path; respect congestion instead
                 // of sending every flow's entire window into bounded queues.
-                let mut socket = tcp_socket(self.tcp_buffer, P::TCP_RETRANSMISSION_FLOOR);
+                let mut socket = tcp_socket(
+                    // SAFETY: the flow keeps the memory until its socket has
+                    // left the set (see `TcpFlow::_receive_ring`).
+                    tcp::SocketBuffer::new(unsafe { receive_ring.lend() }),
+                    tcp::SocketBuffer::new(Vec::new()),
+                    P::TCP_RETRANSMISSION_FLOOR,
+                );
                 let port = self.next_port();
                 if socket
                     .connect(
@@ -548,6 +759,10 @@ impl<P: IpPacket> Stack<P> {
                         read_eof: false,
                         read_bytes: 0,
                         last_read: None,
+                        _receive_ring: receive_ring,
+                        send_ring: None,
+                        send_peak: 0,
+                        send_ring_fit: None,
                     }),
                 );
             }
@@ -665,12 +880,25 @@ impl<P: IpPacket> TxToken for Transmit<P> {
 }
 
 #[cfg(test)]
+mod ring_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use smoltcp::phy::ChecksumCapabilities;
     use smoltcp::wire::{
         IpProtocol, Ipv4Address, Ipv4Packet, Ipv4Repr, TcpControl, TcpPacket, TcpRepr, TcpSeqNumber,
     };
+
+    /// The stack's socket with rings of the largest size from the start, for
+    /// tests that queue data on it themselves.
+    fn test_socket(retransmission_floor: Option<smoltcp::time::Duration>) -> tcp::Socket<'static> {
+        tcp_socket(
+            tcp::SocketBuffer::new(vec![0; TCP_RECEIVE_BUDGET]),
+            tcp::SocketBuffer::new(vec![0; TCP_SEND_BUDGET]),
+            retransmission_floor,
+        )
+    }
 
     #[test]
     fn tcp_egress_batches_without_starving_a_bounded_device() {
@@ -708,7 +936,7 @@ mod tests {
             ));
             let mut handles = Vec::new();
             for port in [40000, 40001] {
-                let mut socket = tcp_socket(TCP_RECEIVE_BUDGET, None);
+                let mut socket = test_socket(None);
                 socket
                     .connect(interface.context(), (remote, 80), (local, port))
                     .unwrap();
@@ -930,7 +1158,7 @@ mod tests {
         interface.update_ip_addrs(|addresses| {
             addresses.push(IpCidr::new(local.into(), 24)).unwrap();
         });
-        let mut socket = tcp_socket(TCP_RECEIVE_BUDGET, None);
+        let mut socket = test_socket(None);
         socket
             .connect(interface.context(), (remote, 80), (local, 40000))
             .unwrap();
@@ -1057,7 +1285,7 @@ mod tests {
         interface.update_ip_addrs(|addresses| {
             addresses.push(IpCidr::new(local.into(), 24)).unwrap();
         });
-        let mut socket = tcp_socket(TCP_RECEIVE_BUDGET, None);
+        let mut socket = test_socket(None);
         assert!(socket.quick_ack());
         assert!(socket.ack_delay().is_some());
         socket
@@ -1293,7 +1521,7 @@ mod tests {
             addresses.push(IpCidr::new(local.into(), 24)).unwrap();
         });
         interface.set_tcp_egress_burst(32);
-        let mut socket = tcp_socket(TCP_RECEIVE_BUDGET, retransmission_floor);
+        let mut socket = test_socket(retransmission_floor);
         socket
             .connect(interface.context(), (remote, 80), (local, 40000))
             .unwrap();

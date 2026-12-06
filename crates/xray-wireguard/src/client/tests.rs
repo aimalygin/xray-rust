@@ -44,7 +44,7 @@ async fn tcp_reset_is_an_error_after_buffered_bytes_and_releases_flow() {
             reset: AtomicBool::new(false),
             wake,
         });
-        let (stream, bridge) = tokio::io::duplex(STREAM_BUFFER);
+        let (stream, bridge) = crate::bridge::bridge();
         let mut stream = TcpStream {
             stream,
             _guard: FlowGuard(flow.clone()),

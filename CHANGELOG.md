@@ -10,6 +10,68 @@ long-term supported release series.
 
 ## Unreleased
 
+- A transfer through a WireGuard or MASQUE outbound no longer stays in the
+  process's memory after it ends. Each TCP flow of the tunnel had a receive
+  and a send buffer of the profile's size (1 MiB each on the desktop
+  profiles, 256 KiB on the phone ones) from its first byte until it closed,
+  and the pipe between the flow and the task that relays it, bounded at
+  64 KiB each way, held a 256 KiB block for a direction that had moved bulk
+  and kept it. A flow now has no send buffer until it sends: the buffer
+  starts at 2 KiB and doubles while the application has more than it holds,
+  up to the flow's share of the stack's 1 MiB of send credit (the whole
+  buffer for one flow, 128 KiB each for eight), and every five seconds the
+  stack replaces a buffer that held a quarter of its size or less since its
+  last look by one that fits, or by none, once the peer has acknowledged what
+  is in it. The pipes are the adapter's own: 2 KiB for a short exchange,
+  64 KiB each way under a transfer, given back at the same look; a read and
+  a write take the task's cooperative budget as those of the pipe before
+  did. The receive buffer keeps its size, which fixes the window scale the
+  flow offers, as an anonymous mapping of its own, new and zero for each
+  flow: only the pages data has reached are memory, and they leave when the
+  flow closes. Measured on macOS as `phys_footprint` of the CLI, which is
+  2.2 MiB idle and 2.7 MiB with eight idle flows before and now, against
+  Xray-core v26.11.9's WireGuard server on a loopback, two or three runs of
+  each binary: eight uploads of 16 MiB reached 14.4 MiB and the process held
+  13.6 to 13.7 MiB twelve seconds after they ended, the flows still open,
+  where it now reaches 6.1 to 6.2 MiB and holds 3.6 to 3.8 MiB; with the
+  phone limits 8.2 to 8.6 and 7.5 to 7.8 MiB before, 6.1 to 6.6 and 3.7 to
+  3.8 MiB now. Eight downloads: 4.5 MiB at the highest and after before, 3.8
+  to 4.0 and 3.4 to 3.5 MiB now; eight downloads whose readers start two
+  seconds late: 6.3 to 6.6 and 5.8 to 6.2 MiB before, 5.3 to 5.4 and 4.4 to
+  4.5 MiB now. Thirty seconds after its flows closed the process held either
+  all of that or 3.0 MiB before, as the allocator did or did not return what
+  was freed (13.6 MiB in three upload runs of four), and holds 3.0 to
+  3.1 MiB after downloads and 3.5 to 3.7 MiB after uploads now. Through
+  MASQUE, one run of each: eight uploads 14.4 MiB and 13.6 MiB before, 7.7
+  and 3.7 MiB now. A flow that only stays open costs what it did, since the
+  pages of a buffer nothing was written to were not memory before either.
+  What a download leaves in its receive buffers still stays until its flows
+  close: 0.4 MiB of the 3.4 to 3.5 MiB above, 1.4 to 1.5 MiB of the 4.4 to
+  4.5 MiB when the readers were late. The limits, the windows, the window
+  scale, the two shared credits and the vendored smoltcp are unchanged. A
+  bulk transfer costs what it did: for eight flows over WireGuard,
+  instructions per GiB are +0.6% for download and +0.4% for upload against
+  main, where the same binary under another name differs by -0.1% and
+  +0.0% and main's own four runs span 2.7% and 0.8%; throughput +0.2% and
+  -3.5%, against 0.0% and -3.4%. A short flow, one that opens, exchanges
+  one message and closes, took 2.19 million instructions against main's
+  2.16 million, +1.4% (median +1.0%), in eight interleaved runs of each
+  (2.14 to 2.30 million against 2.14 to 2.19 million; the same binary
+  under another name 2.10 to 2.19 million, -0.5%), and after 480 of them
+  the process held 7.7 to 7.8 MiB where main's held 10.7 to 11.2 MiB. The
+  stack visits every flow on every turn, and does nothing there for the
+  buffers of one that holds none, such as a flow waiting for its peer's
+  FIN; the look gives back what the rings and pipes no longer use in a
+  pass of its own. The stack's look is a timer only while a flow holds a
+  send buffer or pipe memory: the process had 245 wake-ups in
+  an idle 30 seconds against main's 243, 249 against 249 to 250 in the 30
+  seconds after a burst of eight downloads, and 241 to 242 against 240 to
+  241 in the 30 seconds after those. Covered by a test that fills the send
+  buffers of four flows against a far end that does not read and requires
+  what the process is charged to come back to within 1.5 MiB of where it
+  began while the flows are still open; on main's sources 4.7 MiB is still
+  charged 25 seconds later on macOS and 8.9 MiB on Linux. `xray-wireguard`
+  now depends on `libc` on unix, for the mappings.
 - A connection that is open and carries nothing holds a sixth of the memory
   it held. Through a SOCKS, HTTP, `dokodemo-door` or transparent-proxy
   inbound to a freedom outbound, an idle connection kept 21.1 KiB of heap in

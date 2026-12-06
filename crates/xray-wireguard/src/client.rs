@@ -1,3 +1,4 @@
+use crate::bridge::Bridge;
 use crate::{io as transport, stack};
 use crate::{Config, FlowLimits};
 use bytes::Bytes;
@@ -13,7 +14,7 @@ use std::{
     time::Duration,
 };
 use tokio::{
-    io::{AsyncRead, AsyncWrite, DuplexStream, ReadBuf},
+    io::{AsyncRead, AsyncWrite, ReadBuf},
     sync::{mpsc, oneshot, watch, Mutex, Notify, OwnedSemaphorePermit, Semaphore},
 };
 use xray_transport::{SocketProtector, TransportStream};
@@ -27,7 +28,6 @@ pub(crate) const UDP_LIMIT: usize = 512;
 pub(crate) const PACKET_QUEUE: usize = 8;
 pub(crate) const IP_PACKET_QUEUE: usize = 32;
 pub(crate) const COMMAND_QUEUE: usize = 32;
-pub(crate) const STREAM_BUFFER: usize = 64 * 1024;
 pub(crate) const OPEN_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long a TCP flow waits for a place when every one is taken. It ends
 /// well inside the deadlines around an open, the outbound's ten seconds and
@@ -525,7 +525,7 @@ impl Flows {
         let flow = self.flow();
         let guard = FlowGuard(flow.clone());
         let (reply, ready) = oneshot::channel();
-        let (stream, bridge) = tokio::io::duplex(STREAM_BUFFER);
+        let (stream, bridge) = crate::bridge::bridge();
         self.open(
             Command::Tcp {
                 local,
@@ -606,7 +606,7 @@ pub(crate) enum Command {
     Tcp {
         local: IpAddr,
         remote: SocketAddr,
-        bridge: DuplexStream,
+        bridge: Bridge,
         reply: oneshot::Sender<Result<(), Error>>,
         flow: Arc<Flow>,
         permit: OwnedSemaphorePermit,
@@ -627,7 +627,7 @@ pub(crate) enum Command {
 }
 
 pub struct TcpStream {
-    stream: DuplexStream,
+    stream: Bridge,
     _guard: FlowGuard,
 }
 impl AsyncRead for TcpStream {
