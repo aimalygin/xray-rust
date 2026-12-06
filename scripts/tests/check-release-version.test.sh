@@ -68,6 +68,26 @@ expect_failure \
   "has no dated section" \
   "$missing_changelog_fixture/scripts/check-release-version.sh" v0.1.0
 
+readme_fixture="$TEST_ROOT/fragments-readme"
+make_fixture "$readme_fixture"
+mkdir -p "$readme_fixture/changelog.d"
+printf '%s\n' '# Unreleased changelog entries' >"$readme_fixture/changelog.d/README.md"
+git -C "$readme_fixture" add changelog.d
+git -C "$readme_fixture" commit -qm "fragment readme"
+git -C "$readme_fixture" tag -f -am "Release 0.1.0" v0.1.0 >/dev/null
+"$readme_fixture/scripts/check-release-version.sh" v0.1.0 >/dev/null
+
+fragment_fixture="$TEST_ROOT/unfolded-fragment"
+make_fixture "$fragment_fixture"
+mkdir -p "$fragment_fixture/changelog.d"
+printf '%s\n' '- An entry not folded.' >"$fragment_fixture/changelog.d/entry.md"
+git -C "$fragment_fixture" add changelog.d
+git -C "$fragment_fixture" commit -qm "unfolded fragment"
+git -C "$fragment_fixture" tag -f -am "Release 0.1.0" v0.1.0 >/dev/null
+expect_failure \
+  "changelog.d/ still holds entry.md" \
+  "$fragment_fixture/scripts/check-release-version.sh" v0.1.0
+
 dirty_fixture="$TEST_ROOT/dirty"
 make_fixture "$dirty_fixture"
 printf '%s\n' '# dirty' >>"$dirty_fixture/Cargo.toml"

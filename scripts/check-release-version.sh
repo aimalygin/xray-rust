@@ -56,6 +56,14 @@ if ! grep -Eq "^## \\[$VERSION_PATTERN\\] - [0-9]{4}-[0-9]{2}-[0-9]{2}$|^## $VER
   exit 1
 fi
 
+# Entries still in changelog.d/ would be missing from the release notes.
+for fragment in "$WORKSPACE_ROOT"/changelog.d/*; do
+  if [[ -e "$fragment" && "$(basename "$fragment")" != README.md ]]; then
+    echo "changelog.d/ still holds $(basename "$fragment"); run scripts/changelog.py release" >&2
+    exit 1
+  fi
+done
+
 TAG_REF="refs/tags/$TAG"
 if ! git -C "$WORKSPACE_ROOT" show-ref --verify --quiet "$TAG_REF"; then
   echo "release tag does not exist in the local Git checkout: $TAG" >&2

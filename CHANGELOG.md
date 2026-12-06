@@ -10,6 +10,11 @@ long-term supported release series.
 
 ## Unreleased
 
+New entries are files in [`changelog.d/`](changelog.d/), one per entry, and
+are folded into this file when a release is prepared. This command prints
+this section as it will read at release, those files first, newest first,
+then the entries below: `python3 scripts/changelog.py unreleased`.
+
 - A download over TLS or REALITY costs a sixth less CPU. A read of a TLS
   session returned the plaintext of one record (at most 16 KiB) whatever
   room the relay had, so the relay sent each record on by itself; it now also
