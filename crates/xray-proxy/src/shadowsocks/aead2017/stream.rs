@@ -49,6 +49,9 @@ pub struct ClientStream<S> {
     failed: bool,
     eof: bool,
     write_closed: bool,
+    /// A read failure held back while the bytes before it were returned;
+    /// the next read reports it as it was.
+    deferred: Option<io::Error>,
 }
 
 #[derive(Clone, Copy)]
@@ -97,6 +100,7 @@ impl<S> ClientStream<S> {
             failed: false,
             eof: false,
             write_closed: false,
+            deferred: None,
         })
     }
 
@@ -251,7 +255,10 @@ impl<S: AsyncRead + AsyncWrite + Unpin> AsyncRead for ClientStream<S> {
     ) -> Poll<io::Result<()>> {
         let this = self.get_mut();
         if this.failed {
-            return Poll::Ready(Err(invalid("Shadowsocks AEAD stream failed")));
+            let error = this.deferred.take();
+            return Poll::Ready(Err(
+                error.unwrap_or_else(|| invalid("Shadowsocks AEAD stream failed"))
+            ));
         }
         if out.remaining() == 0 || this.eof {
             return Poll::Ready(Ok(()));
@@ -309,6 +316,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> AsyncRead for ClientStream<S> {
             }
         }
         if delivered(out) || this.eof {
+            this.deferred = result.err();
             return Poll::Ready(Ok(()));
         }
         if result.is_ok() {
@@ -633,8 +641,27 @@ mod tests {
                 let mut buf = vec![0; room];
                 assert_eq!(stream.read(&mut buf).await.unwrap(), first.len());
                 assert_eq!(buf[..first.len()], first[..]);
-                assert!(stream.read(&mut buf).await.is_err(), "room {room}");
-                assert!(stream.read(&mut buf).await.is_err());
+                // The held-back failure is the one a read of that record
+                // alone reports, then the stream stays failed.
+                let error = stream.read(&mut buf).await.unwrap_err();
+                let (kind, message) = if forged {
+                    (io::ErrorKind::InvalidData, "AEAD authentication failed")
+                } else {
+                    (io::ErrorKind::UnexpectedEof, "unexpected end of file")
+                };
+                assert_eq!(error.kind(), kind, "room {room}");
+                assert_eq!(error.to_string(), message, "room {room}");
+                let mut lone = response(&method, &[&second]);
+                if forged {
+                    *lone.last_mut().unwrap() ^= 1;
+                } else {
+                    lone.pop();
+                }
+                let mut alone = buffered(&lone, true).await;
+                let error = alone.read(&mut buf).await.unwrap_err();
+                assert_eq!((error.kind(), error.to_string()), (kind, message.into()));
+                let after = stream.read(&mut buf).await.unwrap_err();
+                assert_eq!(after.to_string(), "Shadowsocks AEAD stream failed");
             }
         }
     }
