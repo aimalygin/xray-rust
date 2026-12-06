@@ -15,6 +15,58 @@ are folded into this file when a release is prepared. This command prints
 this section as it will read at release, those files first, newest first,
 then the entries below: `python3 scripts/changelog.py unreleased`.
 
+- A download over TLS or REALITY costs a sixth less CPU. A read of a TLS
+  session returned the plaintext of one record (at most 16 KiB) whatever
+  room the relay had, so the relay sent each record on by itself; it now also
+  takes the records that are already in the socket, up to the room it has or
+  64 KiB, and stops as soon as the socket has nothing more, so a small reply
+  is not held back. Reads beneath a Vision flow still stop at each record
+  until Vision resolves to `End`, so the cleartext after `Direct` is never
+  taken by the session. A failure or end of the session met after some
+  records is reported by the next read, after their plaintext. Measured on
+  macOS against Xray-core v26.11.9, one flow of 1 GiB, instructions of the
+  CLI per GiB (an identical copy of the old binary differs by 0.2% or less):
+  VLESS+REALITY+Vision download 6,194 -> 5,209 M (-16%) with half the system
+  calls (240 k -> 121 k per GiB), the same in both directions at once
+  4,823 -> 4,218 M (-13%), Trojan over TLS download 6,210 -> 5,082 M (-18%),
+  VLESS over TLS download 6,176 -> 5,201 M (-16%) and with eight flows
+  5,632 -> 4,520 M (-20%, 198 k -> 83 k system calls per GiB). Uploads and
+  the cost of a 1 KiB request and its reply (about 155 k instructions and
+  7.3 system calls) do not change. The relay's lent 128 KiB buffer is filled
+  further while a download runs: a REALITY download's peak footprint is
+  about 90 KiB higher with one flow (2.60 -> 2.69 MiB) and 0.5 MiB higher
+  with eight (3.62 -> 4.10 MiB); without the 64 KiB bound it was 0.2 and
+  0.9 MiB, for 0.1 to 1.6% fewer instructions than with it. Idle connections
+  hold nothing more. The copy of each record inside the TLS library is
+  unchanged.
+- A Hysteria2 upload holds about 2 MiB less at its peak. Every byte written
+  to a QUIC connection stays in quinn's send buffer until the server
+  acknowledges it, up to the connection's send window, and that window never
+  went below 2 MiB; on a path whose congestion window is smaller, as on a
+  loopback or a slow uplink, the upload kept 2 MiB queued that the path could
+  not use. The floor is now 1 MiB. The window still grows to twice the
+  congestion window and at most 10 MB, and it now follows the congestion
+  window down as well, so a path that slowed does not keep queued what its
+  faster stretch allowed. Measured on macOS as `phys_footprint` of the CLI
+  against Xray-core v26.11.9 on loopback, peak during a 256 MiB upload, two
+  runs on each memory class: one upload 7.0-7.5 MiB before and 4.9-5.4 MiB
+  now; eight uploads on one connection 10.6-10.8 MiB before and 7.0-8.3 MiB
+  now; an open connection is 2.5-2.8 MiB either way. What the process keeps
+  15 s after the upload depends on the allocator from run to run (2.9-7.3 MiB
+  before, 2.9-5.2 MiB now) and no gain is claimed there. Uploads cost what
+  they cost: the instructions per GiB of one upload differ from main by
+  +0.7% (+0.9% on the constrained class, `XRAY_TUN_PROFILE=mobile`) in
+  medians of five interleaved runs, where the same binary under another name
+  differs by +0.7% (+1.1%). Behind a 100 ms round trip a 4 MiB upload on a
+  fresh connection takes 0.82 s and a 64 MiB one 1.84-1.92 s, against
+  0.80-0.83 s and 1.84-1.96 s before. Not changed: XHTTP over HTTP/3, whose
+  `stream-up` uploads measured 1.7% more instructions at the same floor and
+  keep 2 MiB; MASQUE and DNS over QUIC, which keep a fixed 2 MiB send
+  window; the 10 MB ceiling; how much one write hands quinn (writes of at
+  most 16 KiB lowered the peak by another megabyte but left it allocated
+  after the upload). A 512 KiB floor for the constrained memory class was
+  measured and not taken: 1.2% more instructions per GiB where the control
+  differed by 0.2%.
 - A transfer through a WireGuard or MASQUE outbound no longer stays in the
   process's memory after it ends. Each TCP flow of the tunnel had a receive
   and a send buffer of the profile's size (1 MiB each on the desktop

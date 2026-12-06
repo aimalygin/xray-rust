@@ -616,6 +616,43 @@ mod tests {
         assert_eq!(raw, raw_record);
     }
 
+    /// Several records and the raw bytes after them are all in the socket
+    /// before the first read: each read before the switch still returns one
+    /// record, so none of them takes what follows the last.
+    #[tokio::test]
+    async fn reads_before_a_direct_switch_return_one_record_each() {
+        let (mut client, mut server) = connect_test_stream().await;
+        let records: [&[u8]; 3] = [b"first", b"second", b"third"];
+        let raw_record = [&[0x17, 0x03, 0x03, 0x00, 0x13][..], b"not a TLS record..."].concat();
+        for record in records {
+            server.write_all(record).await.expect("write a record");
+            server.flush().await.expect("flush a record");
+        }
+        let (mut raw_server, _) = server.into_inner();
+        raw_server
+            .write_all(&raw_record)
+            .await
+            .expect("write raw response");
+        raw_server.flush().await.expect("flush raw response");
+        // Let every byte reach the client's socket.
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+
+        let mut output = vec![0; 128 * 1024];
+        for record in records {
+            let read = client
+                .read(&mut output)
+                .await
+                .expect("read a record before switching direct");
+            assert_eq!(&output[..read], record);
+        }
+
+        let mut raw = vec![0; raw_record.len()];
+        read_direct_exact(&mut client, &mut raw)
+            .await
+            .expect("read raw bytes after the records");
+        assert_eq!(raw, raw_record);
+    }
+
     /// The peer switches after a whole record. If the session already holds
     /// part of one, a direct read could not return those bytes, and says so
     /// instead of returning the stream with a hole in it.

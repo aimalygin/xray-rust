@@ -18,7 +18,7 @@ use zeroize::Zeroizing;
 use crate::quic_congestion::ControllerSwitch;
 use crate::stream::{
     configure_quic_datagram_socket, connect_quic_transport_with_datagrams, H3ConnectConfig,
-    H3Error, H3QuicConfig, QuicSendWindow, QUIC_INITIAL_SEND_WINDOW,
+    H3Error, H3QuicConfig, QuicSendWindow, QUIC_SEND_WINDOW_FLOOR,
 };
 use crate::{TlsClientConfig, TlsConnector, TransportError};
 
@@ -219,10 +219,10 @@ pub(super) struct Shared {
 impl Shared {
     // Called only after another MiB has been written, never from an idle timer.
     // Keep local queues small, but allow high-BDP paths to use the previous cap.
-    pub(super) fn grow_send_window(&self) {
+    pub(super) fn track_send_window(&self) {
         let guard = self.connection.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(connection) = guard.as_ref() {
-            self.send_window.grow(connection);
+            self.send_window.track(connection);
         }
     }
 
@@ -456,7 +456,7 @@ impl HysteriaClient {
             }
             _ => HysteriaError::Connect,
         })?;
-        connection.set_send_window(QUIC_INITIAL_SEND_WINDOW);
+        connection.set_send_window(QUIC_SEND_WINDOW_FLOOR);
         let mut pending = Connecting {
             endpoint: Some(endpoint),
             connection,
