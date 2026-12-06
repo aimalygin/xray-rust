@@ -45,17 +45,23 @@ long-term supported release series.
   48.0 KiB, and one that has just carried data 72.5 KiB against 80.5 KiB;
   the rest is the stack's socket buffers, which are unchanged.
   A relay does less work than it did, by the instructions the CLI retires
-  against the same binary under another name as the control. A connection
-  that goes idle between exchanges of 1 KiB each way costs 13 to 27% fewer
-  instructions an exchange, on 1 connection and on 64, back to back and with
-  5 ms between them, to freedom and over VLESS with TLS, where the control
-  differs by -4 to +2%: the wake-up the channel cost is gone, and taking and
-  leaving the thread's buffer costs less than that. A connection that is
-  made, carries a byte each way and is closed costs 9% fewer instructions to
-  freedom and 4% fewer over TLS (control -0.2 and -0.6%). Bulk is unchanged:
-  for 1 and 8 flows, download and upload, to freedom and over TLS,
-  instructions per GiB differ by -1.5 to +1.6%, and the control by +0.1 to
-  +5.4%.
+  against the same binary under another name as the control, medians of
+  five runs. A connection that goes idle between exchanges of 1 KiB each way
+  costs 12 to 29% fewer instructions an exchange, on 1 connection and on 64,
+  back to back and with 5 ms between them, to freedom and over VLESS with
+  TLS, where the control differs by -1 to +3%: the wake-up the channel cost
+  is gone, and taking and leaving the thread's buffer costs less than that.
+  (One of the eight cases, 64 connections to freedom back to back, shows 7%
+  fewer with the control at +6% and runs of one binary 15% apart, which is
+  no finding.) A connection that is made, carries a byte each way and is
+  closed costs 6 to 9% fewer instructions to freedom and 2 to 6% fewer over
+  TLS (control -1.7 to +1.2%). Bulk is unchanged: for 1 and 8 flows,
+  download and upload, instructions per GiB differ by -1.0 to -0.1% over TLS
+  (control -0.2 to +1.1%), and by -2.1 to +5.9% to freedom, where the
+  control differs by +0.4 to +8.8% and runs of one binary are 5 to 23%
+  apart. A 256 MiB download through a TUN TCP flow is unchanged as well
+  (-7% in the test's process, control -2%, runs of one binary 7 to 20%
+  apart).
   Once connections close, the heap is back at its idle size at once, as it
   was. What the footprint then shows is the allocator's doing: macOS marked
   freed memory as reclaimable at once only where more than some 30 MiB of it
