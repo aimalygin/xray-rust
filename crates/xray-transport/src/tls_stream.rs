@@ -1140,7 +1140,10 @@ mod tests {
         let mut output = [0; 1024];
         let read = client.read(&mut output).await.expect("the plaintext first");
         assert_eq!(&output[..read], b"good and more");
-        let error = client.read(&mut output).await.expect_err("then the failure");
+        let error = client
+            .read(&mut output)
+            .await
+            .expect_err("then the failure");
         assert_eq!(error.kind(), io::ErrorKind::InvalidData);
     }
 
