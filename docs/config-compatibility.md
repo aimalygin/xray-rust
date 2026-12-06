@@ -5150,25 +5150,43 @@ Missing values default to Xray-core's `connIdle` 300 s and `uplinkOnly` and
 
 `bufferSize` is the most one read of a SOCKS or HTTP relay takes, in KiB:
 128 KiB when absent, never less than 1 KiB or more than 1 MiB. A direction
-starts at 4 KiB and doubles while its reads fill. Up to 128 KiB, the memory
-past those first 4 KiB is lent by the process and given back whenever the
-direction finds nothing to read, so a connection that is open but quiet does
-not keep it. Every five seconds, for as long as free buffers exist and no
-longer, the process looks at them: it gives up those no direction took since
-its last look, and of the others keeps at most 64, 16 on a phone (the
+starts at 4 KiB and doubles while its reads fill, and owns none of that
+memory. The first 4 KiB are a buffer of the thread that runs the relay: a
+direction has it from a read until what it read is written and the next read
+finds nothing, and the thread keeps it for the direction it runs next. Up to
+128 KiB, the memory past those first 4 KiB is lent by the process and given
+back whenever the direction finds nothing to read. So a connection that is
+open but quiet keeps neither.
+
+Every five seconds, for as long as free 128 KiB buffers exist and no longer,
+the process looks at them: it gives up those no direction took since its
+last look, and of the others keeps at most 64, 16 on a phone (the
 constrained memory class). A free buffer that no direction takes is therefore
 gone in five to ten seconds, and a burst of parallel transfers does not stay
 in the process's memory. Between two looks the process keeps every buffer
 that comes back, so transfers that stop and start together take the same
 buffers again instead of having them unmapped and mapped at each turn; that
 is never more than those transfers held a moment before. Each worker thread
-keeps one buffer more, which stays.
+keeps one buffer more of each size, which stays.
 On unix each lent buffer is an anonymous mapping of its own and is unmapped
 when given up, because an allocator may keep freed blocks of this size (on
 macOS they stay in `phys_footprint`); a memory tool shows these buffers as
 mapped regions of 128 KiB, untagged in `vmmap`, and not as heap. A larger
 `bufferSize` gives each direction a buffer of its own that grows the same way
 and stays until the connection closes. TUN TCP flows do not use this buffer.
+
+What a SOCKS or HTTP connection keeps while it is open is its relay. The
+task that serves it runs what makes the connection (the client's request,
+then sniffing, routing, the outbound's dial and every handshake on its way)
+as two futures of their own, 3 and 6.5 KiB, and frees them when the relay
+starts; the task itself is 1.8 KiB. With the two sockets' registrations and
+the connection's entry in the registry, a connection to a freedom outbound
+that is open and carries nothing holds 3.7 KiB of heap in 17 allocations
+(`crates/xray-core-rs/tests/idle_flow_memory.rs` holds it to 5 KiB). A
+connection kept alive for plain HTTP requests holds the first of the two
+futures between requests and the second never. An outbound's stream adds its
+own: over VLESS with TLS a connection holds 29 KiB, 20 KiB of which are the
+TLS session's record buffer.
 
 System statistics flags are modeled for config compatibility, but this is not
 the Xray statistics service.

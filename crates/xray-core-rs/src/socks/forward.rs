@@ -163,23 +163,20 @@ async fn serve_tcp(
                 }
                 let target = destination(&settings, local, Network::Tcp);
                 let ctx = context.clone();
-                connections.spawn(async move {
-                    handle_socks_connect::<false>(
-                        stream,
-                        target,
-                        None,
-                        ctx.inbound_tag,
-                        ctx.config,
-                        ctx.router,
-                        ctx.dns,
-                        ctx.dialer,
-                        ctx.sniffing,
-                        ctx.policy,
-                        ctx.logger,
-                        ctx.registry,
-                    )
-                    .await;
-                });
+                connections.spawn(serve_connection(handle_socks_connect::<false>(
+                    stream,
+                    target,
+                    None,
+                    ctx.inbound_tag,
+                    ctx.config,
+                    ctx.router,
+                    ctx.dns,
+                    ctx.dialer,
+                    ctx.sniffing,
+                    ctx.policy,
+                    ctx.logger,
+                    ctx.registry,
+                )));
             }
         }
     }

@@ -1,11 +1,11 @@
 //! What one relay direction reads into.
 //!
-//! A direction reads into a small buffer of its own until a read fills it.
-//! From then on its reads take twice as much each time one fills, up to the
-//! cap, exactly as when the direction grew a buffer of its own; but the
-//! memory past the small buffer is lent by the process, and the direction
-//! gives it back as soon as a read finds nothing to take, and takes it again
-//! when data returns.
+//! A direction reads into a small buffer until a read fills it. From then on
+//! its reads take twice as much each time one fills, up to the cap, exactly
+//! as when the direction grew a buffer of its own; but the memory past the
+//! small buffer is lent by the process, and the direction gives it back as
+//! soon as a read finds nothing to take, and takes it again when data
+//! returns.
 //!
 //! A direction that grew its own buffer kept it until its connection closed:
 //! up to 128 KiB for each direction that ever moved bulk, however long ago.
@@ -13,10 +13,19 @@
 //! so a process with many connections that are open but quiet holds what is
 //! moving now rather than the sum over all of them.
 //!
-//! What its busiest moment needed it keeps for the next one, but not for
-//! good: a free buffer that no direction takes for five to ten seconds is
-//! given up, and its memory leaves the process. A thread's own spare is the
-//! exception: one buffer for each thread that ever relayed bulk stays.
+//! The small buffer is held the same way. A direction has one from the read
+//! that takes it until what was read is written and the next read finds
+//! nothing, and a direction that waits has none: the thread that polled it
+//! keeps the buffer for the direction it polls next. A connection that is
+//! open and carries nothing used to keep 4 KiB for each of its two
+//! directions for as long as it was open.
+//!
+//! What its busiest moment needed the process keeps for the next one, but not
+//! for good: a free large buffer that no direction takes for five to ten
+//! seconds is given up, and its memory leaves the process. A thread's own
+//! spares are the exception: one large buffer for each thread that ever
+//! relayed bulk stays, and one small buffer for each thread that ever
+//! relayed.
 
 use std::cell::Cell;
 use std::io;
@@ -187,6 +196,35 @@ thread_local! {
     static THREAD_SPARE: Cell<Option<LentBuffer>> = const { Cell::new(None) };
 }
 
+thread_local! {
+    /// The small buffer this thread got back last. A direction takes it for
+    /// a read and gives it back when a read finds nothing, which is where
+    /// the task that polls it stops: the next direction this thread polls
+    /// reads into the same memory, still in the processor's cache, and
+    /// neither of them asks the allocator for anything.
+    static SMALL_SPARE: Cell<Option<Box<[u8]>>> = const { Cell::new(None) };
+}
+
+/// The size of a small buffer, whatever part of it a direction reads into.
+const SMALL_BUFFER_SIZE: usize = super::INITIAL_COPY_BUFFER_SIZE;
+
+/// The thread's spare small buffer, or a new one.
+fn take_small() -> Box<[u8]> {
+    // No spare is reachable while the thread is ending.
+    match SMALL_SPARE.try_with(Cell::take) {
+        Ok(Some(buffer)) => buffer,
+        Ok(None) | Err(_) => vec![0; SMALL_BUFFER_SIZE].into_boxed_slice(),
+    }
+}
+
+/// The thread keeps the buffer it got back last. The one it kept until now
+/// was left there by a direction that has since taken another, which happens
+/// only when a direction holds its buffer over a write that has to wait; it
+/// is freed, as is one given back by a thread that is ending.
+fn give_back_small(buffer: Box<[u8]>) {
+    let _ = SMALL_SPARE.try_with(|spare| spare.replace(Some(buffer)));
+}
+
 /// The pool every relay in the process shares.
 pub(super) static PROCESS_POOL: Pool = Pool {
     free: Mutex::new(Free::new()),
@@ -345,7 +383,10 @@ enum Large {
 
 pub(super) struct RelayBuffer {
     pool: &'static Pool,
-    small: Box<[u8]>,
+    /// The small buffer, held from the read that takes it until a read finds
+    /// nothing. Reads take its first `small_len` bytes.
+    small: Option<Box<[u8]>>,
+    small_len: usize,
     large: Large,
     /// The most a read takes at all.
     cap: usize,
@@ -358,11 +399,12 @@ pub(super) struct RelayBuffer {
 
 impl RelayBuffer {
     pub(super) fn new(cap: usize, pool: &'static Pool) -> Self {
-        let small = vec![0; cap.min(super::INITIAL_COPY_BUFFER_SIZE)].into_boxed_slice();
+        let small_len = cap.min(SMALL_BUFFER_SIZE);
         Self {
             pool,
-            limit: small.len(),
-            small,
+            limit: small_len,
+            small: None,
+            small_len,
             large: Large::None,
             cap,
             read_into_large: false,
@@ -376,8 +418,13 @@ impl RelayBuffer {
         reader: Pin<&mut R>,
     ) -> Poll<io::Result<usize>> {
         let limit = self.limit;
-        let into_large = limit > self.small.len();
+        let into_large = limit > self.small_len;
         let target = if into_large {
+            // Its reads have outgrown the small buffer, which the last of
+            // them may have left it holding.
+            if let Some(small) = self.small.take() {
+                give_back_small(small);
+            }
             if matches!(self.large, Large::None) {
                 self.large = if self.cap > LENT_BUFFER_SIZE {
                     Large::Owned(Vec::new())
@@ -396,7 +443,7 @@ impl RelayBuffer {
                 Large::None => unreachable!("a read past the small buffer has its large one"),
             }
         } else {
-            &mut self.small[..]
+            &mut self.small.get_or_insert_with(take_small)[..self.small_len]
         };
         let mut read = ReadBuf::new(target);
         match reader.poll_read(cx, &mut read) {
@@ -425,12 +472,19 @@ impl RelayBuffer {
                 Large::None => unreachable!("the last read's buffer is held until the next read"),
             }
         } else {
-            &self.small[..len]
+            match &self.small {
+                Some(buffer) => &buffer[..len],
+                None => unreachable!("the last read's buffer is held until the next read"),
+            }
         }
     }
 
-    /// Returns a lent buffer to the pool.
+    /// Returns what the direction holds of memory that is not its own: the
+    /// small buffer to the thread, a lent one to the pool.
     fn give_back(&mut self) {
+        if let Some(small) = self.small.take() {
+            give_back_small(small);
+        }
         if matches!(self.large, Large::Lent(_)) {
             if let Large::Lent(buffer) = std::mem::replace(&mut self.large, Large::None) {
                 self.pool.give_back(buffer);
@@ -620,6 +674,104 @@ mod tests {
             total += len;
         }
         assert_eq!(total, 7 + SMALL + 6000 + 3 + 8 * KIB);
+    }
+
+    fn small_at(buffer: &RelayBuffer) -> Option<*const u8> {
+        buffer.small.as_ref().map(|small| small.as_ptr())
+    }
+
+    #[test]
+    fn a_direction_that_waits_holds_no_small_buffer() {
+        static POOL: Pool = Pool::new(keep_two);
+        let mut buffer = RelayBuffer::new(LENT_BUFFER_SIZE, &POOL);
+        assert_eq!(small_at(&buffer), None, "none before its first read");
+        let mut reader = Scripted::new([
+            Step::Bytes(100),
+            Step::Nothing,
+            Step::Nothing,
+            Step::Bytes(7),
+            Step::Nothing,
+        ]);
+
+        assert_eq!(read(&mut buffer, &mut reader), Some(100));
+        let first = small_at(&buffer).expect("what it read is in a small buffer");
+        assert_eq!(read(&mut buffer, &mut reader), None);
+        assert_eq!(small_at(&buffer), None);
+        // A read that finds nothing again takes the thread's buffer and
+        // leaves it where it was.
+        assert_eq!(read(&mut buffer, &mut reader), None);
+        assert_eq!(small_at(&buffer), None);
+
+        // Another direction polled on this thread reads into the same memory.
+        let mut other = RelayBuffer::new(LENT_BUFFER_SIZE, &POOL);
+        let mut other_reader = Scripted::new([Step::Bytes(3), Step::Nothing]);
+        assert_eq!(read(&mut other, &mut other_reader), Some(3));
+        assert_eq!(small_at(&other), Some(first));
+        assert_eq!(other.filled(3), [0, 1, 2]);
+
+        // While it holds that one, as over a write that has to wait, the
+        // first direction reads into another, and each keeps what it read.
+        assert_eq!(read(&mut buffer, &mut reader), Some(7));
+        let second = small_at(&buffer).expect("a buffer of its own");
+        assert_ne!(second, first);
+        assert_eq!(buffer.filled(7), [100, 101, 102, 103, 104, 105, 106]);
+        assert_eq!(other.filled(3), [0, 1, 2]);
+
+        // The thread keeps the one it got back last.
+        assert_eq!(read(&mut other, &mut other_reader), None);
+        assert_eq!(read(&mut buffer, &mut reader), None);
+        assert_eq!((small_at(&buffer), small_at(&other)), (None, None));
+        let mut third = RelayBuffer::new(LENT_BUFFER_SIZE, &POOL);
+        assert_eq!(
+            read(&mut third, &mut Scripted::new([Step::Bytes(1)])),
+            Some(1)
+        );
+        assert_eq!(small_at(&third), Some(second));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn reads_that_outgrow_the_small_buffer_give_it_back() {
+        static POOL: Pool = Pool::new(keep_two);
+        let mut buffer = RelayBuffer::new(LENT_BUFFER_SIZE, &POOL);
+        let mut reader = Scripted::new([FULL, FULL, Step::Nothing, Step::Bytes(5)]);
+
+        assert_eq!(read(&mut buffer, &mut reader), Some(SMALL));
+        let small = small_at(&buffer).expect("the read that fills it is in it");
+        assert_eq!(read(&mut buffer, &mut reader), Some(8 * KIB));
+        assert_eq!(small_at(&buffer), None, "the thread has it back");
+        assert!(holds_lent(&buffer));
+        assert_eq!(read(&mut buffer, &mut reader), None);
+        assert!(!holds_lent(&buffer));
+
+        // Its later reads go into a lent buffer however little they bring,
+        // and the small one is there for a direction that needs it.
+        assert_eq!(read(&mut buffer, &mut reader), Some(5));
+        assert_eq!(small_at(&buffer), None);
+        let mut other = RelayBuffer::new(LENT_BUFFER_SIZE, &POOL);
+        assert_eq!(
+            read(&mut other, &mut Scripted::new([Step::Bytes(1)])),
+            Some(1)
+        );
+        assert_eq!(small_at(&other), Some(small));
+    }
+
+    #[test]
+    fn a_dropped_direction_leaves_its_small_buffer_to_the_thread() {
+        static POOL: Pool = Pool::new(keep_two);
+        let mut buffer = RelayBuffer::new(LENT_BUFFER_SIZE, &POOL);
+        assert_eq!(
+            read(&mut buffer, &mut Scripted::new([Step::Bytes(9)])),
+            Some(9)
+        );
+        let held = small_at(&buffer);
+        assert!(held.is_some());
+        drop(buffer);
+        let mut next = RelayBuffer::new(LENT_BUFFER_SIZE, &POOL);
+        assert_eq!(
+            read(&mut next, &mut Scripted::new([Step::Bytes(2)])),
+            Some(2)
+        );
+        assert_eq!(small_at(&next), held);
     }
 
     #[tokio::test(start_paused = true)]

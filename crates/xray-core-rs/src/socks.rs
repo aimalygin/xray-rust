@@ -321,7 +321,7 @@ pub async fn serve_socks_listener(
                 let connection_shutdown = shutdown.clone();
                 let udp_budgets = udp_budgets.clone();
                 let connection_registry = Arc::clone(&connection_registry);
-                connections.spawn(async move {
+                connections.spawn(serve_connection(async move {
                     handle_socks_connection(
                         stream,
                         &settings,
@@ -336,8 +336,8 @@ pub async fn serve_socks_listener(
                         connection_registry,
                         connection_shutdown,
                         udp_budgets,
-                    ).await;
-                });
+                    ).await
+                }));
             }
             joined = connections.join_next(), if !connections.is_empty() => {
                 let _ = joined;
@@ -426,7 +426,7 @@ async fn handle_socks_connection(
     connection_registry: Arc<ConnectionRegistry>,
     shutdown: watch::Receiver<bool>,
     udp_budgets: SocksUdpBudgets,
-) {
+) -> Option<Established> {
     let auth = &settings.auth;
     // One deadline from the accept covers the first byte and the whole
     // handshake, whichever protocol that byte selects.
@@ -435,12 +435,12 @@ async fn handle_socks_connection(
     // anything else, HTTP on the same port (`mixed` is only an alias).
     let mut first = [0_u8; 1];
     let Ok(Ok(1)) = tokio::time::timeout_at(deadline, inbound.peek(&mut first)).await else {
-        return;
+        return None;
     };
     match first[0] {
         5 => {}
         SOCKS4_VERSION => {
-            handle_socks4_connection(
+            return handle_socks4_connection(
                 inbound,
                 deadline,
                 auth,
@@ -455,10 +455,9 @@ async fn handle_socks_connection(
                 connection_registry,
             )
             .await;
-            return;
         }
         _ => {
-            handle_socks_http_connection(
+            return handle_socks_http_connection(
                 inbound,
                 deadline,
                 auth,
@@ -473,16 +472,12 @@ async fn handle_socks_connection(
                 connection_registry,
             )
             .await;
-            return;
         }
     }
-    let Some(user) = tokio::time::timeout_at(deadline, negotiate_socks5(&mut inbound, auth))
+    let user = tokio::time::timeout_at(deadline, negotiate_socks5(&mut inbound, auth))
         .await
         .ok()
-        .and_then(Result::ok)
-    else {
-        return;
-    };
+        .and_then(Result::ok)?;
 
     // Xray-core refuses a command it does not serve, and UDP while `"udp"`
     // is false, before reading the address. A request it cannot read is
@@ -491,25 +486,29 @@ async fn handle_socks_connection(
         Ok(Ok(SocksCommand::UdpAssociate)) if !settings.udp => None,
         Ok(Ok(command)) => Some(command),
         Ok(Err(SocksParseError::UnsupportedCommand(_))) => None,
-        _ => return,
+        _ => return None,
     };
     let Some(command) = command else {
         let _ = write_socks5_command_not_supported(&mut inbound).await;
         crate::http::drain_arrived(&inbound);
-        return;
+        return None;
     };
     let target =
         match tokio::time::timeout_at(deadline, read_socks5_target(&mut inbound, command)).await {
             Ok(Ok(target)) => target,
             _ => {
                 crate::http::drain_arrived(&inbound);
-                return;
+                return None;
             }
         };
 
     match command {
         SocksCommand::Connect => {
-            handle_socks_connect::<true>(
+            // Boxed, here and for SOCKS 4: a connection that turns out to
+            // carry plain HTTP requests holds this future for as long as it
+            // is kept alive, and has no room in it for a tunnel it never
+            // makes.
+            Box::pin(handle_socks_connect::<true>(
                 inbound,
                 target,
                 user,
@@ -522,21 +521,23 @@ async fn handle_socks_connection(
                 policy,
                 runtime_logger,
                 connection_registry,
-            )
-            .await;
+            ))
+            .await
         }
         SocksCommand::UdpAssociate => {
             let client_lock = if auth.requires_password() {
                 let Some(lock) = SocksUdpClientLock::for_request(&target, inbound.peer_addr().ok())
                 else {
                     let _ = write_socks5_failure(&mut inbound).await;
-                    return;
+                    return None;
                 };
                 Some(lock)
             } else {
                 SocksUdpClientLock::first_sender(&target, inbound.peer_addr().ok())
             };
-            handle_socks_udp_associate(
+            // The association lasts as long as its control connection, and
+            // needs nothing the handshake held.
+            Some(Established::Other(Box::pin(handle_socks_udp_associate(
                 inbound,
                 settings.udp_address,
                 client_lock,
@@ -551,8 +552,7 @@ async fn handle_socks_connection(
                 connection_registry,
                 shutdown,
                 udp_budgets,
-            )
-            .await;
+            ))))
         }
     }
 }
@@ -576,10 +576,10 @@ async fn handle_socks4_connection(
     policy: EffectivePolicy,
     runtime_logger: RuntimeLogger,
     connection_registry: Arc<ConnectionRegistry>,
-) {
+) -> Option<Established> {
     let mut version = [0_u8; 1];
     if inbound.read_exact(&mut version).await.is_err() {
-        return;
+        return None;
     }
     // The whole request is read even when it will be refused, so closing
     // does not reset the connection over unread bytes and lose the reply.
@@ -587,13 +587,13 @@ async fn handle_socks4_connection(
         Ok(Ok(target)) if !auth.requires_password() => target,
         _ => {
             let _ = inbound.write_all(&SOCKS4_REJECTED).await;
-            return;
+            return None;
         }
     };
     if inbound.write_all(&SOCKS4_GRANTED).await.is_err() {
-        return;
+        return None;
     }
-    handle_socks_connect::<false>(
+    Box::pin(handle_socks_connect::<false>(
         inbound,
         target,
         None,
@@ -606,8 +606,8 @@ async fn handle_socks4_connection(
         policy,
         runtime_logger,
         connection_registry,
-    )
-    .await;
+    ))
+    .await
 }
 
 /// HTTP on a SOCKS port. Xray's SOCKS inbound hands it to an HTTP server that
@@ -629,7 +629,7 @@ async fn handle_socks_http_connection(
     policy: EffectivePolicy,
     runtime_logger: RuntimeLogger,
     connection_registry: Arc<ConnectionRegistry>,
-) {
+) -> Option<Established> {
     crate::http::serve_http_proxy_connection(
         inbound,
         deadline,
@@ -644,7 +644,83 @@ async fn handle_socks_http_connection(
         runtime_logger,
         connection_registry,
     )
-    .await;
+    .await
+}
+
+/// What a connection carries once it is made, for the rest of its life.
+///
+/// Making a connection takes far more room than carrying it: the client's
+/// request, sniffing, routing, and the outbound's dial with every handshake
+/// on its way, each a future with the next inside it. A task that ran all of
+/// that and then the relay was as large as the largest of them for as long as
+/// the connection stayed open, however long ago it was made. So what makes a
+/// connection returns this, and [`serve_connection`] frees everything else
+/// before it runs it.
+pub(crate) enum Established {
+    /// A TCP relay between the client and the outbound's stream.
+    Relay(TcpRelay),
+    /// Anything else that lasts: a UDP association, a relay with halves of
+    /// its own.
+    Other(Pin<Box<dyn Future<Output = ()> + Send>>),
+}
+
+/// A made TCP connection: the two streams and what bounds their relay.
+pub(crate) struct TcpRelay {
+    /// The first field, so that it is the first dropped: the connection
+    /// leaves the registry before its sockets close, and whoever sees them
+    /// close finds the registry without it.
+    connection: ConnectionLease,
+    close: watch::Receiver<bool>,
+    /// The outbound's stream closes before the client's, as it did.
+    outbound: xray_transport::BoxedTransportStream,
+    inbound: TcpStream,
+    timeouts: RelayTimeouts,
+    buffer_size: usize,
+}
+
+impl TcpRelay {
+    /// Relays until either side ends it, an inactivity bound runs out, or the
+    /// host closes the connection.
+    async fn run(&mut self) {
+        let traffic = self.connection.traffic();
+        tokio::select! {
+            _ = relay_tcp(
+                &mut self.inbound,
+                &mut self.outbound,
+                self.timeouts,
+                self.buffer_size,
+                traffic.as_ref(),
+            ) => {}
+            () = wait_for_connection_close(&mut self.close) => {}
+        }
+    }
+}
+
+/// A connection's task: `handshake` makes the connection, and what it
+/// returns carries it.
+///
+/// The handshake is boxed, and the box is gone when the relay starts. The
+/// task itself is then no larger than a relay, which is what a connection
+/// that stays open costs; the handshake's room is held for the moment the
+/// handshake takes.
+pub(crate) fn serve_connection<F>(handshake: F) -> impl Future<Output = ()> + Send + 'static
+where
+    F: Future<Output = Option<Established>> + Send + 'static,
+{
+    // Boxed here and not in the task: an argument of the task's future would
+    // stay in it, moved out of and empty, for as long as the task lives.
+    let handshake = Box::pin(handshake);
+    async move {
+        // The box ends with this statement.
+        let mut established = handshake.await;
+        // Run where it is: moved into the arm, the relay's state would be
+        // in the task twice.
+        match &mut established {
+            Some(Established::Relay(relay)) => relay.run().await,
+            Some(Established::Other(lasting)) => lasting.await,
+            None => {}
+        }
+    }
 }
 
 #[expect(
@@ -664,7 +740,7 @@ pub(crate) async fn handle_socks_connect<const SOCKS_REPLY: bool>(
     policy: EffectivePolicy,
     runtime_logger: RuntimeLogger,
     connection_registry: Arc<ConnectionRegistry>,
-) {
+) -> Option<Established> {
     let source = runtime_logger.is_enabled().then(|| {
         inbound
             .peer_addr()
@@ -685,7 +761,7 @@ pub(crate) async fn handle_socks_connect<const SOCKS_REPLY: bool>(
 
     if sniff_tcp {
         if SOCKS_REPLY && write_socks5_success(&mut inbound).await.is_err() {
-            return;
+            return None;
         }
         if let Some(config) = sniffing_config {
             let (payload, sniffed) = read_tcp_sniff_payload(
@@ -749,7 +825,7 @@ pub(crate) async fn handle_socks_connect<const SOCKS_REPLY: bool>(
             if SOCKS_REPLY && !sniff_tcp {
                 let _ = write_socks5_failure(&mut inbound).await;
             }
-            return;
+            return None;
         }
     };
     let connection = connection_registry.register(
@@ -789,23 +865,26 @@ pub(crate) async fn handle_socks_connect<const SOCKS_REPLY: bool>(
                 crate::debug_log::log_access_accepted(&runtime_logger, source, &dial_target, "dns");
             }
             if SOCKS_REPLY && !sniff_tcp && write_socks5_success(&mut inbound).await.is_err() {
-                return;
+                return None;
             }
             connection.mark_active();
-            let served = tokio::select! {
-                result = serve_boxed_socks_dns_stream(
-                    dns_resolvers.outbound,
-                    &mut inbound,
-                    initial_payload,
-                    outbound,
-                    dial_target,
-                    policy.conn_idle,
-                ) => Some(result),
-                () = wait_for_connection_close(&mut connection_close) => None,
-            };
-            let _ = served;
-            connection.finish();
-            return;
+            let runtime = dns_resolvers.outbound;
+            let idle_timeout = policy.conn_idle;
+            return Some(Established::Other(Box::pin(async move {
+                let served = tokio::select! {
+                    result = serve_boxed_socks_dns_stream(
+                        runtime,
+                        &mut inbound,
+                        initial_payload,
+                        outbound,
+                        dial_target,
+                        idle_timeout,
+                    ) => Some(result),
+                    () = wait_for_connection_close(&mut connection_close) => None,
+                };
+                let _ = served;
+                connection.finish();
+            })));
         }
         TcpSessionOutbound::Blackhole(blackhole) => {
             if let Some(source) = source.as_deref() {
@@ -819,14 +898,14 @@ pub(crate) async fn handle_socks_connect<const SOCKS_REPLY: bool>(
             // Xray's SOCKS server acknowledges CONNECT before dispatching, so a
             // blackholed client sees success followed by the response and close.
             if SOCKS_REPLY && !sniff_tcp && write_socks5_success(&mut inbound).await.is_err() {
-                return;
+                return None;
             }
             tokio::select! {
                 () = blackhole.finish_stream(&mut inbound) => {}
                 () = wait_for_connection_close(&mut connection_close) => {}
             }
             connection.finish();
-            return;
+            return None;
         }
     };
 
@@ -852,7 +931,7 @@ pub(crate) async fn handle_socks_connect<const SOCKS_REPLY: bool>(
         () = wait_for_connection_close(&mut connection_close) => None,
     };
     let mut outbound_stream = match opened {
-        None => return,
+        None => return None,
         Some(result) => match result {
             Ok(Ok(stream)) => stream,
             Ok(Err(error)) => {
@@ -868,7 +947,7 @@ pub(crate) async fn handle_socks_connect<const SOCKS_REPLY: bool>(
                 if SOCKS_REPLY && !sniff_tcp {
                     let _ = write_socks5_failure(&mut inbound).await;
                 }
-                return;
+                return None;
             }
             Err(_) => {
                 outbound_router.report_open_timeout(selected.node);
@@ -883,7 +962,7 @@ pub(crate) async fn handle_socks_connect<const SOCKS_REPLY: bool>(
                 if SOCKS_REPLY && !sniff_tcp {
                     let _ = write_socks5_failure(&mut inbound).await;
                 }
-                return;
+                return None;
             }
         },
     };
@@ -897,11 +976,11 @@ pub(crate) async fn handle_socks_connect<const SOCKS_REPLY: bool>(
     }
 
     if SOCKS_REPLY && !sniff_tcp && write_socks5_success(&mut inbound).await.is_err() {
-        return;
+        return None;
     }
     if !initial_payload.is_empty() {
         if outbound_stream.write_all(&initial_payload).await.is_err() {
-            return;
+            return None;
         }
         connection_traffic.record_uplink(initial_payload.len() as u64);
     }
@@ -910,33 +989,31 @@ pub(crate) async fn handle_socks_connect<const SOCKS_REPLY: bool>(
     if matches!(outbound, TcpOutbound::Vmess(_)) {
         if let Some(halves) = outbound_stream.take_parallel_halves() {
             drop(outbound_stream);
-            let _ = Box::pin(crate::policy::copy_split_with_idle_timeout(
-                outbound_router.factory().parallel_vmess_budget(),
-                inbound.into_split(),
-                halves,
-                relay_timeouts,
-                relay_buffer_size,
-                connection_traffic,
-                wait_for_connection_close(&mut connection_close),
-            ))
-            .await;
-            connection.finish();
-            return;
+            let budget = outbound_router.factory().parallel_vmess_budget();
+            return Some(Established::Other(Box::pin(async move {
+                let _ = crate::policy::copy_split_with_idle_timeout(
+                    budget,
+                    inbound.into_split(),
+                    halves,
+                    relay_timeouts,
+                    relay_buffer_size,
+                    connection_traffic,
+                    wait_for_connection_close(&mut connection_close),
+                )
+                .await;
+                connection.finish();
+            })));
         }
     }
 
-    let copied = tokio::select! {
-        result = relay_tcp(
-            &mut inbound,
-            &mut outbound_stream,
-            relay_timeouts,
-            relay_buffer_size,
-            connection_traffic.as_ref(),
-        ) => Some(result),
-        () = wait_for_connection_close(&mut connection_close) => None,
-    };
-    let _ = copied;
-    connection.finish();
+    Some(Established::Relay(TcpRelay {
+        connection,
+        close: connection_close,
+        inbound,
+        outbound: outbound_stream,
+        timeouts: relay_timeouts,
+        buffer_size: relay_buffer_size,
+    }))
 }
 
 /// The open timeout, idle timeout and relay buffer for a TCP outbound: its
@@ -2546,6 +2623,32 @@ mod tests {
         assert_eq!(
             result.protocol,
             Some(crate::sniffing::SniffedProtocol::Quic)
+        );
+    }
+
+    /// The most the future of a connection's task may take: what the task
+    /// holds for as long as the connection is open, whatever made it. It is
+    /// the relay: 1,600 bytes where a download is copied (1,608 in a debug
+    /// build) and 1,936 on Linux, where it is spliced. It was 9,152 while
+    /// the task ran the handshake too. With the task's header of 192 bytes,
+    /// 1,600 is the most that fits the allocation of 1,792 bytes macOS and
+    /// iOS make for it; past that the allocation is 2,048 bytes.
+    const CONNECTION_TASK_LIMIT: usize = if cfg!(target_os = "linux") {
+        2048
+    } else {
+        1664
+    };
+
+    #[test]
+    fn a_connection_task_is_no_larger_than_its_relay() {
+        use super::{serve_connection, Established};
+
+        let task = serve_connection(std::future::pending::<Option<Established>>());
+        let size = std::mem::size_of_val(&task);
+        println!("the future of a connection's task takes {size} bytes");
+        assert!(
+            size <= CONNECTION_TASK_LIMIT,
+            "the future of a connection's task takes {size} bytes"
         );
     }
 
