@@ -373,9 +373,9 @@ A WireGuard device, and each MASQUE tunnel, carries its TCP and UDP flows
 through a userspace TCP/IP stack with fixed bounds, where Xray-core's own
 stack (`proxy/tun`, which replaced gVisor in v26.10.21) has none. It takes 512 UDP flows and refuses the next. It takes the
 TCP flows of the core's TUN runtime profile at once, idle ones included, each
-with its own receive and send buffer:
+with a receive and a send buffer of its own that may grow this far:
 
-| Profile | TCP flows | Waiting | Buffer each way | All buffers |
+| Profile | TCP flows | Waiting | Buffer each way, at most | All buffers, at most |
 | --- | --- | --- | --- | --- |
 | `LowMemory` | 32 | 16 | 256 KiB | 16 MiB |
 | `Mobile` | 64 | 32 | 256 KiB | 32 MiB |
@@ -384,14 +384,70 @@ with its own receive and send buffer:
 | `Throughput` | 128 | 512 | 1 MiB | 256 MiB |
 
 `Default` takes `Mobile`'s on Android and Apple's mobile systems and
-`Desktop`'s elsewhere. A buffer is allocated zeroed when its flow opens, so
-the pages a flow never uses cost no memory, but a long transfer touches all
-of it and keeps it until the flow closes. One flow's receive window, and so
-its download rate, is bounded by its buffer: 256 KiB a round trip on a
-phone, about 21 Mbit/s at 100 ms and 10 Mbit/s at 200 ms, where the 1 MiB
-buffers before allowed about 84 and 42. The send buffer bounds an upload the
-same way. The stack shares 1 MiB of receive and of send credit among its
-busy flows, as before.
+`Desktop`'s elsewhere. One flow's receive window, and so its download rate,
+is bounded by its buffer: 256 KiB a round trip on a phone, about 21 Mbit/s
+at 100 ms and 10 Mbit/s at 200 ms, where the 1 MiB buffers before allowed
+about 84 and 42. The send buffer bounds an upload the same way. The stack
+shares 1 MiB of receive and of send credit among its busy flows, as before.
+
+The table's sizes are bounds, and a flow holds memory only as far as it uses
+them. An open flow that is idle holds no buffer.
+
+- The receive buffer has its full size from the start, since the size fixes
+  the window scale the flow offers, but as address space: only the pages
+  data has reached are memory. A flow whose application reads as fast as
+  data arrives touches the first of them over and over; one whose
+  application is slow, or whose path loses packets, touches as much as its
+  window let the peer send. Those pages stay until the flow closes.
+- The send buffer is there from the first bytes the flow sends: 2 KiB,
+  which double each time the application has more to send than the buffer
+  holds, up to the flow's share of the send credit. What makes it grow is
+  the application writing faster than the peer acknowledges, on a loopback
+  as on a slow path, so an upload longer than the buffer fills it on either:
+  one flow reaches its whole buffer, eight together 128 KiB each. Every five
+  seconds the stack looks at the buffers, and one that held a quarter of its
+  size or less since the last look is replaced by one that fits, or by none,
+  as soon as the peer has acknowledged every byte in it. The buffer of a
+  flow that stops sending is gone five to ten seconds later.
+- The two pipes between a flow's application and the stack hold 64 KiB each
+  way at most, 2 KiB for a short exchange, and are given back in the same
+  five to ten seconds.
+
+Memory of 16 KiB and more is a mapping of its own on unix and leaves the
+process when it is given up; less is a block of the allocator's. The stack
+keeps up to eight receive buffers of flows that are gone for the flows that
+come next, each no more than a flow with the initial 64 KiB window wrote
+to, and gives up those no flow takes between two looks.
+
+Through 0.11.0 every flow had both buffers at their full size from its first
+byte until it closed, and each pipe grew to 256 KiB under a transfer and
+stayed. Measured on macOS as `phys_footprint` of the CLI, which is 2.2 MiB
+idle, against Xray-core v26.11.9's WireGuard server on a loopback, eight
+flows of 16 MiB each, two runs of each binary:
+
+| Footprint, MiB | 0.11.0 | 0.12.0 |
+| --- | --- | --- |
+| Eight flows open, nothing sent | 2.7 | 2.7 |
+| Uploads, `Desktop` limits: at the highest | 14.4 | 6.0 to 6.4 |
+| 12 s after they end, flows open | 13.6 to 13.7 | 3.7 |
+| 30 s after the flows close | 13.6 to 13.7, once 3.0 | 3.5 to 3.6 |
+| Uploads, `Mobile` limits: at the highest | 8.2 to 8.6 | 6.0 to 6.4 |
+| 12 s after they end, flows open | 7.5 to 7.8 | 3.6 |
+| 30 s after the flows close | 7.8 or 3.0 | 3.5 |
+| Downloads: at the highest | 4.5 | 3.8 |
+| 12 s after they end, flows open | 4.5 | 3.3 |
+| 30 s after the flows close | 4.5, once 3.1 | 3.0 |
+| Downloads read two seconds late: at the highest | 6.3 to 6.6 | 5.3 to 5.4 |
+| 12 s after they end, flows open | 5.8 to 6.2 | 4.4 to 4.5 |
+| 30 s after the flows close | 6.2 or 3.0 | 3.0 |
+
+Two figures in one cell of the 0.11.0 column are the allocator's doing: the
+memory a closed flow freed did or did not leave the footprint. An idle flow
+cost nothing measurable before either, since the pages of a buffer nothing
+was written to are not memory until the allocator hands out one that was
+used. What a download's flows keep while open is the pages of their receive
+buffers, which leave when the flows close: 0.4 MiB here, 1.4 to 1.5 MiB when
+the readers were late.
 
 A TCP flow past the limit waits for an earlier one to close, in arrival
 order, for up to three seconds, and only then tries its addresses; one that

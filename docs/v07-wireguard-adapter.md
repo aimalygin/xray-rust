@@ -170,8 +170,8 @@ families, the two 32-packet inner queues, one bounded 32-packet IP batch,
 in-flight operations and the handshake backlog have headroom inside 248 data
 reservations. The IP reader drains already available packets into a reused vector
 and notifies newly available capacity once per batch; it never waits to fill a
-batch. Each TCP application bridge has 64 KiB per direction, separate from the
-TCP socket buffers below. A decrypted packet no longer holds the peer/device
+batch. Each TCP application bridge holds 64 KiB per direction at most, separate
+from the TCP socket buffers below. A decrypted packet no longer holds the peer/device
 locks while waiting for inner delivery. TCP uses Reno with send and receive
 backing buffers per admitted flow. The runtime profile sets how many flows are
 admitted and how large their buffers are
@@ -181,7 +181,9 @@ bridges) on the phone profiles, 128 of 1 MiB (256 MiB) on the desktop ones.
 Flows past the limit wait up to three seconds for a place in a bounded queue
 instead of being refused at once; the adapter admitted 16 flows of 1 MiB
 through 0.10.0. These are storage capacity bounds, separate from sampled
-process RSS. New flows start with a 64 KiB receive advertisement. The
+process RSS: since 0.12.0 a flow holds its send buffer and its bridge's memory
+only while bytes pass through them, and of its receive buffer the pages data
+has reached. New flows start with a 64 KiB receive advertisement. The
 adapter divides a 1 MiB receive allowance among bulk-active flows and a
 1 MiB transmit allowance among flows with queued data. Idle open
 connections do not divide a transferring flow's allowance. Newly active flows

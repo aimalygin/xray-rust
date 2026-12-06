@@ -10,6 +10,61 @@ long-term supported release series.
 
 ## Unreleased
 
+- A transfer through a WireGuard or MASQUE outbound no longer stays in the
+  process's memory after it ends. Each TCP flow of the tunnel had a receive
+  and a send buffer of the profile's size (1 MiB each on the desktop
+  profiles, 256 KiB on the phone ones) from its first byte until it closed,
+  and the pipe between the flow and the task that relays it, bounded at
+  64 KiB each way, held a 256 KiB block for a direction that had moved bulk
+  and kept it. A flow now has no send buffer until it sends: the buffer
+  starts at 2 KiB and doubles while the application has more than it holds,
+  up to the flow's share of the stack's 1 MiB of send credit (the whole
+  buffer for one flow, 128 KiB each for eight), and every five seconds the
+  stack replaces a buffer that held a quarter of its size or less since its
+  last look by one that fits, or by none, once the peer has acknowledged what
+  is in it. The pipes are the adapter's own: 2 KiB for a short exchange,
+  64 KiB each way under a transfer, given back at the same look. The receive
+  buffer keeps its size, which fixes the window scale the flow offers, as an
+  anonymous mapping of its own: only the pages data has reached are memory,
+  and they leave when the flow closes. Measured on macOS as `phys_footprint`
+  of the CLI, which is 2.2 MiB idle and 2.7 MiB with eight idle flows before
+  and now, against Xray-core v26.11.9's WireGuard server on a loopback, two
+  runs of each binary: eight uploads of 16 MiB reached 14.4 MiB and the
+  process held 13.6 to 13.7 MiB twelve seconds after they ended, the flows
+  still open, where it now reaches 6.0 to 6.4 MiB and holds 3.7 MiB; with
+  the phone limits 8.2 to 8.6 and 7.5 to 7.8 MiB before, 6.0 to 6.4 and
+  3.6 MiB now. Eight downloads: 4.5 MiB at the highest and after before, 3.8
+  and 3.3 MiB now; eight downloads whose readers start two seconds late: 6.3
+  to 6.6 and 5.8 to 6.2 MiB before, 5.3 to 5.4 and 4.4 to 4.5 MiB now. Thirty
+  seconds after its flows closed the process held either all of that or
+  3.0 MiB before, as the allocator did or did not return what was freed
+  (13.6 MiB in three upload runs of four), and holds 3.0 MiB after downloads
+  and 3.5 to 3.6 MiB after uploads now. Through MASQUE, one run of each:
+  eight uploads 14.4 MiB and 13.6 MiB before, 7.5 and 3.5 MiB now. A flow
+  that only stays open costs what it did, since the pages of a buffer nothing
+  was written to were not memory before either. What a download leaves in
+  its receive buffers still stays until its flows close: 0.4 MiB of the
+  3.3 MiB above, 1.4 to 1.5 MiB of the 4.4 to 4.5 MiB when the readers were
+  late. The limits, the windows, the window scale, the two shared credits and
+  the vendored smoltcp are unchanged. A transfer does nothing it did not do
+  before: for 1 and 8 flows, download and upload, over WireGuard with the
+  desktop and the phone limits and over MASQUE, instructions per GiB differ
+  from main by -2.9% to +2.2%, where the same binary under another name
+  differs by -1.7% to +2.8%, and throughput by -12% to +2% against -13% to
+  +6%, four runs of each. A flow that opens, exchanges one message and closes
+  took 2.25 million instructions against 2.22 million (+1.6%; main's five
+  runs range from 2.10 to 2.27 million), and after 480 of them the process
+  held 7.8 to 7.9 MiB where main's held 10.7 to 12.4 MiB. The stack's look is
+  a timer only while a flow holds a send buffer or pipe memory or the stack
+  keeps a receive buffer for the next flow: in the 30 seconds after a burst
+  of eight downloads the process had 252 and 253 wake-ups against main's 248
+  and 252, and in the 30 seconds after those 240 and 242 against 241 and 242.
+  Covered by a test that fills the send buffers of four flows against a far
+  end that does not read and requires what the process is charged to come
+  back to within 1.5 MiB of where it began while the flows are still open;
+  on main's sources 4.7 MiB is still charged 25 seconds later on macOS and
+  8.9 MiB on Linux. `xray-wireguard` now depends on `libc` on unix, for the
+  mappings.
 - A burst of parallel transfers through a SOCKS, HTTP, `dokodemo-door` or
   transparent-proxy inbound, or through a reverse session, no longer stays in
   the process's memory. Each relay direction that moves bulk borrows a 128 KiB
