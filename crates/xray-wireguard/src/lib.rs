@@ -3,6 +3,7 @@ mod client;
 mod config;
 mod io;
 mod netstack;
+mod ring;
 mod stack;
 
 pub use client::{Client, Error, TcpSlot, TcpStream, UdpSession};
