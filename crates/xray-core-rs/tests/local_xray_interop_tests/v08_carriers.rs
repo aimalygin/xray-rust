@@ -625,7 +625,7 @@ async fn v08_carrier_reality_on_either_end_of_a_dialer_proxy_chain() {
 
 /// A hop server of `protocol`, `http` included, that resolves [`HOP_ONLY`].
 async fn udp_hop_server(checkout: &Path, protocol: &str) -> XrayServer {
-    if protocol != "http" {
+    if protocol != "http" && protocol != "socks" {
         return hop_server(checkout, protocol).await;
     }
     start_xray_vless_server_customized(
@@ -636,7 +636,7 @@ async fn udp_hop_server(checkout: &Path, protocol: &str) -> XrayServer {
             flow: None,
         },
         |config| {
-            super::proxy_carriers::proxy_inbound(config, "http");
+            super::proxy_carriers::proxy_inbound(config, protocol);
             resolves_hop_only(config);
         },
     )
@@ -645,8 +645,9 @@ async fn udp_hop_server(checkout: &Path, protocol: &str) -> XrayServer {
 
 fn udp_hop_outbound(protocol: &str, port: u16) -> Value {
     match protocol {
-        "http" => json!({"tag":"hop","protocol":"http","settings":{"address":"upload.test",
-            "port":port,"user":super::proxy_carriers::USER,"pass":super::proxy_carriers::PASS}}),
+        "http" | "socks" => json!({"tag":"hop","protocol":protocol,"settings":{
+            "address":"upload.test","port":port,
+            "user":super::proxy_carriers::USER,"pass":super::proxy_carriers::PASS}}),
         _ => hop_outbound("hop", protocol, port),
     }
 }
@@ -874,4 +875,62 @@ async fn resolve_and_echo(config: &Value, echo_port: u16) -> std::io::Result<()>
     .await;
     core.stop().await.unwrap();
     result
+}
+
+/// Shadowsocks' and SOCKS' own UDP, which leaves beside their stream, rides
+/// the hop's UDP to their server: a UDP echo of 1, 1200 and 4096 bytes each.
+/// The server is named `chain-only.test`, which only the hops resolve.
+#[tokio::test]
+#[ignore = "requires local pinned oracles; run check-v08-carrier-interop.sh"]
+async fn v08_carrier_native_udp_rides_the_hops_udp_through_a_dialer_proxy_chain() {
+    let checkout = resolve_xray_checkout();
+    let cases = [
+        ("shadowsocks", "vless"),
+        ("shadowsocks", "trojan"),
+        ("shadowsocks", "vmess"),
+        ("shadowsocks", "shadowsocks"),
+        ("shadowsocks", "socks"),
+        ("socks", "vless"),
+    ];
+    for (protocol, hop_protocol) in cases {
+        let server = start_xray_vless_server_customized(
+            &checkout,
+            XrayVlessServerConfig {
+                security: XrayInboundSecurity::None,
+                transport: XrayInboundTransport::Raw,
+                flow: None,
+            },
+            |config| match protocol {
+                "socks" => super::proxy_carriers::proxy_inbound(config, "socks"),
+                _ => inbound(config, protocol),
+            },
+        )
+        .await;
+        let hop = udp_hop_server(&checkout, hop_protocol).await;
+        let mut config = profile("trojan", server.addr.port(), json!({"network":"raw"}));
+        config["outbounds"][0]["protocol"] = protocol.into();
+        config["outbounds"][0]["settings"] = match protocol {
+            "socks" => json!({"address":HOP_ONLY,"port":server.addr.port(),
+                "user":super::proxy_carriers::USER,"pass":super::proxy_carriers::PASS}),
+            _ => {
+                let mut settings = settings(protocol, server.addr.port());
+                settings["address"] = HOP_ONLY.into();
+                settings
+            }
+        };
+        config["outbounds"][0]["streamSettings"]["sockopt"] = json!({"dialerProxy":"hop"});
+        config["outbounds"]
+            .as_array_mut()
+            .unwrap()
+            .push(udp_hop_outbound(hop_protocol, hop.addr.port()));
+        let label = format!("{protocol} UDP via {hop_protocol}");
+        eprintln!("v08 chain: {label}");
+        let result = timeout(Duration::from_secs(30), exercise(config, true)).await;
+        assert!(
+            matches!(result, Ok(Ok(()))),
+            "{label}: {result:?}; {}\n{}",
+            server.logs(),
+            hop.logs()
+        );
+    }
 }
