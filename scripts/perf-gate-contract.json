@@ -1,0 +1,191 @@
+{
+  "schemaVersion": 1,
+  "comment": "The v012 performance contract. check-perf-gate.py expands the families into rows. A class in mode gate needs floorPercent and capPercent; every class stays in record until the first A/A campaign sets its numbers (docs/v012-release-evidence.md once written).",
+  "engines": {
+    "cand": "the candidate",
+    "copy": "a byte-identical copy of the candidate (A/A)",
+    "anchor": "a build of the published v0.9.0 tag",
+    "prev": "a build of the published v0.11.0 tag",
+    "xray": "the pinned Xray-core client"
+  },
+  "builds": {
+    "anchor": {
+      "version": "0.9.0",
+      "revision": "30928ad51b4a434546cf143f8e385a8746523172",
+      "tree": "e55a6c3f021643bd507a611c247f2781aaabbb83"
+    },
+    "prev": {
+      "version": "0.11.0",
+      "revision": "fbe58be6056c8ab8417e651dd7fef9e4ffdfbbbb",
+      "tree": "5fe9cb7f17b93ada2caaea4a497fc09f1b98d35b"
+    }
+  },
+  "reference": {
+    "version": "v26.11.9",
+    "commit": "676eaf66f8f05d4d558ee7a74b4736623d3feeb9"
+  },
+  "minRounds": {
+    "T": 5,
+    "M": 3
+  },
+  "classes": {
+    "instr-stream": {
+      "mode": "record",
+      "floorPercent": 2,
+      "capPercent": 3,
+      "evidence": "E5 A/A medians -1.2..+0.7 % over 9 single-direction cases; proposed 103 %"
+    },
+    "instr-quic": {
+      "mode": "record",
+      "floorPercent": 2,
+      "capPercent": 5,
+      "evidence": "D6 A/A medians -2.5..+2.1 % over 8 cases; proposed 105 %"
+    },
+    "instr-other": {
+      "mode": "record",
+      "floorPercent": null,
+      "capPercent": null,
+      "evidence": "to be set from the first A/A campaign"
+    },
+    "throughput": {
+      "mode": "record",
+      "floorPercent": null,
+      "capPercent": null,
+      "evidence": "to be set from the first A/A campaign"
+    },
+    "latency": {
+      "mode": "record",
+      "floorPercent": null,
+      "capPercent": null,
+      "evidence": "to be set from the first A/A campaign"
+    },
+    "peak-footprint": {
+      "mode": "record",
+      "floorPercent": null,
+      "capPercent": null,
+      "evidence": "to be set from the first A/A campaign"
+    },
+    "idle-footprint": {
+      "mode": "record",
+      "floorPercent": null,
+      "capPercent": null,
+      "evidence": "to be set from the first A/A campaign"
+    },
+    "per-flow": {
+      "mode": "record",
+      "floorPercent": 2,
+      "capPercent": 1,
+      "evidence": "D8 per-flow footprint at 1000 flows within 0.3 % between runs; proposed 102 %"
+    },
+    "residue": {
+      "mode": "record",
+      "floorPercent": null,
+      "capPercent": null,
+      "evidence": "to be set from the first A/A campaign; absolute ceilings likewise"
+    },
+    "recorded": {
+      "mode": "record",
+      "floorPercent": null,
+      "capPercent": null,
+      "evidence": "recorded by decision: never gated"
+    }
+  },
+  "protocols": {
+    "stream": ["socks", "shadowsocks-aead", "shadowsocks2022", "vmess", "trojan", "vless-reality", "xhttp-h1", "xhttp-h2"],
+    "quic": ["hysteria2", "xhttp-h3", "masque"],
+    "netstack": ["wireguard", "mkcp"],
+    "transports": ["vless-ws-tls", "vless-grpc-tls"],
+    "absentAtAnchor": ["mkcp", "masque"]
+  },
+  "families": [
+    {
+      "id": "dl-instructions", "family": "T", "traffic": "download", "flows": 1,
+      "metric": "instructions_per_gib", "unit": "Minstr/GiB", "better": "lower", "xray": true,
+      "classes": {"instr-stream": ["stream", "transports"], "instr-quic": ["quic"], "instr-other": ["netstack"]}
+    },
+    {
+      "id": "ul-instructions", "family": "T", "traffic": "upload", "flows": 1,
+      "metric": "instructions_per_gib", "unit": "Minstr/GiB", "better": "lower", "xray": true,
+      "classes": {"instr-stream": ["stream", "transports"], "instr-quic": ["quic"], "instr-other": ["netstack"]}
+    },
+    {
+      "id": "dl-throughput", "family": "T", "traffic": "download", "flows": 1,
+      "metric": "throughput_mib_s", "unit": "MiB/s", "better": "higher", "xray": true,
+      "classes": {"throughput": ["stream", "quic", "netstack"]}
+    },
+    {
+      "id": "ul-throughput", "family": "T", "traffic": "upload", "flows": 1,
+      "metric": "throughput_mib_s", "unit": "MiB/s", "better": "higher", "xray": true,
+      "classes": {"throughput": ["stream", "quic", "netstack"]}
+    },
+    {
+      "id": "fd-throughput", "family": "T", "traffic": "full-duplex", "flows": 1,
+      "metric": "throughput_mib_s", "unit": "MiB/s", "better": "higher", "xray": true,
+      "classes": {"throughput": ["stream", "quic", "netstack"], "recorded": [["http"]]}
+    },
+    {
+      "id": "fd-peak-footprint", "family": "T", "traffic": "full-duplex", "flows": 1,
+      "metric": "peak_footprint_kib", "unit": "KiB", "better": "lower", "xray": true,
+      "classes": {"peak-footprint": ["stream", "quic", "netstack"]}
+    },
+    {
+      "id": "fd-instructions", "family": "T", "traffic": "full-duplex", "flows": 1,
+      "metric": "instructions_per_gib", "unit": "Minstr/GiB", "better": "lower", "xray": true,
+      "classes": {"recorded": ["stream", "quic", "netstack"]}
+    },
+    {
+      "id": "lat-p95", "family": "T", "traffic": "tcp-latency", "flows": 1,
+      "metric": "latency_p95_us", "unit": "us p95", "better": "lower", "xray": true,
+      "classes": {"latency": [["socks", "shadowsocks-aead", "shadowsocks2022", "vmess", "trojan", "vless-reality", "xhttp-h2"], "quic", ["wireguard"]], "recorded": [["xhttp-h1", "mkcp"]]}
+    },
+    {
+      "id": "udp-instructions", "family": "T", "traffic": "udp", "flows": 1,
+      "metric": "instructions_per_round_trip", "unit": "instr/round trip", "better": "lower", "xray": true,
+      "classes": {"instr-other": ["stream", "quic", ["wireguard"]]}
+    },
+    {
+      "id": "idle-footprint", "family": "M", "scenario": "idle", "flows": 0,
+      "metric": "footprint_kib", "unit": "KiB", "better": "lower", "xray": true,
+      "classes": {"idle-footprint": [["client"]]}
+    },
+    {
+      "id": "held-per-flow", "family": "M", "scenario": "held", "flows": 1000,
+      "metric": "footprint_per_flow_kib", "unit": "KiB/flow", "better": "lower", "xray": true,
+      "classes": {"per-flow": [["freedom", "vless-tls"]]}
+    },
+    {
+      "id": "held-100-footprint", "family": "M", "scenario": "held", "flows": 100,
+      "metric": "footprint_kib", "unit": "KiB", "better": "lower", "xray": true,
+      "classes": {"recorded": [["freedom", "vless-tls"]]}
+    },
+    {
+      "id": "burst-peak-footprint", "family": "M", "scenario": "burst",
+      "metric": "peak_footprint_kib", "unit": "KiB", "better": "lower", "xray": false,
+      "classes": {"peak-footprint": [["freedom", "xhttp-h2-packet-up", "hysteria2", "wireguard"]]}
+    },
+    {
+      "id": "burst-held-heap", "family": "M", "scenario": "burst",
+      "metric": "live_heap_kib", "unit": "KiB", "better": "lower", "xray": false,
+      "classes": {"residue": [["freedom", "xhttp-h2-packet-up", "hysteria2", "wireguard"]]}
+    },
+    {
+      "id": "held-per-flow", "family": "M", "scenario": "held", "flows": 1000, "memoryClass": "mobile",
+      "metric": "footprint_per_flow_kib", "unit": "KiB/flow", "better": "lower", "xray": false,
+      "engines": ["cand", "prev"],
+      "classes": {"recorded": [["freedom"]]}
+    },
+    {
+      "id": "burst-peak-footprint", "family": "M", "scenario": "burst", "memoryClass": "mobile",
+      "metric": "peak_footprint_kib", "unit": "KiB", "better": "lower", "xray": false,
+      "engines": ["cand", "prev"],
+      "classes": {"recorded": [["freedom", "xhttp-h2-packet-up", "hysteria2", "wireguard"]]}
+    },
+    {
+      "id": "burst-held-heap", "family": "M", "scenario": "burst", "memoryClass": "mobile",
+      "metric": "live_heap_kib", "unit": "KiB", "better": "lower", "xray": false,
+      "engines": ["cand", "prev"],
+      "classes": {"recorded": [["freedom", "xhttp-h2-packet-up", "hysteria2", "wireguard"]]}
+    }
+  ],
+  "rowOverrides": {}
+}

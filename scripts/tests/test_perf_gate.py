@@ -1,0 +1,253 @@
+"""Verdict logic of check-perf-gate.py on synthetic samples; no measurement."""
+import copy
+import importlib.util
+import io
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[2]
+SPEC = importlib.util.spec_from_file_location("check_perf_gate", ROOT / "scripts/check-perf-gate.py")
+assert SPEC and SPEC.loader
+GATE = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(GATE)
+
+CONTRACT = {
+    "schemaVersion": 1,
+    "engines": {"cand": "", "copy": "", "anchor": "", "prev": "", "xray": ""},
+    "minRounds": {"T": 5, "M": 3},
+    "classes": {
+        "instr": {"mode": "gate", "floorPercent": 2, "capPercent": 3},
+        "thr": {"mode": "record", "floorPercent": None, "capPercent": None},
+        "mem": {"mode": "gate", "floorPercent": 2, "capPercent": 5},
+        "recorded": {"mode": "record", "floorPercent": None, "capPercent": None},
+    },
+    "protocols": {"stream": ["socks", "vmess"], "absentAtAnchor": ["mkcp"]},
+    "families": [
+        {"id": "dl-instructions", "family": "T", "traffic": "download", "flows": 1,
+         "metric": "instructions_per_gib", "unit": "Minstr/GiB", "better": "lower", "xray": True,
+         "classes": {"instr": ["stream", ["mkcp"]]}},
+        {"id": "dl-throughput", "family": "T", "traffic": "download", "flows": 1,
+         "metric": "throughput_mib_s", "unit": "MiB/s", "better": "higher", "xray": True,
+         "classes": {"thr": [["socks"]]}},
+        {"id": "held-per-flow", "family": "M", "scenario": "held", "flows": 1000,
+         "metric": "footprint_per_flow_kib", "unit": "KiB/flow", "better": "lower", "xray": False,
+         "classes": {"mem": [["freedom"]]}},
+        {"id": "held-per-flow", "family": "M", "scenario": "held", "flows": 1000, "memoryClass": "mobile",
+         "metric": "footprint_per_flow_kib", "unit": "KiB/flow", "better": "lower", "xray": False,
+         "engines": ["cand", "prev"], "classes": {"recorded": [["freedom"]]}},
+    ],
+    "rowOverrides": {},
+}
+
+
+def five(value, spread=0.0):
+    return [value * (1 + spread * k) for k in (-2, -1, 0, 1, 2)]
+
+
+def archive(**changes):
+    rows = {
+        "socks-dl-instructions": {"cand": five(5000), "copy": five(5010), "anchor": five(5100),
+                                  "prev": five(5050), "xray": five(5500)},
+        "vmess-dl-instructions": {"cand": five(4800), "copy": five(4800), "anchor": five(4900),
+                                  "prev": five(4850), "xray": five(4700)},
+        "mkcp-dl-instructions": {"cand": five(9000), "copy": five(9000), "prev": five(9000), "xray": five(20000)},
+        "socks-dl-throughput": {"cand": five(1800), "copy": five(1790), "anchor": five(1850),
+                                "prev": five(1700), "xray": five(1900)},
+        "freedom-held-per-flow": {"cand": [3.8] * 3, "copy": [3.8] * 3, "anchor": [21.0] * 3, "prev": [21.5] * 3},
+        "freedom-held-per-flow-mobile": {"cand": [3.9] * 3, "prev": [21.4] * 3},
+    }
+    for row_id, value in changes.items():
+        if value is None:
+            rows.pop(row_id)
+        else:
+            rows[row_id] = value
+    return {"schemaVersion": 1, "scope": "release", "rows": rows}
+
+
+def evaluate(data, contract=None, exceptions=None, limitations=None):
+    with tempfile.TemporaryDirectory() as directory:
+        path = None
+        if exceptions is not None:
+            path = Path(directory) / "exceptions.json"
+            path.write_text(json.dumps({"schemaVersion": 1, "exceptions": exceptions}))
+        known = None
+        if limitations is not None:
+            known = Path(directory) / "known.txt"
+            known.write_text(limitations)
+        return GATE.evaluate(data, contract or CONTRACT, path, known)
+
+
+def by_id(result):
+    return {v["id"]: v for v in result["verdicts"]}
+
+
+class Expansion(unittest.TestCase):
+    def test_rows_engines_and_anchor(self):
+        rows = GATE.expand(CONTRACT)
+        self.assertEqual(set(rows), {"socks-dl-instructions", "vmess-dl-instructions", "mkcp-dl-instructions",
+                                     "socks-dl-throughput", "freedom-held-per-flow",
+                                     "freedom-held-per-flow-mobile"})
+        self.assertEqual(rows["mkcp-dl-instructions"]["anchor"], "prev")
+        self.assertNotIn("anchor", rows["mkcp-dl-instructions"]["engines"])
+        self.assertIn("xray", rows["socks-dl-instructions"]["engines"])
+        self.assertEqual(rows["freedom-held-per-flow-mobile"]["memoryClass"], "mobile")
+        self.assertEqual(rows["freedom-held-per-flow-mobile"]["engines"], ["cand", "prev"])
+
+    def test_repository_contract_is_consistent(self):
+        contract = json.loads((ROOT / "scripts/perf-gate-contract.json").read_text())
+        GATE.check_classes(contract)
+        rows = GATE.expand(contract)
+        protocols = {r["protocol"] for r in rows.values() if r["family"] == "T"}
+        for protocol in ("socks", "shadowsocks-aead", "shadowsocks2022", "vmess", "trojan", "vless-reality",
+                         "xhttp-h1", "xhttp-h2", "xhttp-h3", "hysteria2", "wireguard", "mkcp", "masque"):
+            self.assertIn(f"{protocol}-dl-instructions", rows)
+            self.assertIn(protocol, protocols)
+        self.assertEqual(rows["masque-dl-instructions"]["anchor"], "prev")
+        self.assertEqual(rows["xhttp-h1-lat-p95"]["class"], "recorded")
+        self.assertEqual(rows["mkcp-lat-p95"]["class"], "recorded")
+        self.assertEqual(rows["http-fd-throughput"]["class"], "recorded")
+        # Until the first A/A campaign nothing gates.
+        self.assertEqual({c["mode"] for c in contract["classes"].values()}, {"record"})
+        exceptions = json.loads((ROOT / "scripts/perf-gate-exceptions.json").read_text())
+        self.assertEqual(GATE.load_exceptions(ROOT / "scripts/perf-gate-exceptions.json", rows),
+                         {e["row"]: e for e in exceptions["exceptions"]})
+
+
+class Verdicts(unittest.TestCase):
+    def test_clean_run_passes_and_reference_is_the_better_of_anchor_and_prev(self):
+        result = evaluate(archive())
+        self.assertTrue(result["ok"], result["failed"])
+        verdict = by_id(result)["socks-dl-instructions"]
+        self.assertEqual(verdict["status"], "PASS")
+        self.assertEqual(verdict["reference"], "prev")  # 5050 < 5100, lower is better
+        self.assertEqual(by_id(result)["socks-dl-throughput"]["reference"], "anchor")  # 1850 > 1700
+
+    def test_row_absent_at_anchor_uses_prev(self):
+        verdict = by_id(evaluate(archive()))["mkcp-dl-instructions"]
+        self.assertEqual(verdict["reference"], "prev")
+
+    def test_regression_against_the_ratchet_fails_with_one_line(self):
+        rows = archive()["rows"]["socks-dl-instructions"]
+        result = evaluate(archive(**{"socks-dl-instructions": {**rows, "cand": five(5300), "copy": five(5310)}}))
+        self.assertFalse(result["ok"])
+        message = by_id(result)["socks-dl-instructions"]["message"]
+        self.assertEqual(message, "FAIL socks-dl-instructions 5,300.0 Minstr/GiB = 105.0 % of prev 5,050.0 "
+                                  "(limit 102.0 %, A/A 0.2 %)")
+
+    def test_limit_is_twice_the_aa_above_the_floor(self):
+        rows = archive()["rows"]["socks-dl-instructions"]
+        # A/A 1.4 % -> limit 2.8 %; cand is 2.5 % worse than prev: passes.
+        changed = {**rows, "cand": five(5176.25), "copy": five(5176.25 * 1.014)}
+        verdict = by_id(evaluate(archive(**{"socks-dl-instructions": changed})))["socks-dl-instructions"]
+        self.assertEqual(verdict["status"], "PASS")
+        self.assertAlmostEqual(verdict["limit"], 2.8, places=6)
+
+    def test_noisy_cap(self):
+        rows = archive()["rows"]["socks-dl-instructions"]
+        changed = {**rows, "copy": five(5200)}  # A/A 4 % > cap 3 %
+        result = evaluate(archive(**{"socks-dl-instructions": changed}))
+        self.assertEqual(by_id(result)["socks-dl-instructions"]["status"], "NOISY")
+        self.assertFalse(result["ok"])
+
+    def test_record_mode_never_fails(self):
+        rows = archive()["rows"]["socks-dl-throughput"]
+        contract = copy.deepcopy(CONTRACT)
+        contract["classes"]["thr"] = {"mode": "record", "floorPercent": 5, "capPercent": 10}
+        result = evaluate(archive(**{"socks-dl-throughput": {**rows, "cand": five(1000), "copy": five(1000)}}), contract)
+        verdict = by_id(result)["socks-dl-throughput"]
+        self.assertEqual(verdict["status"], "RECORD")
+        self.assertTrue(verdict["message"].startswith("would FAIL socks-dl-throughput"))
+        self.assertTrue(result["ok"])
+
+    def test_gate_class_without_threshold_is_refused(self):
+        contract = copy.deepcopy(CONTRACT)
+        contract["classes"]["thr"]["mode"] = "gate"
+        with self.assertRaisesRegex(GATE.GateError, "class thr is in mode gate but has no"):
+            evaluate(archive(), contract)
+
+    def test_exception_turns_a_failure_into_excepted(self):
+        rows = archive()["rows"]["socks-dl-instructions"]
+        data = archive(**{"socks-dl-instructions": {**rows, "cand": five(5300), "copy": five(5300)}})
+        result = evaluate(data, exceptions=[{"row": "socks-dl-instructions", "reason": "TLS read batching",
+                                             "reference": "#418", "decidedBy": "owner"}])
+        verdict = by_id(result)["socks-dl-instructions"]
+        self.assertEqual(verdict["status"], "EXCEPTED")
+        self.assertIn("[exception: #418, owner]", verdict["message"])
+        self.assertTrue(result["ok"])
+        with self.assertRaisesRegex(GATE.GateError, "unknown row"):
+            evaluate(data, exceptions=[{"row": "nope", "reason": "", "reference": "", "decidedBy": ""}])
+        with self.assertRaisesRegex(GATE.GateError, "missing"):
+            evaluate(data, exceptions=[{"row": "socks-dl-instructions"}])
+
+    def test_unset_factor_is_absent_and_a_set_factor_binds(self):
+        self.assertTrue(evaluate(archive())["ok"])
+        contract = copy.deepcopy(CONTRACT)
+        contract["rowOverrides"] = {"freedom-held-per-flow": {"factor": 5}}
+        self.assertTrue(evaluate(archive(), contract)["ok"])  # 3.8 <= 21.5 / 5
+        contract["rowOverrides"] = {"freedom-held-per-flow": {"factor": 6}}
+        result = evaluate(archive(), contract)
+        self.assertFalse(result["ok"])
+        self.assertIn("misses the 1/6 target of prev 21.5", by_id(result)["freedom-held-per-flow"]["message"])
+
+    def test_absolute_ceiling(self):
+        contract = copy.deepcopy(CONTRACT)
+        contract["rowOverrides"] = {"freedom-held-per-flow": {"ceiling": 3.5}}
+        result = evaluate(archive(), contract)
+        self.assertIn("above the ceiling 3.5", by_id(result)["freedom-held-per-flow"]["message"])
+        self.assertFalse(result["ok"])
+
+    def test_missing_row_engine_or_rounds_fail(self):
+        self.assertIn("not in the archive",
+                      by_id(evaluate(archive(**{"vmess-dl-instructions": None})))["vmess-dl-instructions"]["message"])
+        rows = archive()["rows"]["socks-dl-instructions"]
+        no_anchor = {k: v for k, v in rows.items() if k != "anchor"}
+        verdict = by_id(evaluate(archive(**{"socks-dl-instructions": no_anchor})))["socks-dl-instructions"]
+        self.assertEqual(verdict["status"], "MISSING")
+        short = {**rows, "prev": rows["prev"][:4]}
+        verdict = by_id(evaluate(archive(**{"socks-dl-instructions": short})))["socks-dl-instructions"]
+        self.assertIn("fewer than 5 rounds for prev", verdict["message"])
+        # A protocol missing entirely fails every one of its rows.
+        result = evaluate(archive(**{"socks-dl-instructions": None, "socks-dl-throughput": None}))
+        self.assertEqual({v["id"] for v in result["failed"]}, {"socks-dl-instructions", "socks-dl-throughput"})
+
+    def test_diagnostic_scope_judges_what_is_there(self):
+        data = archive(**{"vmess-dl-instructions": None, "freedom-held-per-flow": None})
+        data["scope"] = "diagnostic"
+        data["rows"]["socks-dl-instructions"] = {k: v[:1] for k, v in data["rows"]["socks-dl-instructions"].items()}
+        result = evaluate(data)
+        self.assertTrue(result["ok"], result["failed"])
+        self.assertNotIn("vmess-dl-instructions", by_id(result))
+
+    def test_xray_disclosure(self):
+        result = evaluate(archive())
+        # vmess executes more instructions than Xray-core (4800 vs 4700); socks is behind on MiB/s.
+        self.assertEqual(result["disclose"], ["socks-dl-throughput", "vmess-dl-instructions"])
+        result = evaluate(archive(), limitations="vmess-dl-instructions: E4 pending\n")
+        self.assertEqual(result["undisclosed"], ["socks-dl-throughput"])
+        self.assertFalse(result["ok"])
+        self.assertTrue(evaluate(archive(), limitations="socks-dl-throughput vmess-dl-instructions")["ok"])
+
+    def test_bad_archives_are_refused(self):
+        data = archive()
+        data["rows"]["socks-dl-instructions"]["cand"] = [0, 1]
+        with self.assertRaises(GATE.GateError):
+            evaluate(data)
+        with self.assertRaisesRegex(GATE.GateError, "not in the contract"):
+            evaluate(archive(**{"extra-row": {"cand": [1.0]}}))
+        with self.assertRaisesRegex(GATE.GateError, "scope"):
+            evaluate({**archive(), "scope": "final"})
+
+    def test_report_prints_failures_first(self):
+        rows = archive()["rows"]["socks-dl-instructions"]
+        result = evaluate(archive(**{"socks-dl-instructions": {**rows, "cand": five(5300), "copy": five(5310)}}))
+        out = io.StringIO()
+        GATE.report(result, out)
+        lines = out.getvalue().splitlines()
+        self.assertTrue(lines[0].startswith("FAIL socks-dl-instructions"))
+        self.assertTrue(lines[-1].startswith("release: "))
+
+
+if __name__ == "__main__":
+    unittest.main()

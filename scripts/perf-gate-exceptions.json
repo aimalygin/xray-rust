@@ -1,0 +1,5 @@
+{
+  "schemaVersion": 1,
+  "comment": "Rows of gate classes allowed to fail: row id, the pull request or reason, and who decided.",
+  "exceptions": []
+}
