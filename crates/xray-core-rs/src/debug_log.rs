@@ -44,6 +44,7 @@ pub(crate) fn udp_outbound_label(outbound: &UdpOutbound) -> &'static str {
         UdpOutbound::Hysteria(_) => "hysteria",
         UdpOutbound::Wireguard(_) => "wireguard",
         UdpOutbound::Masque(_) => "masque",
+        UdpOutbound::Chained { outbound, .. } => udp_outbound_label(outbound),
     }
 }
 

@@ -5275,7 +5275,7 @@ async fn bridge_udp_flow(
     target: Target,
     provenance: FakeIpTargetProvenance,
     first_packet: Bytes,
-    context: TunRuntimeContext,
+    mut context: TunRuntimeContext,
     mut from_stack: UdpIngress,
     mut shutdown: watch::Receiver<bool>,
     udp_timing_start: Option<StdInstant>,
@@ -5404,6 +5404,33 @@ async fn bridge_udp_flow(
         }
     };
 
+    // A chain's outbound opens through its hops, with this flow's dialer.
+    let outbound = match outbound
+        .into_flow(
+            context.bootstrap_dns_resolver(),
+            &context.transport_dialer,
+            None,
+        )
+        .await
+    {
+        Ok((outbound, None)) => outbound,
+        Ok((outbound, Some(chained))) => {
+            context.transport_dialer = Arc::new(chained);
+            outbound
+        }
+        Err(error) => {
+            if context.runtime_logger.is_enabled() {
+                crate::debug_log::log_access_rejected(
+                    &context.runtime_logger,
+                    "tun",
+                    &dial_target,
+                    error,
+                );
+            }
+            context.tun.record_udp_open_error();
+            return;
+        }
+    };
     if dial_target.port == 443 {
         if let UdpOutbound::Vless(outbound) = &outbound {
             if outbound.blocks_udp443() && !outbound.udp_uses_mux(&dial_target) {

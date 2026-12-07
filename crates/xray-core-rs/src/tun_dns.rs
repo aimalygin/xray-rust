@@ -3561,7 +3561,8 @@ async fn proxy_udp_payload(
                     | UdpOutbound::Vless(_)
                     | UdpOutbound::Hysteria(_)
                     | UdpOutbound::Wireguard(_)
-                    | UdpOutbound::Masque(_) => DNS_PROXY_VLESS_ATTEMPT_TIMEOUT,
+                    | UdpOutbound::Masque(_)
+                    | UdpOutbound::Chained { .. } => DNS_PROXY_VLESS_ATTEMPT_TIMEOUT,
                 };
                 let outbound_label = crate::debug_log::udp_outbound_label(&outbound);
                 let attempt = timeout(
@@ -4006,6 +4007,15 @@ async fn exchange_udp_candidate(
     context: &TunRuntimeContext,
     failure_phase: &mut DnsUdpFailurePhase,
 ) -> Result<DnsUpstreamResponse, crate::CoreError> {
+    // A chain's outbound opens through its hops.
+    let (outbound, chained) = outbound
+        .into_flow(
+            context.bootstrap_dns_resolver(),
+            &context.transport_dialer,
+            None,
+        )
+        .await?;
+    let dialer = chained.as_ref().unwrap_or(&context.transport_dialer);
     let response = match outbound {
         UdpOutbound::Freedom(ref freedom) => {
             let upstream = resolve_freedom_dns_upstream(upstream, context).await?;
@@ -4038,6 +4048,7 @@ async fn exchange_udp_candidate(
                 query,
                 max_payload,
                 context,
+                dialer,
                 failure_phase,
             )
             .await?
@@ -4059,7 +4070,7 @@ async fn exchange_udp_candidate(
                 target,
                 context.bootstrap_dns_resolver(),
                 context.bootstrap_dns_resolver(),
-                &context.transport_dialer,
+                dialer,
                 [0; 8],
             )
             .await?;
@@ -4277,13 +4288,14 @@ async fn exchange_udp_vless(
     query: &[u8],
     max_payload: usize,
     context: &TunRuntimeContext,
+    dialer: &TransportDialer,
     failure_phase: &mut DnsUdpFailurePhase,
 ) -> Result<DnsUpstreamResponse, crate::CoreError> {
     let (stream, framing) = open_vless_udp_stream_with_resolver_dialer_and_options(
         outbound,
         target,
         context.bootstrap_dns_resolver(),
-        &context.transport_dialer,
+        dialer,
         VlessUdpOpenOptions::default(),
     )
     .await?;

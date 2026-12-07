@@ -374,6 +374,12 @@ pub trait ResolvedTcpConnector: Send + Sync {
         candidates: &[SocketAddr],
         happy_eyeballs: Option<&HappyEyeballsConfig>,
     ) -> Result<BoxedTransportStream, TransportError>;
+
+    /// Whether the far end looks the server's name up, so a dial through
+    /// this connector needs no candidates.
+    fn resolves_server_names(&self) -> bool {
+        false
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -172,22 +172,15 @@ impl Shadowsocks2022Outbound {
         }
 
         Method::validate_target(target)?;
-        let candidates = self.0.carrier.resolve_server(resolver, dialer).await?;
         let dialer = socket_options::dialer(dialer, self.0.carrier.socket_options.as_ref());
+        let udp = super::server_udp::ServerUdp::new(&dialer, "Shadowsocks UDP")?;
+        let candidates = self.0.carrier.resolve_server(resolver, &dialer).await?;
         let mut last = None;
         for address in candidates {
-            let result = (|| -> io::Result<UdpSocket> {
-                let socket = std::net::UdpSocket::bind(if address.is_ipv4() {
-                    "0.0.0.0:0"
-                } else {
-                    "[::]:0"
-                })?;
-                xray_transport::protect_std_udp_socket(&socket, dialer.socket_protector())
-                    .map_err(io::Error::other)?;
-                socket.set_nonblocking(true)?;
-                socket.connect(address)?;
-                UdpSocket::from_std(socket)
-            })();
+            let result = match udp.bind(address.is_ipv4()) {
+                Ok(socket) => socket.connect(address).await.map(|()| socket),
+                Err(error) => Err(error),
+            };
             match result {
                 Ok(socket) => {
                     return Ok(UdpSession::Native(Box::new(NativeUdpSession {

@@ -121,12 +121,11 @@ impl SocksOutbound {
         }
         // Validate before DNS or dialing, including programmatically built targets.
         encode_socks5_udp_request(target, &[])?;
-        // The datagrams leave on a socket of their own, so a chained control
-        // connection would not carry them. Routing refuses chained UDP; this
-        // keeps that before any I/O.
-        if dialer.carries_tcp_through_outbound() {
-            return Err(TransportError::UnsupportedChainedTransport("UDP association").into());
-        }
+        // The relay socket takes this outbound's socket options too. Its
+        // datagrams leave on a socket of their own, which a chained control
+        // connection would not carry: refused before any I/O.
+        let relay_dialer = socket_options::dialer(dialer, self.0.carrier.socket_options.as_ref());
+        let relay_udp = super::server_udp::ServerUdp::new(&relay_dialer, "SOCKS UDP")?;
         // DNS lookups already canonicalize mapped IPv6, but literal endpoints
         // bypass DNS. Use the same normalization before selecting a UDP family.
         let candidates = xray_transport::DnsLookup::new(
@@ -141,8 +140,6 @@ impl SocksOutbound {
             }
         }
 
-        // The relay socket takes this outbound's socket options too.
-        let relay_dialer = socket_options::dialer(dialer, self.0.carrier.socket_options.as_ref());
         let mut last_error = None;
         for ipv4 in families {
             let family: Vec<SocketAddr> = candidates
@@ -152,7 +149,7 @@ impl SocksOutbound {
                 .filter(|candidate| candidate.is_ipv4() == ipv4)
                 .collect();
             // A host without this family (e.g. no IPv6) falls through to the next one.
-            let socket = match bind_relay_socket(ipv4, &relay_dialer) {
+            let socket = match relay_udp.bind(ipv4) {
                 Ok(socket) => socket,
                 Err(error) => {
                     last_error = Some(error.into());
@@ -232,16 +229,6 @@ impl SocksOutbound {
             .ip();
         Ok((carrier.open(family, download, dialer).await?, server))
     }
-}
-
-/// Binds and protects the relay socket before any network I/O, like the
-/// other native UDP outbounds.
-fn bind_relay_socket(ipv4: bool, dialer: &TransportDialer) -> io::Result<UdpSocket> {
-    let socket = std::net::UdpSocket::bind(if ipv4 { "0.0.0.0:0" } else { "[::]:0" })?;
-    xray_transport::protect_std_udp_socket(&socket, dialer.socket_protector())
-        .map_err(io::Error::other)?;
-    socket.set_nonblocking(true)?;
-    UdpSocket::from_std(socket)
 }
 
 /// One UDP association. It ends when the server closes the control
@@ -416,7 +403,15 @@ mod tests {
         assert!(association.await.unwrap().is_some());
     }
 
-    /// The datagrams would leave beside the chain, so no transport opens one.
+    struct NoSocket;
+    impl xray_transport::SocketProtector for NoSocket {
+        fn protect(&self, _: xray_transport::SocketHandle) -> std::io::Result<()> {
+            panic!("a chained association creates no socket")
+        }
+    }
+
+    /// The datagrams would leave beside the chain, so no transport opens one,
+    /// and no socket is created.
     #[tokio::test]
     async fn a_chained_dialer_opens_no_association() {
         let target = Target::new(
@@ -426,20 +421,17 @@ mod tests {
         );
         let dialer = TransportDialer::system()
             .unwrap()
+            .with_socket_protector(Arc::new(NoSocket))
             .with_resolved_tcp_connector(Arc::new(NoTcp));
         for stream in [json!({}), json!({"network":"ws"})] {
             let socks = SocksOutbound::new(&outbound(stream.clone())).unwrap();
             let Err(error) = socks.open_udp(&target, &NoDns, &dialer).await else {
                 panic!("{stream}: a chained association opened");
             };
-            assert!(
-                matches!(
-                    error,
-                    CoreError::Transport(TransportError::UnsupportedChainedTransport(
-                        "UDP association"
-                    ))
-                ),
-                "{stream}: {error:?}"
+            assert_eq!(
+                error.to_string(),
+                "outbound chaining does not support SOCKS UDP",
+                "{stream}"
             );
         }
     }

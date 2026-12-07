@@ -1609,7 +1609,7 @@ fn remove_socks_udp_flow_by_task_id(
 
 async fn bridge_socks_udp_flow(
     target: Target,
-    context: SocksUdpFlowContext,
+    mut context: SocksUdpFlowContext,
     mut from_client: mpsc::Receiver<Bytes>,
     mut shutdown: watch::Receiver<bool>,
     pending_open_permit: OwnedSemaphorePermit,
@@ -1786,6 +1786,38 @@ async fn bridge_socks_udp_flow(
         .await;
         return;
     }
+    // A chain's outbound opens through its hops, with this flow's dialer.
+    let outbound = if context.is_reverse() {
+        outbound.for_reverse(&dial_target)
+    } else {
+        outbound
+    };
+    let outbound = match outbound
+        .into_flow(
+            context.dns_resolvers.bootstrap.as_ref(),
+            &context.transport_dialer,
+            None,
+        )
+        .await
+    {
+        Ok((outbound, None)) => outbound,
+        Ok((outbound, Some(chained))) => {
+            context.transport_dialer = Arc::new(chained);
+            outbound
+        }
+        Err(error) => {
+            if context.runtime_logger.is_enabled() {
+                let source = context.client_label();
+                crate::debug_log::log_access_rejected(
+                    &context.runtime_logger,
+                    &source,
+                    &dial_target,
+                    error,
+                );
+            }
+            return;
+        }
+    };
     match outbound {
         UdpOutbound::Freedom(freedom) => {
             let freedom = if context.is_reverse() {

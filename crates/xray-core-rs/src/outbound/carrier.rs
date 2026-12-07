@@ -159,6 +159,10 @@ impl StreamCarrier {
         if matches!(self.transport_layer, TransportLayer::Xdrive(_)) {
             return Ok(Vec::new());
         }
+        // A `dialerProxy` hop that is a proxy is handed the name.
+        if dialer.chain_resolves_server_names() {
+            return Ok(Vec::new());
+        }
         let resolver = DomainStrategyResolver::new(resolver, self.domain_strategy);
         address_port::resolve_server(&self.server, self.address_port, &resolver, dialer).await
     }
