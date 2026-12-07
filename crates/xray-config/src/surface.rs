@@ -211,7 +211,7 @@ objects! {
         "Flags are modeled for compatibility; this is not the Xray statistics service."),
     PROXY: ("$.outbounds[].proxySettings",
         ["tag", "transportLayer"],
-        "Legacy form with migration warning; prefer sockopt.dialerProxy. Requires nonempty tag and transportLayer=true. REALITY chains fail parsing; cycles and additional carrier constraints are validated by core compilation."),
+        "Legacy form with migration warning; prefer sockopt.dialerProxy. Requires nonempty tag and transportLayer=true. Cycles and additional carrier constraints are validated by core compilation."),
     QUIC_PARAMS: ("streamSettings.finalmask.quicParams",
         ["congestion", "debug", "bbrProfile", "brutalUp", "brutalDown", "udpHop", "initStreamReceiveWindow", "maxStreamReceiveWindow", "initConnectionReceiveWindow", "maxConnectionReceiveWindow", "maxIdleTimeout", "keepAlivePeriod", "disablePathMTUDiscovery", "maxIncomingStreams", "disableChromeParrot", "disableGSO", "disableStatelessReset", "brutalDisableLossCompensation"],
         "Hysteria and XHTTP H3. congestion brutal (Hysteria only: Brutal at the lower of brutalUp and the server's announced rate, else BBR), force-brutal, bbr and reno; bbrProfile conservative and aggressive run a port of Xray's BBR sender, standard runs Quinn's BBR. Hysteria announces brutalDown as its receive rate. Hysteria and XHTTP H3 shape the handshake like Xray's ChromeParrot (quic-go's Chrome Initial packets, transport parameters and uTLS's Chrome QUIC ClientHello) unless disableChromeParrot is true; MASQUE never does. disableStatelessReset only affects Xray servers; maxIncomingStreams has no effect on Hysteria. Carrier compilation checks additional bounds."),

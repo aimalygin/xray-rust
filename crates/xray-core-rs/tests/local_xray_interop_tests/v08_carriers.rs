@@ -372,3 +372,253 @@ async fn v08_carrier_cross_protocol_chains_preserve_server_first_and_large_strea
         }
     }
 }
+
+/// A server name only the hops' Xray-core resolves. This side's resolver
+/// panics on it, so a flow that reaches its server proves it went through the
+/// hop that `dialerProxy` names.
+const HOP_ONLY: &str = "chain-only.test";
+
+/// Lets this hop's Xray-core resolve [`HOP_ONLY`], to loopback.
+fn resolves_hop_only(config: &mut Value) {
+    config["dns"] = json!({"hosts":{"chain-only.test":"127.0.0.1"}});
+    config["outbounds"][0]["settings"]["domainStrategy"] = "UseIPv4".into();
+}
+
+fn vless_settings(address: &str, port: u16, flow: &str) -> Value {
+    json!({"vnext":[{"address":address,"port":port,
+        "users":[{"id":TEST_UUID,"encryption":"none","flow":flow}]}]})
+}
+
+fn reality_stream(network: &str) -> Value {
+    let mut stream = json!({"network":network,"security":"reality","realitySettings":{
+        "serverName":"encryption-oracle.test","fingerprint":"chrome",
+        "publicKey":REALITY_PUBLIC_KEY_BASE64,"shortId":REALITY_SHORT_ID_HEX}});
+    match network {
+        "grpc" => stream["grpcSettings"] = json!({"serviceName":"v08"}),
+        "xhttp" => {
+            stream["xhttpSettings"] = json!({"path":"/split/","mode":"stream-one","xPaddingBytes":64,"scMaxEachPostBytes":4096,"scMinPostsIntervalMs":1,"xmux":{"maxConnections":1}})
+        }
+        _ => {}
+    }
+    stream
+}
+
+/// A REALITY server of `protocol` (`vless` keeps the default inbound) over
+/// `transport`, whose target is the oracle's origin.
+async fn reality_server(
+    checkout: &Path,
+    origin: &Value,
+    protocol: &str,
+    transport: XrayInboundTransport,
+    flow: Option<&'static str>,
+    hop_only: bool,
+) -> XrayServer {
+    start_xray_vless_server_customized(
+        checkout,
+        XrayVlessServerConfig {
+            security: XrayInboundSecurity::Reality,
+            transport,
+            flow,
+        },
+        |config| {
+            if protocol != "vless" {
+                inbound(config, protocol);
+            }
+            let settings = &mut config["inbounds"][0]["streamSettings"]["realitySettings"];
+            settings["dest"] = origin["address"].clone();
+            settings["serverNames"] = json!(["encryption-oracle.test"]);
+            settings["show"] = false.into();
+            if hop_only {
+                resolves_hop_only(config);
+            }
+        },
+    )
+    .await
+}
+
+/// A raw, unsecured hop server of `protocol` that resolves [`HOP_ONLY`].
+async fn hop_server(checkout: &Path, protocol: &str) -> XrayServer {
+    start_xray_vless_server_customized(
+        checkout,
+        XrayVlessServerConfig {
+            security: XrayInboundSecurity::None,
+            transport: XrayInboundTransport::Raw,
+            flow: None,
+        },
+        |config| {
+            if protocol != "vless" {
+                inbound(config, protocol);
+            }
+            resolves_hop_only(config);
+        },
+    )
+    .await
+}
+
+/// The outbound of `protocol` a hop runs as, to its server at `upload.test`.
+fn hop_outbound(tag: &str, protocol: &str, port: u16) -> Value {
+    match protocol {
+        "vless" => {
+            json!({"tag":tag,"protocol":"vless","settings":vless_settings("upload.test",port,"")})
+        }
+        "freedom" => json!({"tag":tag,"protocol":"freedom"}),
+        _ => json!({"tag":tag,"protocol":protocol,"settings":settings(protocol,port)}),
+    }
+}
+
+/// Runs `config` once through the chain, then asserts a second run: the
+/// first lets a fresh REALITY server's cover-origin detector take its first
+/// connection, as the other REALITY cases here do.
+async fn exercise_chain(label: &str, config: Value, logs: &[&XrayServer]) {
+    eprintln!("v08 REALITY chain: {label}");
+    let _ = timeout(Duration::from_secs(30), exercise(config.clone(), false)).await;
+    let result = timeout(Duration::from_secs(30), exercise(config, false)).await;
+    assert!(
+        matches!(result, Ok(Ok(()))),
+        "{label}: {result:?}; {}",
+        logs.iter()
+            .map(|server| server.logs())
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires local pinned oracles; run check-v08-carrier-interop.sh"]
+async fn v08_carrier_reality_on_either_end_of_a_dialer_proxy_chain() {
+    let checkout = resolve_xray_checkout();
+    let origin_binary = env::var_os("XRAY_VLESS_ENCRYPTION_ORACLE").unwrap();
+    let (_origin, origin) = json_process(&origin_binary, &["origin"]);
+
+    // REALITY as the outbound that has `dialerProxy`: its handshake runs over
+    // the stream the hop returns.
+    let cases = [
+        ("vless", "raw", Some("xtls-rprx-vision"), "vless"),
+        ("trojan", "grpc", None, "trojan"),
+        ("vmess", "xhttp", None, "shadowsocks"),
+        ("vless", "raw", None, "freedom"),
+    ];
+    for (protocol, network, flow, hop_protocol) in cases {
+        let transport = match network {
+            "raw" => XrayInboundTransport::Raw,
+            "grpc" => XrayInboundTransport::Grpc {
+                service_name: "v08",
+            },
+            _ => XrayInboundTransport::Xhttp {
+                path: "/split/",
+                mode: "auto",
+                tls_alpn: None,
+            },
+        };
+        let server = reality_server(&checkout, &origin, protocol, transport, flow, false).await;
+        let hop = if hop_protocol == "freedom" {
+            None
+        } else {
+            Some(hop_server(&checkout, hop_protocol).await)
+        };
+        // A freedom hop dials the server itself, from this side's resolver.
+        let address = if hop.is_some() {
+            HOP_ONLY
+        } else {
+            "upload.test"
+        };
+        let mut config = if protocol == "vless" {
+            let mut config = profile("trojan", server.addr.port(), reality_stream(network));
+            config["outbounds"][0]["protocol"] = "vless".into();
+            config["outbounds"][0]["settings"] =
+                vless_settings(address, server.addr.port(), flow.unwrap_or(""));
+            config
+        } else {
+            let mut config = profile(protocol, server.addr.port(), reality_stream(network));
+            config["outbounds"][0]["settings"]["address"] = address.into();
+            config
+        };
+        config["outbounds"][0]["streamSettings"]["sockopt"] = json!({"dialerProxy":"hop"});
+        let hop_port = hop.as_ref().map_or(0, |hop| hop.addr.port());
+        config["outbounds"]
+            .as_array_mut()
+            .unwrap()
+            .push(hop_outbound("hop", hop_protocol, hop_port));
+        let mut logs = vec![&server];
+        logs.extend(hop.as_ref());
+        exercise_chain(
+            &format!("{protocol}/{network}/{flow:?} via {hop_protocol}"),
+            config,
+            &logs,
+        )
+        .await;
+    }
+
+    // REALITY as the hop: a VLESS+REALITY server carries the chain.
+    let reality_hop = reality_server(
+        &checkout,
+        &origin,
+        "vless",
+        XrayInboundTransport::Raw,
+        None,
+        true,
+    )
+    .await;
+    let reality_hop_outbound = |tag: &str| {
+        let mut hop = hop_outbound(tag, "vless", reality_hop.addr.port());
+        hop["streamSettings"] = reality_stream("raw");
+        hop
+    };
+    for (protocol, security) in [
+        ("vmess", XrayInboundSecurity::None),
+        ("trojan", XrayInboundSecurity::Tls),
+    ] {
+        let server = start_xray_vless_server_customized(
+            &checkout,
+            XrayVlessServerConfig {
+                security,
+                transport: XrayInboundTransport::Raw,
+                flow: None,
+            },
+            |config| inbound(config, protocol),
+        )
+        .await;
+        let mut stream = json!({"network":"raw"});
+        if security == XrayInboundSecurity::Tls {
+            stream["security"] = "tls".into();
+            stream["tlsSettings"] = json!({"serverName":TLS_SERVER_NAME,
+                "pinnedPeerCertSha256":super::proxy_carriers::certificate_pin(&server)});
+        }
+        stream["sockopt"] = json!({"dialerProxy":"hop"});
+        let mut config = profile(protocol, server.addr.port(), stream);
+        config["outbounds"][0]["settings"]["address"] = HOP_ONLY.into();
+        config["outbounds"]
+            .as_array_mut()
+            .unwrap()
+            .push(reality_hop_outbound("hop"));
+        exercise_chain(
+            &format!("{protocol}/{security:?} via VLESS+REALITY"),
+            config,
+            &[&server, &reality_hop],
+        )
+        .await;
+    }
+
+    // Three hops: Trojan, through VLESS+REALITY, through Shadowsocks. The
+    // REALITY outbound both carries a chain and rides one.
+    let trojan = hop_server(&checkout, "trojan").await;
+    let exit = hop_server(&checkout, "shadowsocks").await;
+    let mut config = profile(
+        "trojan",
+        trojan.addr.port(),
+        json!({"network":"raw","sockopt":{"dialerProxy":"middle"}}),
+    );
+    config["outbounds"][0]["settings"]["address"] = HOP_ONLY.into();
+    let mut middle = reality_hop_outbound("middle");
+    middle["settings"] = vless_settings(HOP_ONLY, reality_hop.addr.port(), "");
+    middle["streamSettings"]["sockopt"] = json!({"dialerProxy":"exit"});
+    let outbounds = config["outbounds"].as_array_mut().unwrap();
+    outbounds.push(middle);
+    outbounds.push(hop_outbound("exit", "shadowsocks", exit.addr.port()));
+    exercise_chain(
+        "trojan via VLESS+REALITY via shadowsocks",
+        config,
+        &[&trojan, &reality_hop, &exit],
+    )
+    .await;
+}

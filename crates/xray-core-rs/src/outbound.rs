@@ -2107,13 +2107,6 @@ fn build_outbound_proxy_edges(
             (
                 _,
                 StreamSettings {
-                    security: StreamSecurity::Reality(_),
-                    ..
-                },
-            ) => Some("REALITY over a preconnected stream is unsupported"),
-            (
-                _,
-                StreamSettings {
                     transport: StreamTransport::Xhttp(_),
                     security: StreamSecurity::Tls(tls),
                     ..
@@ -7322,28 +7315,46 @@ mod tests {
         );
     }
 
+    /// Xray-core runs REALITY over whatever a `dialerProxy` returns, and a
+    /// REALITY outbound can carry another; so the graph takes it in either
+    /// position.
     #[test]
-    fn outbound_graph_rejects_reality_inside_a_proxy_chain() {
+    fn outbound_graph_accepts_reality_on_either_end_of_a_proxy_chain() {
+        let reality = || {
+            StreamSecurity::Reality(RealitySettings {
+                server_name: "server.example".to_owned(),
+                fingerprint: "chrome".to_owned(),
+                public_key: [7; 32],
+                short_id: RealityShortId::try_from_slice(&[1, 2, 3, 4]).unwrap(),
+                spider_x: "/".to_owned(),
+                mldsa65_verify: None,
+            })
+        };
+        // The hop it names is REALITY.
         let mut config = direct_selection_config();
         let mut proxy = direct_selection_vless("proxy");
-        proxy.stream.security = StreamSecurity::Reality(RealitySettings {
-            server_name: "server.example".to_owned(),
-            fingerprint: "chrome".to_owned(),
-            public_key: [7; 32],
-            short_id: RealityShortId::try_from_slice(&[1, 2, 3, 4]).unwrap(),
-            spider_x: "/".to_owned(),
-            mldsa65_verify: None,
-        });
+        proxy.stream.security = reality();
         config.outbounds = vec![direct_selection_freedom("entry"), proxy];
         config.outbounds[0].proxy_settings = Some(OutboundProxySettings {
             tag: "proxy".to_owned(),
             transport_layer: true,
         });
+        OutboundGraph::new(Arc::new(config))
+            .validate_proxy_chains()
+            .expect("a REALITY hop carries the chain");
 
-        assert!(matches!(
-            OutboundGraph::new(Arc::new(config)).validate_proxy_chains(),
-            Err(OutboundProxyGraphError::UnsupportedNode { outbound, .. }) if outbound == "proxy"
-        ));
+        // The outbound that has dialerProxy is REALITY.
+        let mut config = direct_selection_config();
+        let mut entry = direct_selection_vless("entry");
+        entry.stream.security = reality();
+        config.outbounds = vec![entry, direct_selection_freedom("exit")];
+        config.outbounds[0].proxy_settings = Some(OutboundProxySettings {
+            tag: "exit".to_owned(),
+            transport_layer: true,
+        });
+        OutboundGraph::new(Arc::new(config))
+            .validate_proxy_chains()
+            .expect("REALITY runs over the chained stream");
     }
 
     #[tokio::test]

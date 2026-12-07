@@ -716,3 +716,151 @@ async fn reality_runtime_propagates_session_completion_errors_unchanged() {
     assert_eq!(context.calls(), 1);
     assert_eq!(provider.completions().len(), 1);
 }
+
+/// Writes the sealed ClientHello the runtime hands it to whatever carrier it
+/// completes over, then fails: what reaches the wire is the REALITY part of
+/// the handshake, fixed by the fixture's random and key and the fixed time.
+#[derive(Debug)]
+struct WritingSessionProvider(ClientHelloFixture);
+
+impl RealityTlsSessionProvider for WritingSessionProvider {
+    fn create_session(
+        &self,
+        request: RealityClientHelloRequest<'_>,
+    ) -> Result<Box<dyn RealityTlsSession>, xray_transport::reality::RealityError> {
+        Ok(Box::new(WritingSession(Mutex::new(Some(
+            prepared_from_fixture_with_fingerprint(&self.0, request.fingerprint),
+        )))))
+    }
+}
+
+#[derive(Debug)]
+struct WritingSession(Mutex<Option<RealityPreparedClientHello>>);
+
+impl WritingSession {
+    async fn write(
+        mut carrier: impl tokio::io::AsyncWrite + Unpin,
+        prepared: RealityPreparedHandshake,
+    ) -> Result<xray_transport::BoxedTransportStream, TransportError> {
+        use tokio::io::AsyncWriteExt;
+        carrier
+            .write_all(&prepared.patched_client_hello)
+            .await
+            .map_err(TransportError::Tcp)?;
+        carrier.flush().await.map_err(TransportError::Tcp)?;
+        Err(TransportError::RealityTlsCompletionUnsupported)
+    }
+}
+
+#[async_trait]
+impl RealityTlsSession for WritingSession {
+    fn prepared_client_hello(
+        &self,
+    ) -> Result<RealityPreparedClientHello, xray_transport::reality::RealityError> {
+        Ok(self
+            .0
+            .lock()
+            .expect("prepared ClientHello lock")
+            .take()
+            .expect("prepared ClientHello is taken once"))
+    }
+
+    async fn complete(
+        self: Box<Self>,
+        tcp_stream: TcpStream,
+        prepared: RealityPreparedHandshake,
+        _mldsa65_verify: Option<Vec<u8>>,
+    ) -> Result<xray_transport::BoxedTransportStream, TransportError> {
+        Self::write(tcp_stream, prepared).await
+    }
+
+    async fn complete_over_stream(
+        self: Box<Self>,
+        stream: xray_transport::BoxedTransportStream,
+        prepared: RealityPreparedHandshake,
+        _mldsa65_verify: Option<Vec<u8>>,
+    ) -> Result<xray_transport::BoxedTransportStream, TransportError> {
+        Self::write(stream, prepared).await
+    }
+}
+
+/// A `dialerProxy` hop: hands out one end of an in-memory pipe, once.
+struct PipeHop(Mutex<Option<tokio::io::DuplexStream>>);
+
+#[async_trait]
+impl xray_transport::ResolvedTcpConnector for PipeHop {
+    async fn connect_resolved(
+        &self,
+        _original_target: &Target,
+        candidates: &[SocketAddr],
+        _happy_eyeballs: Option<&HappyEyeballsConfig>,
+    ) -> Result<xray_transport::BoxedTransportStream, TransportError> {
+        assert!(candidates.is_empty(), "the hop resolves the server");
+        Ok(Box::new(
+            self.0.lock().expect("hop lock").take().expect("one dial"),
+        ))
+    }
+}
+
+fn writing_dialer() -> TransportDialer {
+    let engine = RealityRuntimeEngine::new(Arc::new(WritingSessionProvider(clienthello_fixture())))
+        .with_dns_resolver(Arc::new(PanickingDnsResolver))
+        .with_context_provider(Arc::new(FixedContextProvider::new(fixed_context())));
+    TransportDialer::with_tls_connector(TlsConnector::system().expect("system TLS connector"))
+        .with_reality_engine(Arc::new(engine))
+}
+
+/// The REALITY handshake over a chained stream writes what it writes over
+/// its own socket, byte for byte. The full uTLS ClientHello draws its random,
+/// key share and GREASE from the system's randomness, which no test can fix,
+/// so the session here writes the sealed fixture hello: the session id,
+/// auth key and every byte the REALITY layer contributes.
+#[tokio::test]
+async fn reality_over_a_chained_stream_writes_the_bytes_it_writes_over_a_socket() {
+    use tokio::io::AsyncReadExt;
+    let config = ConnectorConfig::Reality(reality_config());
+
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+        .await
+        .expect("bind");
+    let addr = listener.local_addr().expect("listener address");
+    let direct_server = tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.expect("accept");
+        let mut bytes = Vec::new();
+        stream.read_to_end(&mut bytes).await.expect("read");
+        bytes
+    });
+    let target = Target::new(TargetAddr::Ip(addr.ip()), addr.port(), Network::Tcp);
+    let direct = writing_dialer()
+        .connect_resolved(&config, &target, &[addr], None)
+        .await;
+    assert!(matches!(
+        direct,
+        Err(TransportError::RealityTlsCompletionUnsupported)
+    ));
+    let direct = direct_server.await.expect("direct server");
+
+    let (client, mut server) = tokio::io::duplex(64 * 1024);
+    let chained_dialer =
+        writing_dialer().with_resolved_tcp_connector(Arc::new(PipeHop(Mutex::new(Some(client)))));
+    let target = Target::new(
+        TargetAddr::Domain("server.test".to_owned()),
+        443,
+        Network::Tcp,
+    );
+    let chained = chained_dialer
+        .connect_resolved(&config, &target, &[], None)
+        .await;
+    assert!(matches!(
+        chained,
+        Err(TransportError::RealityTlsCompletionUnsupported)
+    ));
+    let mut over_chain = Vec::new();
+    server
+        .read_to_end(&mut over_chain)
+        .await
+        .expect("read the hop's end");
+
+    assert!(!direct.is_empty());
+    assert_eq!(over_chain, direct);
+}

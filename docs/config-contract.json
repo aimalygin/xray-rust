@@ -1267,7 +1267,7 @@
         "transportLayer"
       ],
       "id": "PROXY",
-      "notes": "Legacy form with migration warning; prefer sockopt.dialerProxy. Requires nonempty tag and transportLayer=true. REALITY chains fail parsing; cycles and additional carrier constraints are validated by core compilation."
+      "notes": "Legacy form with migration warning; prefer sockopt.dialerProxy. Requires nonempty tag and transportLayer=true. Cycles and additional carrier constraints are validated by core compilation."
     },
     {
       "context": "streamSettings.finalmask.quicParams",

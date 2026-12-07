@@ -227,7 +227,7 @@ impl Parser<'_> {
             // This restricted freedom handler has no destination rewrite, DNS,
             // security or transport behavior. Inline its sole socket transform
             // before the caller's TLS/REALITY handshake; no proxy protocol exists
-            // to chain and the existing REALITY-over-proxy restriction stays intact.
+            // to chain.
             let final_rules = match &target.settings {
                 OutboundSettings::Freedom(freedom) => freedom.final_rules.clone(),
                 _ => Vec::new(),

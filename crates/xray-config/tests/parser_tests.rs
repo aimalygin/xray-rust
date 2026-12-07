@@ -8417,3 +8417,78 @@ fn socks_accounts_reject_what_the_parser_refuses() {
         assert_parse_error_path(&raw_with_socks_settings(settings), &path);
     }
 }
+
+/// Xray-core runs REALITY over whatever a `dialerProxy` returns, and a
+/// REALITY outbound can carry another: both positions parse, as does a
+/// three-hop chain with REALITY in the middle and the legacy form.
+#[test]
+fn reality_parses_on_either_end_of_a_dialer_proxy_chain() {
+    let reality = serde_json::json!({"network": "tcp", "security": "reality",
+        "realitySettings": {"serverName": "example.com", "fingerprint": "chrome",
+            "publicKey": "3jNx5A3WTFKhvCj3IPljaxbcBjCxhH2dVCNobKv_X1c", "shortId": "1c5694e878"}});
+    let vless = |tag: &str, address: &str, stream: serde_json::Value| {
+        serde_json::json!({"tag": tag, "protocol": "vless",
+            "settings": {"vnext": [{"address": address, "port": 443,
+                "users": [{"id": "49c1a053-d257-466d-a900-048ff5173866", "encryption": "none"}]}]},
+            "streamSettings": stream})
+    };
+    let trojan = |tag: &str, stream: serde_json::Value| {
+        serde_json::json!({"tag": tag, "protocol": "trojan",
+            "settings": {"address": "server.test", "port": 443, "password": "secret"},
+            "streamSettings": stream})
+    };
+    let chained = |mut stream: serde_json::Value, next: &str| {
+        stream["sockopt"] = serde_json::json!({"dialerProxy": next});
+        stream
+    };
+    let socks = serde_json::json!({"tag": "exit", "protocol": "socks",
+        "settings": {"address": "127.0.0.1", "port": 1080}});
+    let mut legacy = vless("entry", "server.test", reality.clone());
+    legacy["proxySettings"] = serde_json::json!({"tag": "exit", "transportLayer": true});
+
+    for (label, outbounds, chained_indices) in [
+        (
+            "REALITY has dialerProxy",
+            vec![
+                vless("entry", "server.test", chained(reality.clone(), "exit")),
+                socks.clone(),
+            ],
+            vec![0],
+        ),
+        (
+            "REALITY is the hop",
+            vec![
+                trojan(
+                    "entry",
+                    chained(serde_json::json!({"network": "tcp"}), "exit"),
+                ),
+                vless("exit", "203.0.113.7", reality.clone()),
+            ],
+            vec![0],
+        ),
+        (
+            "REALITY in the middle of three hops",
+            vec![
+                trojan(
+                    "entry",
+                    chained(serde_json::json!({"network": "tcp"}), "middle"),
+                ),
+                vless("middle", "server.test", chained(reality.clone(), "exit")),
+                socks.clone(),
+            ],
+            vec![0, 1],
+        ),
+        ("legacy proxySettings", vec![legacy, socks.clone()], vec![0]),
+    ] {
+        let raw = serde_json::json!({ "outbounds": outbounds });
+        let parsed = parse_xray_json(&raw.to_string())
+            .unwrap_or_else(|error| panic!("{label}: {:?}", error.diagnostics));
+        for (index, outbound) in parsed.config.outbounds.iter().enumerate() {
+            assert_eq!(
+                outbound.proxy_settings.is_some(),
+                chained_indices.contains(&index),
+                "{label}: outbound {index}"
+            );
+        }
+    }
+}

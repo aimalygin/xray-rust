@@ -833,8 +833,8 @@ the flow stays up, as on other UDP paths. VMess ordinary
 UDP uses per-association XUDP except destinations on ports 53/443. Outer TLS
 verification cannot be disabled. Live tests cover REALITY over raw/gRPC/XHTTP,
 XHTTP H1/H2/H3 with independent downloads, and transport-layer chains among
-the three protocols. REALITY over a chained stream, chained split downloads
-and QUIC chaining retain the existing explicit graph restrictions.
+the three protocols, with REALITY on either end of a chain. Chained split
+downloads and QUIC chaining retain the existing explicit graph restrictions.
 
 Both pinned SS2022 reference servers retain a UDP session's first return
 address. A network change that changes the client's external UDP port requires
@@ -1309,10 +1309,16 @@ Legacy `proxySettings` with `tag` and `transportLayer: true` is retained with
 a migration warning; Xray v26.10.21 rejects that removed field. Both forms
 cannot be combined. The referenced tag is resolved through the outbound graph before the
 core starts. Missing targets, self-cycles, and multi-node cycles fail closed.
-TCP Freedom and VLESS chains can use raw, TLS, WebSocket, HTTPUpgrade, gRPC,
-and TCP-backed XHTTP carriers. Chained UDP/DNS, protocol-layer
-`transportLayer: false`, REALITY inside a chain, and XHTTP HTTP/3 inside a
-chain remain rejected rather than bypassing the configured edge. When a VLESS
+TCP Freedom and VLESS chains can use raw, TLS, REALITY, WebSocket,
+HTTPUpgrade, gRPC, and TCP-backed XHTTP carriers. REALITY works on either end
+of a chain, as in Xray-core: on the outbound that has `dialerProxy`, its
+handshake runs over the stream the next hop returns, after that carrier's
+`header-custom`, `sudoku`, `xmc` and fragment masks, each applied once, with
+the same ClientHello, real-certificate crawl and verification as over a
+socket; a third-party REALITY engine that can only dial its own socket fails
+with "REALITY cannot use a chained TCP carrier" instead of leaving the chain.
+Chained UDP/DNS, protocol-layer `transportLayer: false`, and XHTTP HTTP/3
+inside a chain remain rejected rather than bypassing the configured edge. When a VLESS
 hop can carry the next domain target, the target stays unresolved until that
 hop; only terminal Freedom carriers use local destination resolution.
 
@@ -1802,9 +1808,9 @@ model's debug output and are never echoed in diagnostics.
   network.
 - Chaining uses `sockopt.dialerProxy` (or the warned legacy `proxySettings` form).
   A SOCKS outbound can be the hop that carries another TCP outbound, and it can
-  itself be carried over another outbound's TCP carrier. Chained UDP/DNS,
-  including UDP through a chained SOCKS outbound, and REALITY inside a chain
-  stay rejected. Dedicated fragment handlers still use the normalization described above.
+  itself be carried over another outbound's TCP carrier, REALITY included on
+  either side. Chained UDP/DNS, including UDP through a chained SOCKS outbound,
+  stays rejected. Dedicated fragment handlers still use the normalization described above.
 
 `scripts/check-socks-interop.sh` verifies this subset against pinned Xray-core
 v26.7.28: both settings forms, TCP authentication over plain TCP and UDP

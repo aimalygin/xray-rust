@@ -1133,14 +1133,6 @@ impl Parser<'_> {
         }
         for (index, outbound) in parsed.iter().enumerate() {
             self.validate_tcp_fragment_scope(outbound, index);
-            if outbound.proxy_settings.is_some()
-                && matches!(outbound.stream.security, StreamSecurity::Reality(_))
-            {
-                self.error(
-                    format!("$.outbounds[{index}]"),
-                    "outbound chaining over REALITY is unsupported",
-                );
-            }
             // Xray-core hands the address and port it looks up to the
             // dialerProxy outbound as its destination; a chain here takes
             // the configured server instead.
