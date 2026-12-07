@@ -69,8 +69,9 @@ pub use dns::{
     exchange_dns_quic_candidates, exchange_system_dns_query, select_name_server_indices,
     CachingDnsResolver, CompiledNameServerPolicies, ConfiguredDnsResolver, DnsConnectionPools,
     DnsHttpsDialer, DnsLookup, DnsQueryDispatch, DnsQueryMetadata, DnsQueryStrategy,
-    DnsQueryTransport, DnsQueryTransportKind, DnsResolver, NameServer, NameServerPolicy,
-    NameServerTransport, SystemDnsResolver, SystemRouteDnsResolver,
+    DnsQueryTransport, DnsQueryTransportKind, DnsResolver, FakeAddressSource, FakeDnsPolicy,
+    FakeDnsSplit, FakeSplitDnsResolver, NameServer, NameServerPolicy, NameServerTransport,
+    SystemDnsResolver, SystemRouteDnsResolver,
 };
 pub use dns_pool::{DnsConnectionKey, DnsConnectionRoute};
 pub use happy_eyeballs::{connect_tcp_dual_stack, connect_tcp_happy_eyeballs, HappyEyeballsConfig};

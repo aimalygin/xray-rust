@@ -1001,7 +1001,7 @@ pub(super) async fn bridge_udp_query(
             biased;
             () = wait_for_tun_shutdown(&mut shutdown) => return,
             response = resolve_dns_hijack_response(
-                Arc::clone(&context.dns_resolver),
+                context.dns_outbound_runtime.hijack_resolver(),
                 packet.payload.clone(),
                 question,
                 max_payload,
@@ -2273,7 +2273,7 @@ pub(super) async fn bridge_raw_dns_tcp_flow(
             first_frame,
             question,
             first_upload_frame_id,
-            Arc::clone(&context.dns_resolver),
+            context.dns_outbound_runtime.hijack_resolver(),
             hijack_delivery_target.clone(),
         )
     } else {
@@ -2958,7 +2958,7 @@ async fn drain_raw_dns_client_frames(
                         frame,
                         question,
                         upload_frame_id,
-                        Arc::clone(&context.dns_resolver),
+                        context.dns_outbound_runtime.hijack_resolver(),
                         hijack_delivery_target.clone(),
                     )
                 } else {

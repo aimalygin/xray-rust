@@ -138,44 +138,190 @@ fn the_mapping_is_the_one_dns_fake_ip_spells_out() {
     assert_eq!(xray.config.dns, native.config.dns);
 }
 
+/// The positions of the split's `fakedns` entries, and how many other
+/// servers there are.
+fn split_positions(parsed: &ParsedConfig) -> (Vec<usize>, usize) {
+    let split = parsed
+        .config
+        .dns
+        .fake_dns_split
+        .as_ref()
+        .expect("a split fakedns");
+    (
+        split.servers.iter().map(|server| server.position).collect(),
+        parsed.config.dns.servers.len(),
+    )
+}
+
 #[test]
-fn a_fakedns_xray_reaches_only_for_some_names_fails() {
-    // dns.fakeIp fakes every name. Where Xray-core's plan sends `fakedns`
-    // only some names, or none while an earlier server answers, faking all
-    // of them would change what routing sees, so the config is refused.
-    for (servers, path) in [
-        (json!(["192.0.2.53", "fakedns"]), "$.dns.servers[1]"),
+fn a_fakedns_xray_reaches_only_for_some_names_stays_in_place() {
+    // Anywhere Xray-core's plan sends `fakedns` some names only, or only
+    // after another server fails, it stays a server in its place.
+    for (servers, positions, others) in [
+        (json!(["192.0.2.53", "fakedns"]), vec![1], 1),
         (
             json!([{"address": "fakedns", "domains": ["domain:lan"]}, "192.0.2.53"]),
-            "$.dns.servers[0]",
+            vec![0],
+            1,
         ),
         (
             json!(["fakedns", {"address": "192.0.2.53", "domains": ["domain:example.net"]}]),
-            "$.dns.servers[0]",
+            vec![0],
+            1,
         ),
         // `localhost` takes Xray-core's local names first.
-        (json!(["fakedns", "localhost"]), "$.dns.servers[0]"),
+        (json!(["fakedns", "localhost"]), vec![0], 1),
         (
             json!([{"address": "FakeDNS"}, {"address": "LocalHost"}]),
-            "$.dns.servers[0]",
+            vec![0],
+            1,
+        ),
+        // First and without domains, but it leaves names out.
+        (
+            json!([{"address": "fakedns", "skipFallback": true}, "192.0.2.53"]),
+            vec![0],
+            1,
+        ),
+        (
+            json!([{"address": "fakedns", "queryStrategy": "UseIPv6"}, "192.0.2.53"]),
+            vec![0],
+            1,
+        ),
+        (
+            json!([{"address": "fakedns", "expectIPs": ["10.0.0.0/8"]}, "192.0.2.53"]),
+            vec![0],
+            1,
+        ),
+        // Several entries, each a client in its place.
+        (
+            json!([
+                {"address": "fakedns", "domains": ["domain:a.test"]},
+                "192.0.2.53",
+                "fakedns",
+                {"address": "192.0.2.54", "domains": ["domain:b.test"]}
+            ]),
+            vec![0, 2],
+            2,
         ),
     ] {
-        let raw = profile(json!({"dns": {"servers": servers}}));
-        assert_eq!(error_paths(&raw), [path], "{servers}");
+        let parsed = parse(&profile(json!({"dns": {"servers": servers}})));
+        assert_eq!(parsed.config.dns.fake_ip, None, "{servers}");
+        assert_eq!(split_positions(&parsed), (positions, others), "{servers}");
+        assert_eq!(
+            parsed.config.dns.fake_dns_split.unwrap().fake_ip,
+            fake_ip("198.18.0.0", 15, 32_768),
+            "{servers}"
+        );
+    }
+}
+
+#[test]
+fn a_split_fakedns_keeps_the_fields_its_client_reads() {
+    let parsed = parse(&profile(json!({
+        "fakeDns": {"ipPool": "198.19.0.0/16", "poolSize": 1000},
+        "dns": {"queryStrategy": "UseIPv4", "servers": [
+            "192.0.2.53",
+            {"address": "fakedns", "domains": "domain:a.test,full:b.test",
+                "skipFallback": true, "finalQuery": true, "queryStrategy": "UseIPv4",
+                "expectIPs": ["198.19.0.0/16"], "unexpectedIPs": ["198.19.0.1/32"],
+                "tag": "ignored", "timeoutMs": 100}
+        ]}
+    })));
+    let split = parsed.config.dns.fake_dns_split.unwrap();
+    assert_eq!(split.fake_ip, fake_ip("198.19.0.0", 16, 1000));
+    let [server] = split.servers.as_slice() else {
+        panic!("one fakedns entry: {:?}", split.servers)
+    };
+    assert_eq!(server.position, 1);
+    assert!(server.domains.matches("x.a.test") && server.domains.matches("b.test"));
+    assert!(!server.domains.matches("x.b.test"));
+    assert!(server.skip_fallback && server.final_query);
+    assert_eq!(
+        server.query_strategy,
+        xray_config::DnsQueryStrategy::UseIpv4
+    );
+    assert!(!server.expected_ips.is_empty() && !server.unexpected_ips.is_empty());
+
+    // Under UseIPv6 a split answers AAAA empty for what it fakes and never
+    // asks the pool, so the automatic one stands.
+    let parsed = parse(&profile(json!({"dns": {
+        "queryStrategy": "UseIPv6",
+        "servers": ["192.0.2.53", "fakedns"]
+    }})));
+    assert_eq!(split_positions(&parsed), (vec![1], 1));
+}
+
+#[test]
+fn split_fakedns_shapes_that_cannot_be_reproduced_fail_by_name() {
+    for (dns, path, message) in [
+        (
+            json!({"fakeIp": {"enabled": true, "ipv4Pool": "198.20.0.0/16", "poolSize": 200, "ttl": 30},
+                "servers": ["192.0.2.53", "fakedns"]}),
+            "$.dns.servers[1]",
+            "dns.fakeIp fakes every name",
+        ),
+        (
+            json!({"enableParallelQuery": true, "servers": ["192.0.2.53", "fakedns"]}),
+            "$.dns.servers[1]",
+            "enableParallelQuery",
+        ),
+        (
+            json!({"servers": [{"address": "fakedns", "domains": ["domain:lan"]}]}),
+            "$.dns.servers[0]",
+            "needs another server",
+        ),
+        (
+            json!({"queryStrategy": "UseIPv4",
+                "servers": ["192.0.2.53", {"address": "fakedns", "queryStrategy": "UseIPv6"}]}),
+            "$.dns.servers[1].queryStrategy",
+            "no address family in common",
+        ),
+        (
+            json!({"servers": ["192.0.2.53", {"address": "fakedns", "skipFallback": "yes"}]}),
+            "$.dns.servers[1].skipFallback",
+            "",
+        ),
+    ] {
+        let raw = profile(json!({ "dns": dns }));
+        assert_eq!(error_paths(&raw), [path], "{dns}");
         let error = parse_xray_json(&raw.to_string()).unwrap_err();
         assert!(
-            error.diagnostics[0].message.contains("every name"),
-            "{servers}: {:?}",
+            error
+                .diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.message.contains(message)),
+            "{dns}: {:?}",
             error.diagnostics
         );
     }
 
-    // Scoped the same way beside an explicit dns.fakeIp, it still fails.
-    let raw = profile(json!({"dns": {
-        "fakeIp": {"enabled": true, "ipv4Pool": "198.20.0.0/16", "poolSize": 200, "ttl": 30},
-        "servers": ["192.0.2.53", "fakedns"]
-    }}));
+    let raw = profile(json!({
+        "fakeDns": {"ipPool": "fc00::/18", "poolSize": 65535},
+        "dns": {"servers": ["192.0.2.53", "fakedns"]}
+    }));
     assert_eq!(error_paths(&raw), ["$.dns.servers[1]"]);
+    let error = parse_xray_json(&raw.to_string()).unwrap_err();
+    assert!(error
+        .diagnostics
+        .iter()
+        .any(|diagnostic| diagnostic.message.contains("needs an IPv4 fake pool")));
+}
+
+#[test]
+fn todays_every_name_shape_still_maps_onto_dns_fake_ip() {
+    for servers in [
+        json!(["fakedns", "192.0.2.53"]),
+        json!([{"address": "fakedns", "queryStrategy": "UseIP"}, "192.0.2.53"]),
+        json!(["fakedns", "192.0.2.53", {"address": "fakedns", "domains": ["domain:a.test"]}]),
+    ] {
+        let parsed = parse(&profile(json!({"dns": {"servers": servers}})));
+        assert_eq!(parsed.config.dns.fake_dns_split, None, "{servers}");
+        assert_eq!(
+            parsed.config.dns.fake_ip,
+            Some(fake_ip("198.18.0.0", 15, 32_768)),
+            "{servers}"
+        );
+    }
 }
 
 #[test]
