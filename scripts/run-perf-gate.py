@@ -46,6 +46,7 @@ def module(name, filename):
 
 
 gate = module("check_perf_gate", "check-perf-gate.py")
+memory = module("perf_gate_memory", "perf_gate_memory.py")
 v011 = module("v011_comparison", "run-v011-release-comparison.py")
 collector = v011.collector
 comparison, bench, followup = collector.comparison, collector.bench, collector.followup
@@ -59,6 +60,13 @@ TRAFFIC = {"download": ("dl-instructions", "dl-throughput"),
            "tcp-latency": ("lat-p95",),
            "udp": ("udp-instructions",)}
 EXTRA = ("vless-ws-tls", "vless-grpc-tls")
+# Carriers only the memory rows use: VLESS over TLS (held flows) and VLESS over
+# XHTTP H2 packet-up with the real scMaxEachPostBytes default (a burst).
+MEMORY_EXTRA = ("vless-tls", "xhttp-h2-packet-up")
+# M-burst: flows, MiB per flow, direction (design section 1); smoke shrinks the MiB.
+BURSTS = {"freedom": (48, 256, "download"), "xhttp-h2-packet-up": (1, 256, "upload"),
+          "hysteria2": (8, 64, "upload"), "wireguard": (8, 16, "upload")}
+HELD = ("freedom", "vless-tls")
 REFERENCE_WIREGUARD = ["10.44.0.3/32", "fd44::3/128"]
 
 
@@ -93,18 +101,21 @@ def campaign_builds(campaign, contract, build):
 
 
 def extra_configs(protocol, directory, port):
-    """VLESS over WebSocket or gRPC, both with pinned TLS, as the stream review's
-    driver configured them."""
+    """VLESS with pinned TLS over WebSocket, gRPC, raw TCP or XHTTP H2
+    packet-up (no scMaxEachPostBytes key: the engines' own default)."""
     directory.mkdir(mode=0o700)
     certificates, pin = comparison.certificate(directory, "v012-benchmark.test")
     alpn = ["http/1.1"] if protocol == "vless-ws-tls" else ["h2"]
-    if protocol == "vless-ws-tls":
-        network = {"network": "ws", "wsSettings": {"path": "/bench"}}
-    else:
-        network = {"network": "grpc", "grpcSettings": {"serviceName": "bench"}}
+    network, server_network = {
+        "vless-ws-tls": ({"network": "ws", "wsSettings": {"path": "/bench"}}, None),
+        "vless-grpc-tls": ({"network": "grpc", "grpcSettings": {"serviceName": "bench"}}, None),
+        "vless-tls": ({"network": "raw"}, None),
+        "xhttp-h2-packet-up": ({"network": "xhttp", "xhttpSettings": {"path": "/bench", "mode": "packet-up"}},
+                               {"network": "xhttp", "xhttpSettings": {"path": "/bench", "mode": "auto"}}),
+    }[protocol]
     stream = {**network, "security": "tls", "tlsSettings": {
         "serverName": "v012-benchmark.test", "fingerprint": "chrome", "alpn": alpn, "pinnedPeerCertSha256": pin}}
-    server_stream = {**copy.deepcopy(network), "security": "tls",
+    server_stream = {**copy.deepcopy(server_network or network), "security": "tls",
                      "tlsSettings": {"alpn": alpn, "certificates": certificates}}
     client = {"outbounds": [{"protocol": "vless", "settings": {"vnext": [{
         "address": "127.0.0.1", "port": port, "users": [{"id": bench.UUID, "encryption": "none"}]}]},
@@ -120,7 +131,7 @@ def write_server(directory):
     server refuses an initiation whose TAI64N stamp is not newer than the
     peer's last, and Xray-core stamps 27 s behind our stack)."""
     server, configs = v011.write_server(directory)
-    for protocol in EXTRA:
+    for protocol in (*EXTRA, *MEMORY_EXTRA):
         client, inbound = extra_configs(protocol, directory / protocol, bench.port())
         server["inbounds"].append(inbound)
         configs[protocol] = client
@@ -137,7 +148,7 @@ def write_server(directory):
 
 # The release comparison's fixture context manager serves this fixture.
 collector.write_server = write_server
-collector.PROTOCOLS = set(v011.policy.COMPARISON_CARRIERS) | set(EXTRA)
+collector.PROTOCOLS = set(v011.policy.COMPARISON_CARRIERS) | set(EXTRA) | set(MEMORY_EXTRA)
 
 
 def iterations(protocol, traffic, smoke):
@@ -181,32 +192,106 @@ def shares(result):
             for level in levels}
 
 
+def verify_reference(reference, go):
+    """The pinned, clean v26.11.9 build, read with `go version -m`."""
+    go = go or shutil.which("go")
+    if not go or not Path(go).exists():
+        raise RuntimeError("go not found: pass --go PATH (go version -m checks the Xray-core build identity)")
+    info = subprocess.check_output([str(go), "version", "-m", str(reference)], text=True,
+                                   env={**os.environ, "GOTOOLCHAIN": "local"})
+    fields = [line.strip() for line in info.splitlines()]
+    if f"build\tvcs.revision={bench.REFERENCE}" not in fields or "build\tvcs.modified=false" not in fields:
+        raise ValueError("reference must have the exact, clean v26.11.9 build identity")
+
+
+def order_for(engines, index, round_):
+    offset = (index + round_) % len(engines)
+    order = engines[offset:] + engines[:offset]
+    return list(reversed(order)) if round_ % 2 == 0 else order
+
+
+def m_cases(rows, held_flows, smoke):
+    """The memory scenarios the contract's M rows need, each with its engines."""
+    cases = []
+    for memory_class, env in (("standard", {}), ("mobile", {"XRAY_TUN_PROFILE": "mobile"})):
+        suffix = "" if memory_class == "standard" else "-mobile"
+        def engines_of(ids):
+            present = [rows[i]["engines"] for i in ids if i in rows]
+            return [e for e in ENGINES if any(e in group for group in present)]
+        ids = [f"client-idle-footprint{suffix}"]
+        if engines_of(ids):
+            cases.append({"id": "idle" + suffix, "scenario": "idle", "env": env, "rows": ids,
+                          "engines": engines_of(ids)})
+        for protocol in HELD:
+            ids = [f"{protocol}-held-per-flow{suffix}", f"{protocol}-held-100-footprint{suffix}"]
+            if engines_of(ids):
+                counts = sorted({100, held_flows})
+                cases.append({"id": f"{protocol}-held{suffix}", "scenario": "held", "protocol": protocol, "env": env,
+                              "counts": counts, "rows": ids, "engines": engines_of(ids)})
+        for protocol, (flows, mib, direction) in BURSTS.items():
+            ids = [f"{protocol}-burst-peak-footprint{suffix}", f"{protocol}-burst-held-heap{suffix}"]
+            if engines_of(ids):
+                if smoke:
+                    flows, mib = min(flows, 4), 4
+                cases.append({"id": f"{protocol}-burst{suffix}", "scenario": "burst", "protocol": protocol,
+                              "env": env, "flows": flows, "mib": mib, "direction": direction, "rows": ids,
+                              "engines": engines_of(ids)})
+    return cases
+
+
+def m_run(case, binary, work, configs, address):
+    """One memory scenario on one engine: {row id: value}."""
+    outbounds = None
+    if case.get("protocol") not in (None, "freedom"):
+        outbounds = comparison.client_config(configs[case["protocol"]], "candidate")["outbounds"]
+    if case["scenario"] == "idle":
+        result = memory.idle(binary, work, env=case["env"])
+        values = {case["rows"][0]: result["footprint_kib"]}
+    elif case["scenario"] == "held":
+        result = memory.held(binary, work, outbounds, case["counts"], address, env=case["env"])
+        values = {case["rows"][0]: result["footprint_per_flow_kib"],
+                  case["rows"][1]: result["steps"]["100"]["footprint_kib"]}
+    else:
+        result = memory.burst(binary, work, outbounds, case["flows"], case["mib"], case["direction"], address,
+                              env=case["env"])
+        values = {case["rows"][0]: result["peak_footprint_kib"], case["rows"][1]: result["live_heap_kib"]}
+    return values, result
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--campaign", type=Path, required=True)
     p.add_argument("--reference", type=Path, required=True, help="the pinned Xray-core binary")
+    p.add_argument("--go", type=Path, help="the go tool that reads the reference's build identity")
     p.add_argument("--output", type=Path, required=True)
     p.add_argument("--build", action="store_true", help="make the missing isolated builds first")
-    p.add_argument("--protocol", action="append", help="diagnostic: only these protocols")
+    p.add_argument("--family", action="append", choices=("T", "M"), help="diagnostic: only these families")
+    p.add_argument("--protocol", action="append", help="diagnostic: only these T protocols")
     p.add_argument("--traffic", action="append", choices=list(TRAFFIC), help="diagnostic: only these traffics")
-    p.add_argument("--rounds", type=int, default=5)
+    p.add_argument("--rounds", type=int, help="default: the contract's minimum per family")
+    p.add_argument("--held-flows", type=int, default=1000, help="diagnostic when not 1000")
     p.add_argument("--smoke", action="store_true", help="diagnostic: a tiny work size")
     a = p.parse_args()
     contract_path = ROOT / "scripts/perf-gate-contract.json"
     contract = json.loads(contract_path.read_text())
     rows = gate.expand(contract)
+    families = a.family or ["T", "M"]
     t_protocols = sorted({r["protocol"] for r in rows.values() if r["family"] == "T"})
     protocols = a.protocol or t_protocols
-    if not set(protocols) <= set(t_protocols) or not 1 <= a.rounds <= 20:
+    rounds = {f: a.rounds or contract["minRounds"][f] for f in ("T", "M")}
+    if not set(protocols) <= set(t_protocols) or not all(1 <= n <= 20 for n in rounds.values()):
         raise ValueError(f"protocols must be among {t_protocols}; 1..20 rounds")
+    if not 100 <= a.held_flows <= 2000:
+        raise ValueError("--held-flows must be 100..2000")
     traffics = a.traffic or list(TRAFFIC)
     for variable in ("GOMAXPROCS", "TOKIO_WORKER_THREADS", "GOMEMLIMIT", "GOGC"):
         os.environ.pop(variable, None)
     os.umask(0o077)
+    fd_limit = memory.raise_fd_limit()
     campaign = a.campaign.resolve()
     reference = a.reference.resolve(strict=True)
     builds = campaign_builds(campaign, contract, a.build)
-    comparison.device.verify_reference(reference)
+    verify_reference(reference, a.go)
     paths = {name: Path(builds[name]["path"]) for name in ("cand", "copy", "anchor", "prev")}
     paths["xray"] = reference
     harness = Path(builds["harness"]["path"])
@@ -216,34 +301,49 @@ def main():
     out = a.output.resolve()
     out.mkdir(parents=True, exist_ok=False)
     cases = []
-    for protocol in protocols:
+    for protocol in protocols if "T" in families else []:
         for traffic in traffics:
-            families = [f for f in TRAFFIC[traffic] if f"{protocol}-{f}" in rows]
-            if families:
+            yielded = [f for f in TRAFFIC[traffic] if f"{protocol}-{f}" in rows]
+            if yielded:
                 cases.append({"id": f"{protocol}-{traffic}", "protocol": protocol, "traffic": traffic,
                               "path": "socks", "connections": 1, "iterations": iterations(protocol, traffic, a.smoke),
                               "payload_size": 1200 if traffic == "udp" else 1024 if traffic == "tcp-latency" else 65536,
-                              "families": families})
+                              "families": yielded})
+    memory_cases = m_cases(rows, a.held_flows, a.smoke) if "M" in families else []
     hashes = {str(f): bench.sha(f) for f in [*engines_all, contract_path, Path(__file__).resolve(),
-                                            Path(gate.__file__), Path(v011.__file__), Path(collector.__file__)]}
-    manifest = {"schema_version": 1, "smoke": a.smoke, "rounds": a.rounds, "protocols": protocols,
-                "traffics": traffics, "cases": cases, "builds": builds, "reference_sha256": bench.sha(reference),
-                "reference_commit": bench.REFERENCE, "platform": platform.platform(), "file_hashes": hashes,
-                "load_average_start": os.getloadavg(), "started_unix": time.time(), "runs": []}
+                                            Path(gate.__file__), Path(memory.__file__), Path(v011.__file__),
+                                            Path(collector.__file__)]}
+    manifest = {"schema_version": 1, "smoke": a.smoke, "rounds": rounds, "families": families,
+                "protocols": protocols, "traffics": traffics, "cases": cases, "memory_cases": memory_cases,
+                "held_flows": a.held_flows, "fd_limit": fd_limit, "builds": builds,
+                "reference_sha256": bench.sha(reference), "reference_commit": bench.REFERENCE,
+                "platform": platform.platform(), "file_hashes": hashes, "load_average_start": os.getloadavg(),
+                "started_unix": time.time(), "runs": []}
     bench.save(out / "manifest.json", manifest)
     samples = {}
-    for round_ in range(1, a.rounds + 1):
+
+    def keep(row_id, engine, value):
+        if value and row_id in rows and engine in rows[row_id]["engines"]:
+            samples.setdefault(row_id, {}).setdefault(engine, []).append(value)
+
+    def finish(run, name, failed):
+        manifest["runs"].append(run)
+        bench.save(out / "manifest.json", manifest)
+        print(name, "fail" if failed else "ok", json.dumps(run.get("metrics")), flush=True)
+        if failed:
+            manifest.update(status="fail", finished_unix=time.time())
+            bench.save(out / "manifest.json", manifest)
+            raise RuntimeError(f"run {name} failed or leaked a process; see {out / name}")
+
+    address = memory.host_address()
+    for round_ in range(1, max(rounds[f] for f in families) + 1):
         if comparison.ambient()["compiler_load_detected"]:
             raise RuntimeError("compiler started during measurement; results retained")
         with collector.fixture(reference, out / f"server-{round_}") as (configs, server):
-            for index, case in enumerate(cases):
+            for index, case in enumerate(cases if round_ <= rounds["T"] else []):
                 engines = [e for e in ENGINES if any(e in rows[f"{case['protocol']}-{f}"]["engines"]
                                                      for f in case["families"])]
-                offset = (index + round_) % len(engines)
-                order = engines[offset:] + engines[:offset]
-                if round_ % 2 == 0:
-                    order.reverse()
-                for engine in order:
+                for engine in order_for(engines, index, round_):
                     if server.poll() is not None:
                         raise RuntimeError("the reference server exited; results retained")
                     name = f"{case['id']}-{engine}-{round_}"
@@ -263,21 +363,30 @@ def main():
                         run["metrics"] = metrics(result, case)
                         run["level_shares"] = shares(result)
                         for family, value in run["metrics"].items():
-                            row_id = f"{case['protocol']}-{family}"
-                            if value and engine in rows[row_id]["engines"]:
-                                samples.setdefault(row_id, {}).setdefault(engine, []).append(value)
-                    manifest["runs"].append(run)
-                    bench.save(out / "manifest.json", manifest)
-                    print(name, run["returncode"], round(run["seconds"], 2), json.dumps(run.get("metrics")), flush=True)
-                    if run["returncode"] or remaining or run["surviving_process_group"]:
-                        manifest.update(status="fail", finished_unix=time.time())
-                        bench.save(out / "manifest.json", manifest)
-                        raise RuntimeError(f"run {name} failed or leaked a process; see {out / (name + '.log')}")
+                            keep(f"{case['protocol']}-{family}", engine, value)
+                    finish(run, name, run["returncode"] or remaining or run["surviving_process_group"])
+            for index, case in enumerate(memory_cases if round_ <= rounds["M"] else []):
+                for engine in order_for(case["engines"], index, round_):
+                    name = f"m-{case['id']}-{engine}-{round_}"
+                    run = {"case": case["id"], "engine": engine, "round": round_, "output_relative": name,
+                           "load1": os.getloadavg()[0], "started_unix": time.time()}
+                    try:
+                        values, run["result"] = m_run(case, paths[engine], out / name, configs, address)
+                        run["metrics"] = values
+                        for row_id, value in values.items():
+                            keep(row_id, engine, value)
+                        failed = False
+                    except (OSError, RuntimeError, ValueError, KeyError) as error:
+                        run["error"] = str(error)
+                        failed = True
+                    remaining = [s for s in followup.inventory(engines_all) if int(s.split(None, 1)[0]) != server.pid]
+                    run["remaining_engine_processes"] = remaining
+                    finish(run, name, failed or bool(remaining))
         if followup.inventory(engines_all):
             raise RuntimeError("server/engine survived fixture cleanup")
     if any(bench.sha(path) != expected for path, expected in hashes.items()):
         raise RuntimeError("input changed during measurement")
-    complete = (not a.smoke and a.rounds >= contract["minRounds"]["T"]
+    complete = (not a.smoke and a.held_flows == 1000 and a.rounds is None
                 and all(r["id"] in samples for r in rows.values()))
     archive = {"schemaVersion": 1, "scope": "release" if complete else "diagnostic",
                "candidate": {"revision": builds["cand"]["commit"], "tree": builds["cand"]["tree"]},

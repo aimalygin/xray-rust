@@ -58,7 +58,6 @@ pub(crate) struct CounterSnapshot {
     pub user_ns: Option<u64>,
     pub system_ns: Option<u64>,
     pub syscalls_unix: Option<u64>,
-    pub syscalls_mach: Option<u64>,
     pub context_switches: Option<u64>,
     pub footprint_kib: Option<u64>,
     pub lifetime_peak_footprint_kib: Option<u64>,
@@ -93,7 +92,6 @@ pub(crate) fn counters_window_json(
         "user_ns": delta(before.user_ns, after.user_ns),
         "system_ns": delta(before.system_ns, after.system_ns),
         "syscalls_unix": delta(before.syscalls_unix, after.syscalls_unix),
-        "syscalls_mach": delta(before.syscalls_mach, after.syscalls_mach),
         "context_switches": delta(before.context_switches, after.context_switches),
         "footprint_start_kib": before.footprint_kib,
         "footprint_end_kib": after.footprint_kib,
@@ -220,7 +218,6 @@ pub(crate) fn read_counters(pid: u32) -> CounterSnapshot {
         // SAFETY: the call filled the whole struct.
         let task = unsafe { task.assume_init() };
         snapshot.syscalls_unix = u64::try_from(task.pti_syscalls_unix).ok();
-        snapshot.syscalls_mach = u64::try_from(task.pti_syscalls_mach).ok();
         snapshot.context_switches = u64::try_from(task.pti_csw).ok();
     }
     let mut ids = [0u64; 1024];
