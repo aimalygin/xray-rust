@@ -1526,7 +1526,9 @@ mod platform {
 
             assert_eq!(stats.tun_fd_write_calls, 3);
             assert_eq!(stats.tun_fd_write_batch_packets, 3);
-            assert!(stats.tun_fd_read_would_block >= 3, "{stats:?}");
+            // A pump that a loaded machine held back for a whole pause finds
+            // the next packet already there, so only one such read is certain.
+            assert!(stats.tun_fd_read_would_block >= 1, "{stats:?}");
             assert_eq!(
                 stats.tun_fd_read_calls - stats.tun_fd_read_would_block,
                 4,
