@@ -379,7 +379,7 @@ mod tests {
                     rejected.push((payload.len(), max_payload));
                     async {}
                 },
-                |_, _| async { Ok(()) },
+                |_, _, _| async { Ok(()) },
                 &|_| {},
             )
             .await

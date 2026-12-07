@@ -77,7 +77,7 @@ pub(super) async fn bridge(
                         reject_oversize_udp_datagram(context, key, &payload, max_payload).await;
                     }
                 },
-                |source, payload| {
+                |several, source, payload| {
                     let stack = &context.stack_tx;
                     // A flow that is no full-cone leg, to a name or on a
                     // session for one destination, answers every reply as
@@ -87,7 +87,7 @@ pub(super) async fn bridge(
                     let source = if cone_node == 0 {
                         Some(udp_flow_reply_source(key, Some(&source), false))
                     } else {
-                        udp_leg_reply_source(key, Some(&source))
+                        udp_leg_reply_source(key, Some(&source), several)
                     };
                     let event = source.map(|source| StackEvent::UdpDatagram {
                         client: key.client.into_endpoint(),

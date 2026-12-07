@@ -2251,26 +2251,55 @@ fn joined_flow_key(key: UdpFlowKey, joined: Option<SocketAddr>) -> UdpFlowKey {
     })
 }
 
-/// The address a reply from `source` reaches the app from on the full-cone
-/// leg of `key`. Every destination of a leg is dialed at the app's own
-/// address, so a reply names its sender as it is: a destination of the port,
-/// or a stranger. A frame that names no address answers as the leg's first
-/// destination, as in Xray-core's TUN.
-fn udp_leg_reply_source(key: UdpFlowKey, source: Option<&Target>) -> Option<IpEndpoint> {
+/// The address a reply from `source`, a socket's peer, reaches the app from
+/// on the full-cone leg of `key`; `None` drops it. Every destination of a leg
+/// is dialed at the app's own address, so a reply names its sender as it is:
+/// a destination of the port, or a stranger. An IPv4-mapped sender of an IPv4
+/// app is that IPv4 address. An unspecified address or port 0 names nobody:
+/// it answers as the leg's destination while the leg has only that one, and
+/// is dropped once it has `several`.
+fn udp_leg_reply_addr(key: UdpFlowKey, source: SocketAddr, several: bool) -> Option<IpEndpoint> {
+    let addr = match key.client.addr {
+        IpAddr::V4(_) => source.ip().to_canonical(),
+        IpAddr::V6(_) => source.ip(),
+    };
+    if addr.is_unspecified() || source.port() == 0 {
+        return (!several).then(|| key.target.into_endpoint());
+    }
+    Some(
+        EndpointKey {
+            addr,
+            port: source.port(),
+        }
+        .into_endpoint(),
+    )
+}
+
+/// [`udp_leg_reply_addr`] for the source a session names. A frame that
+/// names no address, or a name, answers as the leg's destination while the
+/// leg has only that one, as in Xray-core's TUN, and is dropped once it has
+/// `several`.
+fn udp_leg_reply_source(
+    key: UdpFlowKey,
+    source: Option<&Target>,
+    several: bool,
+) -> Option<IpEndpoint> {
     match source {
         Some(Target {
             addr: RoutingTargetAddr::Ip(ip),
             port,
             ..
-        }) => Some(
-            EndpointKey {
-                addr: *ip,
-                port: *port,
-            }
-            .into_endpoint(),
-        ),
-        _ => Some(key.target.into_endpoint()),
+        }) => udp_leg_reply_addr(key, SocketAddr::new(*ip, *port), several),
+        _ => (!several).then(|| key.target.into_endpoint()),
     }
+}
+
+/// Logs a reply a full-cone leg with several destinations could not tell
+/// whose it is.
+fn log_dropped_udp_leg_reply(context: &TunRuntimeContext) {
+    context
+        .runtime_logger
+        .debug(|| "Debug udpLegReplyDropped reason=no sender".to_owned());
 }
 
 /// The address a reply from `source` reaches the app from on the flow of
@@ -6293,6 +6322,8 @@ async fn bridge_udp_freedom_flow_loop<T>(
 {
     let client = key.client.into_endpoint();
     let response_source = key.target.into_endpoint();
+    // Whether a destination joined this leg.
+    let mut several = false;
     let mut masked_buffer = Vec::new();
     let first_payload_len = first_payload.len();
     let first_sent = tokio::select! {
@@ -6331,7 +6362,10 @@ async fn bridge_udp_freedom_flow_loop<T>(
                 // A joined destination is dialed at the app's own address.
                 let (payload, to) = match item {
                     Ingress::Own(payload) => (payload, target_addr),
-                    Ingress::To(original, payload) => (payload, original),
+                    Ingress::To(original, payload) => {
+                        several = true;
+                        (payload, original)
+                    }
                 };
                 let payload_len = payload.len();
                 if socket.send_to(&payload, to).await.is_err() {
@@ -6358,7 +6392,13 @@ async fn bridge_udp_freedom_flow_loop<T>(
                 let source = if !full_cone || source == target_addr {
                     response_source
                 } else {
-                    EndpointKey::from(source).into_endpoint()
+                    match udp_leg_reply_addr(key, source, several) {
+                        Some(source) => source,
+                        None => {
+                            log_dropped_udp_leg_reply(&context);
+                            continue;
+                        }
+                    }
                 };
                 timing.record_first_response(context.tun.as_ref(), &target, len);
                 context.tun.record_udp_remote_read(len);
@@ -6582,6 +6622,8 @@ async fn bridge_udp_vless_flow_loop<R, W, T>(
 {
     let client = key.client.into_endpoint();
     let global_id = udp_flow_global_id(key, cone_node, cone_node != 0);
+    // Whether a destination joined this leg.
+    let mut several = false;
     let mut sent_xudp_new = false;
     let first_payload_len = first_payload.len();
     // An oversize first datagram is dropped like any later one; the stream
@@ -6662,6 +6704,7 @@ async fn bridge_udp_vless_flow_loop<R, W, T>(
                     // Only XUDP names a datagram's address; a joined
                     // destination is dialed at the app's own address.
                     Ingress::To(original, payload) if framing == VlessUdpFraming::Xudp => {
+                        several = true;
                         (payload, Some(original))
                     }
                     Ingress::To(original, _) => {
@@ -6731,9 +6774,12 @@ async fn bridge_udp_vless_flow_loop<R, W, T>(
                 let source = if cone_node == 0 {
                     udp_flow_reply_source(key, source.as_ref(), true)
                 } else {
-                    match udp_leg_reply_source(key, source.as_ref()) {
+                    match udp_leg_reply_source(key, source.as_ref(), several) {
                         Some(source) => source,
-                        None => continue,
+                        None => {
+                            log_dropped_udp_leg_reply(&context);
+                            continue;
+                        }
                     }
                 };
                 if context
@@ -9173,10 +9219,44 @@ mod tests {
         // as neither destination but comes from its own.
         for source in ["192.0.2.9", "192.0.2.10", "203.0.113.7"] {
             assert_eq!(
-                udp_leg_reply_source(leg_flow, Some(&ip(source))),
+                udp_leg_reply_source(leg_flow, Some(&ip(source)), true),
                 Some(endpoint(source))
             );
         }
+    }
+
+    #[test]
+    fn a_leg_names_a_reply_by_its_canonical_sender_and_drops_one_naming_nobody() {
+        let key = test_udp_key(7);
+        let primary = key.target.into_endpoint();
+        let addr = |text: &str| text.parse::<SocketAddr>().unwrap();
+        let mapped = addr("[::ffff:192.0.2.5]:3478");
+        // An IPv4-mapped sender of an IPv4 app is the IPv4 address.
+        assert_eq!(
+            udp_leg_reply_addr(key, mapped, true),
+            Some(EndpointKey::from(addr("192.0.2.5:3478")).into_endpoint())
+        );
+        let mut v6 = key;
+        v6.client.addr = "fd00::2".parse().unwrap();
+        assert_eq!(
+            udp_leg_reply_addr(v6, mapped, true),
+            Some(EndpointKey::from(mapped).into_endpoint())
+        );
+        // An unspecified address or port 0 names nobody: the destination on
+        // a leg with one, dropped on a leg with several.
+        for nobody in [addr("0.0.0.0:3478"), addr("192.0.2.5:0"), addr("[::]:3478")] {
+            assert_eq!(udp_leg_reply_addr(key, nobody, false), Some(primary));
+            assert_eq!(udp_leg_reply_addr(key, nobody, true), None);
+        }
+        let name = Target::new(
+            RoutingTargetAddr::Domain("a.example".into()),
+            3478,
+            RoutingNetwork::Udp,
+        );
+        assert_eq!(udp_leg_reply_source(key, Some(&name), false), Some(primary));
+        assert_eq!(udp_leg_reply_source(key, Some(&name), true), None);
+        assert_eq!(udp_leg_reply_source(key, None, false), Some(primary));
+        assert_eq!(udp_leg_reply_source(key, None, true), None);
     }
 
     #[test]

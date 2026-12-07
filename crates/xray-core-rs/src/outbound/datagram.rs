@@ -316,11 +316,10 @@ pub(crate) fn log_oversize_udp_datagram(
 /// router would, and handed to the adapter's `oversize` handler with the
 /// joined destination it was for, if any.
 ///
-/// A TUN full-cone leg's queue also brings the destinations that join it
-/// and their datagrams (see [`crate::udp_cone`]): they go out on this
-/// session to where each is dialed, and `deliver` gets the leg's
-/// destinations to name each reply's sender by. `forget` hears of a joined
-/// destination the leg no longer keeps.
+/// A TUN full-cone leg's queue also brings the datagrams of the destinations
+/// that joined it, each with its address, which it is dialed at: they go out
+/// on this session, and `deliver` hears whether any did. `forget` hears of a
+/// joined destination the leg no longer serves.
 #[expect(
     clippy::too_many_arguments,
     reason = "shared relay carries optional TUN telemetry and inbound delivery"
@@ -340,7 +339,7 @@ pub(crate) async fn relay_udp<O, OFut, F, Fut>(
 where
     O: FnMut(Option<std::net::SocketAddr>, bytes::Bytes, usize) -> OFut,
     OFut: Future<Output = ()>,
-    F: FnMut(Target, bytes::Bytes) -> Fut,
+    F: FnMut(bool, Target, bytes::Bytes) -> Fut,
     Fut: Future<Output = io::Result<()>>,
 {
     use crate::udp_ingress::Ingress;
@@ -369,6 +368,8 @@ where
         traffic.record_uplink(payload.len() as u64);
         Ok(())
     };
+    // Whether a destination joined this session, on a TUN full-cone leg.
+    let mut several = false;
     send(target, None, &first, &mut oversize).await?;
     let idle_deadline = tokio::time::sleep(idle);
     tokio::pin!(idle_deadline);
@@ -381,6 +382,7 @@ where
                     Ingress::Own(payload) => send(target, None, &payload, &mut oversize).await?,
                     // A joined destination is dialed at the app's own address.
                     Ingress::To(original, payload) => {
+                        several = true;
                         let to = Target::new(
                             RoutingTargetAddr::Ip(original.ip()),
                             original.port(),
@@ -397,7 +399,7 @@ where
                 } })?;
                 if let Some(tun) = tun { tun.record_udp_remote_read(packet.payload.len()); }
                 traffic.record_downlink(packet.payload.len() as u64);
-                deliver(packet.source, bytes::Bytes::from(packet.payload)).await?;
+                deliver(several, packet.source, bytes::Bytes::from(packet.payload)).await?;
                 idle_deadline.as_mut().reset(tokio::time::Instant::now() + idle);
             }
         }
