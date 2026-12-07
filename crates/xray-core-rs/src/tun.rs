@@ -9392,6 +9392,29 @@ mod tests {
         }
     }
 
+    /// A flow of its own, to a name or dialed elsewhere than the app's
+    /// address, presents a Global ID of its destination as well as its port,
+    /// never the port's full-cone ID: Xray-core's server hands a socket to
+    /// the latest session presenting an ID (`common/mux/server.go`), and the
+    /// leg would lose its own.
+    #[test]
+    fn a_flow_of_its_own_never_presents_its_ports_cone_id() {
+        let key = test_udp_key(3);
+        let node = 0x51;
+        let cone = udp_flow_global_id(key, node, true);
+        let own = udp_flow_global_id(key, 0, false);
+        assert_ne!(own, cone);
+        assert_ne!(own, [0; 8]);
+        // The port's cone ID is the same for each of its destinations; a
+        // flow of its own is not.
+        let mut other = key;
+        other.target.port += 1;
+        assert_eq!(udp_flow_global_id(other, node, true), cone);
+        assert_ne!(udp_flow_global_id(other, 0, false), own);
+        // Nor is it the same port's cone ID through another outbound.
+        assert_ne!(udp_flow_global_id(key, node + 2, true), cone);
+    }
+
     #[test]
     fn a_leg_names_a_reply_by_its_canonical_sender_and_drops_one_naming_nobody() {
         let key = test_udp_key(7);
