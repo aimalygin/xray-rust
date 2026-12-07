@@ -151,6 +151,10 @@ fn ffi_header_declares_lifecycle_error_and_tun_abi() {
     assert!(header.contains(
         "  uint64_t tun_fd_write_batch_max_packets;\n  uint64_t tun_fd_read_loop_exits;\n  uint64_t tun_fd_write_loop_exits;\n  uint64_t tun_fd_transient_io_errors;\n"
     ));
+    assert!(header.contains("  uint64_t udp_oversize_datagrams;\n  /* ABI 1.19: TUN path counters"));
+    assert!(header.contains(
+        "  uint64_t tun_loop_turns;\n  uint64_t tun_stack_polls;\n  uint64_t tun_fd_read_calls;\n  uint64_t tun_fd_read_would_block;\n  uint64_t tun_fd_write_calls;\n} XrayTunStats;"
+    ));
 }
 
 #[test]

@@ -774,6 +774,14 @@ public struct XrayTunStatsSnapshot: Equatable, Sendable {
     public let tunFdTransientIoErrors: UInt64
     /// ABI 1.16: UDP datagrams dropped because their outbound path carries less.
     public var udpOversizeDatagrams: UInt64 = 0
+    /// ABI 1.19: TUN path counters, always on, wrapping modulo 2^64 (subtract
+    /// two snapshots): loop turns, stack polls, and the fd pump's `read` calls,
+    /// reads that found no packet (`EAGAIN`) and `write` calls.
+    public var tunLoopTurns: UInt64 = 0
+    public var tunStackPolls: UInt64 = 0
+    public var tunFdReadCalls: UInt64 = 0
+    public var tunFdReadWouldBlock: UInt64 = 0
+    public var tunFdWriteCalls: UInt64 = 0
 }
 
 public extension XrayTunStatsSnapshot {
@@ -781,6 +789,7 @@ public extension XrayTunStatsSnapshot {
         [
             "\(prefix) core inbound=\(inboundPackets) outbound=\(outboundPackets) dropped=\(droppedPackets) inboundDropped=\(inboundDroppedPackets) outboundDropped=\(outboundDroppedPackets) activeTCPFlows=\(activeTCPFlows) activeUDPFlows=\(activeUDPFlows)",
             "\(prefix) queues inboundQueueDepth=\(inboundQueueDepth) outboundQueueDepth=\(outboundQueueDepth) inboundQueueMaxPackets=\(inboundQueueMaxPackets) outboundQueueMaxPackets=\(outboundQueueMaxPackets) tunFdWriteBatches=\(tunFdWriteBatches) tunFdWriteBatchPackets=\(tunFdWriteBatchPackets) tunFdWriteBatchMaxPackets=\(tunFdWriteBatchMaxPackets) tunFdReadLoopExits=\(tunFdReadLoopExits) tunFdWriteLoopExits=\(tunFdWriteLoopExits) tunFdTransientIoErrors=\(tunFdTransientIoErrors)",
+            "\(prefix) path tunLoopTurns=\(tunLoopTurns) tunStackPolls=\(tunStackPolls) tunFdReadCalls=\(tunFdReadCalls) tunFdReadWouldBlock=\(tunFdReadWouldBlock) tunFdWriteCalls=\(tunFdWriteCalls)",
             "\(prefix) tcpBytes tcpStackToRemoteBytes=\(tcpStackToRemoteBytes) tcpRemoteWrittenBytes=\(tcpRemoteWrittenBytes) tcpRemoteReadBytes=\(tcpRemoteReadBytes) tcpBackpressure=\(tcpBackpressureEvents) tcpStackToRemoteBackpressure=\(tcpStackToRemoteBackpressureEvents) tcpRemoteToStackBackpressure=\(tcpRemoteToStackBackpressureEvents)",
             "\(prefix) tcpBuffers tcpRemoteWriteBatches=\(tcpRemoteWriteBatches) tcpRemoteWriteBatchMessages=\(tcpRemoteWriteBatchMessages) tcpRemoteWriteBatchMaxMessages=\(tcpRemoteWriteBatchMaxMessages) tcpRemoteWriteBatchMaxBytes=\(tcpRemoteWriteBatchMaxBytes) tcpPendingRemoteBytes=\(tcpPendingRemoteBytes) tcpPendingRemoteFlows=\(tcpPendingRemoteFlows) tcpPendingRemoteMaxBytes=\(tcpPendingRemoteMaxBytes) tcpWriteErrors=\(tcpRemoteWriteErrors) tcpRemoteClosed=\(tcpRemoteClosedEvents) tcpReadErrors=\(tcpRemoteReadErrors) tcpOpenErrors=\(tcpOpenErrors)",
             "\(prefix) tcpBudget tcpPendingUploadBytes=\(tcpPendingUploadBytes) tcpPendingUploadMaxBytes=\(tcpPendingUploadMaxBytes) tcpPendingTotalBytes=\(tcpPendingTotalBytes) tcpRemoteBufferLimitBytes=\(tcpRemoteBufferLimitBytes) tcpBufferHardLimitBytes=\(tcpBufferHardLimitBytes) tcpRemoteBufferPressureActive=\(tcpRemoteBufferPressureActive)",
@@ -1712,7 +1721,12 @@ public final class XrayCore: @unchecked Sendable {
                 tunFdReadLoopExits: stats.tun_fd_read_loop_exits,
                 tunFdWriteLoopExits: stats.tun_fd_write_loop_exits,
                 tunFdTransientIoErrors: stats.tun_fd_transient_io_errors,
-                udpOversizeDatagrams: stats.udp_oversize_datagrams
+                udpOversizeDatagrams: stats.udp_oversize_datagrams,
+                tunLoopTurns: stats.tun_loop_turns,
+                tunStackPolls: stats.tun_stack_polls,
+                tunFdReadCalls: stats.tun_fd_read_calls,
+                tunFdReadWouldBlock: stats.tun_fd_read_would_block,
+                tunFdWriteCalls: stats.tun_fd_write_calls
             )
         }
     }

@@ -30,7 +30,7 @@ use xray_tun::TunTcpSlowFlowKind;
 use zeroize::Zeroize;
 
 pub const XRAY_FFI_ABI_MAJOR: u32 = 1;
-pub const XRAY_FFI_ABI_MINOR: u32 = 18;
+pub const XRAY_FFI_ABI_MINOR: u32 = 19;
 
 pub const XRAY_FFI_CAPABILITY_CONFIG_WARNINGS: u64 = 1 << 0;
 pub const XRAY_FFI_CAPABILITY_GEODATA_SEARCH: u64 = 1 << 1;
@@ -377,6 +377,12 @@ pub struct XrayTunStats {
     pub tun_fd_transient_io_errors: u64,
     /// Appended in ABI 1.16.
     pub udp_oversize_datagrams: u64,
+    /// Appended in ABI 1.19: the TUN path counters of `xray_tun::TunStats`.
+    pub tun_loop_turns: u64,
+    pub tun_stack_polls: u64,
+    pub tun_fd_read_calls: u64,
+    pub tun_fd_read_would_block: u64,
+    pub tun_fd_write_calls: u64,
 }
 
 /// The original ABI-major-1 `XrayTunStats` prefix, before the three TUN-fd
@@ -462,6 +468,11 @@ impl Default for XrayTunStats {
             tun_fd_write_loop_exits: 0,
             tun_fd_transient_io_errors: 0,
             udp_oversize_datagrams: 0,
+            tun_loop_turns: 0,
+            tun_stack_polls: 0,
+            tun_fd_read_calls: 0,
+            tun_fd_read_would_block: 0,
+            tun_fd_write_calls: 0,
         }
     }
 }
@@ -3850,6 +3861,11 @@ unsafe fn xray_tun_stats_inner(
         tun_fd_write_loop_exits: snapshot.tun_fd_write_loop_exits,
         tun_fd_transient_io_errors: snapshot.tun_fd_transient_io_errors,
         udp_oversize_datagrams: snapshot.udp_oversize_datagrams,
+        tun_loop_turns: snapshot.tun_loop_turns,
+        tun_stack_polls: snapshot.tun_stack_polls,
+        tun_fd_read_calls: snapshot.tun_fd_read_calls,
+        tun_fd_read_would_block: snapshot.tun_fd_read_would_block,
+        tun_fd_write_calls: snapshot.tun_fd_write_calls,
     };
     unsafe {
         std::ptr::copy_nonoverlapping(

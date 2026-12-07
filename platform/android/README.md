@@ -59,7 +59,8 @@ artifact directory.
 ## Library surface
 
 - `XrayCore`: lifecycle, config warnings, atomic routing-policy replacement and
-  snapshots, packet push/batched poll, stats, selection/health snapshots,
+  snapshots, packet push/batched poll, stats (TUN path counters since
+  ABI 1.19), selection/health snapshots,
   connection inventory/close, per-outbound accounting (completed totals plus
   live bytes of active flows, see
   [connection management](../../docs/ffi.md#connection-management)), seven

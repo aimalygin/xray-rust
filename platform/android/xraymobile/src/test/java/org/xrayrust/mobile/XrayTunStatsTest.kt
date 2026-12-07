@@ -19,6 +19,11 @@ class XrayTunStatsTest {
         assertEquals(22L, stats.udpOversizeDatagrams)
         assertEquals(23L, stats.tunFdReadLoopExits)
         assertEquals(24L, stats.tunFdWriteLoopExits)
+        assertEquals(25L, stats.tunLoopTurns)
+        assertEquals(26L, stats.tunStackPolls)
+        assertEquals(27L, stats.tunFdReadCalls)
+        assertEquals(28L, stats.tunFdReadWouldBlock)
+        assertEquals(29L, stats.tunFdWriteCalls)
     }
 
     @Test

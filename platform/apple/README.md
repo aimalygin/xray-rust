@@ -85,7 +85,8 @@ links; see the [VLESS import contract](../../docs/vless-profile-import.md).
 owns input, profile storage and the existing DNS bootstrap/startup path.
 
 - `XrayMobileAdapter`: `XrayCore`, atomic routing-policy replacement and
-  snapshots, packet batching/pump, stats/events, connection inventory, close
+  snapshots, packet batching/pump, stats/events (TUN path counters since
+  ABI 1.19), connection inventory, close
   and per-outbound accounting (completed totals plus live bytes of active
   flows, see [connection management](../../docs/ffi.md#connection-management)),
   startup probe, blocking on-demand outbound probe (ABI 1.9) with in-flight

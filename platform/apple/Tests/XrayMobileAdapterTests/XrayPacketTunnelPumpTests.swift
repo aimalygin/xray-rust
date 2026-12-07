@@ -533,7 +533,7 @@ final class XrayPacketTunnelPumpTests: XCTestCase {
     func testStatsDebugLogMessagesStayBelowTruncationLimit() {
         let messages = Self.sampleStats.debugLogMessages()
 
-        XCTAssertEqual(messages.count, 9)
+        XCTAssertEqual(messages.count, 10)
         XCTAssertTrue(
             messages.allSatisfy { $0.count < 512 },
             messages.map { "\($0.count): \($0)" }.joined(separator: "\n")
@@ -552,6 +552,7 @@ final class XrayPacketTunnelPumpTests: XCTestCase {
         XCTAssertTrue(joined.contains("tunFdWriteLoopExits=2"))
         XCTAssertTrue(joined.contains("tunFdTransientIoErrors=9"))
         XCTAssertTrue(joined.contains("udpOversizeDatagrams=11"))
+        XCTAssertTrue(joined.contains("tunFdReadWouldBlock=0"))
     }
 
     func testTunRuntimeProfileNameMapsToFfiProfile() {
