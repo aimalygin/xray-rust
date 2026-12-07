@@ -2156,6 +2156,58 @@ is in [Packet APIs](ffi.md#packet-apis). The WireGuard stack here verifies
 what it receives, as Xray-core's does. Source-derived from the reference;
 `tun_tcp_stack_trusts_host_checksums_and_computes_its_own` covers this side.
 
+## Full-cone UDP through the TUN
+
+At the pinned v26.11.9 Xray-core keys a TUN UDP flow by the app's source
+address and port alone
+([`proxy/tun/udp_fullcone.go`](https://github.com/XTLS/Xray-core/blob/676eaf66f8f05d4d558ee7a74b4736623d3feeb9/proxy/tun/udp_fullcone.go#L36-L60)):
+the first datagram of a source picks one outbound link
+([`proxy/tun/handler.go`](https://github.com/XTLS/Xray-core/blob/676eaf66f8f05d4d558ee7a74b4736623d3feeb9/proxy/tun/handler.go#L261)),
+and every later destination of that source goes over it with its own address,
+whatever routing would say of it, without sniffing and without FakeDNS
+restoring it. The XUDP Global ID is a keyed BLAKE3 of the source
+([`common/xudp/xudp.go`](https://github.com/XTLS/Xray-core/blob/676eaf66f8f05d4d558ee7a74b4736623d3feeb9/common/xudp/xudp.go#L65-L79)).
+
+The TUN here shares a leg the same way, and differs where noted:
+
+- Each destination is restored from FakeDNS, sniffed and routed on its own.
+  Destinations of one app port that route to the same outbound share one leg
+  of it: one freedom socket per address family, one XUDP association, one
+  Trojan or SOCKS session, one Shadowsocks socket, one Hysteria2 session. A
+  destination routed elsewhere gets a leg of its own there, so a rule that
+  blocks a destination or sends it elsewhere still holds. Deliberate.
+- The Global ID is a keyed BLAKE3, under a key drawn once per process, of the
+  app port and the outbound, not of the port alone: two legs of one port to
+  two outbounds of the same server would otherwise take each other's server
+  socket over.
+- Per destination, as before, stay native VLESS and VMess UDP (ports 53 and
+  443 without Vision, or XUDP turned off), a Mux.Cool child, WireGuard and
+  MASQUE, whose sessions here are bound to one peer, freedom with `redirect`,
+  `proxyProtocol`, `noises` or `finalmask.udp`, the `dns` outbound, blackhole,
+  the SOCKS and dokodemo-door inbounds and TPROXY. Xray-core sends freedom's
+  PROXY header and noises to the first destination only.
+- A reply from where a destination is dialed reaches the app from that
+  destination's address as the app knows it, a fake IP included. A reply
+  from any other address reaches the app from that address, as in Xray-core,
+  except on a leg that has had a destination dialed under another address
+  than the app's (a fake IP, or a sniffed name): there it is dropped, since it
+  may come from a peer the app knows by a fake address. A leg with only its
+  first destination answers such a reply from that destination, as every
+  flow did before. A reply that names a domain goes back as the first
+  destination, as in Xray-core.
+- A port holds at most 64 destinations, its legs among them, the least
+  recently used joined one evicted first; a leg keeps at most 64 joined
+  destinations and keeps its socket when one is evicted. Each leg holds one
+  of the flow budget's task permits and ends after 60 seconds without a
+  datagram either way, as a flow did; the destinations joined to it end with
+  it. Xray-core bounds neither and ends a TUN flow at the outbound's
+  `connIdle`.
+
+Covered by `tests/tun_udp_full_cone.rs`, the unit tests of `udp_cone` and
+`tun`, the heap bounds in `tests/tun_flow_memory.rs`, and against Xray-core's
+VLESS, Trojan and Shadowsocks servers by
+`v08_carrier_tun_udp_is_full_cone_through_xray`.
+
 ## Follow-up checks
 
 - [x] Integrate the #87 review follow-up, including both relay-address fixes,
