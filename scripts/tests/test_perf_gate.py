@@ -1,4 +1,5 @@
 """Verdict logic of check-perf-gate.py on synthetic samples; no measurement."""
+import contextlib
 import copy
 import importlib.util
 import io
@@ -15,6 +16,7 @@ SPEC.loader.exec_module(GATE)
 
 CONTRACT = {
     "schemaVersion": 1,
+    "release": "0.12.0",
     "engines": {"cand": "", "copy": "", "anchor": "", "prev": "", "xray": ""},
     "minRounds": {"T": 5, "M": 3},
     "classes": {
@@ -40,6 +42,13 @@ CONTRACT = {
     ],
     "rowOverrides": {},
 }
+
+
+def exception(row, **bound):
+    """A valid exception entry for this release, bound defaulting to 110 % of the reference."""
+    entry = {"row": row, "release": "0.12.0", "reason": "a reason", "reference": "#418", "decidedBy": "owner"}
+    entry.update(bound or {"maxPercentOfReference": 110})
+    return entry
 
 
 def five(value, spread=0.0):
@@ -111,8 +120,9 @@ class Expansion(unittest.TestCase):
         # Until the first A/A campaign nothing gates.
         self.assertEqual({c["mode"] for c in contract["classes"].values()}, {"record"})
         exceptions = json.loads((ROOT / "scripts/perf-gate-exceptions.json").read_text())
-        self.assertEqual(GATE.load_exceptions(ROOT / "scripts/perf-gate-exceptions.json", rows),
-                         {e["row"]: e for e in exceptions["exceptions"]})
+        found, _ = GATE.load_exceptions(ROOT / "scripts/perf-gate-exceptions.json", rows, contract["release"])
+        self.assertEqual(found, {e["row"]: e for e in exceptions["exceptions"]
+                                 if e["release"] == contract["release"]})
 
 
 class Verdicts(unittest.TestCase):
@@ -170,16 +180,57 @@ class Verdicts(unittest.TestCase):
     def test_exception_turns_a_failure_into_excepted(self):
         rows = archive()["rows"]["socks-dl-instructions"]
         data = archive(**{"socks-dl-instructions": {**rows, "cand": five(5300), "copy": five(5300)}})
-        result = evaluate(data, exceptions=[{"row": "socks-dl-instructions", "reason": "TLS read batching",
-                                             "reference": "#418", "decidedBy": "owner"}])
+        result = evaluate(data, exceptions=[exception("socks-dl-instructions")])
         verdict = by_id(result)["socks-dl-instructions"]
         self.assertEqual(verdict["status"], "EXCEPTED")
-        self.assertIn("[exception: #418, owner]", verdict["message"])
+        self.assertIn("[exception for 0.12.0: #418, owner]", verdict["message"])
         self.assertTrue(result["ok"])
         with self.assertRaisesRegex(GATE.GateError, "unknown row"):
-            evaluate(data, exceptions=[{"row": "nope", "reason": "", "reference": "", "decidedBy": ""}])
+            evaluate(data, exceptions=[exception("nope")])
         with self.assertRaisesRegex(GATE.GateError, "missing"):
             evaluate(data, exceptions=[{"row": "socks-dl-instructions"}])
+
+    def test_exception_excuses_only_within_its_bound(self):
+        rows = archive()["rows"]["socks-dl-instructions"]
+        # 297 % of prev against a bound of 110 %: still a failure.
+        data = archive(**{"socks-dl-instructions": {**rows, "cand": five(15000), "copy": five(15000)}})
+        result = evaluate(data, exceptions=[exception("socks-dl-instructions")])
+        self.assertEqual(by_id(result)["socks-dl-instructions"]["status"], "FAIL")
+        self.assertIn("does not cover", by_id(result)["socks-dl-instructions"]["message"])
+        # A value bound.
+        result = evaluate(data, exceptions=[exception("socks-dl-instructions", worstValue=15000)])
+        self.assertEqual(by_id(result)["socks-dl-instructions"]["status"], "EXCEPTED")
+
+    def test_exception_never_excuses_noise_and_is_for_one_release(self):
+        rows = archive()["rows"]["socks-dl-instructions"]
+        noisy = archive(**{"socks-dl-instructions": {**rows, "copy": five(5200)}})
+        result = evaluate(noisy, exceptions=[exception("socks-dl-instructions")])
+        self.assertEqual(by_id(result)["socks-dl-instructions"]["status"], "NOISY")
+        failing = archive(**{"socks-dl-instructions": {**rows, "cand": five(5300), "copy": five(5300)}})
+        old = dict(exception("socks-dl-instructions"), release="0.11.0")
+        result = evaluate(failing, exceptions=[old])
+        self.assertEqual(by_id(result)["socks-dl-instructions"]["status"], "FAIL")
+        self.assertEqual(result["other_release_exceptions"], ["socks-dl-instructions"])
+
+    def test_exception_entries_are_validated(self):
+        for bad, message in [
+                ([exception("socks-dl-instructions"), exception("socks-dl-instructions")], "a second exception"),
+                ([dict(exception("socks-dl-instructions"), reason="")], "non-empty string"),
+                ([dict(exception("socks-dl-instructions"), decidedBy=" ")], "non-empty string"),
+                ([dict(exception("socks-dl-instructions"), row=["x"])], "non-empty string"),
+                ([{k: v for k, v in exception("socks-dl-instructions").items() if k != "maxPercentOfReference"}],
+                 "exactly one bound"),
+                ([dict(exception("socks-dl-instructions"), worstValue=5)], "exactly one bound"),
+                ([dict(exception("socks-dl-instructions"), maxPercentOfReference="110")], "positive finite"),
+                (["socks-dl-instructions"], "must be an object")]:
+            with self.subTest(message=message), self.assertRaisesRegex(GATE.GateError, message):
+                evaluate(archive(), exceptions=bad)
+        with tempfile.TemporaryDirectory() as directory:
+            for raw, message in [("[]", "must be an object"), ('{"exceptions": {"row": "x"}}', "must be a list")]:
+                path = Path(directory) / "e.json"
+                path.write_text(raw)
+                with self.subTest(raw=raw), self.assertRaisesRegex(GATE.GateError, message):
+                    GATE.evaluate(archive(), CONTRACT, path, None)
 
     def test_unset_factor_is_absent_and_a_set_factor_binds(self):
         self.assertTrue(evaluate(archive())["ok"])
@@ -249,8 +300,7 @@ class Verdicts(unittest.TestCase):
         self.assertEqual(by_id(result)["freedom-held-per-flow"]["status"], "FAIL")
         contract["rowOverrides"] = {"freedom-held-per-flow": {"ceiling": 3.5}}
         self.assertFalse(evaluate(archive(), contract)["ok"])
-        result = evaluate(archive(), contract, exceptions=[{"row": "freedom-held-per-flow", "reason": "r",
-                                                            "reference": "#999", "decidedBy": "owner"}])
+        result = evaluate(archive(), contract, exceptions=[exception("freedom-held-per-flow", worstValue=3.8)])
         self.assertEqual(by_id(result)["freedom-held-per-flow"]["status"], "EXCEPTED")
         self.assertTrue(result["ok"])
 
@@ -262,14 +312,18 @@ class Verdicts(unittest.TestCase):
         self.assertEqual(verdict["status"], "PASS")
         self.assertIn("better by more than 2 x A/A", verdict["message"])
 
-    def test_stale_exception_is_printed_not_failed(self):
-        result = evaluate(archive(), exceptions=[{"row": "socks-dl-instructions", "reason": "r",
-                                                  "reference": "#418", "decidedBy": "owner"}])
+    def test_stale_exception_is_printed_and_fails_a_release_run(self):
+        result = evaluate(archive(), exceptions=[exception("socks-dl-instructions")])
         self.assertTrue(result["ok"])
         self.assertEqual(result["stale_exceptions"], ["socks-dl-instructions"])
         out = io.StringIO()
         GATE.report(result, out)
         self.assertIn("STALE exception socks-dl-instructions", out.getvalue())
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "e.json"
+            path.write_text(json.dumps({"exceptions": [exception("socks-dl-instructions")]}))
+            result = GATE.evaluate(archive(), CONTRACT, path, None, require_release=True)
+        self.assertFalse(result["ok"])
 
     def test_release_evidence_refuses_a_diagnostic_archive(self):
         data = archive()
@@ -296,6 +350,99 @@ class Verdicts(unittest.TestCase):
         lines = out.getvalue().splitlines()
         self.assertTrue(lines[0].startswith("FAIL socks-dl-instructions"))
         self.assertTrue(lines[-1].startswith("release: "))
+
+
+class GateRowsNeedTheirInputs(unittest.TestCase):
+    def test_gate_row_without_copy_or_reference_is_missing(self):
+        contract = copy.deepcopy(CONTRACT)
+        contract["classes"]["recorded"] = {"mode": "gate", "floorPercent": 2, "capPercent": 5}
+        data = archive(**{"freedom-held-per-flow-mobile": {"cand": [214.0] * 3, "prev": [21.4] * 3}})
+        verdict = by_id(evaluate(data, contract))["freedom-held-per-flow-mobile"]
+        self.assertEqual(verdict["status"], "MISSING")
+        self.assertIn("no A/A control", verdict["message"])
+        contract["families"][3]["engines"] = ["cand", "copy"]
+        data = archive(**{"freedom-held-per-flow-mobile": {"cand": [214.0] * 3, "copy": [214.0] * 3}})
+        verdict = by_id(evaluate(data, contract))["freedom-held-per-flow-mobile"]
+        self.assertIn("no reference", verdict["message"])
+
+
+class ContractValidation(unittest.TestCase):
+    def refuse(self, change, message):
+        contract = copy.deepcopy(CONTRACT)
+        change(contract)
+        with self.assertRaisesRegex(GATE.GateError, message):
+            evaluate(archive(), contract)
+
+    def test_direction_class_and_overrides(self):
+        self.refuse(lambda c: c["families"][0].update(better="Lower"), "better must be")
+        self.refuse(lambda c: c.update(rowOverrides={"no-such-row": {"factor": 5}}), "names no row")
+        self.refuse(lambda c: c.update(rowOverrides={"socks-dl-instructions": {"class": "nope"}}), "unknown class")
+        self.refuse(lambda c: c.update(rowOverrides={"socks-dl-instructions": {"engines": ["cand"]}}),
+                    "unknown keys")
+        self.refuse(lambda c: c["families"][0]["classes"].update(nope=["stream"]), "unknown class")
+        self.refuse(lambda c: c["families"][0].update(family="X"), "family must be")
+        self.refuse(lambda c: c.pop("release"), "release")
+
+    def test_factor_and_ceiling_are_positive_numbers_where_they_apply(self):
+        for factor in (0, -2, "5", float("inf"), True):
+            self.refuse(lambda c, f=factor: c.update(rowOverrides={"freedom-held-per-flow": {"factor": f}}),
+                        "positive finite")
+        self.refuse(lambda c: c.update(rowOverrides={"socks-dl-throughput": {"ceiling": 1000}}),
+                    "lower-is-better rows only")
+
+        def no_prev(c):
+            c["families"][2]["engines"] = ["cand", "copy", "anchor"]
+            c["rowOverrides"] = {"freedom-held-per-flow": {"factor": 100}}
+        self.refuse(no_prev, "needs the prev engine")
+        self.refuse(lambda c: c["classes"]["instr"].update(floorPercent="2"), "positive finite")
+        self.refuse(lambda c: c["classes"]["instr"].update(floorPercent=-100), "positive finite")
+
+    def test_factor_on_a_higher_is_better_row(self):
+        contract = copy.deepcopy(CONTRACT)
+        contract["rowOverrides"] = {"socks-dl-throughput": {"factor": 1}}
+        self.assertTrue(evaluate(archive(), contract)["ok"])  # 1800 >= 1 x 1700
+        contract["rowOverrides"] = {"socks-dl-throughput": {"factor": 2}}
+        verdict = by_id(evaluate(archive(), contract))["socks-dl-throughput"]
+        self.assertEqual(verdict["status"], "FAIL")
+        self.assertIn("misses the 2 x target of prev 1,700.0 (bound 3,400.0)", verdict["message"])
+
+
+class ArchiveValidation(unittest.TestCase):
+    def test_non_finite_and_huge_samples_and_xray_rounds(self):
+        rows = archive()["rows"]["vmess-dl-instructions"]
+        for value in (float("inf"), float("nan")):
+            with self.subTest(value=value), self.assertRaisesRegex(GATE.GateError, "positive finite"):
+                evaluate(archive(**{"vmess-dl-instructions": {**rows, "xray": [value] * 5}}))
+        verdict = by_id(evaluate(archive(**{"vmess-dl-instructions": {**rows, "xray": [4700.0]}})))
+        self.assertIn("fewer than 5 rounds for xray", verdict["vmess-dl-instructions"]["message"])
+        # No metric comes near 1e12 (instructions per round trip are about 3e5).
+        with self.assertRaisesRegex(GATE.GateError, "positive finite"):
+            evaluate(archive(**{"vmess-dl-instructions": {**rows, "xray": [1e300] * 5}}))
+
+    def test_shapes_become_errors(self):
+        for change, message in [
+                (lambda d: d["rows"].update({"socks-dl-instructions": [1, 2, 3]}), "must be an object"),
+                (lambda d: d["rows"]["socks-dl-instructions"].update(cand=5000), "list of positive"),
+                (lambda d: d["rows"]["socks-dl-instructions"].update(cand=[True] * 5), "list of positive"),
+                (lambda d: d["rows"]["socks-dl-instructions"].update(ghost=[1.0]), "unknown engine"),
+                (lambda d: d.update(rows=None), "must be an object"),
+                (lambda d: d.update(schemaVersion=True), "schemaVersion must be 1")]:
+            data = archive()
+            change(data)
+            with self.subTest(message=message), self.assertRaisesRegex(GATE.GateError, message):
+                evaluate(data)
+        with self.assertRaisesRegex(GATE.GateError, "archive must be an object"):
+            evaluate([])
+
+    def test_main_reports_errors_without_a_traceback(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "a.json"
+            for raw in ("[]", '{"schemaVersion": 1, "scope": "release", "rows": {"x": Infinity}}', "not json"):
+                path.write_text(raw)
+                err = io.StringIO()
+                with contextlib.redirect_stderr(err):
+                    self.assertEqual(GATE.main([str(path)]), 1)
+                self.assertTrue(err.getvalue().startswith("error: "), err.getvalue())
 
 
 if __name__ == "__main__":

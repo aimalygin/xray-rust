@@ -1,5 +1,6 @@
 {
   "schemaVersion": 1,
+  "release": "0.12.0",
   "comment": "The v012 performance contract. check-perf-gate.py expands the families into rows. A class in mode gate needs floorPercent and capPercent; every class stays in record until the first A/A campaign sets its numbers (docs/v012-release-evidence.md once written).",
   "engines": {
     "cand": "the candidate",
