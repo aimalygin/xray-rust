@@ -1,0 +1,106 @@
+#!/usr/bin/env python3
+"""Validate v0.12 evidence; prior release exceptions never satisfy this gate.
+
+The device part is v0.11's contract until the 0.12 release page sets its own
+scenarios. The performance part replaces 0.11's release comparison and its
+three measurements against Xray-core with the "perf-gate" artifact: the
+archive run-perf-gate.py writes, judged here with the repository's contract
+and exceptions (scripts/perf-gate-contract.json, perf-gate-exceptions.json),
+never with numbers carried by the archive. It must be a release-scope run of
+this candidate against this contract, and every row behind the Xray-core
+client must be named in known-limitations.
+"""
+import hashlib
+import importlib.util
+import json
+import sys
+import tempfile
+import zipfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def module(name, filename):
+    spec = importlib.util.spec_from_file_location(name, ROOT / "scripts" / filename)
+    assert spec and spec.loader
+    result = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(result)
+    return result
+
+
+V011 = module("v011_evidence", "check-v011-release-evidence.py")
+GATE = module("check_perf_gate", "check-perf-gate.py")
+COMMON = V011.COMMON
+CONTRACT = ROOT / "scripts" / "perf-gate-contract.json"
+EXCEPTIONS = ROOT / "scripts" / "perf-gate-exceptions.json"
+MAX_PERF_GATE_BYTES = 4 * 1024 * 1024
+
+
+class V012Policy(V011.V011Policy):
+    label = "v0.12"
+    performance_artifacts = COMMON.REQUIRED_PERFORMANCE_ARTIFACTS | {"known-limitations", "perf-gate"}
+    measurement_comparisons = COMMON.MEASUREMENT_COMPARISONS
+
+
+POLICY = V012Policy()
+
+
+def validate_perf_gate(data: bytes, revision: str, tree: str, limitations: bytes) -> dict:
+    if len(data) > MAX_PERF_GATE_BYTES:
+        COMMON.fail("perf-gate exceeds 4 MiB")
+    try:
+        archive = json.loads(data, object_pairs_hook=COMMON.reject_duplicate_keys)
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        COMMON.fail(f"invalid perf-gate: {error}")
+    archive = COMMON.require_object(archive, "perf-gate")
+    COMMON.require_fields(archive, {"schemaVersion", "scope", "candidate", "contract_sha256", "rows"}, "perf-gate")
+    if archive["schemaVersion"] != 1:
+        COMMON.fail("perf-gate.schemaVersion must be 1")
+    if archive["candidate"] != {"revision": revision, "tree": tree}:
+        COMMON.fail("perf-gate.candidate does not match the release commit and tree")
+    if archive["contract_sha256"] != hashlib.sha256(CONTRACT.read_bytes()).hexdigest():
+        COMMON.fail("perf-gate was collected against another contract")
+    try:
+        limitations.decode()
+    except UnicodeDecodeError:
+        COMMON.fail("known-limitations must be UTF-8 text")
+    with tempfile.TemporaryDirectory() as directory:
+        known = Path(directory) / "known-limitations.txt"
+        known.write_bytes(limitations)
+        try:
+            result = GATE.evaluate(archive, json.loads(CONTRACT.read_text()), EXCEPTIONS, known,
+                                   require_release=True)
+        except GATE.GateError as error:
+            COMMON.fail(f"perf-gate: {error}")
+    if result["failed"]:
+        COMMON.fail("perf-gate: " + "; ".join(v["message"] for v in result["failed"][:5]))
+    if result["undisclosed"]:
+        COMMON.fail("known-limitations does not name rows behind Xray-core: " + ", ".join(result["undisclosed"]))
+    return result
+
+
+def validate_archive(path: Path, revision: str, tree: str) -> None:
+    COMMON.validate_archive(path, revision, tree, POLICY)
+    with zipfile.ZipFile(path) as archive:
+        manifest = json.loads(archive.read("manifest.json"))
+        paths = {item["kind"]: item["path"] for item in manifest["performance"]["artifacts"]}
+        validate_perf_gate(archive.read(paths["perf-gate"]), revision, tree,
+                           archive.read(paths["known-limitations"]))
+
+
+def main() -> int:
+    if len(sys.argv) != 4:
+        print(f"usage: {sys.argv[0]} <evidence.zip> <expected-revision> <expected-tree>", file=sys.stderr)
+        return 2
+    try:
+        validate_archive(Path(sys.argv[1]), sys.argv[2], sys.argv[3])
+    except (OSError, ValueError, COMMON.ValidationError, zipfile.BadZipFile) as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 1
+    print(f"v0.12 evidence validated for {sys.argv[2]}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

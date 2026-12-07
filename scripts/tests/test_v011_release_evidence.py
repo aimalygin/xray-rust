@@ -113,9 +113,11 @@ class V011ReleaseEvidenceTests(unittest.TestCase):
         # The older profiles keep their versions.
         self.assertEqual(self.profile("0.10.1"), (0, "v010"))
         self.assertEqual(self.profile("0.9.1"), (0, "v09"))
+        # 0.12 has its own profile; it never falls back to this one.
+        self.assertEqual(self.profile("0.12.0"), (0, "v012"))
         # "0.1" is a prefix of "0.11": neither it nor a longer minor may match.
         for version in ["0.1.1", "v0.1.11", "0.110.0", "0.111.0", "0.11", "0.11.", "0.11.01",
-                        "v0.11.0-rc.0", "0.12.0", "v1.0.0", "1.11.0", "00.11.0", "0.11.0 ", "0.11.0/../x"]:
+                        "v0.11.0-rc.0", "v1.0.0", "1.11.0", "00.11.0", "0.11.0 ", "0.11.0/../x"]:
             self.assertNotEqual(self.profile(version)[0], 0, version)
 
     def test_release_boundary_dispatches_0_11_to_this_policy(self):

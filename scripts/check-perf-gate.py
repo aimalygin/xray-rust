@@ -24,7 +24,7 @@ from the repository, never from the archive. For each row:
   (release evidence requires scope "release": --require-release);
 - a row run against the Xray-core client is behind it when worse by more
   than the row's limit; such rows must be named in the known-limitations text
-  when one is given (disclosure); without a threshold they are only printed.
+  when one is given (disclosure); outside mode gate they are only printed.
 
 Exit status: 0 nothing failed, 1 something failed or the inputs are invalid.
 """
@@ -191,10 +191,10 @@ def judge(row, samples, klass, scope, min_rounds, exception):
         ratio = paired_ratio(samples["cand"], samples["xray"])
         behind = (ratio - 1) * 100 if row["better"] == "lower" else (1 - ratio) * 100
         out["xray_ratio"] = ratio * 100
-        if limit is None:
-            out["would_disclose"] = behind > 0
-        else:
+        if klass["mode"] == "gate" and limit is not None:
             out["disclose"] = behind > limit
+        else:
+            out["would_disclose"] = behind > (limit or 0)
     binding = explicit + (noise if klass["mode"] == "gate" else [])
     if binding:
         status, message = binding[0]

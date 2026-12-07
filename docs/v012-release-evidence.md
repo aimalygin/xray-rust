@@ -1,0 +1,148 @@
+# v0.12 evidence collection: the performance gate
+
+Status: the collector, the contract and the checker exist. **No campaign has
+run yet**, and every class of the contract is in mode `record` until the first
+A/A campaign sets its numbers (below). The device part of the v0.12 profile is
+0.11's until the 0.12 release page sets its own scenarios.
+
+0.12 replaces two parts of the 0.11 evidence: the release comparison against the
+previous release (`run-v011-release-comparison.py`), and the three measurements
+against Xray-core (`run-v08-protocol-comparison.py --suite v011`). Both
+measured too little to see slow growth:
+
+- memory was the sampled peak RSS of one flow. Most of what grew between 0.9
+  and 0.11 was clean code pages, which RSS counts and the iOS footprint does not;
+- each release was compared with the one before it, so a budget of 110 % allowed
+  10 % more every release, and a regression only had to be named;
+- every release compared a different set of protocols with Xray-core's client.
+
+## What the campaign measures
+
+One campaign on the release Mac runs five clients ("engines"), in an order that
+rotates every round:
+
+| engine | what it is |
+| --- | --- |
+| `cand` | the candidate |
+| `copy` | a byte-identical copy of the candidate: the A/A control that measures the noise of this campaign |
+| `anchor` | a build of the published `v0.9.0` tag |
+| `prev` | a build of the published `v0.11.0` tag |
+| `xray` | the pinned Xray-core v26.11.9 client |
+
+Each round starts a fresh pinned Xray-core server with fresh keys.
+
+**Throughput and CPU (family T)**, one SOCKS flow per case, 5 rounds:
+
+- protocols: socks, Shadowsocks AEAD, Shadowsocks 2022, VMess, Trojan, VLESS
+  with REALITY, XHTTP over HTTP/1.1, HTTP/2 and HTTP/3, Hysteria2, WireGuard,
+  mKCP and MASQUE as the device fixtures configure them; VLESS over WebSocket
+  and over gRPC with TLS for instructions only;
+- download and upload: instructions per GiB and MiB/s;
+- full duplex: MiB/s, peak footprint, instructions (recorded);
+- 1000 TCP echoes of 1 KiB: p95 (recorded for XHTTP over HTTP/1.1 and mKCP,
+  whose latency is a pacing constant);
+- 1000 UDP echoes of 1200 bytes: instructions per round trip.
+
+The harness reads the client's exact counters around the transfer window
+(`"counters": true` in a `protocol-run` request): instructions, cycles, system
+calls, context switches, footprint and its lifetime peak, and the time spent on
+each class of core.
+
+**Memory (family M)**, 3 rounds, read from outside the process
+(`proc_pid_rusage` footprint and lifetime peak; live heap by `heap -s`):
+
+- idle: a typical client config (SOCKS and HTTP inbounds, a REALITY outbound,
+  routing and DNS), 5 s after start;
+- held flows: 100, then 1000 idle flows in one process, SOCKS to freedom and
+  SOCKS to VLESS over TLS; footprint per flow at 1000;
+- bursts, then the flows held open 15 s: freedom 48 × 256 MiB down; XHTTP H2
+  packet-up 1 × 256 MiB up with the real `scMaxEachPostBytes` default; Hysteria2
+  8 × 64 MiB up; WireGuard 8 × 16 MiB up. Peak footprint and live heap;
+- the held freedom flows and the bursts again with `XRAY_TUN_PROFILE=mobile`, for
+  `cand` and `prev` (recorded: 0.9.0 has no such memory class).
+
+Footprint 15 s after a burst's flows close is recorded, not judged: the
+macOS allocator returns freed pages late and at random.
+
+The contract (`scripts/perf-gate-contract.json`) lists every row, its class and
+its reference. Linux records and gates nothing in 0.12.
+
+## The command
+
+```bash
+python3 scripts/run-perf-gate.py --campaign <dir> --build \
+  --reference <pinned xray> --go <go tool> --output <new dir>
+```
+
+`--build` makes the four isolated builds (`build-isolated-release.py`: the
+candidate, v0.9.0, v0.11.0 and the candidate's `xray-bench`) when the campaign
+directory lacks them. `--go` names the `go` tool that reads the reference's
+build identity. The run refuses to start beside a compiler or a leaked engine.
+It writes `perf-gate.json` and prints the checker's verdicts. The archive is
+`release` scope only for a complete run (every row, the contract's rounds,
+1000 held flows, no `--smoke`); anything else is `diagnostic` and is never
+release evidence. A complete campaign takes about 2 h 15 min of a quiet Mac
+(estimate: T 5 rounds of about 13 min, M 3 rounds of about 22 min).
+
+`--family`, `--protocol`, `--traffic`, `--rounds`, `--held-flows`, `--smoke`
+and `--keep-going` exist for diagnosis.
+
+## How a row is judged
+
+`python3 scripts/check-perf-gate.py <perf-gate.json>` (the collector runs it):
+
+- The reference of a row is the better of `anchor` and `prev`. Total drift from
+  0.9.0 is bounded by one threshold, and an improvement since 0.9.0 cannot be
+  given back at once. A row 0.9.0 cannot run (mKCP, MASQUE) is judged against
+  `prev` alone.
+- A/A = |median(copy) / median(cand) − 1|. A row fails when the candidate is
+  worse than its reference by more than max(floor, 2 × A/A). An A/A above the
+  class cap marks it noisy (re-run) unless the candidate is better by more than
+  2 × A/A.
+- A class in mode `record` prints what it would say; a class in mode `gate`
+  fails the run. A `gate` class without a floor and a cap is refused.
+- A row may carry a factor N (at most 1/N of `prev`: the release's "several
+  times better") or an absolute ceiling. Both bind in every mode.
+- A row the contract names but the archive lacks fails.
+- A row behind Xray-core's client by more than its limit, in a `gate` class,
+  must be named in the release's known limitations.
+
+The v0.12 evidence checker (`check-v012-release-evidence.py`) runs the same
+checker on the archive's `perf-gate` artifact. It uses the repository's contract
+and exceptions, never numbers from the archive, and requires `release` scope,
+this candidate and this contract.
+
+## A failing row
+
+1. Re-measure it once with 10 rounds
+   (`--family T --protocol P --traffic X --rounds 10`, or `--family M`).
+   A second failure is a regression.
+2. Fix it, or record an exception in `scripts/perf-gate-exceptions.json`: the
+   row id, the reason, the pull request or decision it refers to, and who
+   decided. The checker prints an exception whose row no longer fails as stale.
+
+## Setting thresholds from an A/A campaign
+
+Before the first release campaign, run the same command on `main` while the
+Mac is quiet. For each class, take the largest A/A median seen on its rows; set
+`floorPercent` to at least that, `capPercent` to the A/A beyond which a
+campaign is too noisy to judge, and the mode to `gate`. Set each burst row's
+`ceiling` (live heap, KiB) from the measured post-fix level plus that margin.
+Today's proposals, from earlier scratch measurements with other drivers, sit
+in the contract as `record` classes: instructions on TCP streams 2 % / 3 %,
+on QUIC 2 % / 5 %, footprint per held flow 2 % / 1 %.
+
+## What the gate does not catch
+
+- Changes smaller than a threshold (e.g. about 90 KiB more per active
+  download is a few percent of a one-flow peak).
+- The phone: TUN path, Android RSS, the iOS footprint itself. This is the host
+  footprint only, and the 0.9.0 anchor lacks the CLI's chained fixups (about
+  0.5 MiB at idle).
+- Linux-only code such as splice.
+- Mux, HTTPUpgrade, the speed and memory of VLESS over WebSocket and gRPC
+  (only their instructions are measured), connection setup, lossy or
+  high-latency paths (everything runs on loopback).
+- Freed pages the allocator has not returned.
+- Defects present in both 0.9.0 and 0.11.0 that no ceiling or Xray-core
+  comparison covers.

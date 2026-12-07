@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # Output is a fixed allowlisted artifact/workflow prefix, safe to use in CI.
-[[ "${1:-}" =~ ^v?0\.(6|7|8|9|10|11)\.(0|[1-9][0-9]*)(-rc\.[1-9][0-9]*)?$ ]] || {
+[[ "${1:-}" =~ ^v?0\.(6|7|8|9|10|11|12)\.(0|[1-9][0-9]*)(-rc\.[1-9][0-9]*)?$ ]] || {
   echo "unsupported release evidence version: ${1:-missing}" >&2; exit 1;
 }
 case "${1:-}" in
@@ -12,5 +12,6 @@ case "${1:-}" in
   0.9.*|v0.9.*) echo v09 ;;
   0.10.*|v0.10.*) echo v010 ;;
   0.11.*|v0.11.*) echo v011 ;;
+  0.12.*|v0.12.*) echo v012 ;;
   *) echo "unsupported release evidence version: ${1:-missing}" >&2; exit 1 ;;
 esac
