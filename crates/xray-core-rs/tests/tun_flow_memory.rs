@@ -348,16 +348,41 @@ const OPEN_UDP_FLOW_HEAP_LIMIT: isize = 24 * 1024;
 
 #[test]
 fn open_tun_udp_flow_heap() {
-    let per_flow = measure_open_udp_flows();
+    let per_flow = measure_open_udp_flows(Outbound::Freedom);
     assert!(
         per_flow <= OPEN_UDP_FLOW_HEAP_LIMIT,
         "an open TUN UDP flow holds {per_flow} bytes of heap"
     );
 }
 
-/// Heap the runtime gains per UDP flow through the freedom outbound, once each
-/// flow has carried one datagram each way and stays open.
-fn measure_open_udp_flows() -> isize {
+/// Upper bound for an open TUN UDP flow through a Shadowsocks outbound. It
+/// measured 78.4 KiB while the session kept a 64 KiB receive buffer, and
+/// 14.3 KiB, as a freedom flow does, with each datagram read on the stack of
+/// the poll that receives it.
+const OPEN_SHADOWSOCKS_UDP_FLOW_HEAP_LIMIT: isize = 24 * 1024;
+
+#[test]
+fn open_tun_udp_flow_heap_through_shadowsocks() {
+    let per_flow = measure_open_udp_flows(Outbound::Shadowsocks);
+    assert!(
+        per_flow <= OPEN_SHADOWSOCKS_UDP_FLOW_HEAP_LIMIT,
+        "an open TUN UDP flow through Shadowsocks holds {per_flow} bytes of heap"
+    );
+}
+
+#[derive(Clone, Copy)]
+enum Outbound {
+    Freedom,
+    Shadowsocks,
+}
+
+const SHADOWSOCKS_PASSWORD: &str = "synthetic-tun-memory";
+
+/// Heap the runtime gains per UDP flow through `outbound`, once each flow has
+/// carried one datagram each way and stays open. Through Shadowsocks the
+/// echo server answers as a Shadowsocks server would, under the classic
+/// AEAD method, whose packets read the same both ways.
+fn measure_open_udp_flows(outbound: Outbound) -> isize {
     let _measuring = MEASURING.lock().unwrap_or_else(PoisonError::into_inner);
     let flows: usize = std::env::var("TUN_MEMORY_FLOWS")
         .ok()
@@ -374,18 +399,41 @@ fn measure_open_udp_flows() -> isize {
         let SocketAddr::V4(target) = server.local_addr().unwrap() else {
             unreachable!()
         };
+        let decoded = Arc::new(AtomicUsize::new(0));
+        let decoded_by_echo = Arc::clone(&decoded);
         let echo = tokio::spawn(async move {
-            let mut buffer = [0; 64];
+            let mut buffer = [0; 2048];
             loop {
                 let Ok((read, peer)) = server.recv_from(&mut buffer).await else {
                     return;
                 };
-                let _ = server.send_to(&buffer[..read], peer).await;
+                let reply = match outbound {
+                    Outbound::Freedom => buffer[..read].to_vec(),
+                    Outbound::Shadowsocks => {
+                        let method =
+                            xray_proxy::shadowsocks::Method::new("aes-128-gcm", SHADOWSOCKS_PASSWORD)
+                                .unwrap();
+                        let mut codec = xray_proxy::shadowsocks::UdpSession::new(&method).unwrap();
+                        let Ok((target, payload)) = codec.decode(&buffer[..read]) else {
+                            continue;
+                        };
+                        decoded_by_echo.fetch_add(1, Ordering::Relaxed);
+                        codec.encode(&target, &payload).unwrap()
+                    }
+                };
+                let _ = server.send_to(&reply, peer).await;
             }
         });
-        let config = parse_xray_json(
-            r#"{"inbounds":[{"protocol":"tun"}],"outbounds":[{"protocol":"freedom"}]}"#,
-        )
+        let outbound_json = match outbound {
+            Outbound::Freedom => r#"{"protocol":"freedom"}"#.to_owned(),
+            Outbound::Shadowsocks => format!(
+                r#"{{"protocol":"shadowsocks","settings":{{"address":"127.0.0.1","port":{},"method":"aes-128-gcm","password":"{SHADOWSOCKS_PASSWORD}"}}}}"#,
+                target.port()
+            ),
+        };
+        let config = parse_xray_json(&format!(
+            r#"{{"inbounds":[{{"protocol":"tun"}}],"outbounds":[{outbound_json}]}}"#
+        ))
         .unwrap();
         let mut core = Core::with_tun_runtime_options(
             config.config,
@@ -411,6 +459,10 @@ fn measure_open_udp_flows() -> isize {
         let after = live_bytes();
         let stats = core.tun().stats().await;
         assert_eq!(stats.active_udp_flows, flows as u64, "{stats:?}");
+        if matches!(outbound, Outbound::Shadowsocks) {
+            // Every flow's datagram went through the Shadowsocks outbound.
+            assert_eq!(decoded.load(Ordering::Relaxed), flows);
+        }
 
         core.stop().await.unwrap();
         echo.abort();
