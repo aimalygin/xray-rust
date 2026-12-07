@@ -445,7 +445,7 @@ pub enum UdpOutbound {
     Wireguard(WireguardOutbound),
     Masque(MasqueOutbound),
     /// An outbound whose UDP rides its own stream, under `dialerProxy`;
-    /// [`Self::into_flow`] opens it.
+    /// `UdpOutbound::into_flow` opens it.
     Chained {
         outbound: Box<UdpOutbound>,
         proxy: Box<TcpOutbound>,
@@ -470,10 +470,14 @@ impl UdpOutbound {
     }
 
     /// The carrier a UDP flow to `target` opens a stream of its own on: a
-    /// stream outbound whose flow no Mux.Cool connection takes.
+    /// stream outbound whose flow no Mux.Cool or `testpre` connection takes.
     fn own_stream_carrier(&self, target: &Target) -> Option<&StreamCarrier> {
         match self {
-            Self::Vless(vless) if !vless.udp_uses_mux(target) => Some(vless.carrier()),
+            Self::Vless(vless)
+                if !vless.udp_uses_mux(target) && vless.payload.pre_connections.is_none() =>
+            {
+                Some(vless.carrier())
+            }
             Self::Trojan(trojan) if !trojan.udp_uses_mux(target) => Some(trojan.carrier()),
             Self::Vmess(vmess) if !vmess.udp_uses_mux(target) => Some(vmess.carrier()),
             _ => None,
@@ -532,6 +536,12 @@ impl UdpOutbound {
                             .await
                             .map(|hold| hold.is_some())
                     }
+                    // The chain dials for this flow alone, so a refusal
+                    // further down still applies.
+                    Some(carrier) if carrier.opens_a_connection_per_stream() => proxy
+                        .reverse_refusal(resolver, dialer)
+                        .await
+                        .map(|hold| hold.is_some()),
                     _ => Ok(false),
                 };
             }
@@ -13290,7 +13300,8 @@ mod reverse_chain_tests {
         for (name, outbounds, expected) in cases {
             let (outbound, udp) = compile_all(Value::Array(outbounds));
             assert_eq!(refused(&outbound).await, expected, "{name}");
-            // UDP meets only the folded fragment, chains carrying no UDP.
+            // UDP riding the outbound's own stream meets the chain as its TCP
+            // does: Mux.Cool, `testpre` and gRPC are left alike.
             let udp_refused = match udp {
                 Some(udp) => udp
                     .reverse_refused(
@@ -13302,7 +13313,7 @@ mod reverse_chain_tests {
                     .expect("check UDP"),
                 None => false,
             };
-            assert_eq!(udp_refused, name == "a folded fragment", "{name}: UDP");
+            assert_eq!(udp_refused, expected, "{name}: UDP");
         }
     }
 
