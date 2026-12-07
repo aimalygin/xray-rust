@@ -59,6 +59,13 @@ impl TrojanOutbound {
             m.join().await;
         }
     }
+    /// Whether a UDP flow to `target` may share its session with the
+    /// client port's other destinations: every datagram names its own, but
+    /// a Mux.Cool child is opened for one.
+    pub(crate) fn udp_full_cone(&self, target: &Target) -> bool {
+        matches!(self.mux_pool(target), Ok(None))
+    }
+
     fn mux_pool(&self, target: &Target) -> Result<Option<&super::mux::Pool>, CoreError> {
         self.0.mux.as_ref().map_or(Ok(None), |m| m.pool(target))
     }

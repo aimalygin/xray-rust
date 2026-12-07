@@ -49,6 +49,13 @@ impl Shadowsocks2022Outbound {
             m.join().await;
         }
     }
+    /// Whether a UDP flow to `target` may share its session with the
+    /// client port's other destinations: every datagram names its own, but
+    /// a Mux.Cool child is opened for one.
+    pub(crate) fn udp_full_cone(&self, target: &Target) -> bool {
+        matches!(self.mux_pool(target), Ok(None))
+    }
+
     fn mux_pool(&self, target: &Target) -> Result<Option<&super::mux::Pool>, CoreError> {
         self.0.mux.as_ref().map_or(Ok(None), |m| m.pool(target))
     }
@@ -361,18 +368,19 @@ mod tests {
             drop(input);
             let mut rejected = Vec::new();
             datagram::relay_udp(
-                session,
+                &session,
                 &target,
                 ingress.into(),
                 Bytes::from(vec![0; max + 1]),
                 &crate::connection::ConnectionTraffic::default(),
                 std::time::Duration::from_secs(1),
                 None,
-                |payload: Bytes, max_payload| {
+                |_, payload: Bytes, max_payload| {
                     rejected.push((payload.len(), max_payload));
                     async {}
                 },
-                |_, _| async { Ok(()) },
+                |_, _, _| async { Ok(()) },
+                &|_| {},
             )
             .await
             .unwrap();

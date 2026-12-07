@@ -17,6 +17,31 @@ pub(super) async fn bridge(
     connection: ConnectionLease,
     mut connection_close: watch::Receiver<bool>,
 ) {
+    // A full-cone flow shares its client port's session on this outbound,
+    // or opens it.
+    let cone_node = if outbound.full_cone(&target) {
+        udp_cone_node(node, 0)
+    } else {
+        0
+    };
+    let (first_payload, from_stack) = if cone_node != 0 {
+        let led = Box::pin(lead_or_join_udp_leg(
+            &context,
+            key,
+            generation,
+            cone_node,
+            crate::udp_cone::Dial::Target(target.clone()),
+            first_payload,
+            from_stack,
+        ))
+        .await;
+        match led {
+            Some(led) => led,
+            None => return,
+        }
+    } else {
+        (first_payload, from_stack)
+    };
     let traffic = connection.traffic();
     {
         let flow = async {
@@ -27,7 +52,7 @@ pub(super) async fn bridge(
                 context.dns_resolver.as_ref(),
                 context.bootstrap_dns_resolver(),
                 &context.transport_dialer,
-                udp_flow_global_id(key),
+                udp_flow_global_id(key, cone_node, cone_node != 0),
             )
             .await
             .inspect_err(|error| {
@@ -43,32 +68,42 @@ pub(super) async fn bridge(
                 crate::debug_log::udp_outbound_label(&outbound),
             );
             crate::outbound::datagram::relay_udp(
-                session,
+                &session,
                 &target,
                 from_stack,
                 first_payload,
                 &traffic,
                 UDP_IDLE_TIMEOUT,
                 Some(&context.tun),
-                |payload: Bytes, max_payload| {
+                |joined, payload: Bytes, max_payload| {
                     let context = &context;
+                    let key = joined_flow_key(key, joined);
                     async move {
                         reject_oversize_udp_datagram(context, key, &payload, max_payload).await;
                     }
                 },
-                |_source, payload| {
+                |cone, source, payload| {
                     let stack = &context.stack_tx;
+                    // A reply that may name a peer the app knows by a fake
+                    // address is dropped.
+                    let event = udp_reply_source(key, &target, cone, Some(&source)).map(|source| {
+                        StackEvent::UdpDatagram {
+                            client: key.client.into_endpoint(),
+                            source,
+                            payload,
+                        }
+                    });
                     async move {
+                        let Some(event) = event else {
+                            return Ok(());
+                        };
                         stack
-                            .send(StackEvent::UdpDatagram {
-                                client: key.client.into_endpoint(),
-                                source: key.target.into_endpoint(),
-                                payload,
-                            })
+                            .send(event)
                             .await
                             .map_err(|_| std::io::Error::other("TUN stack closed"))
                     }
                 },
+                &|original| forget_udp_destination(&context, key.client, original),
             )
             .await
         };

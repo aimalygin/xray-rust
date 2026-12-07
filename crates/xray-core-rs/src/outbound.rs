@@ -489,6 +489,23 @@ impl UdpOutbound {
         Ok((*outbound, Some(chained)))
     }
 
+    /// Whether a UDP flow to `target` may share one leg, a socket or a
+    /// session, with the other destinations of its client port that route to
+    /// the same outbound; see [`crate::udp_cone`].
+    pub(crate) fn full_cone(&self, target: &Target) -> bool {
+        match self {
+            Self::Freedom(freedom) => freedom.udp_full_cone(),
+            Self::Vless(vless) => vless.udp_full_cone(target),
+            Self::Trojan(trojan) => trojan.udp_full_cone(target),
+            Self::Vmess(vmess) => vmess.udp_full_cone(target),
+            Self::Shadowsocks2022(shadowsocks) => shadowsocks.udp_full_cone(target),
+            Self::Socks(_) | Self::Hysteria(_) => true,
+            // A connected socket in the stack, to one peer.
+            Self::Wireguard(_) | Self::Masque(_) => false,
+            Self::Chained { outbound, .. } => outbound.full_cone(target),
+        }
+    }
+
     /// The carrier a UDP flow to `target` opens a stream of its own on: a
     /// stream outbound whose flow no Mux.Cool or `testpre` connection takes.
     fn own_stream_carrier(&self, target: &Target) -> Option<&StreamCarrier> {
@@ -875,6 +892,23 @@ impl VlessTcpOutbound {
         }
     }
 
+    /// Whether a UDP flow to `target` may share its session with the
+    /// client port's other destinations: on its own XUDP stream, whose
+    /// frames name each datagram's address, and not on a Mux.Cool child or
+    /// native UDP, which have one destination, nor for the UDP/443 that
+    /// Vision refuses.
+    pub(crate) fn udp_full_cone(&self, target: &Target) -> bool {
+        match self.mux_pool(target) {
+            Ok(Some(_)) => false,
+            Ok(None) => {
+                let vision = validate_outbound_flow(self).is_ok_and(|flow| flow.uses_vision());
+                (vision || should_use_xudp_for_udp_target(target))
+                    && !(is_udp443_target(target) && self.blocks_udp443())
+            }
+            Err(_) => false,
+        }
+    }
+
     fn mux_pool(&self, target: &Target) -> Result<Option<&mux::Pool>, CoreError> {
         self.payload
             .mux
@@ -1019,6 +1053,16 @@ impl FreedomOutbound {
         xray_transport::MaskedUdpSocket::connect(socket, target, masks, protector)
             .await
             .map(FreedomUdpSocket::Masked)
+    }
+
+    /// Whether this outbound's UDP flows from one client port may share one
+    /// socket: not when `redirect` sends them elsewhere, nor when the PROXY
+    /// header, noises or `finalmask.udp` go to each destination on its own.
+    pub(crate) fn udp_full_cone(&self) -> bool {
+        self.redirect.is_none()
+            && self.proxy_protocol.is_none()
+            && self.noises.is_none()
+            && self.udp_masks.is_none()
     }
 
     /// Whether `finalmask.udp` shapes this outbound's UDP flows.

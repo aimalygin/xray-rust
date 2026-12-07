@@ -2879,6 +2879,7 @@ dependencies = [
  "aes-gcm",
  "async-trait",
  "base64 0.23.1",
+ "blake3",
  "bytes",
  "futures-util",
  "hkdf",

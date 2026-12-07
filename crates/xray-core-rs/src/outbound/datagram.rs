@@ -313,13 +313,20 @@ pub(crate) fn log_oversize_udp_datagram(
 
 /// Shared flow loop; the inbound adapter owns shutdown/host-close cancellation.
 /// A datagram larger than the session's path is dropped on its own, as a
-/// router would, and handed to the adapter's `oversize` handler.
+/// router would, and handed to the adapter's `oversize` handler with the
+/// joined destination it was for, if any.
+///
+/// A TUN full-cone leg's queue also brings the destinations that join it
+/// and their datagrams (see [`crate::udp_cone`]): they go out on this
+/// session to where each is dialed, and `deliver` gets the leg's
+/// destinations to name each reply's sender by. `forget` hears of a joined
+/// destination the leg no longer keeps.
 #[expect(
     clippy::too_many_arguments,
     reason = "shared relay carries optional TUN telemetry and inbound delivery"
 )]
 pub(crate) async fn relay_udp<O, OFut, F, Fut>(
-    session: Session,
+    session: &Session,
     target: &Target,
     mut input: crate::udp_ingress::UdpIngress,
     first: bytes::Bytes,
@@ -328,20 +335,31 @@ pub(crate) async fn relay_udp<O, OFut, F, Fut>(
     tun: Option<&xray_tun::TunEndpoint>,
     mut oversize: O,
     mut deliver: F,
+    forget: &(dyn Fn(std::net::SocketAddr) + Sync),
 ) -> Result<(), CoreError>
 where
-    O: FnMut(bytes::Bytes, usize) -> OFut,
+    O: FnMut(Option<std::net::SocketAddr>, bytes::Bytes, usize) -> OFut,
     OFut: Future<Output = ()>,
-    F: FnMut(Target, bytes::Bytes) -> Fut,
+    F: FnMut(&crate::udp_cone::ConeDestinations, Target, bytes::Bytes) -> Fut,
     Fut: Future<Output = io::Result<()>>,
 {
+    use crate::udp_cone::{ConeDestinations, Dial};
+    use crate::udp_ingress::Ingress;
     let max_payload = session.max_payload(target);
-    let send = async |payload: &bytes::Bytes, oversize: &mut O| -> Result<(), CoreError> {
+    let send = async |to: &Target,
+                      joined: Option<std::net::SocketAddr>,
+                      payload: &bytes::Bytes,
+                      oversize: &mut O|
+           -> Result<(), CoreError> {
+        let max_payload = match joined {
+            None => max_payload,
+            Some(_) => session.max_payload(to),
+        };
         if payload.len() > max_payload {
-            oversize(payload.clone(), max_payload).await;
+            oversize(joined, payload.clone(), max_payload).await;
             return Ok(());
         }
-        session.send(target, payload).await.inspect_err(|_| {
+        session.send(to, payload).await.inspect_err(|_| {
             if let Some(tun) = tun {
                 tun.record_udp_remote_write_error();
             }
@@ -352,15 +370,29 @@ where
         traffic.record_uplink(payload.len() as u64);
         Ok(())
     };
-    send(&first, &mut oversize).await?;
+    let mut cone = ConeDestinations::default();
+    send(target, None, &first, &mut oversize).await?;
     let idle_deadline = tokio::time::sleep(idle);
     tokio::pin!(idle_deadline);
     loop {
         tokio::select! {
             _ = &mut idle_deadline => break,
-            payload = input.recv() => {
-                let Some(payload) = payload else { break; };
-                send(&payload, &mut oversize).await?;
+            item = input.recv_tagged() => {
+                let Some(item) = item else { break; };
+                match item {
+                    Ingress::Own(payload) => send(target, None, &payload, &mut oversize).await?,
+                    Ingress::To(original, payload) => match cone.dial(original) {
+                        Some(Dial::Target(to)) => {
+                            send(to, Some(original), &payload, &mut oversize).await?;
+                        }
+                        _ => forget(original),
+                    },
+                    Ingress::Join(joined) => {
+                        if let Some(evicted) = cone.join(*joined) {
+                            forget(evicted);
+                        }
+                    }
+                }
                 idle_deadline.as_mut().reset(tokio::time::Instant::now() + idle);
             }
             packet = session.recv() => {
@@ -369,7 +401,7 @@ where
                 } })?;
                 if let Some(tun) = tun { tun.record_udp_remote_read(packet.payload.len()); }
                 traffic.record_downlink(packet.payload.len() as u64);
-                deliver(packet.source, bytes::Bytes::from(packet.payload)).await?;
+                deliver(&cone, packet.source, bytes::Bytes::from(packet.payload)).await?;
                 idle_deadline.as_mut().reset(tokio::time::Instant::now() + idle);
             }
         }

@@ -37,7 +37,10 @@ impl Session {
         }
     }
     pub(super) async fn send(&self, target: &Target, payload: &[u8]) -> Result<(), CoreError> {
-        if target != &self.target || payload.is_empty() || payload.len() > mux::MAX_PAYLOAD {
+        // Each frame names its datagram's address, so one association
+        // carries every destination of its client port, as Xray-core's
+        // `PacketWriter` does.
+        if payload.is_empty() || payload.len() > mux::MAX_PAYLOAD {
             return Err(
                 io::Error::new(io::ErrorKind::InvalidInput, "invalid XUDP datagram").into(),
             );
