@@ -209,7 +209,7 @@ final class XrayPacketTunnelPumpTests: XCTestCase {
     func testFFIInfoReportsCurrentCapabilities() {
         let info = XrayCore.ffiInfo
 
-        XCTAssertEqual(info.version, XrayFFIVersion(major: 1, minor: 18))
+        XCTAssertEqual(info.version, XrayFFIVersion(major: 1, minor: 19))
         XCTAssertTrue(info.supports(.runtimeWorkerThreads))
         XCTAssertEqual(XrayFFICapabilities.runtimeWorkerThreads.rawValue, 1 << 31)
         XCTAssertTrue(info.supports(.hysteriaStreamLimits))
