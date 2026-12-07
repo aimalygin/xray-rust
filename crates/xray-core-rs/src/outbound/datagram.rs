@@ -318,8 +318,7 @@ pub(crate) fn log_oversize_udp_datagram(
 ///
 /// A TUN full-cone leg's queue also brings the datagrams of the destinations
 /// that joined it, each with its address, which it is dialed at: they go out
-/// on this session, and `deliver` hears whether any did. `forget` hears of a
-/// joined destination the leg no longer serves.
+/// on this session, and `deliver` hears whether any did.
 #[expect(
     clippy::too_many_arguments,
     reason = "shared relay carries optional TUN telemetry and inbound delivery"
@@ -334,7 +333,6 @@ pub(crate) async fn relay_udp<O, OFut, F, Fut>(
     tun: Option<&xray_tun::TunEndpoint>,
     mut oversize: O,
     mut deliver: F,
-    _forget: &(dyn Fn(std::net::SocketAddr) + Sync),
 ) -> Result<(), CoreError>
 where
     O: FnMut(Option<std::net::SocketAddr>, bytes::Bytes, usize) -> OFut,
@@ -379,6 +377,12 @@ where
             item = input.recv_tagged() => {
                 let Some(item) = item else { break; };
                 match item {
+                    // A datagram a session refuses whatever carries it, an
+                    // empty one, drops on a leg with several destinations;
+                    // a flow's session fails on it, as before. Any other
+                    // error is the carrier's and ends the leg.
+                    Ingress::Own(payload) | Ingress::To(_, payload)
+                        if several && payload.is_empty() => {}
                     Ingress::Own(payload) => send(target, None, &payload, &mut oversize).await?,
                     // A joined destination is dialed at the app's own address.
                     Ingress::To(original, payload) => {

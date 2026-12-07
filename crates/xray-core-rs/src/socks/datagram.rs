@@ -58,8 +58,6 @@ pub(super) async fn bridge(
                 let context = &context;
                 async move { context.deliver(&source, &payload).await }
             },
-            // A SOCKS flow has one destination: nothing joins it.
-            &|_| {},
         )
         .await
     };

@@ -380,7 +380,6 @@ mod tests {
                     async {}
                 },
                 |_, _, _| async { Ok(()) },
-                &|_| {},
             )
             .await
             .unwrap();

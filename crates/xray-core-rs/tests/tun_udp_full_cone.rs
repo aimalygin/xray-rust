@@ -287,3 +287,65 @@ async fn two_destinations_dialed_at_one_address_keep_their_own_replies() {
     .await
     .unwrap();
 }
+
+/// A send that fails for one destination of a leg with several, here to
+/// port 0, which no socket sends to, drops that datagram: the leg, its
+/// socket and its other destinations go on. A flow with one destination
+/// ends on it, as before.
+#[tokio::test]
+async fn one_destinations_send_error_leaves_the_others_of_its_port() {
+    timeout(Duration::from_secs(20), async {
+        let first = echo().await;
+        let second = echo().await;
+        let core =
+            start(r#"{"inbounds":[{"protocol":"tun"}],"outbounds":[{"protocol":"freedom"}]}"#)
+                .await;
+        let tun = core.tun();
+        let nowhere = SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0);
+        exchange(tun, 40006, first.addr, b"one").await;
+        exchange(tun, 40006, second.addr, b"two").await;
+        for _ in 0..3 {
+            tun.push_inbound(udp_packet(40006, nowhere, b"lost"))
+                .await
+                .unwrap();
+        }
+        exchange(tun, 40006, first.addr, b"three").await;
+        exchange(tun, 40006, second.addr, b"four").await;
+        let peers = first.peers.lock().unwrap().clone();
+        assert_eq!(peers.len(), 1, "{peers:?}");
+        assert_eq!(peers, *second.peers.lock().unwrap());
+        let stats = tun.stats().await;
+        assert!(stats.udp_remote_write_errors >= 1, "{stats:?}");
+        assert_eq!(stats.active_udp_flows, 1, "{stats:?}");
+
+        // Eight failures in a row, with nothing sent or received in between,
+        // end the leg: the path under its socket is gone.
+        for _ in 0..8 {
+            tun.push_inbound(udp_packet(40006, nowhere, b"lost"))
+                .await
+                .unwrap();
+            sleep(Duration::from_millis(5)).await;
+        }
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while tun.stats().await.active_udp_flows != 0 {
+            assert!(Instant::now() < deadline, "{:?}", tun.stats().await);
+            sleep(Duration::from_millis(5)).await;
+        }
+
+        // A port whose only destination fails ends its flow.
+        let errors = tun.stats().await.udp_remote_write_errors;
+        tun.push_inbound(udp_packet(40007, nowhere, b"lost"))
+            .await
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while tun.stats().await.udp_remote_write_errors == errors
+            || tun.stats().await.active_udp_flows != 0
+        {
+            assert!(Instant::now() < deadline, "{:?}", tun.stats().await);
+            sleep(Duration::from_millis(5)).await;
+        }
+        drop(core);
+    })
+    .await
+    .unwrap();
+}

@@ -104,7 +104,6 @@ pub(super) async fn bridge(
                             .map_err(|_| std::io::Error::other("TUN stack closed"))
                     }
                 },
-                &|original| forget_udp_destination(&context, key.client, original),
             )
             .await
         };

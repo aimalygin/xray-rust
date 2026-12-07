@@ -160,6 +160,10 @@ const TCP_FLOW_SUMMARY_MILESTONE_BYTES: u64 = 1024 * 1024;
 const UDP_SLOW_FLOW_THRESHOLD_MS: u64 = 500;
 const UDP_RESPONSE_GAP_THRESHOLD_MS: u64 = 500;
 const UDP_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
+/// How many sends in a row a full-cone leg with several destinations may
+/// fail, with no send and no receive succeeding in between, before it ends:
+/// the path under its socket is gone, and a new leg finds the new one.
+const UDP_LEG_MAX_SEND_FAILURES: u8 = 8;
 /// The most destinations one TUN client port holds.
 const UDP_PORT_MAX_DESTINATIONS: usize = 64;
 
@@ -6324,6 +6328,7 @@ async fn bridge_udp_freedom_flow_loop<T>(
     let response_source = key.target.into_endpoint();
     // Whether a destination joined this leg.
     let mut several = false;
+    let mut send_failures = 0u8;
     let mut masked_buffer = Vec::new();
     let first_payload_len = first_payload.len();
     let first_sent = tokio::select! {
@@ -6360,18 +6365,34 @@ async fn bridge_udp_freedom_flow_loop<T>(
                     break;
                 };
                 // A joined destination is dialed at the app's own address.
-                let (payload, to) = match item {
-                    Ingress::Own(payload) => (payload, target_addr),
+                let (payload, joined) = match item {
+                    Ingress::Own(payload) => (payload, None),
                     Ingress::To(original, payload) => {
                         several = true;
-                        (payload, original)
+                        (payload, Some(original))
                     }
                 };
                 let payload_len = payload.len();
-                if socket.send_to(&payload, to).await.is_err() {
+                if socket
+                    .send_to(&payload, joined.unwrap_or(target_addr))
+                    .await
+                    .is_err()
+                {
                     context.tun.record_udp_remote_write_error();
-                    break;
+                    // One destination's error, such as an unreachable host,
+                    // drops its datagram on a leg with several, and a joined
+                    // one is routed again with its next. A flow, or a socket
+                    // whose sends all fail, ends.
+                    send_failures = send_failures.saturating_add(1);
+                    if !several || send_failures >= UDP_LEG_MAX_SEND_FAILURES {
+                        break;
+                    }
+                    if let Some(original) = joined {
+                        forget_udp_destination(&context, key.client, original);
+                    }
+                    continue;
                 }
+                send_failures = 0;
                 context.tun.record_udp_remote_written(payload_len);
                 traffic.record_uplink(payload_len as u64);
                 timing.record_written(payload_len);
@@ -6382,6 +6403,7 @@ async fn bridge_udp_freedom_flow_loop<T>(
                     break;
                 };
                 let len = payload.len();
+                send_failures = 0;
                 if final_rules::blocks(rules, xray_config::Network::Udp, source) {
                     continue;
                 }
@@ -6738,7 +6760,12 @@ async fn bridge_udp_vless_flow_loop<R, W, T>(
                         }
                     }
                 };
+                // A datagram XUDP refuses, such as an empty one, drops on a leg
+                // with several destinations; a flow ends, as before.
                 let Ok(frame) = frame else {
+                    if several {
+                        continue;
+                    }
                     break;
                 };
                 if remote_writer.write_all(&frame).await.is_err() {
