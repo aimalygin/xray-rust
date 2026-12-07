@@ -1796,7 +1796,8 @@ async fn bridge_socks_udp_flow(
         .into_flow(
             context.dns_resolvers.bootstrap.as_ref(),
             &context.transport_dialer,
-            None,
+            // The flow's client, as the TCP path names its own.
+            context.source().map(InboundSource::udp),
         )
         .await
     {

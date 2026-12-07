@@ -398,12 +398,19 @@ impl TransportDialer {
         self.resolved_tcp_connector.is_some()
     }
 
-    /// Whether TCP carriers go through an outbound that looks the server's
-    /// name up at its far end, so a dial needs no local lookup.
-    pub fn chain_resolves_server_names(&self) -> bool {
+    /// The addresses a dial through the outbound that carries TCP takes for
+    /// the server named `domain`, as that outbound looks it up; `None` when
+    /// there is no such outbound or it leaves the lookup to the caller.
+    pub async fn lookup_chained_server(
+        &self,
+        domain: &str,
+        port: u16,
+        resolver: &dyn crate::DnsResolver,
+    ) -> Option<Result<Vec<SocketAddr>, TransportError>> {
         self.resolved_tcp_connector
-            .as_ref()
-            .is_some_and(|connector| connector.resolves_server_names())
+            .as_ref()?
+            .lookup_server(domain, port, resolver)
+            .await
     }
 
     /// The same trust policy and socket protector used by this dialer.

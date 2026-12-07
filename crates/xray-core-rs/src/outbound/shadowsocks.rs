@@ -172,9 +172,9 @@ impl Shadowsocks2022Outbound {
         }
 
         Method::validate_target(target)?;
-        let dialer = socket_options::dialer(dialer, self.0.carrier.socket_options.as_ref());
-        let udp = super::server_udp::ServerUdp::new(&dialer, "Shadowsocks UDP")?;
-        let candidates = self.0.carrier.resolve_server(resolver, &dialer).await?;
+        let socket_dialer = socket_options::dialer(dialer, self.0.carrier.socket_options.as_ref());
+        let udp = super::server_udp::ServerUdp::new(&socket_dialer, "Shadowsocks UDP")?;
+        let candidates = self.0.carrier.resolve_server(resolver, dialer).await?;
         let mut last = None;
         for address in candidates {
             let result = match udp.bind(address.is_ipv4()) {

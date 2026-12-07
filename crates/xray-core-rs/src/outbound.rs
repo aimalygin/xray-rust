@@ -1390,8 +1390,27 @@ struct OutboundProxyTcpConnector {
 
 #[async_trait]
 impl ResolvedTcpConnector for OutboundProxyTcpConnector {
-    fn resolves_server_names(&self) -> bool {
-        self.resolves_server_names
+    /// A proxy hop is handed the name; a freedom hop looks it up with its
+    /// own domain strategy, as Xray-core's freedom resolves its destination.
+    async fn lookup_server(
+        &self,
+        domain: &str,
+        port: u16,
+        resolver: &dyn DnsResolver,
+    ) -> Option<Result<Vec<SocketAddr>, TransportError>> {
+        if self.resolves_server_names {
+            return Some(Ok(Vec::new()));
+        }
+        let TcpOutbound::Freedom(freedom) = self.outbound.primary() else {
+            return None;
+        };
+        let resolver = DomainStrategyResolver::new(resolver, freedom.domain_strategy());
+        Some(
+            resolver
+                .resolve_all(domain, port)
+                .await
+                .map(|lookup| lookup.socket_addrs().to_vec()),
+        )
     }
 
     async fn connect_resolved(
@@ -5031,18 +5050,14 @@ pub(crate) async fn open_tcp_stream_with_resolvers_and_dialer(
             }
         }
         // A freedom hop is handed the server address as its destination, and
-        // Xray-core's freedom resolves that with its own domain strategy.
-        let strategy = match proxy.primary() {
-            TcpOutbound::Freedom(freedom) => freedom.domain_strategy(),
-            _ => DomainStrategy::AsIs,
-        };
-        let bootstrap = DomainStrategyResolver::new(bootstrap_resolver, strategy);
+        // Xray-core's freedom resolves that with its own domain strategy: the
+        // chained dialer looks it up so (`lookup_server`), for UDP alike.
         if let (Some(source), TcpOutbound::Http(http)) = (source, outbound.primary()) {
             if http.names_the_client() {
                 return Box::pin(open_http_tcp_stream(
                     http,
                     target,
-                    &bootstrap,
+                    bootstrap_resolver,
                     &proxy_dialer,
                     requires_local_resolution,
                     source.addr,
@@ -5054,7 +5069,7 @@ pub(crate) async fn open_tcp_stream_with_resolvers_and_dialer(
             outbound.primary(),
             target,
             destination_resolver,
-            &bootstrap,
+            bootstrap_resolver,
             &proxy_dialer,
             requires_local_resolution,
         )
@@ -5703,9 +5718,10 @@ async fn open_reverse_carrier(
     let bootstrap = DomainStrategyResolver::new(bootstrap_resolver, strategy);
     let (server, download) = if proxy_chain_requires_local_resolution(proxy) {
         (
+            // The chained dialer applies the freedom's strategy itself.
             vless
                 .carrier()
-                .resolve_server(&bootstrap, &proxy_dialer)
+                .resolve_server(bootstrap_resolver, &proxy_dialer)
                 .await?,
             vless
                 .carrier()
@@ -13566,6 +13582,7 @@ mod chain_udp_tests {
     #[derive(Default)]
     struct Platform {
         dials: Mutex<Vec<Target>>,
+        candidates: Mutex<Vec<Vec<SocketAddr>>>,
         peers: Mutex<Vec<tokio::io::DuplexStream>>,
     }
     #[async_trait]
@@ -13573,11 +13590,12 @@ mod chain_udp_tests {
         async fn connect_resolved(
             &self,
             target: &Target,
-            _: &[SocketAddr],
+            candidates: &[SocketAddr],
             _: Option<&HappyEyeballsConfig>,
         ) -> Result<BoxedTransportStream, TransportError> {
             let (near, far) = tokio::io::duplex(64 * 1024);
             self.dials.lock().unwrap().push(target.clone());
+            self.candidates.lock().unwrap().push(candidates.to_vec());
             self.peers.lock().unwrap().push(far);
             Ok(Box::new(near))
         }
@@ -13957,5 +13975,128 @@ mod chain_udp_tests {
             error.to_string(),
             "outbound chaining does not support MASQUE"
         );
+    }
+
+    /// The flow's client reaches the hop as it does for TCP: an HTTP hop
+    /// whose header names the source names the UDP flow's client.
+    #[tokio::test]
+    async fn a_chained_udp_flow_hands_the_hop_its_client() {
+        let hop = json!({"tag": "hop", "protocol": "http",
+            "settings": {"address": "127.0.0.1", "port": 8080,
+                "headers": {"X-Source": "{{.Source.Address}}"}}});
+        let router = router(
+            "entry",
+            vec![through(vless("entry", "server.test"), "hop"), hop],
+        );
+        let platform = Arc::new(Platform::default());
+        let dialer = TransportDialer::system()
+            .unwrap()
+            .with_resolved_tcp_connector(platform.clone());
+        let client = InboundSource::udp(SocketAddr::from(([192, 0, 2, 77], 5353)));
+        let (primary, chained) = router
+            .select_udp_outbound_for_session(None, &udp_target())
+            .unwrap()
+            .into_flow(&IpOnly, &dialer, Some(client))
+            .await
+            .unwrap();
+        let UdpOutbound::Vless(entry) = primary else {
+            panic!("the entry compiles as VLESS");
+        };
+        let chained = chained.unwrap();
+        // The CONNECT waits for an answer that never comes.
+        let open = tokio::spawn(async move {
+            let _ = open_vless_udp_stream_with_resolver_and_dialer(
+                &entry,
+                &udp_target(),
+                &IpOnly,
+                &chained,
+            )
+            .await;
+        });
+        let mut peer = loop {
+            if let Some(peer) = platform.peers.lock().unwrap().pop() {
+                break peer;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        };
+        let mut head = Vec::new();
+        while !head.ends_with(b"\r\n\r\n") {
+            let mut byte = [0];
+            peer.read_exact(&mut byte).await.unwrap();
+            head.push(byte[0]);
+        }
+        open.abort();
+        let head = String::from_utf8(head).unwrap();
+        assert!(head.starts_with("CONNECT server.test:443 "), "{head}");
+        assert!(head.contains("\r\nX-Source: 192.0.2.77\r\n"), "{head}");
+    }
+
+    /// Answers `server.test` with an IPv6 address first, then an IPv4 one.
+    struct BothFamilies;
+    #[async_trait]
+    impl DnsResolver for BothFamilies {
+        async fn resolve(&self, domain: &str, port: u16) -> Result<SocketAddr, TransportError> {
+            Ok(self.resolve_all(domain, port).await?.socket_addrs()[0])
+        }
+        async fn resolve_all(
+            &self,
+            domain: &str,
+            port: u16,
+        ) -> Result<xray_transport::DnsLookup, TransportError> {
+            assert_eq!(domain, "server.test");
+            Ok(xray_transport::DnsLookup::new(
+                [
+                    SocketAddr::from((std::net::Ipv6Addr::LOCALHOST, port)),
+                    SocketAddr::from((Ipv4Addr::LOCALHOST, port)),
+                ],
+                None,
+            ))
+        }
+    }
+
+    /// A freedom hop looks the next server up with its own domain strategy,
+    /// for UDP as for TCP: both dial the same addresses.
+    #[tokio::test]
+    async fn udp_and_tcp_through_a_freedom_hop_take_the_same_addresses() {
+        let hop = json!({"tag": "hop", "protocol": "freedom",
+            "settings": {"domainStrategy": "UseIPv4"}});
+        let router = router(
+            "entry",
+            vec![through(vless("entry", "server.test"), "hop"), hop],
+        );
+        let platform = Arc::new(Platform::default());
+        let dialer = TransportDialer::system()
+            .unwrap()
+            .with_resolved_tcp_connector(platform.clone());
+        let tcp = router.select_tcp_outbound().unwrap();
+        let destination = Target::new(
+            RoutingTargetAddr::Domain("example.test".to_owned()),
+            80,
+            RoutingNetwork::Tcp,
+        );
+        let _tcp =
+            open_tcp_stream_with_resolver_and_dialer(&tcp, &destination, &BothFamilies, &dialer)
+                .await
+                .unwrap();
+        let (primary, chained) = router
+            .select_udp_outbound_for_session(None, &udp_target())
+            .unwrap()
+            .into_flow(&BothFamilies, &dialer, None)
+            .await
+            .unwrap();
+        let UdpOutbound::Vless(entry) = primary else {
+            panic!("the entry compiles as VLESS");
+        };
+        let _udp = open_vless_udp_stream_with_resolver_and_dialer(
+            &entry,
+            &udp_target(),
+            &BothFamilies,
+            &chained.unwrap(),
+        )
+        .await
+        .unwrap();
+        let candidates = platform.candidates.lock().unwrap().clone();
+        let ipv4 = vec![SocketAddr::from((Ipv4Addr::LOCALHOST, 443))];
+        assert_eq!(candidates, [ipv4.clone(), ipv4]);
     }
 }

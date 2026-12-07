@@ -5409,7 +5409,8 @@ async fn bridge_udp_flow(
         .into_flow(
             context.bootstrap_dns_resolver(),
             &context.transport_dialer,
-            None,
+            // The flow's client, as the TCP path names its own.
+            Some(InboundSource::udp(key.client.socket_addr())),
         )
         .await
     {
