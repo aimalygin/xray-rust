@@ -889,3 +889,119 @@ async fn jumbo_mtu_queue_holds_the_bytes_of_a_1500_byte_queue_and_frees_them() {
             .unwrap();
     }
 }
+
+/// Whether `push` is still waiting after the scheduler has had time to run it.
+async fn still_waiting<F: std::future::Future + Unpin>(push: &mut F) -> bool {
+    tokio::time::timeout(std::time::Duration::from_millis(30), push)
+        .await
+        .is_err()
+}
+
+#[tokio::test]
+async fn waiting_push_waits_for_byte_room_without_dropping() {
+    // A 9000-byte MTU in 12 slots of 1500 bytes: two packets fill the bytes.
+    let tun = TunEndpoint::new(TunConfig {
+        mtu: 9000,
+        queue_depth: 12,
+    });
+    for index in 0..2u8 {
+        tun.push_inbound_waiting(Bytes::from(vec![index; 9000]))
+            .await
+            .unwrap();
+    }
+    let mut push = Box::pin(tun.push_inbound_waiting(Bytes::from(vec![2; 9000])));
+    assert!(still_waiting(&mut push).await);
+    assert_eq!(tun.stats().await.inbound_dropped_packets, 0);
+
+    assert_eq!(tun.poll_inbound().await.unwrap()[0], 0);
+    tokio::time::timeout(std::time::Duration::from_secs(1), push)
+        .await
+        .expect("room releases the waiting push")
+        .unwrap();
+    for index in 1..3u8 {
+        assert_eq!(tun.poll_inbound().await.unwrap()[0], index);
+    }
+    let stats = tun.stats().await;
+    assert_eq!(
+        (stats.inbound_packets, stats.inbound_dropped_packets),
+        (3, 0)
+    );
+    assert_eq!(stats.dropped_packets, 0);
+
+    // Close wakes a waiting push.
+    for _ in 0..2 {
+        tun.push_inbound(Bytes::from(vec![0; 9000])).await.unwrap();
+    }
+    let mut push = Box::pin(tun.push_inbound_waiting(Bytes::from(vec![0; 9000])));
+    assert!(still_waiting(&mut push).await);
+    tun.close();
+    let closed = tokio::time::timeout(std::time::Duration::from_secs(1), push)
+        .await
+        .expect("close wakes the waiting push");
+    assert_eq!(closed, Err(TunError::QueueClosed));
+    assert_eq!(tun.stats().await.inbound_dropped_packets, 0);
+}
+
+#[tokio::test]
+async fn waiting_push_waits_for_a_slot_without_dropping() {
+    // Two slots and 3000 bytes: small packets fill the slots first.
+    let tun = TunEndpoint::new(TunConfig {
+        mtu: 1500,
+        queue_depth: 2,
+    });
+    for index in 0..2u8 {
+        tun.push_inbound_waiting(Bytes::from(vec![0x45, index]))
+            .await
+            .unwrap();
+    }
+    let mut push = Box::pin(tun.push_inbound_waiting(Bytes::from(vec![0x45, 2])));
+    assert!(still_waiting(&mut push).await);
+
+    assert_eq!(tun.poll_inbound().await.unwrap()[1], 0);
+    tokio::time::timeout(std::time::Duration::from_secs(1), push)
+        .await
+        .expect("a free slot releases the waiting push")
+        .unwrap();
+    let stats = tun.stats().await;
+    assert_eq!(
+        (stats.inbound_packets, stats.inbound_dropped_packets),
+        (3, 0)
+    );
+
+    // An oversize packet is still dropped and counted, and a waiting push
+    // that is dropped leaves nothing behind.
+    assert!(matches!(
+        tun.push_inbound_waiting(Bytes::from(vec![0; 1501])).await,
+        Err(TunError::PacketTooLarge { .. })
+    ));
+    let mut cancelled = Box::pin(tun.push_inbound_waiting(Bytes::from(vec![0x45, 3])));
+    assert!(still_waiting(&mut cancelled).await);
+    drop(cancelled);
+    assert_eq!(tun.poll_inbound().await.unwrap()[1], 1);
+    assert_eq!(tun.poll_inbound().await.unwrap()[1], 2);
+    assert_eq!(tun.stats().await.inbound_dropped_packets, 1);
+}
+
+#[tokio::test]
+async fn plain_push_still_drops_and_counts_on_a_full_queue() {
+    // What the packet-pump backend's `xray_tun_push_packet` calls: no wait.
+    let tun = TunEndpoint::new(TunConfig {
+        mtu: 9000,
+        queue_depth: 12,
+    });
+    for _ in 0..2 {
+        tun.push_inbound(Bytes::from(vec![0; 9000])).await.unwrap();
+    }
+    let full = tokio::time::timeout(
+        std::time::Duration::from_secs(1),
+        tun.push_inbound(Bytes::from(vec![0; 9000])),
+    )
+    .await
+    .expect("a plain push never waits");
+    assert_eq!(full, Err(TunError::QueueFull));
+    let stats = tun.stats().await;
+    assert_eq!(
+        (stats.inbound_dropped_packets, stats.dropped_packets),
+        (1, 1)
+    );
+}

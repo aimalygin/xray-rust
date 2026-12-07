@@ -2407,6 +2407,45 @@ fn ffi_fd_tun_darwin_utun_bridges_icmp_echo_reply() {
 }
 
 #[test]
+fn ffi_tun_push_packet_drops_on_a_full_queue_and_never_waits() {
+    // The host's thread must not block in the core: a full inbound queue is a
+    // drop, counted and reported, as before the fd pump learned to wait.
+    let mut err = std::ptr::null_mut();
+    let core = loaded_core(&mut err);
+    let core_addr = core as usize;
+    let (done, finished) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let core = core_addr as *mut xray_ffi::XrayCoreHandle;
+        let packet = [0x45, 0, 0, 20];
+        let mut err = std::ptr::null_mut();
+        // The default profile's inbound queue holds 1024 packets; nothing
+        // drains it because the core was not started.
+        let statuses: Vec<XrayStatus> = (0..1025)
+            .map(|_| unsafe { xray_tun_push_packet(core, packet.as_ptr(), packet.len(), &mut err) })
+            .collect();
+        unsafe { xray_error_free(err) };
+        done.send(statuses).unwrap();
+    });
+    let statuses = finished
+        .recv_timeout(std::time::Duration::from_secs(10))
+        .expect("xray_tun_push_packet returned instead of waiting");
+    assert!(statuses[..1024]
+        .iter()
+        .all(|status| *status == XrayStatus::Ok));
+    assert_eq!(statuses[1024], XrayStatus::TunError);
+
+    let mut stats = XrayTunStats::default();
+    let status = unsafe { xray_tun_stats(core, &mut stats, &mut err) };
+    assert_eq!(status, XrayStatus::Ok);
+    assert_eq!(stats.inbound_packets, 1024);
+    assert_eq!(stats.inbound_dropped_packets, 1);
+    assert_eq!(stats.dropped_packets, 1);
+    unsafe {
+        xray_core_free(core);
+    }
+}
+
+#[test]
 fn ffi_tun_push_packet_updates_stats() {
     let mut err = std::ptr::null_mut();
     let core = loaded_core(&mut err);

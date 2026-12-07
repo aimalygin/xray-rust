@@ -321,7 +321,9 @@ mod platform {
                     match packet {
                         Ok(Some(packet)) => {
                             consecutive_errors = 0;
-                            match tun.push_inbound(packet).await {
+                            // A full queue makes the pump wait; packets that
+                            // arrive meanwhile stay in the kernel's TUN queue.
+                            match tun.push_inbound_waiting(packet).await {
                                 Ok(())
                                 | Err(TunError::QueueFull | TunError::PacketTooLarge { .. }) => {}
                                 Err(TunError::QueueClosed) => break,
@@ -1488,6 +1490,86 @@ mod platform {
                 .unwrap();
 
             assert_eq!(batch.as_ptr(), allocation);
+        }
+
+        #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+        async fn a_full_queue_makes_the_pump_wait_instead_of_dropping() {
+            const PACKETS: usize = 300;
+            let (host, peer) = std::os::unix::net::UnixDatagram::pair().unwrap();
+            // Room for one 9000-byte datagram in each socket buffer at least.
+            for fd in [host.as_raw_fd(), peer.as_raw_fd()] {
+                for option in [libc::SO_SNDBUF, libc::SO_RCVBUF] {
+                    let size: libc::c_int = 64 * 1024;
+                    // SAFETY: a live socket and an initialized c_int.
+                    let rc = unsafe {
+                        libc::setsockopt(
+                            fd,
+                            libc::SOL_SOCKET,
+                            option,
+                            std::ptr::from_ref(&size).cast(),
+                            std::mem::size_of_val(&size) as libc::socklen_t,
+                        )
+                    };
+                    assert_eq!(rc, 0);
+                }
+            }
+            // 150,000 bytes of queue: 16 packets of 9000.
+            let tun = Arc::new(TunEndpoint::new(TunConfig {
+                mtu: 9000,
+                queue_depth: 100,
+            }));
+            let config = TunFdConfig::new(
+                host.into_raw_fd(),
+                TunFdPacketFormat::RawIp,
+                TunFdClosePolicy::Owned,
+            );
+            let runtime = TunFdRuntime::start(config, Arc::clone(&tun)).unwrap();
+            // A blocking sender: once the queue and both socket buffers are
+            // full it waits, as a host's stack waits on a full TUN queue.
+            let sender = std::thread::spawn(move || {
+                for index in 0..PACKETS {
+                    let mut packet = vec![0u8; 9000];
+                    packet[0] = 0x45;
+                    packet[1..3].copy_from_slice(&(index as u16).to_be_bytes());
+                    // Darwin answers a full receiver with ENOBUFS rather
+                    // than blocking; the sender waits and sends again.
+                    while let Err(error) = peer.send(&packet) {
+                        assert_eq!(error.raw_os_error(), Some(libc::ENOBUFS), "{error}");
+                        std::thread::sleep(Duration::from_millis(1));
+                    }
+                }
+                peer
+            });
+
+            // Nothing drains until the queue is full and the pump waits.
+            let deadline = std::time::Instant::now() + Duration::from_secs(5);
+            while tun.stats().await.inbound_packets < 16 {
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "the queue never filled"
+                );
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            assert_eq!(tun.stats().await.inbound_packets, 16);
+
+            for index in 0..PACKETS {
+                let packet = tokio::time::timeout(Duration::from_secs(5), tun.poll_inbound())
+                    .await
+                    .expect("every packet arrives")
+                    .unwrap();
+                assert_eq!(packet.len(), 9000);
+                assert_eq!(
+                    usize::from(u16::from_be_bytes([packet[1], packet[2]])),
+                    index
+                );
+            }
+            let _peer = sender.join().unwrap();
+            let stats = tun.stats().await;
+            runtime.stop().await;
+            assert_eq!(stats.inbound_dropped_packets, 0);
+            assert_eq!(stats.dropped_packets, 0);
+            assert_eq!(stats.inbound_packets, PACKETS as u64);
         }
 
         #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

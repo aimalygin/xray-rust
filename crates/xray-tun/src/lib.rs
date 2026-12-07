@@ -324,6 +324,33 @@ pub struct TunEndpoint {
     udp_quic_blocked_events: StdMutex<VecDeque<TunUdpQuicBlockedEvent>>,
     closed: AtomicBool,
     closed_notify: Notify,
+    /// Producers waiting in `push_inbound_waiting` for the inbound queue to
+    /// have room, and the notification a dequeue sends them.
+    inbound_waiters: AtomicUsize,
+    inbound_space: Notify,
+}
+
+/// Why a packet was not queued; a full queue hands the packet back.
+enum Refused {
+    Full(Bytes),
+    Other(TunError),
+}
+
+/// Counts one producer in `inbound_waiters` for as long as it lives, so a
+/// waiting push that is dropped (cancelled) leaves no waiter behind.
+struct InboundWaiter<'a>(&'a AtomicUsize);
+
+impl<'a> InboundWaiter<'a> {
+    fn register(waiters: &'a AtomicUsize) -> Self {
+        waiters.fetch_add(1, Ordering::SeqCst);
+        Self(waiters)
+    }
+}
+
+impl Drop for InboundWaiter<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 impl TunEndpoint {
@@ -435,11 +462,46 @@ impl TunEndpoint {
             udp_quic_blocked_events: StdMutex::new(VecDeque::new()),
             closed: AtomicBool::new(false),
             closed_notify: Notify::new(),
+            inbound_waiters: AtomicUsize::new(0),
+            inbound_space: Notify::new(),
         }
     }
 
     pub async fn push_inbound(&self, packet: Bytes) -> Result<(), TunError> {
         self.push_packet(packet, Direction::Inbound).await
+    }
+
+    /// Like [`push_inbound`](Self::push_inbound), but a full inbound queue,
+    /// by bytes or by packets, makes it wait for room instead of dropping the
+    /// packet: for a producer that can leave further packets where they are,
+    /// as the fd pump leaves them in the kernel's TUN queue. A packet longer
+    /// than the MTU is still dropped and counted; a closed queue returns
+    /// `QueueClosed`. Dropping the future while it waits is safe.
+    pub async fn push_inbound_waiting(&self, packet: Bytes) -> Result<(), TunError> {
+        let mut packet = match self.try_enqueue(packet, Direction::Inbound) {
+            Ok(()) => return self.accepted(Direction::Inbound).await,
+            Err(Refused::Other(error)) => return Err(error),
+            Err(Refused::Full(packet)) => packet,
+        };
+        let _waiter = InboundWaiter::register(&self.inbound_waiters);
+        loop {
+            // Armed before the retry, so room made between the retry and the
+            // wait still wakes it.
+            let space = self.inbound_space.notified();
+            let closed = self.closed_notify.notified();
+            tokio::pin!(space, closed);
+            space.as_mut().enable();
+            closed.as_mut().enable();
+            packet = match self.try_enqueue(packet, Direction::Inbound) {
+                Ok(()) => return self.accepted(Direction::Inbound).await,
+                Err(Refused::Other(error)) => return Err(error),
+                Err(Refused::Full(packet)) => packet,
+            };
+            tokio::select! {
+                () = space => {}
+                () = closed => {}
+            }
+        }
     }
 
     pub async fn poll_inbound(&self) -> Result<Bytes, TunError> {
@@ -1034,17 +1096,30 @@ impl TunEndpoint {
     }
 
     async fn push_packet(&self, packet: Bytes, direction: Direction) -> Result<(), TunError> {
+        match self.try_enqueue(packet, direction) {
+            Ok(()) => self.accepted(direction).await,
+            Err(Refused::Full(_)) => {
+                self.record_drop(direction);
+                Err(TunError::QueueFull)
+            }
+            Err(Refused::Other(error)) => Err(error),
+        }
+    }
+
+    /// Queues the packet or says why not. Counts only an oversize packet as
+    /// dropped: what a full queue means is the caller's to decide.
+    fn try_enqueue(&self, packet: Bytes, direction: Direction) -> Result<(), Refused> {
         if self.closed.load(Ordering::Acquire) {
-            return Err(TunError::QueueClosed);
+            return Err(Refused::Other(TunError::QueueClosed));
         }
 
         let len = packet.len();
         if len > self.config.mtu {
             self.record_drop(direction);
-            return Err(TunError::PacketTooLarge {
+            return Err(Refused::Other(TunError::PacketTooLarge {
                 len,
                 mtu: self.config.mtu,
-            });
+            }));
         }
 
         let (queued_bytes, depth) = self.queued_bytes(direction);
@@ -1054,8 +1129,7 @@ impl TunEndpoint {
             .max(self.config.mtu);
         if queued_bytes.fetch_add(len, Ordering::AcqRel) + len > byte_limit {
             queued_bytes.fetch_sub(len, Ordering::AcqRel);
-            self.record_drop(direction);
-            return Err(TunError::QueueFull);
+            return Err(Refused::Full(packet));
         }
         let send_result = match direction {
             Direction::Inbound => self.inbound_tx.try_send(packet),
@@ -1064,29 +1138,28 @@ impl TunEndpoint {
         if send_result.is_err() {
             queued_bytes.fetch_sub(len, Ordering::AcqRel);
         }
-
         match send_result {
-            Ok(()) => {
-                match direction {
-                    Direction::Inbound => self.inbound_packets.fetch_add(1, Ordering::Relaxed),
-                    Direction::Outbound => self.outbound_packets.fetch_add(1, Ordering::Relaxed),
-                };
-                self.record_queue_occupancy(direction);
-                if matches!(direction, Direction::Inbound) && self.inbound_tx.capacity() == 0 {
-                    // Cooperate once at saturation so a single hot producer
-                    // cannot repeatedly refill the last slot before the TUN
-                    // runtime gets scheduled. Full queues still reject via
-                    // `try_send`; this only improves fairness after acceptance.
-                    tokio::task::yield_now().await;
-                }
-                Ok(())
-            }
-            Err(mpsc::error::TrySendError::Full(_)) => {
-                self.record_drop(direction);
-                Err(TunError::QueueFull)
-            }
-            Err(mpsc::error::TrySendError::Closed(_)) => Err(TunError::QueueClosed),
+            Ok(()) => Ok(()),
+            Err(mpsc::error::TrySendError::Full(packet)) => Err(Refused::Full(packet)),
+            Err(mpsc::error::TrySendError::Closed(_)) => Err(Refused::Other(TunError::QueueClosed)),
         }
+    }
+
+    /// Counts a queued packet and yields at saturation.
+    async fn accepted(&self, direction: Direction) -> Result<(), TunError> {
+        match direction {
+            Direction::Inbound => self.inbound_packets.fetch_add(1, Ordering::Relaxed),
+            Direction::Outbound => self.outbound_packets.fetch_add(1, Ordering::Relaxed),
+        };
+        self.record_queue_occupancy(direction);
+        if matches!(direction, Direction::Inbound) && self.inbound_tx.capacity() == 0 {
+            // Cooperate once at saturation so a single hot producer
+            // cannot repeatedly refill the last slot before the TUN
+            // runtime gets scheduled. Full queues still reject via
+            // `try_send`; this only improves fairness after acceptance.
+            tokio::task::yield_now().await;
+        }
+        Ok(())
     }
 
     fn receiver(&self, direction: Direction) -> &Mutex<mpsc::Receiver<Bytes>> {
@@ -1108,6 +1181,14 @@ impl TunEndpoint {
         self.queued_bytes(direction)
             .0
             .fetch_sub(packet.len(), Ordering::AcqRel);
+        // The byte counter's read-modify-writes order this load after a
+        // waiter's registration: a waiter that found the queue full counted
+        // itself before its own add to that counter.
+        if matches!(direction, Direction::Inbound)
+            && self.inbound_waiters.load(Ordering::Relaxed) != 0
+        {
+            self.inbound_space.notify_waiters();
+        }
         packet
     }
 

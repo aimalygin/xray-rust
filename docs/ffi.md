@@ -711,6 +711,13 @@ format and close policy without closing it.
 The fd bridge starts and stops with the core. Do not simultaneously run a host
 packet pump against the same TUN interface.
 
+When the core's inbound queue is full, by bytes or by packets, the fd bridge
+stops reading the descriptor until the core has taken a packet, so further
+packets wait in the kernel's TUN queue instead of being dropped; only a packet
+longer than the MTU is dropped. Packets a host pushes with
+`xray_tun_push_packet` keep the old rule: a full queue drops the packet,
+counts it in `inbound_dropped_packets` and returns `XRAY_STATUS_TUN_ERROR`.
+
 ## Socket protection
 
 Android VPN hosts should register
