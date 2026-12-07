@@ -390,3 +390,37 @@ async fn a_joined_destination_is_listed_and_closed_on_its_own() {
     .await
     .unwrap();
 }
+
+/// A burst to a second destination of a port, sent before the flow it opens
+/// has joined the port's leg, reaches that destination in the order the app
+/// sent it.
+#[tokio::test]
+async fn a_burst_to_a_joining_destination_arrives_in_order() {
+    timeout(Duration::from_secs(20), async {
+        let first = echo().await;
+        let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let SocketAddr::V4(second) = socket.local_addr().unwrap() else {
+            unreachable!()
+        };
+        let core =
+            start(r#"{"inbounds":[{"protocol":"tun"}],"outbounds":[{"protocol":"freedom"}]}"#)
+                .await;
+        let tun = core.tun();
+        exchange(tun, 40009, first.addr, b"leg").await;
+        for n in 1..=5u8 {
+            tun.push_inbound(udp_packet(40009, second, &[n; 8]))
+                .await
+                .unwrap();
+        }
+        let mut order = Vec::new();
+        let mut buffer = [0; 64];
+        for _ in 0..5 {
+            let (read, _) = socket.recv_from(&mut buffer).await.unwrap();
+            order.push(buffer[..read][0]);
+        }
+        assert_eq!(order, [1, 2, 3, 4, 5]);
+        drop(core);
+    })
+    .await
+    .unwrap();
+}

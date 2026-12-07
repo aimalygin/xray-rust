@@ -232,6 +232,28 @@ impl UdpIngress {
         }
     }
 
+    /// Takes every datagram already here, in order, without waiting: what a
+    /// flow holds when it joins a full-cone leg.
+    pub(crate) fn drain_ready(&mut self, mut take: impl FnMut(Bytes)) {
+        for datagram in self.replay.drain(..) {
+            take(datagram);
+        }
+        match &mut self.rx {
+            DatagramQueue::Plain(rx) => {
+                while let Ok(datagram) = rx.try_recv() {
+                    take(datagram);
+                }
+            }
+            DatagramQueue::Counted(rx) => {
+                while let Ok(datagram) = rx.try_recv() {
+                    if datagram.kind == DatagramKind::Own {
+                        take(datagram.into_payload());
+                    }
+                }
+            }
+        }
+    }
+
     /// [`Self::recv`] for a full-cone leg, whose queue also carries the
     /// datagrams of the destinations that join it. Cancel-safe
     /// the same way.
