@@ -2315,15 +2315,16 @@ fn joined_flow_key(key: UdpFlowKey, joined: Option<SocketAddr>) -> UdpFlowKey {
 /// on the full-cone leg of `key`; `None` drops it. Every destination of a leg
 /// is dialed at the app's own address, so a reply names its sender as it is:
 /// a destination of the port, or a stranger. An IPv4-mapped sender of an IPv4
-/// app is that IPv4 address. An unspecified address or port 0 names nobody:
-/// it answers as the leg's destination while the leg has only that one, and
-/// is dropped once it has `several`.
+/// app is that IPv4 address. An unspecified address, port 0 or an address of
+/// the other family names nobody the app can hear from: it answers as the
+/// leg's destination while the leg has only that one, as the base delivered
+/// every reply, and is dropped once it has had `several`.
 fn udp_leg_reply_addr(key: UdpFlowKey, source: SocketAddr, several: bool) -> Option<IpEndpoint> {
     let addr = match key.client.addr {
         IpAddr::V4(_) => source.ip().to_canonical(),
         IpAddr::V6(_) => source.ip(),
     };
-    if addr.is_unspecified() || source.port() == 0 {
+    if addr.is_unspecified() || source.port() == 0 || addr.is_ipv4() != key.client.addr.is_ipv4() {
         return (!several).then(|| key.target.into_endpoint());
     }
     Some(
@@ -9506,9 +9507,20 @@ mod tests {
             udp_leg_reply_addr(v6, mapped, true),
             Some(EndpointKey::from(mapped).into_endpoint())
         );
+        assert_eq!(
+            udp_leg_reply_addr(v6, addr("192.0.2.5:3478"), false),
+            Some(v6.target.into_endpoint())
+        );
+        assert_eq!(udp_leg_reply_addr(v6, addr("192.0.2.5:3478"), true), None);
         // An unspecified address or port 0 names nobody: the destination on
         // a leg with one, dropped on a leg with several.
-        for nobody in [addr("0.0.0.0:3478"), addr("192.0.2.5:0"), addr("[::]:3478")] {
+        // So does an address of the other family than the app's.
+        for nobody in [
+            addr("0.0.0.0:3478"),
+            addr("192.0.2.5:0"),
+            addr("[::]:3478"),
+            addr("[2001:db8::5]:3478"),
+        ] {
             assert_eq!(udp_leg_reply_addr(key, nobody, false), Some(primary));
             assert_eq!(udp_leg_reply_addr(key, nobody, true), None);
         }
