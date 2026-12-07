@@ -15,5 +15,5 @@
   memory class. Every protocol is compared with the Xray-core client in
   every release. A threshold applies only once an A/A campaign, the
   candidate against its own copy, has measured the noise of its figure; a
-  row that fails is measured again and then fixed or recorded as an
-  exception (`docs/v012-release-evidence.md`).
+  row that fails is cleared by a new campaign in which it passes or by a
+  bounded exception for that release (`docs/v012-release-evidence.md`).

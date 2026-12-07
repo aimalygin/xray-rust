@@ -100,26 +100,52 @@ and `--keep-going` exist for diagnosis.
   class cap marks it noisy (re-run) unless the candidate is better by more than
   2 × A/A.
 - A class in mode `record` prints what it would say; a class in mode `gate`
-  fails the run. A `gate` class without a floor and a cap is refused.
-- A row may carry a factor N (at most 1/N of `prev`: the release's "several
-  times better") or an absolute ceiling. Both bind in every mode.
-- A row the contract names but the archive lacks fails.
+  fails the run. A `gate` class without a floor and a cap is refused, and a
+  row of a `gate` class that has no A/A control or no reference is MISSING,
+  never a pass.
+- A row may carry a factor N or an absolute ceiling, both positive numbers.
+  A factor needs `prev`: at most 1/N of it where lower is better (the
+  release's "several times better"), at least N times it where higher is
+  better. A ceiling is an absolute bound in the row's own unit (for
+  `burst-held-heap`, the live heap of the whole process in KiB, not per
+  flow) and applies to lower-is-better rows only. Both bind in every mode.
+- A row the contract names but the archive lacks fails, and so does a row
+  with fewer rounds than the contract's minimum for any engine, Xray-core
+  included. Samples must be finite numbers between 1e-6 and 1e12.
 - A row behind Xray-core's client by more than its limit, in a `gate` class,
-  must be named in the release's known limitations.
+  must be named in the release's known limitations. The check is a substring
+  match on the row id.
+- The contract itself is checked: the direction (`lower` or `higher`), class
+  names, protocol sets, overrides (only `factor`, `ceiling` and `class`, and
+  only for rows that exist).
 
 The v0.12 evidence checker (`check-v012-release-evidence.py`) runs the same
 checker on the archive's `perf-gate` artifact. It uses the repository's contract
 and exceptions, never numbers from the archive, and requires `release` scope,
-this candidate and this contract.
+this candidate and this contract. It also checks the archive's `engines`:
+`anchor` and `prev` built from the contract's revisions, `cand` from the
+release commit, `copy` byte-identical to `cand`, `xray` from the pinned
+commit. The collector runs the same identity check on a release archive before
+it writes it.
 
 ## A failing row
 
-1. Re-measure it once with 10 rounds
-   (`--family T --protocol P --traffic X --rounds 10`, or `--family M`).
-   A second failure is a regression.
-2. Fix it, or record an exception in `scripts/perf-gate-exceptions.json`: the
-   row id, the reason, the pull request or decision it refers to, and who
-   decided. The checker prints an exception whose row no longer fails as stale.
+The release checker judges one archive, and only a complete campaign writes a
+release archive. A failing row is cleared in one of two ways:
+
+1. a new campaign in which the row passes (after a fix, or on a quieter
+   machine if the failure was noise); or
+2. an exception in `scripts/perf-gate-exceptions.json`: the row id, the
+   release it is for (the contract's `release`), the reason, the pull request
+   or decision it refers to, who decided, and one bound: the worst percent of
+   the reference it accepts (`maxPercentOfReference`) or the worst median
+   (`worstValue`). It excuses a FAIL within that bound for that release only;
+   NOISY and MISSING are never excused. An exception whose row passes is stale
+   and fails a release run, so it has to be removed.
+
+A targeted re-measure of one failing row, merged into the release archive, is
+not there yet: `--family`, `--protocol`, `--traffic` and `--rounds` give a
+diagnostic archive that helps decide, but is not evidence.
 
 ## Setting thresholds from an A/A campaign
 
@@ -131,6 +157,21 @@ campaign is too noisy to judge, and the mode to `gate`. Set each burst row's
 Today's proposals, from earlier scratch measurements with other drivers, sit
 in the contract as `record` classes: instructions on TCP streams 2 % / 3 %,
 on QUIC 2 % / 5 %, footprint per held flow 2 % / 1 %.
+
+## Not there yet
+
+These parts of the design are not built:
+
+- the resident pages of the engine's own `__TEXT` (clean code), so clean code
+  is not recorded at all; code size belongs to plan item 8;
+- on Linux, a stand-in for the peak footprint and the `Rss` of the engine's
+  `r-xp` mappings; the harness reads only `RssAnon + VmSwap` and context
+  switches there, and Linux runs no campaign;
+- the time per class of core printed next to a failing time-based verdict:
+  the shares are recorded in the run manifest only;
+- the live heap per held flow: the held rows judge footprint per flow, and
+  the live heap is recorded per step only;
+- a targeted re-measure of one row (above).
 
 ## What the gate does not catch
 
