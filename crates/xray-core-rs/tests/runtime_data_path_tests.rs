@@ -4106,6 +4106,16 @@ async fn tun_regular_vision_udp443_is_rejected_with_icmp() {
 }
 
 #[tokio::test]
+async fn tun_regular_vision_udp443_is_rejected_beside_a_full_cone_leg() {
+    timeout(
+        Duration::from_secs(2),
+        run_tun_regular_vision_udp443_beside_a_leg_scenario(),
+    )
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
 async fn tun_regular_vision_udp443_storm_releases_flows_with_logging_on_and_off() {
     timeout(
         Duration::from_secs(15),
@@ -10147,6 +10157,47 @@ async fn run_tun_regular_vision_udp443_rejection_scenario() {
     let stats = core.tun().stats().await;
     assert!(stats.udp_vision_udp443_rejections >= 1);
     assert_eq!(stats.udp_remote_open_events, 0);
+    core.stop().await.unwrap();
+}
+
+/// The same port first sends to another port, which Vision carries over
+/// XUDP: that destination becomes the port's full-cone leg, and UDP/443
+/// from the port is still refused on its own.
+async fn run_tun_regular_vision_udp443_beside_a_leg_scenario() {
+    let (client_config, _server_config) = tls_test_configs();
+    let vless_addr = SocketAddr::new(
+        IpAddr::V4(Ipv4Addr::LOCALHOST),
+        allocate_unused_loopback_port(),
+    );
+    let resolver = StaticDnsResolver {
+        domain: "vless.test",
+        addr: vless_addr,
+    };
+    let config = runtime_tun_config_with_tls_vision_vless_domain_server(
+        "vless.test",
+        vless_addr.port(),
+        "vless.test",
+    );
+    let dialer =
+        TransportDialer::with_tls_connector(TlsConnector::with_pinned_client_config(client_config));
+    let mut core = Core::with_runtime_dependencies_and_tun_options(
+        config,
+        Arc::new(resolver),
+        Arc::new(dialer),
+        TunRuntimeOptions::default(),
+    )
+    .unwrap();
+    core.start().await.unwrap();
+
+    let client_addr = Ipv4Addr::new(10, 10, 0, 2);
+    for port in [5000, 443] {
+        let request = ipv4_udp_packet(client_addr, 49156, Ipv4Addr::LOCALHOST, port, b"hello");
+        core.tun().push_inbound(Bytes::from(request)).await.unwrap();
+    }
+    let reply = poll_tun_outbound_until(core.tun(), is_ipv4_icmp_port_unreachable).await;
+    assert_eq!(&reply[16..20], &client_addr.octets());
+    let stats = core.tun().stats().await;
+    assert_eq!(stats.udp_vision_udp443_rejections, 1);
     core.stop().await.unwrap();
 }
 

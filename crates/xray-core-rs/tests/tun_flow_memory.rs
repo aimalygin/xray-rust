@@ -370,6 +370,159 @@ fn open_tun_udp_flow_heap_through_shadowsocks() {
     );
 }
 
+/// Upper bound for the heap one app port holds while it talks to many
+/// destinations through freedom: one full-cone leg and its socket, and at
+/// most 64 destinations in the runtime's table and the leg's, whatever the
+/// number of destinations it sprays. 64 destinations measured 43 to 45 KiB,
+/// 64 KiB after 1,000 and 67 KiB after 3,000: evicting and adding at 64
+/// entries grows both tables once, to 256 buckets. As 64 flows of their own
+/// they held 924 KiB and 64 sockets.
+const ONE_PORT_DESTINATIONS_HEAP_LIMIT: isize = 80 * 1024;
+
+#[test]
+fn one_port_to_64_destinations_heap() {
+    let (heap, peers, legs) = measure_one_port_destinations(64, 64);
+    assert_eq!(peers, 1, "the destinations saw {peers} sockets");
+    assert_eq!(legs, 1);
+    assert!(
+        heap <= ONE_PORT_DESTINATIONS_HEAP_LIMIT,
+        "one port to 64 destinations holds {heap} bytes of heap"
+    );
+}
+
+#[test]
+fn one_port_spraying_1000_destinations_keeps_one_leg() {
+    let (heap, peers, legs) = measure_one_port_destinations(1000, 8);
+    assert_eq!(peers, 1, "the destinations saw {peers} sockets");
+    assert_eq!(legs, 1);
+    assert!(
+        heap <= ONE_PORT_DESTINATIONS_HEAP_LIMIT,
+        "one port spraying 1000 destinations holds {heap} bytes of heap"
+    );
+}
+
+/// Heap the runtime gains while one app port sends a datagram to each of
+/// `destinations` loopback ports through freedom, `echoing` of them echo
+/// servers, the first and the last sent to; returns it with the number of
+/// sockets the echo servers heard from and the TUN's UDP tasks.
+fn measure_one_port_destinations(destinations: usize, echoing: usize) -> (isize, usize, u64) {
+    let _measuring = MEASURING.lock().unwrap_or_else(PoisonError::into_inner);
+    let (profile, profile_name) = profile_from_env();
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let (heap, peers, legs) = runtime.block_on(async move {
+        let peers = Arc::new(Mutex::new(std::collections::HashSet::new()));
+        let mut echoes = Vec::new();
+        let mut targets = Vec::new();
+        for _ in 0..echoing {
+            let server = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+            let SocketAddr::V4(target) = server.local_addr().unwrap() else {
+                unreachable!()
+            };
+            targets.push(target);
+            let peers = Arc::clone(&peers);
+            echoes.push(tokio::spawn(async move {
+                let mut buffer = [0; 2048];
+                while let Ok((read, peer)) = server.recv_from(&mut buffer).await {
+                    peers.lock().unwrap().insert(peer);
+                    let _ = server.send_to(&buffer[..read], peer).await;
+                }
+            }));
+        }
+        // Ports nothing listens on: free when drawn, and the datagrams sent
+        // there are dropped.
+        let mut silent = Vec::new();
+        for _ in echoing..destinations {
+            let probe = std::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+            let SocketAddr::V4(target) = probe.local_addr().unwrap() else {
+                unreachable!()
+            };
+            silent.push(target);
+        }
+        let config = parse_xray_json(
+            r#"{"inbounds":[{"protocol":"tun"}],"outbounds":[{"protocol":"freedom"}]}"#,
+        )
+        .unwrap();
+        let mut core = Core::with_tun_runtime_options(
+            config.config,
+            TunRuntimeOptions {
+                profile,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        core.start().await.unwrap();
+        let tun = core.tun();
+        // Another port first, so lazily created runtime state is in place
+        // before the baseline.
+        exchange_udp(tun, targets[0], 0..1).await;
+        settle_udp(tun).await;
+
+        let before = live_bytes();
+        let port = 50000;
+        let (first, rest) = targets.split_first().unwrap();
+        exchange_one_port(tun, port, &[*first]).await;
+        let half = rest.len() / 2;
+        exchange_one_port(tun, port, &rest[..half]).await;
+        for chunk in silent.chunks(16) {
+            for target in chunk {
+                tun.push_inbound(udp_packet(port, *target, b"ping"))
+                    .await
+                    .unwrap();
+            }
+            settle_udp(tun).await;
+        }
+        exchange_one_port(tun, port, &rest[half..]).await;
+        exchange_one_port(tun, port, &[*first]).await;
+        settle_udp(tun).await;
+        let after = live_bytes();
+        // One task for the first port, one for this one.
+        let legs = core.tun().stats().await.active_udp_flows - 1;
+        core.stop().await.unwrap();
+        for echo in echoes {
+            echo.abort();
+        }
+        // The first port's own socket is not this port's.
+        let peers = peers.lock().unwrap().len() - 1;
+        (after - before, peers, legs)
+    });
+    println!(
+        "profile {profile_name}: one port to {destinations} destinations, {:.1} KiB of heap, \
+         {peers} sockets, {legs} UDP tasks",
+        heap as f64 / 1024.0
+    );
+    (heap, peers, legs)
+}
+
+/// Sends a datagram from app port `port` to each of `targets` and waits
+/// until each is echoed back.
+async fn exchange_one_port(tun: &TunEndpoint, port: u16, targets: &[SocketAddrV4]) {
+    for target in targets {
+        tun.push_inbound(udp_packet(port, *target, b"ping"))
+            .await
+            .unwrap();
+    }
+    let deadline = TokioInstant::now() + Duration::from_secs(10);
+    let mut replies = 0;
+    while replies < targets.len() {
+        while let Some(packet) = tun.try_poll_outbound().await.unwrap() {
+            let ip = Ipv4Packet::new_checked(&packet[..]).unwrap();
+            if ip.next_header() == IpProtocol::Udp {
+                replies += 1;
+            }
+        }
+        assert!(
+            TokioInstant::now() < deadline,
+            "{replies} of {} destinations answered",
+            targets.len()
+        );
+        sleep(Duration::from_millis(1)).await;
+    }
+}
+
 #[derive(Clone, Copy)]
 enum Outbound {
     Freedom,
