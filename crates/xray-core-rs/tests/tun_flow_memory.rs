@@ -370,20 +370,26 @@ fn open_tun_udp_flow_heap_through_shadowsocks() {
     );
 }
 
-/// Upper bound for the heap one app port holds while it talks to many
-/// destinations through freedom: one full-cone leg and its socket, and at
-/// most 64 destinations in the runtime's table and the leg's, whatever the
-/// number of destinations it sprays. 64 destinations measured 43 to 45 KiB,
-/// 64 KiB after 1,000 and 67 KiB after 3,000: evicting and adding at 64
-/// entries grows both tables once, to 256 buckets. As 64 flows of their own
-/// they held 924 KiB and 64 sockets.
-const ONE_PORT_DESTINATIONS_HEAP_LIMIT: isize = 80 * 1024;
+/// Upper bound for the heap one app port holds while it talks to 64
+/// destinations through freedom: one full-cone leg and its socket, and 63
+/// joined destinations, each an entry in the runtime's table and a connection
+/// the host lists, about 1.2 KiB each. It measured 90 KiB; as 64 flows of
+/// their own the destinations held 924 KiB and 64 sockets.
+const ONE_PORT_DESTINATIONS_HEAP_LIMIT: isize = 112 * 1024;
+
+/// Upper bound for the heap one app port holds after it sprayed 1,000
+/// destinations through freedom: one leg and its socket, and as many joined
+/// destinations as the profile's UDP flow limit admits, 128 on `LowMemory`,
+/// whose tables grow to 256 buckets as entries are evicted and added. It
+/// measured 232 KiB; as flows of their own the base held 1,843 KiB.
+const ONE_PORT_SPRAY_HEAP_LIMIT: isize = 288 * 1024;
 
 #[test]
 fn one_port_to_64_destinations_heap() {
-    let (heap, peers, legs) = measure_one_port_destinations(64, 64);
+    let (heap, peers, tasks) = measure_one_port_destinations(64, 64);
     assert_eq!(peers, 1, "the destinations saw {peers} sockets");
-    assert_eq!(legs, 1);
+    // The first port's flow and this port's leg.
+    assert_eq!(tasks, 2);
     assert!(
         heap <= ONE_PORT_DESTINATIONS_HEAP_LIMIT,
         "one port to 64 destinations holds {heap} bytes of heap"
@@ -392,11 +398,13 @@ fn one_port_to_64_destinations_heap() {
 
 #[test]
 fn one_port_spraying_1000_destinations_keeps_one_leg() {
-    let (heap, peers, legs) = measure_one_port_destinations(1000, 8);
+    let (heap, peers, tasks) = measure_one_port_destinations(1000, 8);
     assert_eq!(peers, 1, "the destinations saw {peers} sockets");
-    assert_eq!(legs, 1);
+    // This port's leg; the first port's flow may have been evicted for the
+    // spray, as under the base.
+    assert!(tasks <= 2, "{tasks} UDP tasks");
     assert!(
-        heap <= ONE_PORT_DESTINATIONS_HEAP_LIMIT,
+        heap <= ONE_PORT_SPRAY_HEAP_LIMIT,
         "one port spraying 1000 destinations holds {heap} bytes of heap"
     );
 }
@@ -413,7 +421,7 @@ fn measure_one_port_destinations(destinations: usize, echoing: usize) -> (isize,
         .enable_all()
         .build()
         .unwrap();
-    let (heap, peers, legs) = runtime.block_on(async move {
+    let (heap, peers, tasks) = runtime.block_on(async move {
         let peers = Arc::new(Mutex::new(std::collections::HashSet::new()));
         let mut echoes = Vec::new();
         let mut targets = Vec::new();
@@ -479,22 +487,21 @@ fn measure_one_port_destinations(destinations: usize, echoing: usize) -> (isize,
         exchange_one_port(tun, port, &[*first]).await;
         settle_udp(tun).await;
         let after = live_bytes();
-        // One task for the first port, one for this one.
-        let legs = core.tun().stats().await.active_udp_flows - 1;
+        let tasks = core.tun().stats().await.active_udp_flows;
         core.stop().await.unwrap();
         for echo in echoes {
             echo.abort();
         }
         // The first port's own socket is not this port's.
         let peers = peers.lock().unwrap().len() - 1;
-        (after - before, peers, legs)
+        (after - before, peers, tasks)
     });
     println!(
         "profile {profile_name}: one port to {destinations} destinations, {:.1} KiB of heap, \
-         {peers} sockets, {legs} UDP tasks",
+         {peers} sockets, {tasks} UDP tasks",
         heap as f64 / 1024.0
     );
-    (heap, peers, legs)
+    (heap, peers, tasks)
 }
 
 /// Sends a datagram from app port `port` to each of `targets` and waits
@@ -934,5 +941,95 @@ fn tun_tcp_download_throughput() {
         bytes / (1024 * 1024),
         elapsed.as_secs_f64(),
         bytes as f64 / (1024.0 * 1024.0) / elapsed.as_secs_f64()
+    );
+}
+
+/// Instructions this process has retired.
+#[cfg(target_os = "macos")]
+fn retired_instructions() -> u64 {
+    let mut info = std::mem::MaybeUninit::<libc::rusage_info_v4>::uninit();
+    // SAFETY: the buffer is a writable `rusage_info_v4`, which is what the V4
+    // flavor fills, and it is read only once the call has succeeded.
+    let filled = unsafe {
+        libc::proc_pid_rusage(
+            libc::getpid(),
+            libc::RUSAGE_INFO_V4,
+            info.as_mut_ptr().cast::<libc::rusage_info_t>(),
+        )
+    } == 0;
+    assert!(filled);
+    // SAFETY: the call filled it.
+    unsafe { info.assume_init() }.ri_instructions
+}
+
+/// Instructions per UDP round trip of one app port that talks to 200 echo
+/// servers in turn through freedom, the whole process counted: what one leg
+/// with 200 destinations costs against 200 flows. Run on two builds, and
+/// twice on one for the control:
+///
+/// ```text
+/// TUN_MEMORY_PROFILE=desktop cargo test --release -p xray-core-rs \
+///   --test tun_flow_memory -- --ignored --nocapture round_robin
+/// ```
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "instruction measurement, run explicitly"]
+fn one_port_round_robin_over_200_peers_instructions() {
+    const PEERS: usize = 200;
+    const ROUNDS: usize = 50;
+    let _measuring = MEASURING.lock().unwrap_or_else(PoisonError::into_inner);
+    let (profile, profile_name) = profile_from_env();
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let per_trip = runtime.block_on(async move {
+        let mut echoes = Vec::new();
+        let mut targets = Vec::new();
+        for _ in 0..PEERS {
+            let server = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+            let SocketAddr::V4(target) = server.local_addr().unwrap() else {
+                unreachable!()
+            };
+            targets.push(target);
+            echoes.push(tokio::spawn(async move {
+                let mut buffer = [0; 2048];
+                while let Ok((read, peer)) = server.recv_from(&mut buffer).await {
+                    let _ = server.send_to(&buffer[..read], peer).await;
+                }
+            }));
+        }
+        let config = parse_xray_json(
+            r#"{"inbounds":[{"protocol":"tun"}],"outbounds":[{"protocol":"freedom"}]}"#,
+        )
+        .unwrap();
+        let mut core = Core::with_tun_runtime_options(
+            config.config,
+            TunRuntimeOptions {
+                profile,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        core.start().await.unwrap();
+        let tun = core.tun();
+        exchange_one_port(tun, 50001, &targets).await;
+        settle_udp(tun).await;
+        let before = retired_instructions();
+        for _ in 0..ROUNDS {
+            for chunk in targets.chunks(20) {
+                exchange_one_port(tun, 50001, chunk).await;
+            }
+        }
+        let after = retired_instructions();
+        core.stop().await.unwrap();
+        for echo in echoes {
+            echo.abort();
+        }
+        (after - before) / (PEERS * ROUNDS) as u64
+    });
+    println!(
+        "profile {profile_name}: one port, {PEERS} peers in turn, {per_trip} instructions per round trip"
     );
 }

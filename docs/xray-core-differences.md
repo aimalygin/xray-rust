@@ -2171,52 +2171,62 @@ restoring it. The XUDP Global ID is a keyed BLAKE3 of the source
 The TUN here shares a leg the same way, and differs where noted:
 
 - Each destination is restored from FakeDNS, sniffed and routed on its own.
-  Destinations of one app port that route to the same outbound share one leg
-  of it: one freedom socket per address family, one XUDP association, one
-  Trojan or SOCKS session, one Shadowsocks socket, one Hysteria2 session. A
-  destination routed elsewhere gets a leg of its own there, so a rule that
-  blocks a destination or sends it elsewhere still holds. Deliberate.
+  Destinations of one app port that route to the same outbound, each dialed
+  at the address the app sent to, share one leg of it: one freedom socket per
+  address family, one XUDP association, one Trojan or SOCKS session, one
+  Shadowsocks socket, one Hysteria2 session. A destination routed elsewhere
+  gets a leg of its own there, so a rule that blocks a destination or sends
+  it elsewhere still holds. Deliberate.
+- A destination dialed at another address than the app's stays a flow of its
+  own, on freedom as on the proxy outbounds: a fake IP restored, or a name
+  sniffing put in place of the address. A proxy server resolves the name, so
+  its replies come from an address this side never learns; freedom resolves
+  it here, but a reply from that address could belong to another destination
+  of the port dialed there. Such a flow, like every flow that is no full-cone
+  leg, relays replies as before: through freedom and the session outbounds
+  each comes from the destination, which classic Shadowsocks and Trojan
+  servers need, as they name every reply by the remote's resolved address;
+  through VLESS XUDP one named by an address comes from it.
 - The Global ID is a keyed BLAKE3, under a key drawn once per process, of the
   app port and the outbound, not of the port alone: two legs of one port to
   two outbounds of the same server would otherwise take each other's server
-  socket over.
+  socket over. A flow of its own presents one of its destination too, never
+  the port's.
 - Per destination, as before, stay native VLESS and VMess UDP (ports 53 and
   443 without Vision, or XUDP turned off), a Mux.Cool child, WireGuard and
   MASQUE, whose sessions here are bound to one peer, freedom with `redirect`,
   `proxyProtocol`, `noises` or `finalmask.udp`, the `dns` outbound, blackhole,
   the SOCKS and dokodemo-door inbounds and TPROXY. Xray-core sends freedom's
   PROXY header and noises to the first destination only.
-- A destination that goes to a proxy outbound as a name, a fake IP restored
-  or a name sniffing put in place of the address, stays a flow of its own,
-  even when the outbound shares legs: the server resolves the name, and the
-  replies come from an address this side never learns, which a shared leg
-  could not tell from another destination's. Freedom resolves names here,
-  so its destinations by name share its socket. Such a flow, and every flow
-  that is no full-cone leg, relays replies as before: through a session
-  outbound each comes from the destination, which classic Shadowsocks and
-  Trojan servers need, as they name every reply by the remote's resolved
-  address; through VLESS XUDP one named by an address comes from it.
-- On a full-cone leg, a reply from where a destination is dialed reaches the
-  app from that destination's address as the app knows it, a fake IP
-  included. A reply from any other address reaches the app from that
-  address, as in Xray-core, except on a freedom leg that has had a
-  destination dialed under another address than the app's (a fake IP, or a
-  sniffed name): there it is dropped, since it may come from a peer the app
-  knows by a fake address. A freedom leg with only its first destination
-  answers such a reply from that destination, as every flow did before. A
-  reply that names a domain goes back as the first destination, as in
-  Xray-core.
-- A port holds at most 64 destinations, its legs among them, the least
-  recently used joined one evicted first; a leg keeps at most 64 joined
-  destinations and keeps its socket when one is evicted. Each leg holds one
-  of the flow budget's task permits and ends after 60 seconds without a
-  datagram either way, as a flow did; the destinations joined to it end with
-  it. Xray-core bounds neither and ends a TUN flow at the outbound's
-  `connIdle`.
+- On a leg every destination is dialed at the app's own address, so a reply
+  reaches the app from its sender as it is, a destination of the port or a
+  stranger, as in Xray-core; an IPv4-mapped sender of an IPv4 app is the IPv4
+  address. A reply that names nobody, an unspecified address, port 0, a name
+  or no address, comes from the destination while the leg has one, and is
+  dropped once it has several: Xray-core's TUN answers it as the first
+  destination.
+- A send that fails for one destination of a leg with several drops that
+  datagram, and a joined destination is routed again with its next; a socket
+  whose sends fail eight times in a row, with nothing sent or received in
+  between, ends its leg. A session drops an empty datagram on such a leg
+  instead of failing; any other session error, and any error of a leg with
+  one destination, ends the leg as it ended a flow.
+- A port's destinations, its legs among them, count against the profile's
+  UDP flow limit as flows of their own did, evicted least recently used
+  first; a leg counts as used when any destination joined to it last was. A
+  joined destination no datagram went to for a whole idle period is
+  forgotten, swept once per period, and its next datagram is routed again.
+  Each leg holds one of the flow budget's task permits and ends after 60
+  seconds without a datagram either way, as a flow did; the destinations
+  joined to it end with it. Xray-core bounds neither and ends a TUN flow at
+  the outbound's `connIdle`.
+- A joined destination writes its access line and keeps its connection: the
+  host lists it and can close it alone, which takes effect at the TUN loop's
+  next housekeeping turn. Its bytes count on its leg's connection.
 
-Covered by `tests/tun_udp_full_cone.rs`, the unit tests of `udp_cone` and
-`tun`, the heap bounds in `tests/tun_flow_memory.rs`, and against Xray-core's
-VLESS, Trojan and Shadowsocks servers by
+Covered by `tests/tun_udp_full_cone.rs`, the unit tests of `tun` and
+`udp_ingress`, the heap bounds in `tests/tun_flow_memory.rs`, and against
+Xray-core's VLESS, Trojan and Shadowsocks servers by
 `v08_carrier_tun_udp_is_full_cone_through_xray`.
 
 ## Follow-up checks
