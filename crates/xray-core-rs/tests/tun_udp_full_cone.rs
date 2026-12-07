@@ -243,3 +243,47 @@ async fn quic_blocked_by_routing_stays_blocked_beside_a_full_cone_leg() {
     .await
     .unwrap();
 }
+
+/// One port sends a QUIC Initial to an address that sniffing replaces with
+/// the name it names, which freedom resolves to an echo server, and plain
+/// datagrams to that echo server directly. Both are dialed at one address;
+/// the sniffed one is a flow of its own, so each reply names the address the
+/// app sent to.
+#[tokio::test]
+async fn two_destinations_dialed_at_one_address_keep_their_own_replies() {
+    timeout(Duration::from_secs(20), async {
+        let server = echo().await;
+        let config = format!(
+            r#"{{"dns":{{"hosts":{{"chrome-parrot.example":"127.0.0.1"}}}},
+            "inbounds":[{{"protocol":"tun","sniffing":{{"enabled":true,"destOverride":["quic"],"routeOnly":false}}}}],
+            "outbounds":[{{"protocol":"freedom","settings":{{"domainStrategy":"UseIPv4"}}}}]}}"#
+        );
+        let core = start(&config).await;
+        let tun = core.tun();
+        let sniffed = SocketAddrV4::new(Ipv4Addr::new(192, 0, 2, 1), server.addr.port());
+        let mut initials =
+            include_str!("../../../tests/fixtures/quic/xray-chrome-parrot-client-initials.hex")
+                .lines()
+                .map(|line| {
+                    (0..line.len())
+                        .step_by(2)
+                        .map(|i| u8::from_str_radix(&line[i..i + 2], 16).unwrap())
+                        .collect::<Vec<u8>>()
+                });
+        let (first, second) = (initials.next().unwrap(), initials.next().unwrap());
+        exchange(tun, 40005, server.addr, b"direct").await;
+        tun.push_inbound(udp_packet(40005, sniffed, &first))
+            .await
+            .unwrap();
+        tun.push_inbound(udp_packet(40005, sniffed, &second))
+            .await
+            .unwrap();
+        let reply = next_reply(tun, |(_, to, data)| *to == 40005 && *data == first).await;
+        assert_eq!(reply.0, sniffed, "the sniffed destination's reply");
+        exchange(tun, 40005, server.addr, b"direct again").await;
+        assert_eq!(server.peers.lock().unwrap().len(), 2, "two sockets");
+        drop(core);
+    })
+    .await
+    .unwrap();
+}

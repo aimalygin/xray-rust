@@ -43,7 +43,6 @@ mod startup_probe;
 mod tun;
 mod tun_admission;
 mod tun_fd;
-mod udp_cone;
 mod udp_ingress;
 
 #[cfg(feature = "fuzzing")]

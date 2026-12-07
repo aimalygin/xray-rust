@@ -19,14 +19,13 @@ pub(super) async fn bridge(
 ) {
     // A full-cone flow shares its client port's session on this outbound,
     // or opens it.
-    let cone_node = udp_session_cone_node(outbound.full_cone(&target), &target, node);
+    let cone_node = udp_session_cone_node(outbound.full_cone(&target), key, &target, node);
     let (first_payload, from_stack) = if cone_node != 0 {
         let led = Box::pin(lead_or_join_udp_leg(
             &context,
             key,
             generation,
             cone_node,
-            crate::udp_cone::Dial::Target(target.clone()),
             first_payload,
             from_stack,
         ))
@@ -78,7 +77,7 @@ pub(super) async fn bridge(
                         reject_oversize_udp_datagram(context, key, &payload, max_payload).await;
                     }
                 },
-                |cone, source, payload| {
+                |source, payload| {
                     let stack = &context.stack_tx;
                     // A flow that is no full-cone leg, to a name or on a
                     // session for one destination, answers every reply as
@@ -88,7 +87,7 @@ pub(super) async fn bridge(
                     let source = if cone_node == 0 {
                         Some(udp_flow_reply_source(key, Some(&source), false))
                     } else {
-                        udp_reply_source(key, &target, cone, Some(&source))
+                        udp_leg_reply_source(key, Some(&source))
                     };
                     let event = source.map(|source| StackEvent::UdpDatagram {
                         client: key.client.into_endpoint(),

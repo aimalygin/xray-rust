@@ -53,7 +53,7 @@ pub(super) async fn bridge(
                 );
                 std::future::ready(())
             },
-            |_, source, payload| {
+            |source, payload| {
                 let source = client_visible_target.clone().unwrap_or(source);
                 let context = &context;
                 async move { context.deliver(&source, &payload).await }

@@ -160,6 +160,8 @@ const TCP_FLOW_SUMMARY_MILESTONE_BYTES: u64 = 1024 * 1024;
 const UDP_SLOW_FLOW_THRESHOLD_MS: u64 = 500;
 const UDP_RESPONSE_GAP_THRESHOLD_MS: u64 = 500;
 const UDP_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
+/// The most destinations one TUN client port holds.
+const UDP_PORT_MAX_DESTINATIONS: usize = 64;
 
 #[cfg(test)]
 #[path = "tun_backpressure_tests.rs"]
@@ -994,7 +996,7 @@ impl FlowBudgetState {
         // legs among them: a port that sprays destinations evicts its own
         // least recently used one instead of other ports' flows, a joined
         // destination before a leg, whose socket the joined ones share.
-        if flows.len() >= crate::udp_cone::MAX_DESTINATIONS {
+        if flows.len() >= UDP_PORT_MAX_DESTINATIONS {
             let mut own = 0;
             let mut oldest: Option<(UdpFlowKey, (bool, u64))> = None;
             for (other, flow) in flows.iter() {
@@ -1006,7 +1008,7 @@ impl FlowBudgetState {
                     }
                 }
             }
-            if own >= crate::udp_cone::MAX_DESTINATIONS {
+            if own >= UDP_PORT_MAX_DESTINATIONS {
                 if let Some((oldest_key, _)) = oldest {
                     permit = remove_udp_flow_and_joined(flows, oldest_key)
                         .and_then(|mut evicted| evicted.permit.take());
@@ -2249,33 +2251,25 @@ fn joined_flow_key(key: UdpFlowKey, joined: Option<SocketAddr>) -> UdpFlowKey {
     })
 }
 
-/// The address a reply from `source` reaches the app from, on the leg of
-/// `key` that dials its own destination at `dial`; `None` drops it. A reply
-/// from where a destination is dialed names that destination as the app
-/// knows it; see [`crate::udp_cone::ConeDestinations::reply_from_target`]
-/// for one from elsewhere.
-fn udp_reply_source(
-    key: UdpFlowKey,
-    dial: &Target,
-    cone: &crate::udp_cone::ConeDestinations,
-    source: Option<&Target>,
-) -> Option<IpEndpoint> {
-    use crate::udp_cone::Reply;
-    let primary = key.target.into_endpoint();
-    let Some(source) = source else {
-        return Some(primary);
-    };
-    if source.addr == dial.addr && source.port == dial.port {
-        return Some(primary);
-    }
-    let rewritten =
-        dial.port != key.target.port || dial.addr != RoutingTargetAddr::Ip(key.target.addr);
-    match cone.reply_from_target(source, rewritten) {
-        Reply::Destination(addr) | Reply::Source(addr) => {
-            Some(EndpointKey::from(addr).into_endpoint())
-        }
-        Reply::Primary => Some(primary),
-        Reply::Drop => None,
+/// The address a reply from `source` reaches the app from on the full-cone
+/// leg of `key`. Every destination of a leg is dialed at the app's own
+/// address, so a reply names its sender as it is: a destination of the port,
+/// or a stranger. A frame that names no address answers as the leg's first
+/// destination, as in Xray-core's TUN.
+fn udp_leg_reply_source(key: UdpFlowKey, source: Option<&Target>) -> Option<IpEndpoint> {
+    match source {
+        Some(Target {
+            addr: RoutingTargetAddr::Ip(ip),
+            port,
+            ..
+        }) => Some(
+            EndpointKey {
+                addr: *ip,
+                port: *port,
+            }
+            .into_endpoint(),
+        ),
+        _ => Some(key.target.into_endpoint()),
     }
 }
 
@@ -2298,17 +2292,26 @@ fn udp_flow_reply_source(key: UdpFlowKey, source: Option<&Target>, as_named: boo
     }
 }
 
-/// What a flow to `target` through an outbound session, `full_cone` for
-/// it, shares its client port's leg by: the outbound's [`udp_cone_node`]
-/// for a target by address. A target handed to the outbound as a name, a
-/// fake IP restored or a name sniffing put in place of the address, stays a
-/// flow of its own: the server resolves it, and its replies come from an
-/// address this side never learns, which a shared leg could not tell from
-/// another destination's or a stranger's.
-fn udp_session_cone_node(full_cone: bool, target: &Target, node: OutboundNodeId) -> u64 {
-    match target.addr {
-        RoutingTargetAddr::Ip(_) if full_cone => udp_cone_node(node, 0),
-        _ => 0,
+/// What the flow of `key` to `target` through an outbound session,
+/// `full_cone` for it, shares its client port's leg by: the outbound's
+/// [`udp_cone_node`] when the target is the app's own address. Any other
+/// stays a flow of its own: a name, a fake IP restored or one sniffing put in
+/// place of the address, whose server resolves it and whose replies come from
+/// an address this side never learns; or an address the app knows by
+/// another. On a leg a reply then names its sender as the app knows it, and
+/// no two destinations of a port share a dial address.
+fn udp_session_cone_node(
+    full_cone: bool,
+    key: UdpFlowKey,
+    target: &Target,
+    node: OutboundNodeId,
+) -> u64 {
+    let own =
+        target.port == key.target.port && target.addr == RoutingTargetAddr::Ip(key.target.addr);
+    if full_cone && own {
+        udp_cone_node(node, 0)
+    } else {
+        0
     }
 }
 
@@ -2325,23 +2328,18 @@ fn forget_udp_destination(context: &TunRuntimeContext, client: EndpointKey, orig
 }
 
 /// Asks the TUN loop to join the flow `key` to its client port's leg to
-/// the outbound `node`, where its datagrams go to `dial`.
+/// the outbound `node`.
 async fn request_udp_join(
     context: &TunRuntimeContext,
     key: UdpFlowKey,
     generation: u64,
     node: u64,
-    dial: crate::udp_cone::Dial,
 ) -> UdpJoinReply {
     let (reply, joined) = oneshot::channel();
     let request = UdpJoinRequest {
         key,
         generation,
         node,
-        joined: crate::udp_cone::Joined {
-            original: key.target.socket_addr(),
-            dial,
-        },
         reply,
     };
     if context
@@ -2382,11 +2380,10 @@ async fn lead_or_join_udp_leg(
     key: UdpFlowKey,
     generation: u64,
     cone_node: u64,
-    dial: crate::udp_cone::Dial,
     first_payload: Bytes,
     from_stack: UdpIngress,
 ) -> Option<(Bytes, UdpIngress)> {
-    match request_udp_join(context, key, generation, cone_node, dial).await {
+    match request_udp_join(context, key, generation, cone_node).await {
         UdpJoinReply::Leg => Some((first_payload, from_stack)),
         UdpJoinReply::Joined(to, queued) => {
             let original = key.target.socket_addr();
@@ -2465,7 +2462,6 @@ struct UdpJoinRequest {
     key: UdpFlowKey,
     generation: u64,
     node: u64,
-    joined: crate::udp_cone::Joined,
     reply: oneshot::Sender<UdpJoinReply>,
 }
 
@@ -2475,21 +2471,19 @@ enum UdpJoinReply {
     Leg,
     /// The flow joined a leg: its datagrams go to that leg's queue.
     Joined(mpsc::Sender<QueuedDatagram>, Arc<QueuedBytes>),
-    /// The flow is gone, or the leg's queue is full; its datagrams drop.
+    /// The flow is gone; its datagrams drop.
     Failed,
 }
 
 /// Joins the flow `request` names to its client port's full-cone leg to
 /// the same outbound, or makes it that leg when the port has none. The
 /// joining flow keeps its key and generation, marked joined, and from here
-/// on queues its datagrams, each behind its address, into the leg's queue,
-/// after a record of where the leg sends them.
+/// on queues its datagrams, each behind its address, into the leg's queue.
 fn join_udp_flow(flows: &mut HashMap<UdpFlowKey, UdpFlow>, request: UdpJoinRequest) {
     let UdpJoinRequest {
         key,
         generation,
         node,
-        joined,
         reply,
     } = request;
     if flows
@@ -2516,13 +2510,6 @@ fn join_udp_flow(flows: &mut HashMap<UdpFlowKey, UdpFlow>, request: UdpJoinReque
         let _ = reply.send(UdpJoinReply::Leg);
         return;
     };
-    if to_remote
-        .try_send(QueuedDatagram::join(&joined, Arc::clone(&queued)))
-        .is_err()
-    {
-        let _ = reply.send(UdpJoinReply::Failed);
-        return;
-    }
     // The task stays to hand over what its own queue still holds: its
     // handle goes without aborting it, and its permit back to the pool.
     flow.task = None;
@@ -6105,7 +6092,10 @@ async fn bridge_udp_freedom_flow(
     }
     // A plain freedom flow shares its client port's socket of this address
     // family, or opens it. Boxed, as the open: the relay holds no more.
-    let full_cone = freedom.udp_full_cone();
+    // Only a destination dialed at the app's own address shares a socket:
+    // a reply then names it as the app knows it. One dialed elsewhere, a fake
+    // address resolved or a sniffed name, stays a flow of its own.
+    let full_cone = freedom.udp_full_cone() && target_addr == key.target.socket_addr();
     let (first_payload, from_stack) = if full_cone {
         let family = if target_addr.is_ipv4() { 4 } else { 6 };
         let led = Box::pin(lead_or_join_udp_leg(
@@ -6113,7 +6103,6 @@ async fn bridge_udp_freedom_flow(
             key,
             generation,
             udp_cone_node(node, family),
-            crate::udp_cone::Dial::Addr(target_addr),
             first_payload,
             from_stack,
         ))
@@ -6302,12 +6291,8 @@ async fn bridge_udp_freedom_flow_loop<T>(
 ) where
     T: UdpFirstResponseTiming,
 {
-    use crate::udp_cone::{Dial, Reply};
     let client = key.client.into_endpoint();
     let response_source = key.target.into_endpoint();
-    let primary_rewritten = target_addr != key.target.socket_addr();
-    // The destinations that join this flow, when it is a full-cone leg.
-    let mut cone = crate::udp_cone::ConeDestinations::default();
     let mut masked_buffer = Vec::new();
     let first_payload_len = first_payload.len();
     let first_sent = tokio::select! {
@@ -6343,21 +6328,10 @@ async fn bridge_udp_freedom_flow_loop<T>(
                 let Some(item) = item else {
                     break;
                 };
+                // A joined destination is dialed at the app's own address.
                 let (payload, to) = match item {
                     Ingress::Own(payload) => (payload, target_addr),
-                    Ingress::To(original, payload) => match cone.dial(original) {
-                        Some(Dial::Addr(to)) => (payload, *to),
-                        _ => {
-                            forget_udp_destination(&context, key.client, original);
-                            continue;
-                        }
-                    },
-                    Ingress::Join(joined) => {
-                        if let Some(evicted) = cone.join(*joined) {
-                            forget_udp_destination(&context, key.client, evicted);
-                        }
-                        continue;
-                    }
+                    Ingress::To(original, payload) => (payload, original),
                 };
                 let payload_len = payload.len();
                 if socket.send_to(&payload, to).await.is_err() {
@@ -6377,21 +6351,14 @@ async fn bridge_udp_freedom_flow_loop<T>(
                 if final_rules::blocks(rules, xray_config::Network::Udp, source) {
                     continue;
                 }
-                // A reply from where a destination is dialed names it as the
-                // app knows it; one from elsewhere names its own sender,
-                // unless it may be a peer the app knows by a fake address.
-                // A flow that is no full-cone leg answers every reply as its
+                // On a full-cone leg every destination is dialed at the
+                // app's own address, so a reply names its sender as it is. A
+                // flow that is no full-cone leg answers every reply as its
                 // destination, as it always did.
                 let source = if !full_cone || source == target_addr {
                     response_source
                 } else {
-                    match cone.reply_from_addr(source, primary_rewritten) {
-                        Reply::Destination(addr) | Reply::Source(addr) => {
-                            EndpointKey::from(addr).into_endpoint()
-                        }
-                        Reply::Primary => response_source,
-                        Reply::Drop => continue,
-                    }
+                    EndpointKey::from(source).into_endpoint()
                 };
                 timing.record_first_response(context.tun.as_ref(), &target, len);
                 context.tun.record_udp_remote_read(len);
@@ -6443,14 +6410,13 @@ async fn bridge_udp_vless_flow(
     // without the flow-level ICMP rejection running first.
     // On XUDP the flow shares its client port's association to this
     // outbound, or opens it.
-    let cone_node = udp_session_cone_node(outbound.udp_full_cone(&target), &target, node);
+    let cone_node = udp_session_cone_node(outbound.udp_full_cone(&target), key, &target, node);
     let (first_payload, from_stack) = if cone_node != 0 {
         let led = Box::pin(lead_or_join_udp_leg(
             &context,
             key,
             generation,
             cone_node,
-            crate::udp_cone::Dial::Target(target.clone()),
             first_payload,
             from_stack,
         ))
@@ -6614,12 +6580,8 @@ async fn bridge_udp_vless_flow_loop<R, W, T>(
     W: AsyncWrite + Unpin,
     T: UdpFirstResponseTiming,
 {
-    use crate::udp_cone::Dial;
     let client = key.client.into_endpoint();
     let global_id = udp_flow_global_id(key, cone_node, cone_node != 0);
-    // The destinations that join this flow, when it is a full-cone leg on
-    // XUDP.
-    let mut cone = crate::udp_cone::ConeDestinations::default();
     let mut sent_xudp_new = false;
     let first_payload_len = first_payload.len();
     // An oversize first datagram is dropped like any later one; the stream
@@ -6695,25 +6657,26 @@ async fn bridge_udp_vless_flow_loop<R, W, T>(
                 let Some(item) = item else {
                     break;
                 };
-                let (payload, to, joined) = match item {
-                    Ingress::Own(payload) => (payload, &target, None),
-                    // Only XUDP names a datagram's address.
-                    Ingress::To(original, payload) => match cone.dial(original) {
-                        Some(Dial::Target(to)) if framing == VlessUdpFraming::Xudp => {
-                            (payload, to, Some(original))
-                        }
-                        _ => {
-                            forget_udp_destination(&context, key.client, original);
-                            continue;
-                        }
-                    },
-                    Ingress::Join(joined) => {
-                        if let Some(evicted) = cone.join(*joined) {
-                            forget_udp_destination(&context, key.client, evicted);
-                        }
+                let (payload, joined) = match item {
+                    Ingress::Own(payload) => (payload, None),
+                    // Only XUDP names a datagram's address; a joined
+                    // destination is dialed at the app's own address.
+                    Ingress::To(original, payload) if framing == VlessUdpFraming::Xudp => {
+                        (payload, Some(original))
+                    }
+                    Ingress::To(original, _) => {
+                        forget_udp_destination(&context, key.client, original);
                         continue;
                     }
                 };
+                let joined_target = joined.map(|original| {
+                    Target::new(
+                        RoutingTargetAddr::Ip(original.ip()),
+                        original.port(),
+                        RoutingNetwork::Udp,
+                    )
+                });
+                let to = joined_target.as_ref().unwrap_or(&target);
                 let payload_len = payload.len();
                 if payload_len > VLESS_UDP_MAX_PAYLOAD {
                     let key = joined_flow_key(key, joined);
@@ -6768,7 +6731,7 @@ async fn bridge_udp_vless_flow_loop<R, W, T>(
                 let source = if cone_node == 0 {
                     udp_flow_reply_source(key, source.as_ref(), true)
                 } else {
-                    match udp_reply_source(key, &target, &cone, source.as_ref()) {
+                    match udp_leg_reply_source(key, source.as_ref()) {
                         Some(source) => source,
                         None => continue,
                     }
@@ -9051,10 +9014,6 @@ mod tests {
                 key,
                 generation,
                 node,
-                joined: crate::udp_cone::Joined {
-                    original: key.target.socket_addr(),
-                    dial: crate::udp_cone::Dial::Addr(key.target.socket_addr()),
-                },
                 reply,
             },
         );
@@ -9064,7 +9023,7 @@ mod tests {
     #[test]
     fn a_port_routed_to_one_full_cone_outbound_shares_one_leg() {
         let mut flows = HashMap::new();
-        let (leg, mut leg_queue) = cone_flow(&mut flows, 1000, 1);
+        let (leg, leg_queue) = cone_flow(&mut flows, 1000, 1);
         let (second, _) = cone_flow(&mut flows, 2000, 2);
         let (other_node, _other_queue) = cone_flow(&mut flows, 3000, 3);
         assert!(matches!(join(&mut flows, leg, 1, 7), UdpJoinReply::Leg));
@@ -9087,8 +9046,8 @@ mod tests {
         let joined = &flows[&second];
         assert!(joined.is_joined() && joined.task.is_none() && joined.permit.is_none());
         assert!(joined.to_remote.same_channel(&flows[&leg].to_remote));
-        // The leg's queue holds where the joined destination goes, then its
-        // datagrams, each behind its address.
+        // The leg's queue holds the joined destination's datagrams, each
+        // behind its address.
         let mut budget = test_flow_budget(16);
         forward_udp_payload(
             &mut flows,
@@ -9096,23 +9055,11 @@ mod tests {
             Bytes::from_static(b"to 2000"),
             &mut budget,
         );
-        let record = leg_queue.try_recv().unwrap();
-        let datagram = leg_queue.try_recv().unwrap();
         let mut ingress = UdpIngress::from(leg_queue);
-        let (tx, rx) = mpsc::channel(2);
-        tx.try_send(record).unwrap();
-        tx.try_send(datagram).unwrap();
-        drop(tx);
-        drop(ingress);
-        ingress = UdpIngress::from(rx);
         let runtime = tokio::runtime::Builder::new_current_thread()
             .build()
             .unwrap();
         runtime.block_on(async {
-            assert!(matches!(
-                ingress.recv_tagged().await,
-                Some(Ingress::Join(_))
-            ));
             assert_eq!(
                 ingress.recv_tagged().await,
                 Some(Ingress::To(
@@ -9173,8 +9120,8 @@ mod tests {
         let (first_flow, second_flow) = (flow("198.18.0.1"), flow("198.18.0.2"));
 
         // The names do not share a leg: each is a flow of its own.
-        assert_eq!(udp_session_cone_node(true, &first, node), 0);
-        assert_eq!(udp_session_cone_node(true, &second, node), 0);
+        assert_eq!(udp_session_cone_node(true, first_flow, &first, node), 0);
+        assert_eq!(udp_session_cone_node(true, second_flow, &second, node), 0);
         // Each gets its replies, which an Xray-core server names as it was
         // asked, from its own fake address.
         for as_named in [false, true] {
@@ -9213,23 +9160,20 @@ mod tests {
             );
         }
 
-        // The same port's destinations by address share one leg.
+        // The same port's destinations by address share one leg; one the
+        // app knows by another address than it is dialed at does not.
         let (leg_target, joined) = (ip("192.0.2.9"), ip("192.0.2.10"));
-        let leg = udp_session_cone_node(true, &leg_target, node);
+        let (leg_flow, joined_flow) = (flow("192.0.2.9"), flow("192.0.2.10"));
+        let leg = udp_session_cone_node(true, leg_flow, &leg_target, node);
         assert_ne!(leg, 0);
-        assert_eq!(udp_session_cone_node(true, &joined, node), leg);
-        assert_eq!(udp_session_cone_node(false, &joined, node), 0);
-        let leg_flow = flow("192.0.2.9");
-        let mut cone = crate::udp_cone::ConeDestinations::default();
-        cone.join(crate::udp_cone::Joined {
-            original: "192.0.2.10:3478".parse().unwrap(),
-            dial: crate::udp_cone::Dial::Target(joined.clone()),
-        });
+        assert_eq!(udp_session_cone_node(true, joined_flow, &joined, node), leg);
+        assert_eq!(udp_session_cone_node(false, joined_flow, &joined, node), 0);
+        assert_eq!(udp_session_cone_node(true, first_flow, &joined, node), 0);
         // Each reply arrives from its real address; a stranger's is stamped
         // as neither destination but comes from its own.
         for source in ["192.0.2.9", "192.0.2.10", "203.0.113.7"] {
             assert_eq!(
-                udp_reply_source(leg_flow, &leg_target, &cone, Some(&ip(source))),
+                udp_leg_reply_source(leg_flow, Some(&ip(source))),
                 Some(endpoint(source))
             );
         }
@@ -9259,11 +9203,11 @@ mod tests {
             ));
             // The leg takes the join record.
             while queue.try_recv().is_ok() {}
-            assert!(flows.len() <= crate::udp_cone::MAX_DESTINATIONS);
+            assert!(flows.len() <= UDP_PORT_MAX_DESTINATIONS);
         }
         // The leg, the oldest of all, is still there: joined ones went first.
         assert!(flows.contains_key(&leg));
-        assert_eq!(flows.len(), crate::udp_cone::MAX_DESTINATIONS);
+        assert_eq!(flows.len(), UDP_PORT_MAX_DESTINATIONS);
         // Another port is not limited by this one.
         let other = test_udp_key(2);
         assert!(matches!(
