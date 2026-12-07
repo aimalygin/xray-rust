@@ -1,7 +1,6 @@
-- A `fakedns` DNS server that Xray-core asks for some names only, the
-  split FakeDNS of v2rayNG-style templates, now starts instead of failing
-  parsing: with `domains`, after another server, beside a server with
-  `domains` or `localhost`, with `skipFallback`, `finalQuery`,
+- A `fakedns` DNS server that Xray-core asks for some names only now starts
+  instead of failing parsing: with `domains`, after another server, beside a
+  server with `domains` or `localhost`, with `skipFallback`, `finalQuery`,
   `queryStrategy` or `expectIPs`, and several times in one list. Each entry
   stays a server in its place, as in Xray-core v26.11.9: an A query through
   the TUN DNS anchor (UDP or TCP) or a DNS outbound walks the name's plan,
