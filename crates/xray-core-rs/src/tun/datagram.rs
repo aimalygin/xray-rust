@@ -20,14 +20,17 @@ pub(super) async fn bridge(
     // A full-cone flow shares its client port's session on this outbound,
     // or opens it.
     let cone_node = udp_session_cone_node(outbound.full_cone(&target), key, &target, node);
-    let (first_payload, from_stack) = if cone_node != 0 {
+    let (first_payload, from_stack, connection) = if cone_node != 0 {
         let led = Box::pin(lead_or_join_udp_leg(
             &context,
             key,
             generation,
             cone_node,
+            &target,
+            crate::debug_log::udp_outbound_label(&outbound),
             first_payload,
             from_stack,
+            connection,
         ))
         .await;
         match led {
@@ -35,7 +38,7 @@ pub(super) async fn bridge(
             None => return,
         }
     } else {
-        (first_payload, from_stack)
+        (first_payload, from_stack, connection)
     };
     let traffic = connection.traffic();
     {

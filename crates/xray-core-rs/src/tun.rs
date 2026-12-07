@@ -638,6 +638,11 @@ struct FlowBudgetState {
     /// The full-cone leg of each client port and outbound, so a new flow
     /// finds it without a look through the table.
     udp_cone_legs: UdpConeLegs,
+    /// The connections of the destinations joined to full-cone legs, so the
+    /// host lists each and can close it alone; their bytes count on the
+    /// leg's. One whose destination is gone goes at the next housekeeping
+    /// turn.
+    udp_joined_leases: HashMap<UdpFlowKey, ConnectionLease>,
     /// When joined destinations were last swept for idleness, and the UDP
     /// sequence then: one not used since is forgotten at the next sweep.
     udp_idle_sweep: (TokioInstant, u64),
@@ -852,6 +857,7 @@ impl FlowBudgetState {
             udp_evicted_flows: 0,
             udp_channel_dropped_packets: 0,
             udp_cone_legs: HashMap::new(),
+            udp_joined_leases: HashMap::new(),
             udp_idle_sweep: (TokioInstant::now(), 0),
             udp_queued_bytes: Arc::new(AtomicUsize::new(0)),
             tcp_fin_waits_for_handshake: false,
@@ -1024,12 +1030,23 @@ impl FlowBudgetState {
     /// went to for a whole idle period, as such a flow of its own would have
     /// closed; the next datagram to one is admitted and routed again. Runs
     /// once per [`UDP_IDLE_TIMEOUT`]; returns when the next sweep is due, if
-    /// any destination is joined.
+    /// any destination is joined. Each housekeeping turn also forgets those
+    /// the host closed, and lets go of the connections of those gone.
     fn sweep_idle_joined_udp_flows(
         &mut self,
         flows: &mut HashMap<UdpFlowKey, UdpFlow>,
         now: TokioInstant,
     ) -> Option<TokioInstant> {
+        // A destination the host closed goes now; the connection of one
+        // that is gone goes with it.
+        self.udp_joined_leases.retain(|key, lease| {
+            let joined = flows.get(key).is_some_and(UdpFlow::is_joined);
+            let closed = *lease.close_receiver().borrow();
+            if joined && closed {
+                flows.remove(key);
+            }
+            joined && !closed
+        });
         let (swept, mark) = self.udp_idle_sweep;
         if now.saturating_duration_since(swept) >= UDP_IDLE_TIMEOUT {
             flows.retain(|_, flow| !flow.is_joined() || flow.last_used_sequence > mark);
@@ -2406,12 +2423,14 @@ async fn request_udp_join(
     key: UdpFlowKey,
     generation: u64,
     node: u64,
+    connection: ConnectionLease,
 ) -> UdpJoinReply {
     let (reply, joined) = oneshot::channel();
     let request = UdpJoinRequest {
         key,
         generation,
         node,
+        connection,
         reply,
     };
     if context
@@ -2443,21 +2462,32 @@ async fn hand_over_udp_flow(
     }
 }
 
-/// Asks to join the flow `key`, full cone to the outbound of `cone_node`,
-/// to its client port's leg to that outbound. Gives `first_payload` and
-/// `from_stack` back when the flow is that leg and opens it; `None` when it
-/// is done, having joined the leg and handed them over, or having failed to.
+/// Asks to join the flow `key` to `target`, full cone to the outbound of
+/// `cone_node`, to its client port's leg to that outbound. Gives
+/// `first_payload`, `from_stack` and `connection` back when the flow is that
+/// leg and opens it; `None` when it is done, having joined the leg, written
+/// its access line as accepted through `outbound`, and handed them over, or
+/// having failed to. The joined destination keeps `connection` in the TUN
+/// loop, so the host still lists it and can close it alone.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the flow hands its queue, first datagram and connection over when it joins"
+)]
 async fn lead_or_join_udp_leg(
     context: &TunRuntimeContext,
     key: UdpFlowKey,
     generation: u64,
     cone_node: u64,
+    target: &Target,
+    outbound: &'static str,
     first_payload: Bytes,
     from_stack: UdpIngress,
-) -> Option<(Bytes, UdpIngress)> {
-    match request_udp_join(context, key, generation, cone_node).await {
-        UdpJoinReply::Leg => Some((first_payload, from_stack)),
+    connection: ConnectionLease,
+) -> Option<(Bytes, UdpIngress, ConnectionLease)> {
+    match request_udp_join(context, key, generation, cone_node, connection).await {
+        UdpJoinReply::Leg(connection) => Some((first_payload, from_stack, connection)),
         UdpJoinReply::Joined(to, queued) => {
+            crate::debug_log::log_access_accepted(&context.runtime_logger, "tun", target, outbound);
             let original = key.target.socket_addr();
             hand_over_udp_flow(original, first_payload, from_stack, to, queued).await;
             None
@@ -2534,13 +2564,14 @@ struct UdpJoinRequest {
     key: UdpFlowKey,
     generation: u64,
     node: u64,
+    connection: ConnectionLease,
     reply: oneshot::Sender<UdpJoinReply>,
 }
 
 #[derive(Debug)]
 enum UdpJoinReply {
-    /// The flow is now the port's leg to that outbound.
-    Leg,
+    /// The flow is now the port's leg to that outbound: its connection back.
+    Leg(ConnectionLease),
     /// The flow joined a leg: its datagrams go to that leg's queue.
     Joined(mpsc::Sender<QueuedDatagram>, Arc<QueuedBytes>),
     /// The flow is gone; its datagrams drop.
@@ -2554,12 +2585,14 @@ enum UdpJoinReply {
 fn join_udp_flow(
     flows: &mut HashMap<UdpFlowKey, UdpFlow>,
     legs: &mut UdpConeLegs,
+    leases: &mut HashMap<UdpFlowKey, ConnectionLease>,
     request: UdpJoinRequest,
 ) {
     let UdpJoinRequest {
         key,
         generation,
         node,
+        connection,
         reply,
     } = request;
     if flows
@@ -2585,7 +2618,7 @@ fn join_udp_flow(
     let Some((to_remote, queued)) = leg else {
         flow.cone_node = node;
         legs.insert((key.client, node), key.target);
-        let _ = reply.send(UdpJoinReply::Leg);
+        let _ = reply.send(UdpJoinReply::Leg(connection));
         return;
     };
     // The task stays to hand over what its own queue still holds: its
@@ -2595,6 +2628,8 @@ fn join_udp_flow(
     flow.to_remote = to_remote.clone();
     flow.queued = Arc::clone(&queued);
     flow.generation |= UDP_JOINED;
+    connection.mark_active();
+    leases.insert(key, connection);
     let _ = reply.send(UdpJoinReply::Joined(to_remote, queued));
 }
 
@@ -3207,9 +3242,12 @@ fn try_apply_stack_event(
                 generation,
             );
         }
-        StackEvent::UdpJoin(request) => {
-            join_udp_flow(udp_flows, &mut flow_budget_state.udp_cone_legs, *request);
-        }
+        StackEvent::UdpJoin(request) => join_udp_flow(
+            udp_flows,
+            &mut flow_budget_state.udp_cone_legs,
+            &mut flow_budget_state.udp_joined_leases,
+            *request,
+        ),
         StackEvent::UdpForget { key } => {
             if udp_flows.get(&key).is_some_and(UdpFlow::is_joined) {
                 udp_flows.remove(&key);
@@ -6182,15 +6220,18 @@ async fn bridge_udp_freedom_flow(
     // a reply then names it as the app knows it. One dialed elsewhere, a fake
     // address resolved or a sniffed name, stays a flow of its own.
     let full_cone = freedom.udp_full_cone() && target_addr == key.target.socket_addr();
-    let (first_payload, from_stack) = if full_cone {
+    let (first_payload, from_stack, connection) = if full_cone {
         let family = if target_addr.is_ipv4() { 4 } else { 6 };
         let led = Box::pin(lead_or_join_udp_leg(
             &context,
             key,
             generation,
             udp_cone_node(node, family),
+            &target,
+            "freedom",
             first_payload,
             from_stack,
+            connection,
         ))
         .await;
         match led {
@@ -6198,7 +6239,7 @@ async fn bridge_udp_freedom_flow(
             None => return,
         }
     } else {
-        (first_payload, from_stack)
+        (first_payload, from_stack, connection)
     };
     let bind_addr = match target_addr {
         SocketAddr::V4(_) => SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0),
@@ -6535,14 +6576,17 @@ async fn bridge_udp_vless_flow(
     // On XUDP the flow shares its client port's association to this
     // outbound, or opens it.
     let cone_node = udp_session_cone_node(outbound.udp_full_cone(&target), key, &target, node);
-    let (first_payload, from_stack) = if cone_node != 0 {
+    let (first_payload, from_stack, connection) = if cone_node != 0 {
         let led = Box::pin(lead_or_join_udp_leg(
             &context,
             key,
             generation,
             cone_node,
+            &target,
+            "vless",
             first_payload,
             from_stack,
+            connection,
         ))
         .await;
         match led {
@@ -6550,7 +6594,7 @@ async fn bridge_udp_vless_flow(
             None => return,
         }
     } else {
-        (first_payload, from_stack)
+        (first_payload, from_stack, connection)
     };
     let options = VlessUdpOpenOptions::default();
     let open_timeout =
@@ -9153,13 +9197,25 @@ mod tests {
         node: u64,
     ) -> UdpJoinReply {
         let (reply, mut replied) = oneshot::channel();
+        let registry = Arc::new(crate::connection::ConnectionRegistry::new());
+        let connection = registry.register(
+            None,
+            None,
+            Target::new(
+                RoutingTargetAddr::Ip(key.target.addr),
+                key.target.port,
+                RoutingNetwork::Udp,
+            ),
+        );
         join_udp_flow(
             flows,
             legs,
+            &mut HashMap::new(),
             UdpJoinRequest {
                 key,
                 generation,
                 node,
+                connection,
                 reply,
             },
         );
@@ -9175,7 +9231,7 @@ mod tests {
         let (other_node, _other_queue) = cone_flow(&mut flows, 3000, 3);
         assert!(matches!(
             join(&mut flows, &mut legs, leg, 1, 7),
-            UdpJoinReply::Leg
+            UdpJoinReply::Leg(_)
         ));
         assert_eq!(flows[&leg].cone_node, 7);
         assert!(matches!(
@@ -9185,7 +9241,7 @@ mod tests {
         // Another outbound gets a leg of its own.
         assert!(matches!(
             join(&mut flows, &mut legs, other_node, 3, 9),
-            UdpJoinReply::Leg
+            UdpJoinReply::Leg(_)
         ));
         // A request from a flow that is gone, or of another generation, fails.
         assert!(matches!(
@@ -9374,7 +9430,7 @@ mod tests {
         let (leg, _queue) = cone_flow(&mut flows, 1, 1);
         assert!(matches!(
             join(&mut flows, &mut budget.udp_cone_legs, leg, 1, 7),
-            UdpJoinReply::Leg
+            UdpJoinReply::Leg(_)
         ));
         let mut joined = Vec::new();
         let mut receivers = Vec::new();
@@ -9428,7 +9484,7 @@ mod tests {
         let (leg, _queue) = cone_flow(&mut flows, 1, 0);
         assert!(matches!(
             join(&mut flows, &mut budget.udp_cone_legs, leg, 0, 7),
-            UdpJoinReply::Leg
+            UdpJoinReply::Leg(_)
         ));
         let mut receivers = Vec::new();
         let mut joined = Vec::new();

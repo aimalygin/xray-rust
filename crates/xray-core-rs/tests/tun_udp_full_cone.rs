@@ -349,3 +349,44 @@ async fn one_destinations_send_error_leaves_the_others_of_its_port() {
     .await
     .unwrap();
 }
+
+/// A joined destination keeps its own connection: the host lists it, and
+/// closing it forgets that destination alone, which its next datagram joins
+/// again.
+#[tokio::test]
+async fn a_joined_destination_is_listed_and_closed_on_its_own() {
+    timeout(Duration::from_secs(20), async {
+        let first = echo().await;
+        let second = echo().await;
+        let core =
+            start(r#"{"inbounds":[{"protocol":"tun"}],"outbounds":[{"protocol":"freedom"}]}"#)
+                .await;
+        let tun = core.tun();
+        exchange(tun, 40008, first.addr, b"one").await;
+        exchange(tun, 40008, second.addr, b"two").await;
+        let listed = |port: u16| {
+            core.connection_snapshot()
+                .connections
+                .into_iter()
+                .find(|connection| connection.target.port == port)
+        };
+        let joined = listed(second.addr.port()).expect("the joined destination is listed");
+        assert!(listed(first.addr.port()).is_some());
+        core.close_connection(joined.id).unwrap();
+        // The next housekeeping turn, at most a second on, forgets it.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while listed(second.addr.port()).is_some_and(|connection| connection.id == joined.id) {
+            exchange(tun, 40008, first.addr, b"keep").await;
+            assert!(Instant::now() < deadline, "the closed destination stays");
+            sleep(Duration::from_millis(100)).await;
+        }
+        // The leg and its socket go on; the destination joins again.
+        exchange(tun, 40008, second.addr, b"again").await;
+        assert!(listed(second.addr.port()).is_some_and(|connection| connection.id != joined.id));
+        assert_eq!(*first.peers.lock().unwrap(), *second.peers.lock().unwrap());
+        assert_eq!(first.peers.lock().unwrap().len(), 1);
+        drop(core);
+    })
+    .await
+    .unwrap();
+}
