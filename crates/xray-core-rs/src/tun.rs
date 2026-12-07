@@ -1002,7 +1002,9 @@ impl FlowBudgetState {
             flow.last_used_sequence = sequence;
             // A leg counts as used whenever one of its destinations is.
             if flow.is_joined() {
-                let leg = self.udp_cone_legs.get(&(key.client, flow.cone_node));
+                let leg = self
+                    .udp_cone_legs
+                    .get(&udp_cone_leg_slot(key.client, flow.cone_node));
                 if let Some(leg) = leg.and_then(|target| {
                     flows.get_mut(&UdpFlowKey {
                         client: key.client,
@@ -2215,7 +2217,18 @@ impl Drop for FlowPermit {
 
 /// The full-cone leg of each client port and outbound: the target its
 /// flow is keyed by, under the port and the leg's [`udp_cone_node`].
-type UdpConeLegs = HashMap<(EndpointKey, u64), EndpointKey>;
+type UdpConeLegs = HashMap<u64, EndpointKey>;
+
+/// Where `client`'s leg to the outbound of `node` sits among
+/// [`UdpConeLegs`]: one word for the two, so the index takes as little room
+/// per leg as it can. A leg found there is checked against its flow entry.
+fn udp_cone_leg_slot(client: EndpointKey, node: u64) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    client.hash(&mut hasher);
+    node.hash(&mut hasher);
+    hasher.finish()
+}
 
 /// Removes `key`'s flow, and for a full-cone leg its place among `legs` and
 /// the destinations joined to it, whose queue it was. Every joined
@@ -2229,8 +2242,9 @@ fn remove_udp_flow_and_joined(
 ) -> Option<UdpFlow> {
     let removed = flows.remove(&key)?;
     if removed.cone_node != 0 && !removed.is_joined() {
-        if legs.get(&(key.client, removed.cone_node)) == Some(&key.target) {
-            legs.remove(&(key.client, removed.cone_node));
+        let slot = udp_cone_leg_slot(key.client, removed.cone_node);
+        if legs.get(&slot) == Some(&key.target) {
+            legs.remove(&slot);
         }
         if joined.is_empty() {
             return Some(removed);
@@ -2603,21 +2617,25 @@ fn join_udp_flow(
     }
     let leg = budget
         .udp_cone_legs
-        .get(&(key.client, node))
+        .get(&udp_cone_leg_slot(key.client, node))
         .map(|target| UdpFlowKey {
             client: key.client,
             target: *target,
         })
         .filter(|leg| *leg != key)
         .and_then(|leg| flows.get(&leg).map(|flow| (leg, flow)))
-        .filter(|(_, flow)| flow.cone_node == node && !flow.to_remote.is_closed())
+        .filter(|(_, flow)| {
+            flow.cone_node == node && !flow.is_joined() && !flow.to_remote.is_closed()
+        })
         .map(|(leg, flow)| (leg, flow.to_remote.clone(), Arc::clone(&flow.queued)));
     let Some(flow) = flows.get_mut(&key) else {
         return;
     };
     let Some((leg, to_remote, queued)) = leg else {
         flow.cone_node = node;
-        budget.udp_cone_legs.insert((key.client, node), key.target);
+        budget
+            .udp_cone_legs
+            .insert(udp_cone_leg_slot(key.client, node), key.target);
         let _ = reply.send(UdpJoinReply::Leg(joining));
         return;
     };
@@ -9348,11 +9366,11 @@ mod tests {
 
         // The port's leg to each outbound is found at once.
         assert_eq!(
-            budget.udp_cone_legs.get(&(leg.client, 7)),
+            budget.udp_cone_legs.get(&udp_cone_leg_slot(leg.client, 7)),
             Some(&leg.target)
         );
         assert_eq!(
-            budget.udp_cone_legs.get(&(leg.client, 9)),
+            budget.udp_cone_legs.get(&udp_cone_leg_slot(leg.client, 9)),
             Some(&other_node.target)
         );
         // The leg's close takes its joined destinations with it, and its
@@ -9366,7 +9384,10 @@ mod tests {
         ));
         assert!(!flows.contains_key(&second));
         assert!(flows.contains_key(&other_node));
-        assert_eq!(budget.udp_cone_legs.get(&(leg.client, 7)), None);
+        assert_eq!(
+            budget.udp_cone_legs.get(&udp_cone_leg_slot(leg.client, 7)),
+            None
+        );
         // A joined destination's own task ending removes nothing.
         let (third, _) = cone_flow(&mut flows, 4000, 4);
         assert!(matches!(
