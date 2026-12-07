@@ -2468,6 +2468,12 @@ fn ffi_tun_push_packet_updates_stats() {
     assert_eq!(stats.tun_fd_write_loop_exits, 0);
     assert_eq!(stats.tun_fd_transient_io_errors, 0);
     assert_eq!(stats.udp_oversize_datagrams, 0);
+    // A loaded core that was not started runs no TUN loop and no fd pump.
+    assert_eq!(stats.tun_loop_turns, 0);
+    assert_eq!(stats.tun_stack_polls, 0);
+    assert_eq!(stats.tun_fd_read_calls, 0);
+    assert_eq!(stats.tun_fd_read_would_block, 0);
+    assert_eq!(stats.tun_fd_write_calls, 0);
 
     unsafe {
         xray_core_free(core);
@@ -2501,12 +2507,13 @@ fn ffi_tun_stats_accepts_legacy_v1_prefix_without_overwriting_tail() {
         legacy_size,
         std::mem::offset_of!(XrayTunStats, tun_fd_read_loop_exits)
     );
-    // Three TUN-fd counters, then `udp_oversize_datagrams` (ABI 1.16).
-    assert_eq!(current_size, legacy_size + 4 * std::mem::size_of::<u64>());
+    // Three TUN-fd counters, `udp_oversize_datagrams` (ABI 1.16), then five
+    // TUN path counters (ABI 1.19).
+    assert_eq!(current_size, legacy_size + 9 * std::mem::size_of::<u64>());
     #[cfg(target_pointer_width = "64")]
     {
         assert_eq!(legacy_size, 560);
-        assert_eq!(current_size, 592);
+        assert_eq!(current_size, 632);
     }
 
     let mut guarded = GuardedLegacyXrayTunStats {

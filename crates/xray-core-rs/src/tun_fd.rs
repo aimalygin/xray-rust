@@ -238,6 +238,8 @@ mod platform {
 
     struct AsyncFdPacketBatchWriter<'a> {
         fd: &'a AsyncFd<TunFd>,
+        /// `write`/`writev` calls not yet added to `TunStats`.
+        write_calls: u64,
     }
 
     impl PacketBatchWriter for AsyncFdPacketBatchWriter<'_> {
@@ -246,7 +248,7 @@ mod platform {
             packet_format: TunFdPacketFormat,
             packets: &[Bytes],
         ) -> Result<(), PacketBatchWriteError> {
-            write_packet_batch(self.fd, packet_format, packets).await
+            write_packet_batch(self.fd, packet_format, packets, &mut self.write_calls).await
         }
     }
 
@@ -312,6 +314,10 @@ mod platform {
                     }
                 }
                 packet = reader.read_packet(&fd) => {
+                    tun.record_tun_fd_reads(
+                        std::mem::take(&mut reader.read_calls),
+                        std::mem::take(&mut reader.read_would_block),
+                    );
                     match packet {
                         Ok(Some(packet)) => {
                             consecutive_errors = 0;
@@ -353,7 +359,10 @@ mod platform {
         let mut next_packet = 0;
         let mut written_packets_in_batch = 0;
         let mut consecutive_errors: u32 = 0;
-        let mut writer = AsyncFdPacketBatchWriter { fd: fd.as_ref() };
+        let mut writer = AsyncFdPacketBatchWriter {
+            fd: fd.as_ref(),
+            write_calls: 0,
+        };
 
         loop {
             if next_packet < batch.len() {
@@ -372,6 +381,7 @@ mod platform {
                         &mut written_packets_in_batch,
                         &mut consecutive_errors,
                     ) => {
+                        tun.record_tun_fd_write_calls(std::mem::take(&mut writer.write_calls));
                         match action {
                             TunFdLoopAction::Continue => {}
                             TunFdLoopAction::BackOff => {
@@ -487,6 +497,9 @@ mod platform {
         single_read: usize,
         arena_len: usize,
         header_len: usize,
+        /// `read` calls, and those that would block, not yet in `TunStats`.
+        read_calls: u64,
+        read_would_block: u64,
     }
 
     impl PacketReader {
@@ -505,6 +518,8 @@ mod platform {
                 single_read,
                 arena_len,
                 header_len,
+                read_calls: 0,
+                read_would_block: 0,
             }
         }
 
@@ -523,6 +538,7 @@ mod platform {
                 }
 
                 let mut guard = fd.readable().await?;
+                self.read_calls += 1;
                 let spare = self.arena.spare_capacity_mut();
                 let result = guard.try_io(|inner| {
                     // SAFETY: the arena reserved at least `self.single_read`
@@ -550,9 +566,13 @@ mod platform {
                         ))
                     }
                     Ok(Ok(len)) => return Ok(self.split_packet(len)),
-                    Ok(Err(err)) if err.kind() == io::ErrorKind::WouldBlock => continue,
+                    // `try_io` turns a `WouldBlock` into `Err(_)` after
+                    // clearing readiness; both arms are a read that would block.
+                    Ok(Err(err)) if err.kind() == io::ErrorKind::WouldBlock => {
+                        self.read_would_block += 1;
+                    }
                     Ok(Err(err)) => return Err(err),
-                    Err(_) => continue,
+                    Err(_) => self.read_would_block += 1,
                 }
             }
         }
@@ -576,6 +596,7 @@ mod platform {
         fd: &AsyncFd<TunFd>,
         packet_format: TunFdPacketFormat,
         packets: &[Bytes],
+        write_calls: &mut u64,
     ) -> Result<(), PacketBatchWriteError> {
         let mut packet_index = 0;
 
@@ -588,6 +609,7 @@ mod platform {
             loop {
                 let packet = EncodedPacket::new(packet_format, packets[packet_index].as_ref())
                     .map_err(|error| PacketBatchWriteError::new(packet_index, error))?;
+                *write_calls += 1;
                 let result = guard.try_io(|inner| {
                     let written = packet.write_to_fd(inner.get_ref().as_raw_fd());
                     if written < 0 {
@@ -1466,6 +1488,52 @@ mod platform {
                 .unwrap();
 
             assert_eq!(batch.as_ptr(), allocation);
+        }
+
+        #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+        async fn the_pump_counts_its_read_and_write_calls_in_tun_stats() {
+            let (host, peer) = std::os::unix::net::UnixDatagram::pair().unwrap();
+            peer.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            let tun = Arc::new(test_tun_endpoint());
+            let config = TunFdConfig::new(
+                host.into_raw_fd(),
+                TunFdPacketFormat::RawIp,
+                TunFdClosePolicy::Owned,
+            );
+            let runtime = TunFdRuntime::start(config, Arc::clone(&tun)).unwrap();
+
+            // Each packet is read on its own; the pause lets the pump find the
+            // next one not yet sent, a read that would block, before it waits.
+            // Its counts reach the stats when it returns the next packet.
+            for index in 0..4u8 {
+                peer.send(&[0x45, index]).unwrap();
+                assert_eq!(tun.poll_inbound().await.unwrap()[..], [0x45, index]);
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            for packet in test_packet_batch() {
+                tun.push_outbound(packet).await.unwrap();
+                let mut received = [0; 8];
+                assert_eq!(peer.recv(&mut received).unwrap(), 2);
+            }
+            let stats = loop {
+                let stats = tun.stats().await;
+                if stats.tun_fd_write_calls >= 3 {
+                    break stats;
+                }
+                tokio::task::yield_now().await;
+            };
+            runtime.stop().await;
+
+            assert_eq!(stats.tun_fd_write_calls, 3);
+            assert_eq!(stats.tun_fd_write_batch_packets, 3);
+            // A pump that a loaded machine held back for a whole pause finds
+            // the next packet already there, so only one such read is certain.
+            assert!(stats.tun_fd_read_would_block >= 1, "{stats:?}");
+            assert_eq!(
+                stats.tun_fd_read_calls - stats.tun_fd_read_would_block,
+                4,
+                "{stats:?}"
+            );
         }
     }
 }

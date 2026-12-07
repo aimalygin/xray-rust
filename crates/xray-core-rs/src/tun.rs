@@ -1408,10 +1408,12 @@ pub(crate) async fn serve_tun_endpoint(
             housekeeping.record_activity();
         }
 
-        if matches!(
+        let outbound_closed = matches!(
             flush_tun_outbound(&tun, &mut device).await,
             TunOutboundFlush::QueueClosed
-        ) {
+        );
+        tun.record_tun_loop_turn(std::mem::take(&mut device.stack_polls));
+        if outbound_closed {
             break;
         }
     }
@@ -1498,6 +1500,7 @@ fn drive_tun_tcp_stack(
     // wait for the window update of a later turn, which tokio's millisecond
     // timer delays by up to 1 ms for every full-window burst.
     let now = Instant::now();
+    device.stack_polls += 1;
     iface.poll_maintenance(now);
     while iface.poll_ingress_single(now, device, sockets) != PollIngressSingleResult::None {}
     open_ready_tcp_flows(
@@ -1684,6 +1687,7 @@ async fn process_tun_packet(
     if let Some(endpoint) = tcp_syn_destination(&packet) {
         admit_tcp_listener(sockets, tcp_listeners, tcp_flows.len(), endpoint, context);
         device.push_inbound(packet);
+        device.stack_polls += 1;
         iface.poll(Instant::now(), device, sockets);
         open_ready_tcp_flows(
             sockets,
@@ -2903,6 +2907,7 @@ fn drain_tcp_remote_data_to_sockets(
             break;
         }
 
+        device.stack_polls += 1;
         iface.poll(Instant::now(), device, sockets);
 
         if drained_bytes >= TCP_REMOTE_DRAIN_MAX_BYTES_PER_TICK {
@@ -7152,6 +7157,8 @@ pub(crate) struct PacketDevice {
     mtu: usize,
     inbound: VecDeque<Bytes>,
     outbound: VecDeque<Bytes>,
+    /// Stack polls of the current loop turn, handed to `TunStats` at its end.
+    stack_polls: u64,
 }
 
 impl PacketDevice {
@@ -7160,6 +7167,7 @@ impl PacketDevice {
             mtu,
             inbound: VecDeque::new(),
             outbound: VecDeque::new(),
+            stack_polls: 0,
         }
     }
 

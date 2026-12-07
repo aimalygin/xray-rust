@@ -1265,6 +1265,16 @@ data class XrayTunStats(
     val tunFdReadLoopExits: Long = 0,
     /** The same for the write loop. */
     val tunFdWriteLoopExits: Long = 0,
+    /**
+     * TUN path counters (ABI 1.19), always on: turns of the core's TUN loop, passes of its packet
+     * stack, and the file-descriptor pump's `read` calls, reads that found no packet (`EAGAIN`)
+     * and `write` calls. They wrap modulo 2^64; subtract two samples for the count in between.
+     */
+    val tunLoopTurns: Long = 0,
+    val tunStackPolls: Long = 0,
+    val tunFdReadCalls: Long = 0,
+    val tunFdReadWouldBlock: Long = 0,
+    val tunFdWriteCalls: Long = 0,
 ) {
     /**
      * Live payload bytes sent towards remotes by all TUN flows, TCP plus UDP, whichever outbound
@@ -1282,7 +1292,7 @@ data class XrayTunStats(
         get() = tcpRemoteReadBytes + udpRemoteReadBytes
 }
 
-internal const val NATIVE_TUN_STATS_VALUE_COUNT = 24
+internal const val NATIVE_TUN_STATS_VALUE_COUNT = 29
 
 /** Decodes the `XrayTunStats` carrier returned by the JNI bridge; new values are appended. */
 internal fun tunStatsFromNative(values: LongArray): XrayTunStats {
@@ -1314,6 +1324,11 @@ internal fun tunStatsFromNative(values: LongArray): XrayTunStats {
         udpOversizeDatagrams = values[21],
         tunFdReadLoopExits = values[22],
         tunFdWriteLoopExits = values[23],
+        tunLoopTurns = values[24],
+        tunStackPolls = values[25],
+        tunFdReadCalls = values[26],
+        tunFdReadWouldBlock = values[27],
+        tunFdWriteCalls = values[28],
     )
 }
 

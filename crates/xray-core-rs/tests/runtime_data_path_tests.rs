@@ -2678,6 +2678,24 @@ async fn tun_tcp_timings_stay_zero_when_collection_disabled() {
 }
 
 #[tokio::test]
+async fn tun_path_counters_count_loop_turns_and_stack_polls() {
+    let stats = timeout(
+        Duration::from_secs(2),
+        run_tun_tcp_freedom_echo_scenario_with_options(TunRuntimeOptions::default()),
+    )
+    .await
+    .unwrap();
+
+    // The SYN, the handshake ACK and the payload each wake the loop, and each
+    // reaches a stack poll; the packets here bypass any fd pump.
+    assert!(stats.inbound_packets >= 3, "{stats:?}");
+    assert!(stats.tun_loop_turns >= 3, "{stats:?}");
+    assert!(stats.tun_stack_polls >= 3, "{stats:?}");
+    assert_eq!(stats.tun_fd_read_calls, 0);
+    assert_eq!(stats.tun_fd_write_calls, 0);
+}
+
+#[tokio::test]
 async fn tun_tcp_timings_record_when_collection_enabled() {
     let stats = timeout(
         Duration::from_secs(2),

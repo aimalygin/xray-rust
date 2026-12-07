@@ -113,6 +113,39 @@ pub struct TunStats {
     /// UDP datagrams larger than the outbound path admits, dropped one by
     /// one with an ICMP "packet too big" back to the host; the flow stays up.
     pub udp_oversize_datagrams: u64,
+    /// Turns of the TUN runtime loop: one per wakeup of the task that owns the
+    /// packet stack. The path counters from here on are always on, start at
+    /// zero with the endpoint and wrap modulo 2^64, so the difference of two
+    /// snapshots, taken with `wrapping_sub`, is the count in between.
+    pub tun_loop_turns: u64,
+    /// Passes of the packet stack over its sockets: each `Interface::poll`,
+    /// and each ingress-plus-egress drive of the runtime loop.
+    pub tun_stack_polls: u64,
+    /// `read` calls the fd-backed pump made on the TUN descriptor.
+    pub tun_fd_read_calls: u64,
+    /// Those of them that returned no packet because none was ready (`EAGAIN`).
+    pub tun_fd_read_would_block: u64,
+    /// `write`/`writev` calls the fd-backed pump made on the TUN descriptor,
+    /// including those that returned `EAGAIN`.
+    pub tun_fd_write_calls: u64,
+}
+
+/// Counters with one writing task each, kept on their own cache line (128
+/// bytes on Apple silicon) so that task's adds do not contend with others.
+#[repr(align(128))]
+#[derive(Default)]
+struct PathCounterLine([AtomicU64; 2]);
+
+impl PathCounterLine {
+    fn add(&self, index: usize, count: u64) {
+        if count > 0 {
+            self.0[index].fetch_add(count, Ordering::Relaxed);
+        }
+    }
+
+    fn get(&self, index: usize) -> u64 {
+        self.0[index].load(Ordering::Relaxed)
+    }
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -220,6 +253,11 @@ pub struct TunEndpoint {
     tun_fd_write_loop_exits: AtomicU64,
     tun_fd_transient_io_errors: AtomicU64,
     udp_oversize_datagrams: AtomicU64,
+    /// Loop turns and stack polls; fd reads and reads that would block; fd
+    /// write calls. Each task adds its own counts once per turn.
+    loop_counts: PathCounterLine,
+    fd_read_counts: PathCounterLine,
+    fd_write_counts: PathCounterLine,
     tcp_stack_to_remote_bytes: AtomicU64,
     tcp_remote_written_bytes: AtomicU64,
     tcp_remote_read_bytes: AtomicU64,
@@ -328,6 +366,9 @@ impl TunEndpoint {
             tun_fd_write_loop_exits: AtomicU64::new(0),
             tun_fd_transient_io_errors: AtomicU64::new(0),
             udp_oversize_datagrams: AtomicU64::new(0),
+            loop_counts: PathCounterLine::default(),
+            fd_read_counts: PathCounterLine::default(),
+            fd_write_counts: PathCounterLine::default(),
             tcp_stack_to_remote_bytes: AtomicU64::new(0),
             tcp_remote_written_bytes: AtomicU64::new(0),
             tcp_remote_read_bytes: AtomicU64::new(0),
@@ -591,7 +632,29 @@ impl TunEndpoint {
             tun_fd_write_loop_exits: self.tun_fd_write_loop_exits.load(Ordering::Relaxed),
             tun_fd_transient_io_errors: self.tun_fd_transient_io_errors.load(Ordering::Relaxed),
             udp_oversize_datagrams: self.udp_oversize_datagrams.load(Ordering::Relaxed),
+            tun_loop_turns: self.loop_counts.get(0),
+            tun_stack_polls: self.loop_counts.get(1),
+            tun_fd_read_calls: self.fd_read_counts.get(0),
+            tun_fd_read_would_block: self.fd_read_counts.get(1),
+            tun_fd_write_calls: self.fd_write_counts.get(0),
         }
+    }
+
+    /// Adds one turn of the TUN runtime loop and the stack polls it made.
+    pub fn record_tun_loop_turn(&self, stack_polls: u64) {
+        self.loop_counts.add(0, 1);
+        self.loop_counts.add(1, stack_polls);
+    }
+
+    /// Adds the fd-backed pump's `read` calls and those that would block.
+    pub fn record_tun_fd_reads(&self, calls: u64, would_block: u64) {
+        self.fd_read_counts.add(0, calls);
+        self.fd_read_counts.add(1, would_block);
+    }
+
+    /// Adds the fd-backed pump's `write`/`writev` calls.
+    pub fn record_tun_fd_write_calls(&self, calls: u64) {
+        self.fd_write_counts.add(0, calls);
     }
 
     pub fn record_tcp_stack_to_remote(&self, bytes: usize) {

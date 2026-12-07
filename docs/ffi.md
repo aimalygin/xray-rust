@@ -8,7 +8,7 @@ source of truth for declarations and enum values.
 ## ABI version
 
 Call `xray_ffi_version_major()` and `xray_ffi_version_minor()` before creating a
-handle. The current ABI version is `1.18`. The checked-in Swift and JNI adapters
+handle. The current ABI version is `1.19`. The checked-in Swift and JNI adapters
 reject any major other than `1` and require minor `1` or newer. Their selector
 and health methods require the corresponding ABI 1.2 capability bits; their
 connection-management methods require the ABI 1.3 capability bit, and routing
@@ -32,6 +32,8 @@ VLESS link import requires minor >=17, `PROFILE_IMPORT` and
 `VLESS_PROFILE_IMPORT` (bit 30); see the [format contract](vless-profile-import.md).
 Setting the runtime's worker threads requires minor >=18 and
 `RUNTIME_WORKER_THREADS` (bit 31); see [runtime worker threads](#runtime-worker-threads).
+The TUN path counters at the end of `XrayTunStats` are filled from minor >=19;
+see [TUN path counters](#tun-path-counters).
 
 An incompatible function signature, enum representation, ownership rule, or
 required struct layout requires a major version change. Consumers should
@@ -646,14 +648,42 @@ stats.struct_size = sizeof(stats);
 Within ABI major 1, `XrayTunStats` is append-only. The library accepts the
 original prefix ending with `tun_fd_write_batch_max_packets` (560 bytes on the
 supported 64-bit targets) and writes at most
-`min(stats.struct_size, sizeof(XrayTunStats))` bytes. The current layout is 592
-bytes on those targets (ABI 1.16 appended `udp_oversize_datagrams`); an older caller receives every field in its prefix and
+`min(stats.struct_size, sizeof(XrayTunStats))` bytes. The current layout is 632
+bytes on those targets (ABI 1.16 appended `udp_oversize_datagrams`, ABI 1.19
+the five TUN path counters); an older caller receives every field in its prefix and
 the allocation size in `struct_size` is preserved, so the same object remains
 safe to reuse. A future caller's unknown tail remains untouched. Buffers shorter
 than the original prefix are rejected with `XRAY_STATUS_BUFFER_TOO_SMALL`.
 
 This prefix rule applies only to append-only growth of `XrayTunStats`. Do not
 reuse a header from a different ABI major.
+
+### TUN path counters
+
+ABI 1.19 appends five counters of the TUN packet path, always on in release
+builds, so a phone can show how the path spends its turns without a debug
+build:
+
+| Field | Counts |
+| --- | --- |
+| `tun_loop_turns` | wakeups of the TUN runtime loop, the task that owns the packet stack |
+| `tun_stack_polls` | passes of the packet stack over its sockets |
+| `tun_fd_read_calls` | `read` calls of the [file-descriptor pump](#direct-tun-file-descriptors) |
+| `tun_fd_read_would_block` | those that found no packet (`EAGAIN`) |
+| `tun_fd_write_calls` | `write`/`writev` calls of the pump, `EAGAIN` included |
+
+They start at zero with the core and wrap modulo 2^64; subtract two snapshots
+(with wrapping arithmetic) for the counts in between. Ingress and egress
+packets were already counted: `inbound_packets` plus `inbound_dropped_packets`
+is what the host or the pump delivered, `outbound_packets` what the core
+queued for the TUN, and `tun_fd_write_batch_packets` what the pump wrote.
+Packets per loop turn, reads per packet and stack polls per turn follow from
+these. The fd counters stay zero on the packet-pump backend. Each task gathers
+its counts locally and adds them to the shared counters once per turn (the fd
+read counts when the pump returns its next packet), so a snapshot can lag by
+one turn. Kotlin `XrayTunStats` and Swift `XrayTunStatsSnapshot` carry them as
+`tunLoopTurns`, `tunStackPolls`, `tunFdReadCalls`, `tunFdReadWouldBlock` and
+`tunFdWriteCalls`.
 
 ## Direct TUN file descriptors
 

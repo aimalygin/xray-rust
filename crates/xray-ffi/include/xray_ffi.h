@@ -100,6 +100,14 @@ typedef struct XrayTunStats {
   uint64_t tun_fd_write_loop_exits;
   uint64_t tun_fd_transient_io_errors;
   uint64_t udp_oversize_datagrams;
+  /* ABI 1.19: TUN path counters, always on, wrapping modulo 2^64; subtract
+   * two snapshots. Loop turns and stack polls; the fd pump's read calls,
+   * reads that would block (EAGAIN), and write calls (EAGAIN included). */
+  uint64_t tun_loop_turns;
+  uint64_t tun_stack_polls;
+  uint64_t tun_fd_read_calls;
+  uint64_t tun_fd_read_would_block;
+  uint64_t tun_fd_write_calls;
 } XrayTunStats;
 
 typedef enum XrayTunFdPacketFormat {

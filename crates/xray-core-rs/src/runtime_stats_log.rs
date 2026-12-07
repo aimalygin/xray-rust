@@ -122,6 +122,14 @@ fn format_tun_stats_debug_lines(stats: &TunStats) -> Vec<String> {
             stats.tun_fd_transient_io_errors
         ),
         format!(
+            "Debug stats path tunLoopTurns={} tunStackPolls={} tunFdReadCalls={} tunFdReadWouldBlock={} tunFdWriteCalls={}",
+            stats.tun_loop_turns,
+            stats.tun_stack_polls,
+            stats.tun_fd_read_calls,
+            stats.tun_fd_read_would_block,
+            stats.tun_fd_write_calls
+        ),
+        format!(
             "Debug stats tcpBytes tcpStackToRemoteBytes={} tcpRemoteWrittenBytes={} tcpRemoteReadBytes={} tcpBackpressure={} tcpStackToRemoteBackpressure={} tcpRemoteToStackBackpressure={}",
             stats.tcp_stack_to_remote_bytes,
             stats.tcp_remote_written_bytes,
@@ -350,6 +358,15 @@ mod tests {
         assert!(queues.contains("tunFdReadLoopExits=1"));
         assert!(queues.contains("tunFdWriteLoopExits=2"));
         assert!(queues.contains("tunFdTransientIoErrors=9"));
+        let path = TunStats {
+            tun_loop_turns: 4,
+            tun_fd_read_would_block: 5,
+            ..TunStats::default()
+        };
+        let lines = format_tun_stats_debug_lines(&path);
+        assert!(lines.iter().any(|line| line.starts_with("Debug stats path")
+            && line.contains("tunLoopTurns=4")
+            && line.contains("tunFdReadWouldBlock=5")));
     }
 
     #[test]
