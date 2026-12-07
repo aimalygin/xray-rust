@@ -14,6 +14,6 @@
   as flows did; a joined destination idles out after a quiet period, keeps
   its access line and its connection, and the host can close it alone; a leg
   idles out after 60 seconds, as a flow did. One port talking to 64
-  destinations through freedom holds 44 KiB of heap and one socket instead
+  destinations through freedom holds 90 KiB of heap and one socket instead
   of 924 KiB and 64 sockets. A port with one destination holds what a flow
   did, 14.4 KiB.
