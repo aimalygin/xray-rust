@@ -1317,8 +1317,21 @@ handshake runs over the stream the next hop returns, after that carrier's
 the same ClientHello, real-certificate crawl and verification as over a
 socket; a third-party REALITY engine that can only dial its own socket fails
 with "REALITY cannot use a chained TCP carrier" instead of leaving the chain.
-Chained UDP/DNS, protocol-layer `transportLayer: false`, and XHTTP HTTP/3
-inside a chain remain rejected rather than bypassing the configured edge. When a VLESS
+UDP whose outbound carries it inside its own stream goes through the chain
+as that stream does: VLESS, Trojan and VMess, and any outbound whose UDP rides
+Mux/XUDP, over any hop that carries TCP, HTTP and freedom included, each flow
+with the same XUDP global ID as without a chain. A UDP name server routed to
+such an outbound is answered through the chain, by the built-in resolver and
+by the TUN DNS proxy alike. A Mux or XUDP pool belongs to its outbound, whose
+chain the config fixes: its connections always dial through that chain and
+are never shared with another outbound. Where the datagrams would leave
+beside the chain, the flow fails instead: Shadowsocks without Mux ("outbound
+chaining does not support Shadowsocks UDP") and SOCKS ("outbound chaining
+does not support SOCKS UDP"), before any lookup or socket, and UDP through a
+freedom outbound's `dialerProxy` ("outbound chaining does not support freedom
+UDP"). A `dns` outbound with its own `dialerProxy`, protocol-layer
+`transportLayer: false`, and XHTTP HTTP/3 inside a chain remain rejected
+rather than bypassing the configured edge. When a VLESS
 hop can carry the next domain target, the target stays unresolved until that
 hop; only terminal Freedom carriers use local destination resolution.
 
@@ -1809,8 +1822,10 @@ model's debug output and are never echoed in diagnostics.
 - Chaining uses `sockopt.dialerProxy` (or the warned legacy `proxySettings` form).
   A SOCKS outbound can be the hop that carries another TCP outbound, and it can
   itself be carried over another outbound's TCP carrier, REALITY included on
-  either side. Chained UDP/DNS, including UDP through a chained SOCKS outbound,
-  stays rejected. Dedicated fragment handlers still use the normalization described above.
+  either side. UDP through a SOCKS outbound that has `dialerProxy` fails the
+  flow ("outbound chaining does not support SOCKS UDP"), since its datagrams
+  would leave beside the chain; as the hop, SOCKS carries the TCP of another
+  outbound's UDP. Dedicated fragment handlers still use the normalization described above.
 
 `scripts/check-socks-interop.sh` verifies this subset against pinned Xray-core
 v26.7.28: both settings forms, TCP authentication over plain TCP and UDP

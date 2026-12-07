@@ -374,6 +374,18 @@ pub trait ResolvedTcpConnector: Send + Sync {
         candidates: &[SocketAddr],
         happy_eyeballs: Option<&HappyEyeballsConfig>,
     ) -> Result<BoxedTransportStream, TransportError>;
+
+    /// Looks the next server's name up for a dial through this connector as
+    /// the hop it leads to would: no addresses when the far end looks the
+    /// name up itself, `None` to leave the lookup to the caller.
+    async fn lookup_server(
+        &self,
+        _domain: &str,
+        _port: u16,
+        _resolver: &dyn DnsResolver,
+    ) -> Option<Result<Vec<SocketAddr>, TransportError>> {
+        None
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

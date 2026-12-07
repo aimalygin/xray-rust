@@ -91,7 +91,10 @@ pub(crate) async fn open_within_handshake(
         UdpOutbound::Vmess(outbound) => outbound.level(),
         UdpOutbound::Shadowsocks2022(outbound) => outbound.level(),
         UdpOutbound::Hysteria(_) | UdpOutbound::Wireguard(_) | UdpOutbound::Masque(_) => 0,
-        UdpOutbound::Freedom(_) => return Err(CoreError::UnsupportedOutboundNetwork),
+        // A chain opens through `UdpOutbound::into_flow` first.
+        UdpOutbound::Freedom(_) | UdpOutbound::Chained { .. } => {
+            return Err(CoreError::UnsupportedOutboundNetwork)
+        }
     };
     let mut handshake = effective_policy_for_level(config, Some(level)).handshake;
     if matches!(outbound, UdpOutbound::Masque(_)) {

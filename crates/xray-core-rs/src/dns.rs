@@ -309,6 +309,16 @@ impl RoutedDnsQueryTransport {
             .outbound_router
             .select_udp_outbound_for_session(metadata.inbound_tag, &target)
             .map_err(io::Error::other)?;
+        // A chain's outbound opens through its hops.
+        let (outbound, chained) = outbound
+            .into_flow(
+                self.bootstrap_resolver.as_ref(),
+                self.transport_dialer.as_ref(),
+                None,
+            )
+            .await
+            .map_err(io::Error::other)?;
+        let dialer = chained.as_ref().unwrap_or(self.transport_dialer.as_ref());
 
         match outbound {
             UdpOutbound::Freedom(freedom) => {
@@ -333,7 +343,7 @@ impl RoutedDnsQueryTransport {
                     &outbound,
                     &target,
                     self.bootstrap_resolver.as_ref(),
-                    self.transport_dialer.as_ref(),
+                    dialer,
                 )
                 .await
                 .map_err(io::Error::other)?;
@@ -369,7 +379,7 @@ impl RoutedDnsQueryTransport {
                     &target,
                     self.bootstrap_resolver.as_ref(),
                     self.bootstrap_resolver.as_ref(),
-                    self.transport_dialer.as_ref(),
+                    dialer,
                     [0; 8],
                 )
                 .await
