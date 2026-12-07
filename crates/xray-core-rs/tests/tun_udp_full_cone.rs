@@ -253,12 +253,12 @@ async fn quic_blocked_by_routing_stays_blocked_beside_a_full_cone_leg() {
 async fn two_destinations_dialed_at_one_address_keep_their_own_replies() {
     timeout(Duration::from_secs(20), async {
         let server = echo().await;
-        let config = format!(
-            r#"{{"dns":{{"hosts":{{"chrome-parrot.example":"127.0.0.1"}}}},
-            "inbounds":[{{"protocol":"tun","sniffing":{{"enabled":true,"destOverride":["quic"],"routeOnly":false}}}}],
-            "outbounds":[{{"protocol":"freedom","settings":{{"domainStrategy":"UseIPv4"}}}}]}}"#
-        );
-        let core = start(&config).await;
+        let core = start(
+            r#"{"dns":{"hosts":{"chrome-parrot.example":"127.0.0.1"}},
+            "inbounds":[{"protocol":"tun","sniffing":{"enabled":true,"destOverride":["quic"],"routeOnly":false}}],
+            "outbounds":[{"protocol":"freedom","settings":{"domainStrategy":"UseIPv4"}}]}"#,
+        )
+        .await;
         let tun = core.tun();
         let sniffed = SocketAddrV4::new(Ipv4Addr::new(192, 0, 2, 1), server.addr.port());
         let mut initials =
