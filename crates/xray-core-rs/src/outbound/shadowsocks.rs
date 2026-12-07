@@ -1,6 +1,5 @@
 use super::server_udp::DatagramPath;
 use super::*;
-use tokio::sync::Mutex as AsyncMutex;
 use xray_proxy::shadowsocks::{self as wire, Method};
 
 #[derive(Debug, Clone)]
@@ -183,8 +182,6 @@ impl Shadowsocks2022Outbound {
             return Ok(UdpSession::Native(Box::new(NativeUdpSession {
                 path: DatagramPath::Hop(Box::new(hop)),
                 codec: Mutex::new(wire::UdpSession::new(&self.0.method)?),
-                // The hop's session hands out each datagram's own buffer.
-                reader: AsyncMutex::new(Vec::new()),
             })));
         }
         let candidates = self.0.carrier.resolve_server(resolver, dialer).await?;
@@ -199,7 +196,6 @@ impl Shadowsocks2022Outbound {
                     return Ok(UdpSession::Native(Box::new(NativeUdpSession {
                         path: DatagramPath::Socket(socket),
                         codec: Mutex::new(wire::UdpSession::new(&self.0.method)?),
-                        reader: AsyncMutex::new(vec![0; wire::MAX_UDP_WIRE_LENGTH + 1]),
                     })))
                 }
                 Err(error) => last = Some(error),
@@ -217,7 +213,6 @@ const PEER_UDP_BUFFER: usize = 8192;
 pub(crate) struct NativeUdpSession {
     path: DatagramPath,
     codec: Mutex<wire::UdpSession>,
-    reader: AsyncMutex<Vec<u8>>,
 }
 impl NativeUdpSession {
     /// The largest payload whose datagram to `target` fits the peer's
@@ -262,30 +257,45 @@ impl NativeUdpSession {
         Ok(())
     }
     pub(super) async fn recv(&self) -> Result<datagram::Datagram, CoreError> {
-        let mut buffer = self.reader.lock().await;
-        loop {
-            let hop_datagram;
-            let datagram = match &self.path {
-                DatagramPath::Socket(socket) => {
-                    let len = socket.recv(&mut buffer).await?;
-                    &buffer[..len]
+        let socket = match &self.path {
+            DatagramPath::Socket(socket) => socket,
+            DatagramPath::Hop(hop) => loop {
+                let datagram = hop.recv().await?;
+                if let Ok((source, payload)) = self.decode(&datagram) {
+                    return Ok(datagram::Datagram { source, payload });
                 }
-                DatagramPath::Hop(hop) => {
-                    hop_datagram = hop.recv().await?;
-                    &hop_datagram[..]
+                // Forged/replayed packets cannot tear down an authenticated association.
+                tokio::task::yield_now().await;
+            },
+        };
+        // The datagram lands in a buffer on the stack of this poll alone,
+        // left uninitialized as `FreedomUdpSocket::recv_datagram` leaves it,
+        // and is decoded before the poll returns: no buffer outlives a poll.
+        std::future::poll_fn(|cx| {
+            let mut storage =
+                [std::mem::MaybeUninit::<u8>::uninit(); wire::MAX_UDP_WIRE_LENGTH + 1];
+            let mut buffer = tokio::io::ReadBuf::uninit(&mut storage);
+            std::task::ready!(socket.poll_recv(cx, &mut buffer))?;
+            match self.decode(buffer.filled()) {
+                Ok((source, payload)) => {
+                    std::task::Poll::Ready(Ok(datagram::Datagram { source, payload }))
                 }
-            };
-            let result = self
-                .codec
-                .lock()
-                .unwrap_or_else(|p| p.into_inner())
-                .decode(datagram);
-            if let Ok((source, payload)) = result {
-                return Ok(datagram::Datagram { source, payload });
+                // Forged/replayed packets cannot tear down an authenticated
+                // association: yield, then read the next.
+                Err(_) => {
+                    cx.waker().wake_by_ref();
+                    std::task::Poll::Pending
+                }
             }
-            // Forged/replayed packets cannot tear down an authenticated association.
-            tokio::task::yield_now().await;
-        }
+        })
+        .await
+    }
+    fn decode(&self, datagram: &[u8]) -> Result<(Target, Vec<u8>), CoreError> {
+        Ok(self
+            .codec
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .decode(datagram)?)
     }
 }
 
@@ -334,7 +344,6 @@ mod tests {
                 Box::new(NativeUdpSession {
                     path: DatagramPath::Socket(socket),
                     codec: Mutex::new(wire::UdpSession::new(&method).unwrap()),
-                    reader: AsyncMutex::new(vec![0; wire::MAX_UDP_WIRE_LENGTH + 1]),
                 }),
             )));
             let target = Target::new(

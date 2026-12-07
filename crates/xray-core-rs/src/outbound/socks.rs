@@ -191,10 +191,7 @@ impl SocksOutbound {
                 path: DatagramPath::Socket(socket),
                 relay,
                 closed: AtomicBool::new(false),
-                reader: AsyncMutex::new(Reader {
-                    control,
-                    buffer: vec![0; UDP_RECEIVE_BUFFER_LENGTH],
-                }),
+                reader: AsyncMutex::new(Reader { control }),
             });
         }
         Err(last_error.unwrap_or_else(|| io::Error::other("no SOCKS server address").into()))
@@ -234,10 +231,7 @@ impl SocksOutbound {
             // Every datagram on the hop is the relay's.
             relay: SocketAddr::new(unspecified, 0),
             closed: AtomicBool::new(false),
-            reader: AsyncMutex::new(Reader {
-                control,
-                buffer: Vec::new(),
-            }),
+            reader: AsyncMutex::new(Reader { control }),
         })
     }
 
@@ -290,7 +284,6 @@ pub(crate) struct UdpSession {
 
 struct Reader {
     control: BoxedTransportStream,
-    buffer: Vec<u8>,
 }
 
 fn control_closed() -> CoreError {
@@ -335,7 +328,7 @@ impl UdpSession {
     /// association; end of file or an error on the control connection ends it.
     pub(super) async fn recv(&self) -> Result<datagram::Datagram, CoreError> {
         let mut reader = self.reader.lock().await;
-        let Reader { control, buffer } = &mut *reader;
+        let Reader { control } = &mut *reader;
         loop {
             if self.closed.load(Ordering::Acquire) {
                 return Err(control_closed());
@@ -351,36 +344,41 @@ impl UdpSession {
                         self.closed.store(true, Ordering::Release);
                     }
                 }
-                received = recv_relay(&self.path, buffer) => {
-                    let (raw, source) = received?;
-                    if let Ok(datagram) = decode_socks5_udp_reply(self.relay, source, &raw) {
-                        return Ok(datagram::Datagram {
-                            source: datagram.target,
-                            payload: datagram.payload.into(),
-                        });
+                received = self.recv_relay() => {
+                    if let Some(datagram) = received? {
+                        return Ok(datagram);
                     }
                 }
             }
         }
     }
-}
 
-/// The next datagram from the relay with its source: the socket's sender,
-/// or for the hop, which carries the relay's datagrams alone, the
-/// unspecified address the session holds as its relay.
-async fn recv_relay<'a>(
-    path: &DatagramPath,
-    buffer: &'a mut [u8],
-) -> Result<(std::borrow::Cow<'a, [u8]>, SocketAddr), CoreError> {
-    match path {
-        DatagramPath::Socket(socket) => {
-            let (len, source) = socket.recv_from(buffer).await?;
-            Ok((std::borrow::Cow::Borrowed(&buffer[..len]), source))
+    /// The next datagram from the relay, or `None` for one dropped as
+    /// malformed, fragmented or foreign. From the socket it lands in a
+    /// buffer on the stack of one poll, left uninitialized, and is decoded
+    /// before the poll returns; the hop carries the relay's datagrams alone.
+    async fn recv_relay(&self) -> Result<Option<datagram::Datagram>, CoreError> {
+        let decode = |source, raw: &[u8]| {
+            decode_socks5_udp_reply(self.relay, source, raw)
+                .ok()
+                .map(|datagram| datagram::Datagram {
+                    source: datagram.target,
+                    payload: datagram.payload.into(),
+                })
+        };
+        match &self.path {
+            DatagramPath::Socket(socket) => {
+                std::future::poll_fn(|cx| {
+                    let mut storage =
+                        [std::mem::MaybeUninit::<u8>::uninit(); UDP_RECEIVE_BUFFER_LENGTH];
+                    let mut buffer = tokio::io::ReadBuf::uninit(&mut storage);
+                    let source = std::task::ready!(socket.poll_recv_from(cx, &mut buffer))?;
+                    std::task::Poll::Ready(Ok(decode(source, buffer.filled())))
+                })
+                .await
+            }
+            DatagramPath::Hop(hop) => Ok(decode(self.relay, &hop.recv().await?)),
         }
-        DatagramPath::Hop(hop) => Ok((
-            std::borrow::Cow::Owned(hop.recv().await?),
-            SocketAddr::from(([0, 0, 0, 0], 0)),
-        )),
     }
 }
 
