@@ -2609,13 +2609,13 @@ fn join_udp_flow(
             target: *target,
         })
         .filter(|leg| *leg != key)
-        .and_then(|leg| flows.get(&leg))
-        .filter(|flow| flow.cone_node == node && !flow.to_remote.is_closed())
-        .map(|flow| (flow.to_remote.clone(), Arc::clone(&flow.queued)));
+        .and_then(|leg| flows.get(&leg).map(|flow| (leg, flow)))
+        .filter(|(_, flow)| flow.cone_node == node && !flow.to_remote.is_closed())
+        .map(|(leg, flow)| (leg, flow.to_remote.clone(), Arc::clone(&flow.queued)));
     let Some(flow) = flows.get_mut(&key) else {
         return;
     };
-    let Some((to_remote, queued)) = leg else {
+    let Some((leg, to_remote, queued)) = leg else {
         flow.cone_node = node;
         budget.udp_cone_legs.insert((key.client, node), key.target);
         let _ = reply.send(UdpJoinReply::Leg(joining));
@@ -2653,6 +2653,11 @@ fn join_udp_flow(
     flow.cone_node = node;
     connection.mark_active();
     budget.udp_joined_leases.insert(key, connection);
+    // The leg counts as used when its new destination last was.
+    let used = flow.last_used_sequence;
+    if let Some(leg) = flows.get_mut(&leg) {
+        leg.last_used_sequence = leg.last_used_sequence.max(used);
+    }
     let _ = reply.send(UdpJoinReply::Joined);
 }
 
