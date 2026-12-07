@@ -629,7 +629,7 @@ fn measure_open_udp_flows(outbound: Outbound) -> isize {
         (after - before) / (flows as isize - 1)
     });
     println!(
-        "profile {profile_name}: {flows} open TUN UDP flows, {:.1} KiB of heap per flow",
+        "profile {profile_name}: {flows} open TUN UDP flows, {:.1} KiB ({per_flow} bytes) of heap per flow",
         per_flow as f64 / 1024.0
     );
     per_flow
