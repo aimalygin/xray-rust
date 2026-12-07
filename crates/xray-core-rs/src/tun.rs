@@ -2268,23 +2268,6 @@ fn udp_reply_source(
     if source.addr == dial.addr && source.port == dial.port {
         return Some(primary);
     }
-    // A destination handed to the outbound as a name has a leg of its own
-    // (see [`udp_session_cone_node`]). A reply the server names by an
-    // address may come from anyone, a peer the app knows by a fake address
-    // included: only the app's own address of the destination is trusted.
-    if matches!(dial.addr, RoutingTargetAddr::Domain(_)) {
-        return match source.addr {
-            RoutingTargetAddr::Ip(ip)
-                if ip == key.target.addr && source.port == key.target.port =>
-            {
-                Some(primary)
-            }
-            RoutingTargetAddr::Ip(_) => None,
-            // As Xray-core's TUN, a reply that names a domain goes back as
-            // the destination.
-            RoutingTargetAddr::Domain(_) => Some(primary),
-        };
-    }
     let rewritten =
         dial.port != key.target.port || dial.addr != RoutingTargetAddr::Ip(key.target.addr);
     match cone.reply_from_target(source, rewritten) {
@@ -2293,6 +2276,25 @@ fn udp_reply_source(
         }
         Reply::Primary => Some(primary),
         Reply::Drop => None,
+    }
+}
+
+/// The address a reply from `source` reaches the app from on the flow of
+/// `key` when it is no full-cone leg, as every flow's did before: as the
+/// destination, or through VLESS XUDP, whose frames name an address,
+/// `as_named`, as that address when it is one.
+fn udp_flow_reply_source(key: UdpFlowKey, source: Option<&Target>, as_named: bool) -> IpEndpoint {
+    match source {
+        Some(Target {
+            addr: RoutingTargetAddr::Ip(ip),
+            port,
+            ..
+        }) if as_named => EndpointKey {
+            addr: *ip,
+            port: *port,
+        }
+        .into_endpoint(),
+        _ => key.target.into_endpoint(),
     }
 }
 
@@ -6103,7 +6105,8 @@ async fn bridge_udp_freedom_flow(
     }
     // A plain freedom flow shares its client port's socket of this address
     // family, or opens it. Boxed, as the open: the relay holds no more.
-    let (first_payload, from_stack) = if freedom.udp_full_cone() {
+    let full_cone = freedom.udp_full_cone();
+    let (first_payload, from_stack) = if full_cone {
         let family = if target_addr.is_ipv4() { 4 } else { 6 };
         let led = Box::pin(lead_or_join_udp_leg(
             &context,
@@ -6241,6 +6244,7 @@ async fn bridge_udp_freedom_flow(
         bridge_udp_freedom_flow_loop(
             key,
             generation,
+            full_cone,
             target,
             target_addr,
             socket,
@@ -6260,6 +6264,7 @@ async fn bridge_udp_freedom_flow(
         bridge_udp_freedom_flow_loop(
             key,
             generation,
+            full_cone,
             target,
             target_addr,
             socket,
@@ -6281,6 +6286,7 @@ async fn bridge_udp_freedom_flow(
 async fn bridge_udp_freedom_flow_loop<T>(
     key: UdpFlowKey,
     generation: u64,
+    full_cone: bool,
     target: Target,
     target_addr: SocketAddr,
     socket: crate::outbound::FreedomUdpSocket,
@@ -6374,7 +6380,9 @@ async fn bridge_udp_freedom_flow_loop<T>(
                 // A reply from where a destination is dialed names it as the
                 // app knows it; one from elsewhere names its own sender,
                 // unless it may be a peer the app knows by a fake address.
-                let source = if source == target_addr {
+                // A flow that is no full-cone leg answers every reply as its
+                // destination, as it always did.
+                let source = if !full_cone || source == target_addr {
                     response_source
                 } else {
                     match cone.reply_from_addr(source, primary_rewritten) {
@@ -6754,8 +6762,16 @@ async fn bridge_udp_vless_flow_loop<R, W, T>(
                 timing.record_first_response(context.tun.as_ref(), &target, payload.len());
                 context.tun.record_udp_remote_read(payload.len());
                 traffic.record_downlink(payload.len() as u64);
-                let Some(source) = udp_reply_source(key, &target, &cone, source.as_ref()) else {
-                    continue;
+                // A flow that is no full-cone leg, to a name or on native
+                // UDP, relays as it always did: an address a frame names as
+                // itself, else as the destination.
+                let source = if cone_node == 0 {
+                    udp_flow_reply_source(key, source.as_ref(), true)
+                } else {
+                    match udp_reply_source(key, &target, &cone, source.as_ref()) {
+                        Some(source) => source,
+                        None => continue,
+                    }
                 };
                 if context
                     .stack_tx
@@ -9155,45 +9171,47 @@ mod tests {
         };
         let (first, second) = (name("a.example"), name("b.example"));
         let (first_flow, second_flow) = (flow("198.18.0.1"), flow("198.18.0.2"));
-        let none = crate::udp_cone::ConeDestinations::default();
 
         // The names do not share a leg: each is a flow of its own.
         assert_eq!(udp_session_cone_node(true, &first, node), 0);
         assert_eq!(udp_session_cone_node(true, &second, node), 0);
-        // Each gets its replies, which the server names as it was asked,
-        // from its own fake address.
-        assert_eq!(
-            udp_reply_source(first_flow, &first, &none, Some(&first)),
-            Some(endpoint("198.18.0.1"))
-        );
-        assert_eq!(
-            udp_reply_source(second_flow, &second, &none, Some(&second)),
-            Some(endpoint("198.18.0.2"))
-        );
+        // Each gets its replies, which an Xray-core server names as it was
+        // asked, from its own fake address.
+        for as_named in [false, true] {
+            assert_eq!(
+                udp_flow_reply_source(first_flow, Some(&first), as_named),
+                endpoint("198.18.0.1")
+            );
+            assert_eq!(
+                udp_flow_reply_source(second_flow, Some(&second), as_named),
+                endpoint("198.18.0.2")
+            );
+        }
         // A reply from an address the server never named for it, neither
-        // destination's: not stamped as either, nor as itself, since the app
-        // may know that peer by a fake address. The base relayed it as the
-        // flow's fake address through Trojan or Shadowsocks, and as itself
-        // through VLESS XUDP.
+        // destination's: on a flow of its own it belongs to that flow, which
+        // relays it as the base did. Classic Shadowsocks and Trojan servers
+        // name every reply by the remote's resolved address. A session
+        // outbound answers it as the destination; VLESS XUDP as itself.
         let stranger = ip("203.0.113.7");
         assert_eq!(
-            udp_reply_source(first_flow, &first, &none, Some(&stranger)),
-            None
+            udp_flow_reply_source(first_flow, Some(&stranger), false),
+            endpoint("198.18.0.1")
         );
         assert_eq!(
-            udp_reply_source(second_flow, &second, &none, Some(&stranger)),
-            None
-        );
-        // A reply named by a frame with no address, or by another name, goes
-        // back as the destination, as in Xray-core's TUN.
-        assert_eq!(
-            udp_reply_source(first_flow, &first, &none, None),
-            Some(endpoint("198.18.0.1"))
+            udp_flow_reply_source(second_flow, Some(&stranger), false),
+            endpoint("198.18.0.2")
         );
         assert_eq!(
-            udp_reply_source(first_flow, &first, &none, Some(&second)),
-            Some(endpoint("198.18.0.1"))
+            udp_flow_reply_source(first_flow, Some(&stranger), true),
+            endpoint("203.0.113.7")
         );
+        // A reply named by no address goes back as the destination.
+        for as_named in [false, true] {
+            assert_eq!(
+                udp_flow_reply_source(second_flow, None, as_named),
+                endpoint("198.18.0.2")
+            );
+        }
 
         // The same port's destinations by address share one leg.
         let (leg_target, joined) = (ip("192.0.2.9"), ip("192.0.2.10"));
@@ -9207,7 +9225,8 @@ mod tests {
             original: "192.0.2.10:3478".parse().unwrap(),
             dial: crate::udp_cone::Dial::Target(joined.clone()),
         });
-        // Each reply arrives from its real address, a stranger's too.
+        // Each reply arrives from its real address; a stranger's is stamped
+        // as neither destination but comes from its own.
         for source in ["192.0.2.9", "192.0.2.10", "203.0.113.7"] {
             assert_eq!(
                 udp_reply_source(leg_flow, &leg_target, &cone, Some(&ip(source))),

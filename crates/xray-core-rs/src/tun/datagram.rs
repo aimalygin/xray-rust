@@ -80,14 +80,20 @@ pub(super) async fn bridge(
                 },
                 |cone, source, payload| {
                     let stack = &context.stack_tx;
-                    // A reply that may name a peer the app knows by a fake
-                    // address is dropped.
-                    let event = udp_reply_source(key, &target, cone, Some(&source)).map(|source| {
-                        StackEvent::UdpDatagram {
-                            client: key.client.into_endpoint(),
-                            source,
-                            payload,
-                        }
+                    // A flow that is no full-cone leg, to a name or on a
+                    // session for one destination, answers every reply as
+                    // its destination, as it always did. On a leg, a reply
+                    // that may name a peer the app knows by a fake address
+                    // is dropped.
+                    let source = if cone_node == 0 {
+                        Some(udp_flow_reply_source(key, Some(&source), false))
+                    } else {
+                        udp_reply_source(key, &target, cone, Some(&source))
+                    };
+                    let event = source.map(|source| StackEvent::UdpDatagram {
+                        client: key.client.into_endpoint(),
+                        source,
+                        payload,
                     });
                     async move {
                         let Some(event) = event else {

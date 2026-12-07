@@ -2191,21 +2191,21 @@ The TUN here shares a leg the same way, and differs where noted:
   even when the outbound shares legs: the server resolves the name, and the
   replies come from an address this side never learns, which a shared leg
   could not tell from another destination's. Freedom resolves names here,
-  so its destinations by name share its socket. On such a flow a reply the
-  server names by the name, as Xray-core's servers do, or by the app's own
-  address of the destination comes from that address; one named by any
-  other address is dropped, since the app may know that peer by a fake
-  address. Before, Trojan, Shadowsocks and the other session outbounds
-  relayed it as the destination, and VLESS XUDP as itself.
-- A reply from where a destination is dialed reaches the app from that
-  destination's address as the app knows it, a fake IP included. A reply
-  from any other address reaches the app from that address, as in Xray-core,
-  except on a freedom leg that has had a destination dialed under another
-  address than the app's (a fake IP, or a sniffed name): there it is dropped,
-  since it may come from a peer the app knows by a fake address. A freedom
-  leg with only its first destination answers such a reply from that
-  destination, as every flow did before. A reply that names a domain goes back as the first
-  destination, as in Xray-core.
+  so its destinations by name share its socket. Such a flow, and every flow
+  that is no full-cone leg, relays replies as before: through a session
+  outbound each comes from the destination, which classic Shadowsocks and
+  Trojan servers need, as they name every reply by the remote's resolved
+  address; through VLESS XUDP one named by an address comes from it.
+- On a full-cone leg, a reply from where a destination is dialed reaches the
+  app from that destination's address as the app knows it, a fake IP
+  included. A reply from any other address reaches the app from that
+  address, as in Xray-core, except on a freedom leg that has had a
+  destination dialed under another address than the app's (a fake IP, or a
+  sniffed name): there it is dropped, since it may come from a peer the app
+  knows by a fake address. A freedom leg with only its first destination
+  answers such a reply from that destination, as every flow did before. A
+  reply that names a domain goes back as the first destination, as in
+  Xray-core.
 - A port holds at most 64 destinations, its legs among them, the least
   recently used joined one evicted first; a leg keeps at most 64 joined
   destinations and keeps its socket when one is evicted. Each leg holds one

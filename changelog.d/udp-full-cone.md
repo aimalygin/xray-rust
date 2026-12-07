@@ -5,10 +5,8 @@
   Hysteria2, and VLESS and VMess over XUDP; native VLESS and VMess UDP, Mux,
   WireGuard, MASQUE and freedom with `redirect`, `proxyProtocol`, `noises` or
   `finalmask.udp` keep a flow per destination, and so does a destination a
-  proxy outbound gets as a name (a fake IP or a sniffed name): its replies
-  come from an address only the server knows. On such a flow a reply the
-  server names by another address than the destination's is dropped; before,
-  it came as the destination, or through VLESS XUDP as itself. Unlike
+  proxy outbound gets as a name (a fake IP or a sniffed name), whose replies
+  come from an address only the server knows: it behaves as before. Unlike
   Xray-core, each destination is still restored from FakeDNS, sniffed and
   routed on its own.
   The XUDP Global ID is a keyed BLAKE3 of the app port and the outbound. A
