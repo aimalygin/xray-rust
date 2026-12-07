@@ -11,16 +11,20 @@ from the repository, never from the archive. For each row:
 - the reference is the better median of the anchor (v0.9.0) and prev
   (v0.11.0); a row absent at the anchor is judged against prev alone;
 - A/A is |median(copy) / median(cand) - 1|; the row may be worse than its
-  reference by at most max(floor, 2 x A/A); an A/A above the class cap marks
-  the row noisy (re-run it);
+  reference by at most its limit, max(floor, 2 x A/A); an A/A above the
+  class cap marks the row noisy (re-run it) unless cand is better than its
+  reference by more than 2 x A/A;
 - a class in mode "gate" fails the run on a failing row unless the exceptions
   file names the row; a class in mode "record" prints what it would say;
-- an optional factor N requires cand <= prev / N (better-is-lower rows), an
-  optional ceiling an absolute bound on cand's median;
+- a set factor N (cand <= prev / N for better-is-lower rows) and a set
+  ceiling (an absolute bound on cand's median) bind in every mode: only an
+  exception excuses them; an exception whose row does not fail is stale;
 - a row the contract names but the archive lacks fails; so does a round count
-  under the contract's minimum, unless the archive's scope is "diagnostic";
-- rows run against the Xray-core client where cand is worse than it must be
-  named in the known-limitations text when one is given (disclosure).
+  under the contract's minimum, unless the archive's scope is "diagnostic"
+  (release evidence requires scope "release": --require-release);
+- a row run against the Xray-core client is behind it when worse by more
+  than the row's limit; such rows must be named in the known-limitations text
+  when one is given (disclosure); without a threshold they are only printed.
 
 Exit status: 0 nothing failed, 1 something failed or the inputs are invalid.
 """
@@ -125,7 +129,11 @@ def fmt(value):
 
 
 def judge(row, samples, klass, scope, min_rounds, exception):
-    """One row's verdict: a dict with status and the one-line message."""
+    """One row's verdict: a dict with status and the one-line message.
+
+    Noise thresholds bind only in mode gate; a set factor or ceiling is an
+    explicit number and binds in every mode. Only an exception excuses either.
+    """
     out = {"id": row["id"], "class": row["class"], "mode": klass["mode"]}
     need = [e for e in row["engines"] if e != "xray"]
     lacking = [e for e in row["engines"] if not samples.get(e)]
@@ -141,62 +149,71 @@ def judge(row, samples, klass, scope, min_rounds, exception):
     medians = {e: statistics.median(v) for e, v in samples.items() if v}
     cand = medians["cand"]
     out["medians"] = medians
+    floor, cap = klass.get("floorPercent"), klass.get("capPercent")
+    aa = abs(medians["copy"] / cand - 1) * 100 if "copy" in medians else None
+    limit = max(floor, 2 * aa) if floor is not None and aa is not None else None
+    out.update(aa=aa, limit=limit)
+    aa_text = "n/a" if aa is None else f"{aa:.1f} %"
+    noise, explicit, notes = [], [], []
     candidates = [e for e in ("anchor", "prev") if e in medians and (e == "prev" or row["anchor"] == "anchor")]
-    problems, notes = [], []
     if candidates:
         pick = min if row["better"] == "lower" else max
         ref_engine = pick(candidates, key=lambda e: medians[e])
         ref = medians[ref_engine]
         worse = worse_percent(row["better"], cand, ref)
         ratio = cand / ref * 100
-        aa = abs(medians["copy"] / cand - 1) * 100 if "copy" in medians else None
-        out.update(reference=ref_engine, ratio=ratio, worse=worse, aa=aa)
-        floor, cap = klass.get("floorPercent"), klass.get("capPercent")
-        aa_text = "n/a" if aa is None else f"{aa:.1f} %"
-        detail = (f"{row['id']} {fmt(cand)} {row['unit']} = {ratio:.1f} % of {ref_engine} {fmt(ref)}")
-        if floor is not None and aa is not None:
-            limit = max(floor, 2 * aa)
-            out["limit"] = limit
+        out.update(reference=ref_engine, ratio=ratio, worse=worse)
+        detail = f"{row['id']} {fmt(cand)} {row['unit']} = {ratio:.1f} % of {ref_engine} {fmt(ref)}"
+        if limit is not None:
             bound = 100 + limit if row["better"] == "lower" else 100 - limit
             detail += f" (limit {bound:.1f} %, A/A {aa_text})"
             if cap is not None and aa > cap:
-                problems.append(("NOISY", f"NOISY {detail}: A/A above the {cap} % cap, re-run"))
+                # Noise matters only where it could change the verdict.
+                if -worse > 2 * aa:
+                    detail += f"; A/A above the {cap} % cap but better by more than 2 x A/A"
+                else:
+                    noise.append(("NOISY", f"NOISY {detail}: A/A above the {cap} % cap, re-run"))
             elif worse > limit:
-                problems.append(("FAIL", f"FAIL {detail}"))
+                noise.append(("FAIL", f"FAIL {detail}"))
         else:
             detail += f" (no threshold yet, A/A {aa_text})"
         notes.append(detail)
     factor = row.get("factor")
     if factor and "prev" in medians:
         bound = medians["prev"] / factor if row["better"] == "lower" else medians["prev"] * factor
-        ok = cand <= bound if row["better"] == "lower" else cand >= bound
-        if not ok:
-            problems.append(("FAIL", f"FAIL {row['id']} {fmt(cand)} {row['unit']} misses the 1/{factor} "
+        if not (cand <= bound if row["better"] == "lower" else cand >= bound):
+            explicit.append(("FAIL", f"FAIL {row['id']} {fmt(cand)} {row['unit']} misses the 1/{factor} "
                                      f"target of prev {fmt(medians['prev'])} (bound {fmt(bound)})"))
     ceiling = row.get("ceiling")
     if ceiling is not None and cand > ceiling:
-        problems.append(("FAIL", f"FAIL {row['id']} {fmt(cand)} {row['unit']} above the ceiling {fmt(ceiling)}"))
-    if "xray" in medians and row["metric"] != "latency_p95_us":
+        explicit.append(("FAIL", f"FAIL {row['id']} {fmt(cand)} {row['unit']} above the ceiling {fmt(ceiling)}"))
+    if "xray" in medians and row["metric"] in ("instructions_per_gib", "throughput_mib_s"):
         ratio = paired_ratio(samples["cand"], samples["xray"])
-        behind = ratio > 1 if row["better"] == "lower" else ratio < 1
+        behind = (ratio - 1) * 100 if row["better"] == "lower" else (1 - ratio) * 100
         out["xray_ratio"] = ratio * 100
-        out["disclose"] = bool(behind) and row["metric"] in ("instructions_per_gib", "throughput_mib_s")
-    if problems:
-        status, message = problems[0]
-        if klass["mode"] == "record":
-            out.update(status="RECORD", message="would " + message)
-        elif exception:
+        if limit is None:
+            out["would_disclose"] = behind > 0
+        else:
+            out["disclose"] = behind > limit
+    binding = explicit + (noise if klass["mode"] == "gate" else [])
+    if binding:
+        status, message = binding[0]
+        if exception:
             out.update(status="EXCEPTED", message=f"{message} [exception: {exception['reference']}, "
                                                   f"{exception['decidedBy']}]")
         else:
             out.update(status=status, message=message)
+    elif noise:
+        out.update(status="RECORD", message="would " + noise[0][1])
     else:
         out.update(status="PASS" if klass["mode"] == "gate" else "RECORD",
                    message=notes[0] if notes else f"{row['id']} {fmt(cand)} {row['unit']}")
+    if exception and out["status"] != "EXCEPTED":
+        out["stale_exception"] = True
     return out
 
 
-def evaluate(archive, contract, exceptions_path=EXCEPTIONS, known_limitations=None):
+def evaluate(archive, contract, exceptions_path=EXCEPTIONS, known_limitations=None, require_release=False):
     """All verdicts and whether the run fails. Raises GateError on bad input."""
     check_classes(contract)
     rows = expand(contract)
@@ -204,6 +221,8 @@ def evaluate(archive, contract, exceptions_path=EXCEPTIONS, known_limitations=No
     scope = archive.get("scope")
     if scope not in ("release", "diagnostic"):
         raise GateError("archive scope must be release or diagnostic")
+    if require_release and scope != "release":
+        raise GateError("a diagnostic archive is never release evidence")
     measured = archive.get("rows")
     if not isinstance(measured, dict):
         raise GateError("archive rows must be an object")
@@ -228,11 +247,14 @@ def evaluate(archive, contract, exceptions_path=EXCEPTIONS, known_limitations=No
                               exceptions.get(row_id)))
     failed = [v for v in verdicts if v["status"] in ("FAIL", "NOISY", "MISSING")]
     disclose = sorted(v["id"] for v in verdicts if v.get("disclose"))
+    would_disclose = sorted(v["id"] for v in verdicts if v.get("would_disclose"))
+    stale = sorted(v["id"] for v in verdicts if v.get("stale_exception"))
     undisclosed = []
     if known_limitations is not None:
         text = Path(known_limitations).read_text()
         undisclosed = [row_id for row_id in disclose if row_id not in text]
     return {"verdicts": verdicts, "failed": failed, "disclose": disclose, "undisclosed": undisclosed,
+            "would_disclose": would_disclose, "stale_exceptions": stale,
             "ok": not failed and not undisclosed, "scope": scope}
 
 
@@ -248,6 +270,10 @@ def report(result, out=sys.stdout):
             print("  " + verdict["message"], file=out)
     for row_id in result["disclose"]:
         print(f"DISCLOSE {row_id}: behind the Xray-core client", file=out)
+    for row_id in result.get("would_disclose", []):
+        print(f"would DISCLOSE {row_id}: behind the Xray-core client (no threshold yet)", file=out)
+    for row_id in result.get("stale_exceptions", []):
+        print(f"STALE exception {row_id}: the row does not fail", file=out)
     for row_id in result["undisclosed"]:
         print(f"FAIL {row_id}: behind the Xray-core client and not named in known-limitations", file=out)
     print(f"{result['scope']}: " + ", ".join(f"{k} {v}" for k, v in sorted(counts.items())), file=out)
@@ -259,9 +285,11 @@ def main(argv=None):
     p.add_argument("--contract", type=Path, default=CONTRACT)
     p.add_argument("--exceptions", type=Path, default=EXCEPTIONS)
     p.add_argument("--known-limitations", type=Path)
+    p.add_argument("--require-release", action="store_true", help="refuse a diagnostic archive")
     a = p.parse_args(argv)
     try:
-        result = evaluate(load_json(a.archive), load_json(a.contract), a.exceptions, a.known_limitations)
+        result = evaluate(load_json(a.archive), load_json(a.contract), a.exceptions, a.known_limitations,
+                          a.require_release)
     except (GateError, KeyError, OSError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1

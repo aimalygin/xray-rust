@@ -222,12 +222,61 @@ class Verdicts(unittest.TestCase):
 
     def test_xray_disclosure(self):
         result = evaluate(archive())
-        # vmess executes more instructions than Xray-core (4800 vs 4700); socks is behind on MiB/s.
-        self.assertEqual(result["disclose"], ["socks-dl-throughput", "vmess-dl-instructions"])
-        result = evaluate(archive(), limitations="vmess-dl-instructions: E4 pending\n")
-        self.assertEqual(result["undisclosed"], ["socks-dl-throughput"])
+        # vmess executes 2.1 % more instructions than Xray-core, above its 2 % limit; socks is
+        # behind on MiB/s in a class with no threshold yet: printed, not enforced.
+        self.assertEqual(result["disclose"], ["vmess-dl-instructions"])
+        self.assertEqual(result["would_disclose"], ["socks-dl-throughput"])
+        result = evaluate(archive(), limitations="socks-dl-throughput\n")
+        self.assertEqual(result["undisclosed"], ["vmess-dl-instructions"])
         self.assertFalse(result["ok"])
-        self.assertTrue(evaluate(archive(), limitations="socks-dl-throughput vmess-dl-instructions")["ok"])
+        self.assertTrue(evaluate(archive(), limitations="vmess-dl-instructions: E4 pending")["ok"])
+
+    def test_disclosure_tolerates_noise(self):
+        rows = archive()["rows"]["vmess-dl-instructions"]
+        # 1.1 % behind Xray-core, under the 2 % floor: not behind.
+        result = evaluate(archive(**{"vmess-dl-instructions": {**rows, "xray": five(4750)}}), limitations="")
+        self.assertEqual(result["disclose"], [])
+        self.assertTrue(result["ok"])
+        # A larger A/A widens the tolerance: copy 2.5 % off -> limit 5 %, 2.1 % behind passes.
+        result = evaluate(archive(**{"vmess-dl-instructions": {**rows, "copy": five(4920)}}))
+        self.assertNotIn("vmess-dl-instructions", result["disclose"])
+
+    def test_factor_and_ceiling_bind_in_record_mode(self):
+        contract = copy.deepcopy(CONTRACT)
+        contract["classes"]["mem"]["mode"] = "record"
+        contract["rowOverrides"] = {"freedom-held-per-flow": {"factor": 6}}
+        result = evaluate(archive(), contract)
+        self.assertEqual(by_id(result)["freedom-held-per-flow"]["status"], "FAIL")
+        contract["rowOverrides"] = {"freedom-held-per-flow": {"ceiling": 3.5}}
+        self.assertFalse(evaluate(archive(), contract)["ok"])
+        result = evaluate(archive(), contract, exceptions=[{"row": "freedom-held-per-flow", "reason": "r",
+                                                            "reference": "#999", "decidedBy": "owner"}])
+        self.assertEqual(by_id(result)["freedom-held-per-flow"]["status"], "EXCEPTED")
+        self.assertTrue(result["ok"])
+
+    def test_noisy_only_when_the_verdict_could_change(self):
+        rows = archive()["rows"]["socks-dl-instructions"]
+        # A/A 4 % > cap 3 %, but cand is 20 % better than prev: more than 2 x A/A.
+        changed = {**rows, "cand": five(4040), "copy": five(4201.6)}
+        verdict = by_id(evaluate(archive(**{"socks-dl-instructions": changed})))["socks-dl-instructions"]
+        self.assertEqual(verdict["status"], "PASS")
+        self.assertIn("better by more than 2 x A/A", verdict["message"])
+
+    def test_stale_exception_is_printed_not_failed(self):
+        result = evaluate(archive(), exceptions=[{"row": "socks-dl-instructions", "reason": "r",
+                                                  "reference": "#418", "decidedBy": "owner"}])
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["stale_exceptions"], ["socks-dl-instructions"])
+        out = io.StringIO()
+        GATE.report(result, out)
+        self.assertIn("STALE exception socks-dl-instructions", out.getvalue())
+
+    def test_release_evidence_refuses_a_diagnostic_archive(self):
+        data = archive()
+        data["scope"] = "diagnostic"
+        with self.assertRaisesRegex(GATE.GateError, "never release evidence"):
+            GATE.evaluate(data, CONTRACT, None, None, require_release=True)
+        self.assertTrue(GATE.evaluate(archive(), CONTRACT, None, None, require_release=True)["ok"])
 
     def test_bad_archives_are_refused(self):
         data = archive()
