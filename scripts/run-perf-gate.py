@@ -271,6 +271,8 @@ def main():
     p.add_argument("--rounds", type=int, help="default: the contract's minimum per family")
     p.add_argument("--held-flows", type=int, default=1000, help="diagnostic when not 1000")
     p.add_argument("--smoke", action="store_true", help="diagnostic: a tiny work size")
+    p.add_argument("--keep-going", action="store_true",
+                   help="diagnostic: record a failed run and go on (a leaked process still stops the run)")
     a = p.parse_args()
     contract_path = ROOT / "scripts/perf-gate-contract.json"
     contract = json.loads(contract_path.read_text())
@@ -330,6 +332,10 @@ def main():
         manifest["runs"].append(run)
         bench.save(out / "manifest.json", manifest)
         print(name, "fail" if failed else "ok", json.dumps(run.get("metrics")), flush=True)
+        if failed and a.keep_going and not run.get("remaining_engine_processes") \
+                and not run.get("surviving_process_group"):
+            manifest.setdefault("failed_runs", []).append(name)
+            return
         if failed:
             manifest.update(status="fail", finished_unix=time.time())
             bench.save(out / "manifest.json", manifest)
@@ -386,7 +392,7 @@ def main():
             raise RuntimeError("server/engine survived fixture cleanup")
     if any(bench.sha(path) != expected for path, expected in hashes.items()):
         raise RuntimeError("input changed during measurement")
-    complete = (not a.smoke and a.held_flows == 1000 and a.rounds is None
+    complete = (not a.smoke and not manifest.get("failed_runs") and a.held_flows == 1000 and a.rounds is None
                 and all(r["id"] in samples for r in rows.values()))
     archive = {"schemaVersion": 1, "scope": "release" if complete else "diagnostic",
                "candidate": {"revision": builds["cand"]["commit"], "tree": builds["cand"]["tree"]},
@@ -395,7 +401,10 @@ def main():
                                   "sha256": bench.sha(path)} for name, path in paths.items()},
                "rows": samples}
     bench.save(out / "perf-gate.json", archive)
-    manifest.update(status="pass", finished_unix=time.time(), load_average_end=os.getloadavg())
+    manifest.update(status="fail" if manifest.get("failed_runs") else "pass", finished_unix=time.time(),
+                    load_average_end=os.getloadavg())
+    for name in manifest.get("failed_runs", []):
+        print("FAILED RUN", name)
     bench.save(out / "manifest.json", manifest)
     result = gate.evaluate(archive, contract)
     gate.report(result)

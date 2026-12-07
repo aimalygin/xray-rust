@@ -280,7 +280,8 @@ def run_flows(socks, direction, total):
 def idle_config():
     """The memory review's typical client (idle-b), on documentation addresses:
     SOCKS and HTTP inbounds, a REALITY outbound to a closed port, routing and
-    DNS with three servers. Nothing in it is dialled while idle."""
+    DNS with three servers. Nothing in it is dialled while idle. Its sniffed
+    `protocol` rule is left out: v0.9.0 rejects that field."""
     return {
         "log": {"loglevel": "warning"},
         "dns": {"hosts": {"service.example": "192.0.2.80", "domain:blocked.example": "127.0.0.1"},
@@ -309,7 +310,6 @@ def idle_config():
             {"type": "field", "domain": ["full:captive.apple.com", "domain:lan.example", "keyword:localnet",
                                          "regexp:^ad[0-9]*\\.example\\.org$"], "outboundTag": "direct"},
             {"type": "field", "domain": ["domain:ads.example", "domain:tracker.example"], "outboundTag": "block"},
-            {"type": "field", "protocol": ["bittorrent"], "outboundTag": "direct"},
             {"type": "field", "network": "tcp,udp", "outboundTag": "direct"}]}}
 
 
