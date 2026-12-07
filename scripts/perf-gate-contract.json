@@ -188,5 +188,7 @@
       "classes": {"recorded": [["freedom", "xhttp-h2-packet-up", "hysteria2", "wireguard"]]}
     }
   ],
-  "rowOverrides": {}
+  "rowOverrides": {
+    "xhttp-h2-udp-instructions": {"anchor": "prev"}
+  }
 }

@@ -94,7 +94,11 @@ and `--keep-going` exist for diagnosis.
 - The reference of a row is the better of `anchor` and `prev`. Total drift from
   0.9.0 is bounded by one threshold, and an improvement since 0.9.0 cannot be
   given back at once. A row 0.9.0 cannot run (mKCP, MASQUE) is judged against
-  `prev` alone.
+  `prev` alone. So is one row the 0.9.0 build runs unreliably, named in the
+  contract's `rowOverrides` with `"anchor": "prev"`: UDP over XHTTP on
+  HTTP/2, where that build hung past the 120-second limit in three runs of
+  five on main `74471c25` and 0.11.0 and the candidate in none. A failed run
+  ends a campaign, so the row is not run at 0.9.0 at all.
 - A/A = |median(copy) / median(cand) − 1|. A row fails when the candidate is
   worse than its reference by more than max(floor, 2 × A/A). An A/A above the
   class cap marks it noisy (re-run) unless the candidate is better by more than

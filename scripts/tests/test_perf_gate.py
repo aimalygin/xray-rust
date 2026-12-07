@@ -138,6 +138,18 @@ class Verdicts(unittest.TestCase):
         verdict = by_id(evaluate(archive()))["mkcp-dl-instructions"]
         self.assertEqual(verdict["reference"], "prev")
 
+    def test_row_override_takes_one_row_off_the_anchor(self):
+        contract = copy.deepcopy(CONTRACT)
+        contract["rowOverrides"] = {"socks-dl-instructions": {"anchor": "prev"}}
+        rows = GATE.expand(contract)
+        self.assertEqual(rows["socks-dl-instructions"]["anchor"], "prev")
+        self.assertNotIn("anchor", rows["socks-dl-instructions"]["engines"])
+        self.assertIn("prev", rows["socks-dl-instructions"]["engines"])
+        self.assertIn("anchor", rows["vmess-dl-instructions"]["engines"])
+        contract["rowOverrides"] = {"socks-dl-instructions": {"anchor": "anchor"}}
+        with self.assertRaises(GATE.GateError):
+            GATE.expand(contract)
+
     def test_regression_against_the_ratchet_fails_with_one_line(self):
         rows = archive()["rows"]["socks-dl-instructions"]
         result = evaluate(archive(**{"socks-dl-instructions": {**rows, "cand": five(5300), "copy": five(5310)}}))
