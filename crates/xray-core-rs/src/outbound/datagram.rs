@@ -382,7 +382,7 @@ where
                     // a flow's session fails on it, as before. Any other
                     // error is the carrier's and ends the leg.
                     Ingress::Own(payload) | Ingress::To(_, payload)
-                        if several && payload.is_empty() => {}
+                        if several && payload.is_empty() => continue,
                     Ingress::Own(payload) => send(target, None, &payload, &mut oversize).await?,
                     // A joined destination is dialed at the app's own address.
                     Ingress::To(original, payload) => {

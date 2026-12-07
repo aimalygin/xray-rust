@@ -638,6 +638,9 @@ struct FlowBudgetState {
     /// The full-cone leg of each client port and outbound, so a new flow
     /// finds it without a look through the table.
     udp_cone_legs: UdpConeLegs,
+    /// When joined destinations were last swept for idleness, and the UDP
+    /// sequence then: one not used since is forgotten at the next sweep.
+    udp_idle_sweep: (TokioInstant, u64),
     /// Payload bytes queued to the bridges of all UDP flows.
     udp_queued_bytes: Arc<AtomicUsize>,
     /// Set by the latest remote write pass when a closed remote's FIN waits
@@ -849,6 +852,7 @@ impl FlowBudgetState {
             udp_evicted_flows: 0,
             udp_channel_dropped_packets: 0,
             udp_cone_legs: HashMap::new(),
+            udp_idle_sweep: (TokioInstant::now(), 0),
             udp_queued_bytes: Arc::new(AtomicUsize::new(0)),
             tcp_fin_waits_for_handshake: false,
         }
@@ -1014,6 +1018,27 @@ impl FlowBudgetState {
         }
 
         UdpFlowAdmission::Admit { sequence, permit }
+    }
+
+    /// Forgets the destinations joined to a full-cone leg that no datagram
+    /// went to for a whole idle period, as such a flow of its own would have
+    /// closed; the next datagram to one is admitted and routed again. Runs
+    /// once per [`UDP_IDLE_TIMEOUT`]; returns when the next sweep is due, if
+    /// any destination is joined.
+    fn sweep_idle_joined_udp_flows(
+        &mut self,
+        flows: &mut HashMap<UdpFlowKey, UdpFlow>,
+        now: TokioInstant,
+    ) -> Option<TokioInstant> {
+        let (swept, mark) = self.udp_idle_sweep;
+        if now.saturating_duration_since(swept) >= UDP_IDLE_TIMEOUT {
+            flows.retain(|_, flow| !flow.is_joined() || flow.last_used_sequence > mark);
+            self.udp_idle_sweep = (now, self.udp_sequence);
+        }
+        flows
+            .values()
+            .any(UdpFlow::is_joined)
+            .then(|| self.udp_idle_sweep.0 + UDP_IDLE_TIMEOUT)
     }
 
     fn record_udp_channel_drop(&mut self) {
@@ -1393,6 +1418,8 @@ pub(crate) async fn serve_tun_endpoint(
             pool.prune_expired(TokioInstant::now());
             let send_buffer_release =
                 release_idle_tcp_send_buffers(&mut sockets, &mut tcp_flows, housekeeping_now);
+            let udp_idle_sweep =
+                flow_budget_state.sweep_idle_joined_udp_flows(&mut udp_flows, housekeeping_now);
             record_flow_budget_stats(
                 tun.as_ref(),
                 &mut flow_budget_state,
@@ -1403,6 +1430,7 @@ pub(crate) async fn serve_tun_endpoint(
                 close_wait_deadline(&tcp_close_waits),
                 pool.next_expiry(),
                 send_buffer_release,
+                udp_idle_sweep,
             ]
             .into_iter()
             .flatten()
@@ -6373,7 +6401,15 @@ async fn bridge_udp_freedom_flow_loop<T>(
     traffic.record_uplink(first_payload_len as u64);
     timing.record_written(first_payload_len);
 
+    let mut idle_at = TokioInstant::now() + UDP_IDLE_TIMEOUT;
+    let mut rearm_idle = true;
     loop {
+        // Every turn re-arms the idle timer, as it always did, but one
+        // that only dropped a datagram a full-cone leg could not send.
+        if rearm_idle {
+            idle_at = TokioInstant::now() + UDP_IDLE_TIMEOUT;
+        }
+        rearm_idle = true;
         tokio::select! {
             biased;
             () = wait_for_connection_close(&mut connection_close) => break,
@@ -6382,7 +6418,7 @@ async fn bridge_udp_freedom_flow_loop<T>(
                     break;
                 }
             }
-            () = sleep(UDP_IDLE_TIMEOUT) => {
+            () = tokio::time::sleep_until(idle_at) => {
                 break;
             }
             item = from_stack.recv_tagged() => {
@@ -6415,6 +6451,7 @@ async fn bridge_udp_freedom_flow_loop<T>(
                     if let Some(original) = joined {
                         forget_udp_destination(&context, key.client, original);
                     }
+                    rearm_idle = false;
                     continue;
                 }
                 send_failures = 0;
@@ -6730,7 +6767,15 @@ async fn bridge_udp_vless_flow_loop<R, W, T>(
     // The read below loses to every other branch it is still waiting in;
     // the bytes it took wait here for the next one.
     let mut responses = UdpResponseReader::default();
+    let mut idle_at = TokioInstant::now() + UDP_IDLE_TIMEOUT;
+    let mut rearm_idle = true;
     loop {
+        // Every turn re-arms the idle timer, as it always did, but one
+        // that only dropped a datagram a full-cone leg could not send.
+        if rearm_idle {
+            idle_at = TokioInstant::now() + UDP_IDLE_TIMEOUT;
+        }
+        rearm_idle = true;
         tokio::select! {
             biased;
             () = wait_for_connection_close(&mut connection_close) => break,
@@ -6739,7 +6784,7 @@ async fn bridge_udp_vless_flow_loop<R, W, T>(
                     break;
                 }
             }
-            () = sleep(UDP_IDLE_TIMEOUT) => {
+            () = tokio::time::sleep_until(idle_at) => {
                 break;
             }
             item = from_stack.recv_tagged() => {
@@ -6789,6 +6834,7 @@ async fn bridge_udp_vless_flow_loop<R, W, T>(
                 // with several destinations; a flow ends, as before.
                 let Ok(frame) = frame else {
                     if several {
+                        rearm_idle = false;
                         continue;
                     }
                     break;
@@ -9319,6 +9365,60 @@ mod tests {
         assert_eq!(udp_leg_reply_source(key, Some(&name), true), None);
         assert_eq!(udp_leg_reply_source(key, None, false), Some(primary));
         assert_eq!(udp_leg_reply_source(key, None, true), None);
+    }
+
+    #[test]
+    fn a_joined_destination_unused_for_an_idle_period_is_forgotten() {
+        let mut flows = HashMap::new();
+        let mut budget = test_flow_budget(8);
+        let (leg, _queue) = cone_flow(&mut flows, 1, 1);
+        assert!(matches!(
+            join(&mut flows, &mut budget.udp_cone_legs, leg, 1, 7),
+            UdpJoinReply::Leg
+        ));
+        let mut joined = Vec::new();
+        let mut receivers = Vec::new();
+        for port in [2, 3] {
+            let (key, receiver) = cone_flow(&mut flows, port, u64::from(port));
+            receivers.push(receiver);
+            assert!(matches!(
+                join(
+                    &mut flows,
+                    &mut budget.udp_cone_legs,
+                    key,
+                    u64::from(port),
+                    7
+                ),
+                UdpJoinReply::Joined(..)
+            ));
+            joined.push(key);
+        }
+        budget.udp_sequence = 3;
+        let start = TokioInstant::now();
+        budget.udp_idle_sweep = (start, 0);
+        // Within the period nothing is swept; the next sweep is due.
+        assert_eq!(
+            budget.sweep_idle_joined_udp_flows(&mut flows, start),
+            Some(start + UDP_IDLE_TIMEOUT)
+        );
+        // A period on, the sweep marks what was used until then.
+        let first = start + UDP_IDLE_TIMEOUT;
+        budget.sweep_idle_joined_udp_flows(&mut flows, first);
+        assert_eq!(flows.len(), 3);
+        // One joined destination is used in the next period, the other not.
+        assert!(matches!(
+            budget.admit_udp_flow(&mut flows, joined[1]),
+            UdpFlowAdmission::Existing
+        ));
+        let second = first + UDP_IDLE_TIMEOUT;
+        assert_eq!(
+            budget.sweep_idle_joined_udp_flows(&mut flows, second),
+            Some(second + UDP_IDLE_TIMEOUT)
+        );
+        assert!(!flows.contains_key(&joined[0]));
+        assert!(flows.contains_key(&joined[1]));
+        // The leg itself idles out on its own timer, not here.
+        assert!(flows.contains_key(&leg));
     }
 
     #[test]
