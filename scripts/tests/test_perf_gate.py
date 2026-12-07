@@ -117,8 +117,14 @@ class Expansion(unittest.TestCase):
         self.assertEqual(rows["xhttp-h1-lat-p95"]["class"], "recorded")
         self.assertEqual(rows["mkcp-lat-p95"]["class"], "recorded")
         self.assertEqual(rows["http-fd-throughput"]["class"], "recorded")
-        # Until the first A/A campaign nothing gates.
-        self.assertEqual({c["mode"] for c in contract["classes"].values()}, {"record"})
+        # The first A/A campaign set these classes to gate; the classes too noisy on the
+        # Mac it ran on stay in record.
+        self.assertEqual({name for name, c in contract["classes"].items() if c["mode"] == "gate"},
+                         {"instr-stream", "instr-quic", "instr-other", "per-flow", "idle-footprint", "residue"})
+        self.assertEqual(rows["mkcp-ul-instructions"]["class"], "recorded")
+        for row_id in ("freedom", "xhttp-h2-packet-up", "hysteria2", "wireguard"):
+            self.assertIn("ceiling", rows[f"{row_id}-burst-held-heap"])
+            self.assertIn("ceiling", rows[f"{row_id}-burst-held-heap-mobile"])
         exceptions = json.loads((ROOT / "scripts/perf-gate-exceptions.json").read_text())
         found, _ = GATE.load_exceptions(ROOT / "scripts/perf-gate-exceptions.json", rows, contract["release"])
         self.assertEqual(found, {e["row"]: e for e in exceptions["exceptions"]

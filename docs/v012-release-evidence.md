@@ -1,9 +1,10 @@
 # v0.12 evidence collection: the performance gate
 
-Status: the collector, the contract and the checker exist. **No campaign has
-run yet**, and every class of the contract is in mode `record` until the first
-A/A campaign sets its numbers (below). The device part of the v0.12 profile is
-0.11's until the 0.12 release page sets its own scenarios.
+Status: the collector, the contract and the checker exist. The first complete
+A/A campaign ran on 2026-12-07 and set the first thresholds: six classes are
+in mode `gate`, and throughput, latency and peak footprint stay in mode
+`record` (below). **No release campaign has run yet.** The device part of the
+v0.12 profile is 0.11's until the 0.12 release page sets its own scenarios.
 
 0.12 replaces two parts of the 0.11 evidence: the release comparison against the
 previous release (`run-v011-release-comparison.py`), and the three measurements
@@ -178,9 +179,51 @@ Mac is quiet. For each class, take the largest A/A median seen on its rows; set
 `floorPercent` to at least that, `capPercent` to the A/A beyond which a
 campaign is too noisy to judge, and the mode to `gate`. Set each burst row's
 `ceiling` (live heap, KiB) from the measured post-fix level plus that margin.
-Today's proposals, from earlier scratch measurements with other drivers, sit
-in the contract as `record` classes: instructions on TCP streams 2 % / 3 %,
-on QUIC 2 % / 5 %, footprint per held flow 2 % / 1 %.
+
+### The first campaign (2026-12-07)
+
+Collector and contract at `bceb64b9`; candidate and its copy built from
+`b60501da`, whose product code is main `74471c25`; release scope, 143 rows,
+2 h 35 min. The Mac was in use the whole time (load 3 to 7); three attempts
+were discarded for a compiler seen beside them and repeated. A/A is per row,
+in percent.
+
+| Class | Rows | A/A median | A/A largest | Mode | Floor / cap |
+| --- | --- | --- | --- | --- | --- |
+| `instr-stream` | 20 | 0.40 | 2.05 | gate | 2.5 / 3 |
+| `instr-quic` | 6 | 0.35 | 0.80 | gate | 2 / 5 |
+| `instr-other` | 15 | 0.32 | 0.79 | gate | 2 / 5 |
+| `per-flow` | 2 | 0.26 | 0.42 | gate | 2 / 1 |
+| `idle-footprint` | 1 | 0.89 | 0.89 | gate | 3 / 3 |
+| `residue` | 4 | 0.03 | 0.04 | gate | 2 / 1 |
+| `peak-footprint` | 17 | 1.63 | 5.61 | record | |
+| `throughput` | 39 | 1.21 | 9.03 | record | |
+| `latency` | 11 | 5.37 | 18.69 | record | |
+
+- `mkcp-ul-instructions` had an A/A of 7.0 %, nine times the next row of its
+  class. A row override moves it to the `recorded` class; it is the 16th row
+  of `instr-other` and is not in the table.
+- Each burst row's held heap has a `ceiling` about 10 % above the measured
+  level, on the mobile rows too (a ceiling binds in any class):
+
+  | Row | Measured (KiB) | Ceiling (KiB) | Reference (KiB) |
+  | --- | --- | --- | --- |
+  | `freedom-burst-held-heap` | 288.0 | 320 | 5,448 (0.11.0) |
+  | `xhttp-h2-packet-up-burst-held-heap` | 455.1 | 500 | 2,620 (0.9.0) |
+  | `hysteria2-burst-held-heap` | 379.0 | 420 | 1,328 (0.9.0) |
+  | `wireguard-burst-held-heap` | 321.5 | 355 | 19,828 (0.9.0) |
+
+- No row has a `factor`: what improvement a release must show against the
+  previous one is a product decision, not a measurement.
+- Peak footprint, throughput and latency stay in mode `record`: their A/A on
+  this Mac would need floors of 6, 9 and 19 %, which would judge nothing. A
+  campaign on a quiet Mac may set them.
+- With `instr-stream` in mode `gate`, a row behind the Xray-core client by
+  more than its limit must be named in the release's `known-limitations`.
+  The campaign has one: `xhttp-h1-dl-instructions` (9,665 million
+  instructions per GiB against 7,961; 0.11.0 took 10,468).
+- The archive of this campaign judged by this contract: 48 rows pass, 95 are
+  recorded, none fails.
 
 ## Not there yet
 
