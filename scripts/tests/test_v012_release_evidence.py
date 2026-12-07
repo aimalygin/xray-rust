@@ -18,14 +18,30 @@ LIMITATIONS = "performance/known-limitations.txt"
 CONTRACT = json.loads(V012.CONTRACT.read_text())
 
 
+RUN_SPEC = importlib.util.spec_from_file_location("run_perf_gate", legacy.ROOT / "scripts/run-perf-gate.py")
+assert RUN_SPEC and RUN_SPEC.loader
+RUN = importlib.util.module_from_spec(RUN_SPEC)
+RUN_SPEC.loader.exec_module(RUN)
+
+
+def builds():
+    """The collector's build records, as campaign_builds returns them."""
+    record = lambda commit, tree, digest: {"commit": commit, "tree": tree, "sha256": digest * 64}
+    return {"cand": record(legacy.REVISION, legacy.TREE, "a"), "copy": record(legacy.REVISION, legacy.TREE, "a"),
+            "anchor": record(CONTRACT["builds"]["anchor"]["revision"], CONTRACT["builds"]["anchor"]["tree"], "b"),
+            "prev": record(CONTRACT["builds"]["prev"]["revision"], CONTRACT["builds"]["prev"]["tree"], "c")}
+
+
 def perf_gate(scope="release"):
-    """A complete archive: every contract row, every engine, the minimum rounds."""
+    """A complete archive built by the collector's own code: every contract row,
+    every engine, the minimum rounds."""
     rows = {}
     for row_id, row in V012.GATE.expand(CONTRACT).items():
         rounds = CONTRACT["minRounds"][row["family"]]
         rows[row_id] = {engine: [100.0] * rounds for engine in row["engines"]}
-    return {"schemaVersion": 1, "scope": scope, "candidate": {"revision": legacy.REVISION, "tree": legacy.TREE},
-            "contract_sha256": hashlib.sha256(V012.CONTRACT.read_bytes()).hexdigest(), "rows": rows}
+    complete = RUN.is_complete(V012.GATE.expand(CONTRACT), rows, False, [], 1000, None)
+    archive = RUN.build_archive(builds(), "d" * 64, rows, complete and scope == "release", V012.CONTRACT)
+    return json.loads(json.dumps(archive))
 
 
 class V012ReleaseEvidenceTests(unittest.TestCase):
@@ -65,6 +81,34 @@ class V012ReleaseEvidenceTests(unittest.TestCase):
     def test_identity_and_contract(self):
         self.reject_perf_gate(lambda d: d["candidate"].update(revision="3" * 40), "candidate does not match")
         self.reject_perf_gate(lambda d: d.update(contract_sha256="0" * 64), "another contract")
+
+    def test_engines_are_the_contract_builds(self):
+        self.reject_perf_gate(lambda d: d["engines"]["anchor"].update(commit="4" * 40), "engines.anchor is not built")
+        self.reject_perf_gate(lambda d: d["engines"]["prev"].update(commit="4" * 40), "engines.prev is not built")
+        self.reject_perf_gate(lambda d: d["engines"]["cand"].update(commit="4" * 40), "engines.cand is not built")
+        self.reject_perf_gate(lambda d: d["engines"]["copy"].update(sha256="e" * 64), "byte-identical copy")
+        self.reject_perf_gate(lambda d: d["engines"]["prev"].update(sha256="b" * 64), "same binary twice")
+        self.reject_perf_gate(lambda d: d["engines"].pop("xray"), "engines must be exactly")
+        self.reject_perf_gate(lambda d: d.pop("engines"), "fields differ|missing")
+        self.reject_perf_gate(lambda d: d.update(schemaVersion=True), "schemaVersion must be 1")
+
+    def test_shapes_are_errors_not_tracebacks(self):
+        self.reject_perf_gate(lambda d: d["rows"].update({"socks-dl-instructions": [1.0]}), "must be an object")
+        self.reject_perf_gate(lambda d: d.update(rows=None), "must be an object")
+        self.reject_perf_gate(lambda d: d["rows"]["vmess-dl-instructions"].update(xray=[100.0]),
+                              "fewer than 5 rounds for xray")
+
+        def infinity(manifest, blobs):
+            raw = json.dumps(perf_gate()).replace("100.0", "Infinity", 1).encode()
+            v011_tests.put(manifest, blobs, PERF_GATE, raw)
+        with self.assertRaisesRegex(V012.COMMON.ValidationError, "Infinity is not a number"):
+            V012.validate_archive(self.write_zip(infinity), legacy.REVISION, legacy.TREE)
+
+    def test_the_collector_checks_its_release_archive_with_this_checker(self):
+        archive = perf_gate()
+        self.assertEqual(archive["scope"], "release")
+        V012.check_identity(archive, legacy.REVISION, legacy.TREE)
+        V012.validate_perf_gate(json.dumps(archive).encode(), legacy.REVISION, legacy.TREE, b"")
 
     def test_a_missing_row_fails(self):
         self.reject_perf_gate(lambda d: d["rows"].pop("socks-dl-instructions"), "MISSING socks-dl-instructions")

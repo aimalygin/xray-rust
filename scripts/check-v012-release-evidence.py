@@ -13,6 +13,7 @@ client must be named in known-limitations.
 import hashlib
 import importlib.util
 import json
+import re
 import sys
 import tempfile
 import zipfile
@@ -46,21 +47,57 @@ class V012Policy(V011.V011Policy):
 POLICY = V012Policy()
 
 
-def validate_perf_gate(data: bytes, revision: str, tree: str, limitations: bytes) -> dict:
-    if len(data) > MAX_PERF_GATE_BYTES:
-        COMMON.fail("perf-gate exceeds 4 MiB")
-    try:
-        archive = json.loads(data, object_pairs_hook=COMMON.reject_duplicate_keys)
-    except (UnicodeDecodeError, json.JSONDecodeError) as error:
-        COMMON.fail(f"invalid perf-gate: {error}")
+SHA256 = re.compile(r"^[0-9a-f]{64}$")
+COMMIT = re.compile(r"^[0-9a-f]{40}$")
+
+
+def check_identity(archive, revision: str, tree: str) -> None:
+    """The archive's fields and identity: this candidate, this contract, and
+    the engines the contract names. run-perf-gate.py calls this on its own
+    release archive before it writes it."""
     archive = COMMON.require_object(archive, "perf-gate")
-    COMMON.require_fields(archive, {"schemaVersion", "scope", "candidate", "contract_sha256", "rows"}, "perf-gate")
-    if archive["schemaVersion"] != 1:
+    COMMON.require_fields(archive, {"schemaVersion", "scope", "candidate", "contract_sha256", "engines", "rows"},
+                          "perf-gate")
+    if type(archive["schemaVersion"]) is not int or archive["schemaVersion"] != 1:
         COMMON.fail("perf-gate.schemaVersion must be 1")
+    if archive["scope"] != "release":
+        COMMON.fail("perf-gate: a diagnostic archive is never release evidence")
     if archive["candidate"] != {"revision": revision, "tree": tree}:
         COMMON.fail("perf-gate.candidate does not match the release commit and tree")
     if archive["contract_sha256"] != hashlib.sha256(CONTRACT.read_bytes()).hexdigest():
         COMMON.fail("perf-gate was collected against another contract")
+    contract = json.loads(CONTRACT.read_text())
+    engines = COMMON.require_object(archive["engines"], "perf-gate.engines")
+    if set(engines) != set(GATE.ENGINES):
+        COMMON.fail(f"perf-gate.engines must be exactly {sorted(GATE.ENGINES)}")
+    for name, engine in engines.items():
+        label = f"perf-gate.engines.{name}"
+        engine = COMMON.require_object(engine, label)
+        COMMON.require_fields(engine, {"commit", "sha256"}, label)
+        if not isinstance(engine["commit"], str) or not COMMIT.match(engine["commit"]):
+            COMMON.fail(f"{label}.commit must be a full commit id")
+        if not isinstance(engine["sha256"], str) or not SHA256.match(engine["sha256"]):
+            COMMON.fail(f"{label}.sha256 must be a SHA-256")
+    expected = {"cand": revision, "copy": revision, "anchor": contract["builds"]["anchor"]["revision"],
+                "prev": contract["builds"]["prev"]["revision"], "xray": contract["reference"]["commit"]}
+    for name, commit in expected.items():
+        if engines[name]["commit"] != commit:
+            COMMON.fail(f"perf-gate.engines.{name} is not built from {commit}")
+    if engines["copy"]["sha256"] != engines["cand"]["sha256"]:
+        COMMON.fail("perf-gate.engines.copy is not a byte-identical copy of the candidate")
+    if len({engines[name]["sha256"] for name in ("cand", "anchor", "prev", "xray")}) != 4:
+        COMMON.fail("perf-gate.engines name the same binary twice")
+
+
+def validate_perf_gate(data: bytes, revision: str, tree: str, limitations: bytes) -> dict:
+    if len(data) > MAX_PERF_GATE_BYTES:
+        COMMON.fail("perf-gate exceeds 4 MiB")
+    try:
+        archive = json.loads(data, object_pairs_hook=COMMON.reject_duplicate_keys,
+                             parse_constant=GATE.reject_constant)
+    except (UnicodeDecodeError, ValueError) as error:
+        COMMON.fail(f"invalid perf-gate: {error}")
+    check_identity(archive, revision, tree)
     try:
         limitations.decode()
     except UnicodeDecodeError:
@@ -75,6 +112,8 @@ def validate_perf_gate(data: bytes, revision: str, tree: str, limitations: bytes
             COMMON.fail(f"perf-gate: {error}")
     if result["failed"]:
         COMMON.fail("perf-gate: " + "; ".join(v["message"] for v in result["failed"][:5]))
+    if result["stale_fails"]:
+        COMMON.fail("perf-gate: stale exceptions: " + ", ".join(result["stale_exceptions"]))
     if result["undisclosed"]:
         COMMON.fail("known-limitations does not name rows behind Xray-core: " + ", ".join(result["undisclosed"]))
     return result

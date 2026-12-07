@@ -33,6 +33,7 @@ import shutil
 import statistics
 import subprocess
 import sys
+import threading
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -47,6 +48,7 @@ def module(name, filename):
 
 gate = module("check_perf_gate", "check-perf-gate.py")
 memory = module("perf_gate_memory", "perf_gate_memory.py")
+release = module("v012_evidence", "check-v012-release-evidence.py")
 v011 = module("v011_comparison", "run-v011-release-comparison.py")
 collector = v011.collector
 comparison, bench, followup = collector.comparison, collector.bench, collector.followup
@@ -239,11 +241,13 @@ def m_cases(rows, held_flows, smoke):
     return cases
 
 
-def m_run(case, binary, work, configs, address):
-    """One memory scenario on one engine: {row id: value}."""
+def m_run(case, binary, work, configs, address, kind="candidate"):
+    """One memory scenario on one engine: {row id: value}. kind is "reference"
+    for the Xray-core client, as in the T runs, so it gets the reference
+    outbounds where a profile has them (WireGuard's own peer)."""
     outbounds = None
     if case.get("protocol") not in (None, "freedom"):
-        outbounds = comparison.client_config(configs[case["protocol"]], "candidate")["outbounds"]
+        outbounds = comparison.client_config(configs[case["protocol"]], kind)["outbounds"]
     if case["scenario"] == "idle":
         result = memory.idle(binary, work, env=case["env"])
         values = {case["rows"][0]: result["footprint_kib"]}
@@ -256,6 +260,60 @@ def m_run(case, binary, work, configs, address):
                               env=case["env"])
         values = {case["rows"][0]: result["peak_footprint_kib"], case["rows"][1]: result["live_heap_kib"]}
     return values, result
+
+
+def keep_sample(samples, rows, row_id, engine, value):
+    """Add one run's value to a contract row; an error message when the value
+    cannot be a sample (missing, not finite, not positive)."""
+    if row_id not in rows or engine not in rows[row_id]["engines"]:
+        return None
+    if not gate.is_number(value) or not gate.MIN_SAMPLE <= value < gate.MAX_SAMPLE:
+        return f"{row_id} of {engine}: {value!r} is not a positive finite sample"
+    samples.setdefault(row_id, {}).setdefault(engine, []).append(value)
+    return None
+
+
+def is_complete(rows, samples, smoke, failed_runs, held_flows, rounds_given):
+    """Whether this run may be release evidence."""
+    return (not smoke and not failed_runs and held_flows == 1000 and rounds_given is None
+            and all(row_id in samples for row_id in rows))
+
+
+def build_archive(builds, reference_sha256, samples, complete, contract_path):
+    """The perf-gate archive, in the shape check-v012-release-evidence.py checks.
+    builds: cand, copy, anchor and prev, each with commit, tree and sha256."""
+    engines = {name: {"commit": builds[name]["commit"], "sha256": builds[name]["sha256"]}
+               for name in ("cand", "copy", "anchor", "prev")}
+    engines["xray"] = {"commit": bench.REFERENCE, "sha256": reference_sha256}
+    return {"schemaVersion": 1, "scope": "release" if complete else "diagnostic",
+            "candidate": {"revision": builds["cand"]["commit"], "tree": builds["cand"]["tree"]},
+            "contract_sha256": bench.sha(contract_path), "engines": engines, "rows": samples}
+
+
+def observed(function, *args, **kwargs):
+    """Run a memory measurement while sampling for a compiler once a second,
+    as measured_execute does for the T runs: (result, compiler samples)."""
+    stopped, busy, errors = threading.Event(), [], []
+
+    def observe():
+        try:
+            while True:
+                busy.extend(comparison.ambient()["compiler_load_detected"])
+                if stopped.wait(1):
+                    break
+        except Exception as error:  # noqa: BLE001 - reported as compiler activity
+            errors.append(str(error))
+
+    observer = threading.Thread(target=observe)
+    observer.start()
+    try:
+        result = function(*args, **kwargs)
+    finally:
+        stopped.set()
+        observer.join()
+    if errors:
+        busy.append({"observer_error": "; ".join(errors)})
+    return result, busy
 
 
 def main():
@@ -324,9 +382,18 @@ def main():
     bench.save(out / "manifest.json", manifest)
     samples = {}
 
-    def keep(row_id, engine, value):
-        if value and row_id in rows and engine in rows[row_id]["engines"]:
-            samples.setdefault(row_id, {}).setdefault(engine, []).append(value)
+    def keep_all(run, values, protocol=None):
+        """Every value of one run; a non-positive one fails the run."""
+        errors = []
+        for key, value in values.items():
+            row_id = f"{protocol}-{key}" if protocol else key
+            if row_id in rows and run["engine"] in rows[row_id]["engines"]:
+                error = keep_sample(samples, rows, row_id, run["engine"], value)
+                if error:
+                    errors.append(error)
+        if errors:
+            run["error"] = "; ".join(errors)
+        return bool(errors)
 
     def finish(run, name, failed):
         manifest["runs"].append(run)
@@ -364,24 +431,28 @@ def main():
                     remaining = [s for s in followup.inventory(engines_all) if int(s.split(None, 1)[0]) != server.pid]
                     run.update(case=case["id"], engine=engine, round=round_, output_relative=name,
                                remaining_engine_processes=remaining, load1=os.getloadavg()[0])
+                    bad = False
                     if run["returncode"] == 0:
                         result = json.loads((out / name / "result.json").read_text())
                         run["metrics"] = metrics(result, case)
                         run["level_shares"] = shares(result)
-                        for family, value in run["metrics"].items():
-                            keep(f"{case['protocol']}-{family}", engine, value)
-                    finish(run, name, run["returncode"] or remaining or run["surviving_process_group"])
+                        bad = keep_all(run, run["metrics"], case["protocol"])
+                    # A run measured beside a compiler is not evidence (as in the v0.10 collector).
+                    compiler = run["ambient_cpu"]["compiler_load_detected"]
+                    finish(run, name, run["returncode"] or remaining or run["surviving_process_group"]
+                           or compiler or bad)
             for index, case in enumerate(memory_cases if round_ <= rounds["M"] else []):
                 for engine in order_for(case["engines"], index, round_):
                     name = f"m-{case['id']}-{engine}-{round_}"
                     run = {"case": case["id"], "engine": engine, "round": round_, "output_relative": name,
                            "load1": os.getloadavg()[0], "started_unix": time.time()}
                     try:
-                        values, run["result"] = m_run(case, paths[engine], out / name, configs, address)
+                        (values, run["result"]), compiler = observed(
+                            m_run, case, paths[engine], out / name, configs, address,
+                            "reference" if engine == "xray" else "candidate")
                         run["metrics"] = values
-                        for row_id, value in values.items():
-                            keep(row_id, engine, value)
-                        failed = False
+                        run["compiler_load_detected"] = compiler
+                        failed = keep_all(run, values) or bool(compiler)
                     except (OSError, RuntimeError, ValueError, KeyError) as error:
                         run["error"] = str(error)
                         failed = True
@@ -392,21 +463,22 @@ def main():
             raise RuntimeError("server/engine survived fixture cleanup")
     if any(bench.sha(path) != expected for path, expected in hashes.items()):
         raise RuntimeError("input changed during measurement")
-    complete = (not a.smoke and not manifest.get("failed_runs") and a.held_flows == 1000 and a.rounds is None
-                and all(r["id"] in samples for r in rows.values()))
-    archive = {"schemaVersion": 1, "scope": "release" if complete else "diagnostic",
-               "candidate": {"revision": builds["cand"]["commit"], "tree": builds["cand"]["tree"]},
-               "contract_sha256": bench.sha(contract_path),
-               "engines": {name: {"commit": builds[name]["commit"] if name in builds else bench.REFERENCE,
-                                  "sha256": bench.sha(path)} for name, path in paths.items()},
-               "rows": samples}
+    complete = is_complete(rows, samples, a.smoke, manifest.get("failed_runs"), a.held_flows, a.rounds)
+    archive = build_archive(builds, bench.sha(reference), samples, complete, contract_path)
+    if complete:
+        # Refuse to leave a release archive the release checker would not read.
+        release.check_identity(archive, builds["cand"]["commit"], builds["cand"]["tree"])
     bench.save(out / "perf-gate.json", archive)
     manifest.update(status="fail" if manifest.get("failed_runs") else "pass", finished_unix=time.time(),
                     load_average_end=os.getloadavg())
     for name in manifest.get("failed_runs", []):
         print("FAILED RUN", name)
     bench.save(out / "manifest.json", manifest)
-    result = gate.evaluate(archive, contract)
+    try:
+        result = gate.evaluate(archive, contract)
+    except gate.GateError as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 1
     gate.report(result)
     print(out / "perf-gate.json")
     return 0 if result["ok"] else 1
