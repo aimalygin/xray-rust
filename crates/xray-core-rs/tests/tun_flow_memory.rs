@@ -355,11 +355,11 @@ fn open_tun_udp_flow_heap() {
     );
 }
 
-/// Upper bound for an open TUN UDP flow through a Shadowsocks outbound: the
-/// freedom flow's share and the Shadowsocks session. It measured BEFORE_KIB
-/// while the session kept a 64 KiB receive buffer, and AFTER_KIB with the
-/// datagram read on the stack of each poll.
-const OPEN_SHADOWSOCKS_UDP_FLOW_HEAP_LIMIT: isize = 32 * 1024;
+/// Upper bound for an open TUN UDP flow through a Shadowsocks outbound. It
+/// measured 78.4 KiB while the session kept a 64 KiB receive buffer, and
+/// 14.3 KiB, as a freedom flow does, with each datagram read on the stack of
+/// the poll that receives it.
+const OPEN_SHADOWSOCKS_UDP_FLOW_HEAP_LIMIT: isize = 24 * 1024;
 
 #[test]
 fn open_tun_udp_flow_heap_through_shadowsocks() {
