@@ -29,6 +29,7 @@ import os
 from pathlib import Path
 import re
 import resource
+import select
 import signal
 import socket
 import struct
@@ -88,6 +89,9 @@ def host_address():
 
 
 def free_port():
+    # Check-then-use: another process may take the port between this close and
+    # the engine's bind. The engine then fails to start and the run fails
+    # visibly; nothing is measured on the wrong port.
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         return sock.getsockname()[1]
@@ -192,7 +196,8 @@ class Stand:
                                   stdout=subprocess.PIPE, start_new_session=True)
         self.children.append(target)
         self.files.append(target.stdout)
-        line = target.stdout.readline()
+        ready, _, _ = select.select([target.stdout], [], [], self.start_timeout)
+        line = target.stdout.readline() if ready else b""
         if not line:
             raise RuntimeError("the target server did not start")
         self.target_port = int(line)
@@ -222,6 +227,21 @@ class Stand:
         if recv_exact(sock, 1) != b"p":
             raise RuntimeError("no answer to a ping")
         return sock
+
+    def open_many(self, count, socks=None):
+        """Open flows until there are `count`; on a failure close the ones this
+        call opened before raising."""
+        socks = [] if socks is None else socks
+        start = len(socks)
+        try:
+            while len(socks) < count:
+                socks.append(self.open())
+        except BaseException:
+            for sock in socks[start:]:
+                sock.close()
+            del socks[start:]
+            raise
+        return socks
 
     def alive(self):
         if self.engine.poll() is not None:
@@ -329,8 +349,7 @@ def held(binary, work, outbounds, counts, address, env=None):
         socks, steps = [], {}
         try:
             for count in counts:
-                while len(socks) < count:
-                    socks.append(stand.open())
+                stand.open_many(count, socks)
                 time.sleep(SETTLE_SECONDS)
                 stand.alive()
                 steps[str(count)] = {"footprint_kib": footprint_kib(stand.pid),
@@ -347,7 +366,7 @@ def burst(binary, work, outbounds, flows, mib, direction, address, env=None):
     """M-burst: lifetime peak during the burst, live heap with the flows held
     open 15 s, footprint 15 s after they close."""
     with Stand(binary, work, outbounds=outbounds, env=env, address=address) as stand:
-        socks = [stand.open() for _ in range(flows)]
+        socks = stand.open_many(flows)
         try:
             time.sleep(SETTLE_SECONDS)
             opened = footprint_kib(stand.pid)
