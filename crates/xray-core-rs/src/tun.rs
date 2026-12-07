@@ -1000,6 +1000,18 @@ impl FlowBudgetState {
         let sequence = self.next_udp_sequence();
         if let Some(flow) = flows.get_mut(&key) {
             flow.last_used_sequence = sequence;
+            // A leg counts as used whenever one of its destinations is.
+            if flow.is_joined() {
+                let leg = self.udp_cone_legs.get(&(key.client, flow.cone_node));
+                if let Some(leg) = leg.and_then(|target| {
+                    flows.get_mut(&UdpFlowKey {
+                        client: key.client,
+                        target: *target,
+                    })
+                }) {
+                    leg.last_used_sequence = sequence;
+                }
+            }
             return UdpFlowAdmission::Existing;
         }
 
@@ -1011,9 +1023,18 @@ impl FlowBudgetState {
 
         let mut permit = None;
         if flows.len() >= limit {
-            if let Some(oldest_key) = least_recently_used_udp_flow(flows) {
-                permit = remove_udp_flow_and_joined(flows, &mut self.udp_cone_legs, oldest_key)
-                    .and_then(|mut evicted| evicted.permit.take());
+            if let Some(oldest_key) = flows
+                .iter()
+                .min_by_key(|(_, flow)| flow.last_used_sequence)
+                .map(|(key, _)| *key)
+            {
+                permit = remove_udp_flow_and_joined(
+                    flows,
+                    &mut self.udp_cone_legs,
+                    &self.udp_joined_leases,
+                    oldest_key,
+                )
+                .and_then(|mut evicted| evicted.permit.take());
                 self.udp_evicted_flows = self.udp_evicted_flows.saturating_add(1);
             }
         }
@@ -1047,15 +1068,15 @@ impl FlowBudgetState {
             }
             joined && !closed
         });
+        if self.udp_joined_leases.is_empty() {
+            return None;
+        }
         let (swept, mark) = self.udp_idle_sweep;
         if now.saturating_duration_since(swept) >= UDP_IDLE_TIMEOUT {
             flows.retain(|_, flow| !flow.is_joined() || flow.last_used_sequence > mark);
             self.udp_idle_sweep = (now, self.udp_sequence);
         }
-        flows
-            .values()
-            .any(UdpFlow::is_joined)
-            .then(|| self.udp_idle_sweep.0 + UDP_IDLE_TIMEOUT)
+        Some(self.udp_idle_sweep.0 + UDP_IDLE_TIMEOUT)
     }
 
     fn record_udp_channel_drop(&mut self) {
@@ -2158,7 +2179,8 @@ struct UdpFlow {
     /// have none.
     permit: Option<FlowPermit>,
     /// For a full-cone leg, the [`udp_cone_node`] of its outbound, which the
-    /// port's other destinations to that outbound join; else zero.
+    /// port's other destinations to that outbound join; for a joined
+    /// destination, that of its leg; else zero.
     cone_node: u64,
 }
 
@@ -2195,45 +2217,23 @@ impl Drop for FlowPermit {
 /// flow is keyed by, under the port and the leg's [`udp_cone_node`].
 type UdpConeLegs = HashMap<(EndpointKey, u64), EndpointKey>;
 
-/// The flow to evict for a new one: the least recently used, as always. A
-/// leg counts as used when any destination joined to it last was, so an idle
-/// joined destination goes before a leg whose other destinations are active.
-fn least_recently_used_udp_flow(flows: &HashMap<UdpFlowKey, UdpFlow>) -> Option<UdpFlowKey> {
-    if !flows.values().any(UdpFlow::is_joined) {
-        return flows
-            .iter()
-            .min_by_key(|(_, flow)| flow.last_used_sequence)
-            .map(|(key, _)| *key);
-    }
-    // A leg and the destinations joined to it share one queue.
-    let mut used = HashMap::<*const QueuedBytes, u64>::new();
-    for flow in flows.values() {
-        let last = used.entry(Arc::as_ptr(&flow.queued)).or_default();
-        *last = (*last).max(flow.last_used_sequence);
-    }
-    flows
-        .iter()
-        .min_by_key(|(_, flow)| {
-            if flow.is_joined() {
-                flow.last_used_sequence
-            } else {
-                used[&Arc::as_ptr(&flow.queued)]
-            }
-        })
-        .map(|(key, _)| *key)
-}
-
-/// Removes `key`'s flow, and for a full-cone leg the destinations joined to
-/// it, whose queue it was, and its place among `legs`.
+/// Removes `key`'s flow, and for a full-cone leg its place among `legs` and
+/// the destinations joined to it, whose queue it was. Every joined
+/// destination keeps a connection among `joined`, so with none there the
+/// table is not looked through: one removal, as for any flow.
 fn remove_udp_flow_and_joined(
     flows: &mut HashMap<UdpFlowKey, UdpFlow>,
     legs: &mut UdpConeLegs,
+    joined: &HashMap<UdpFlowKey, ConnectionLease>,
     key: UdpFlowKey,
 ) -> Option<UdpFlow> {
     let removed = flows.remove(&key)?;
-    if removed.cone_node != 0 {
+    if removed.cone_node != 0 && !removed.is_joined() {
         if legs.get(&(key.client, removed.cone_node)) == Some(&key.target) {
             legs.remove(&(key.client, removed.cone_node));
+        }
+        if joined.is_empty() {
+            return Some(removed);
         }
         flows.retain(|other, flow| {
             other.client != key.client
@@ -2648,6 +2648,8 @@ fn join_udp_flow(
     flow.to_remote = to_remote;
     flow.queued = queued;
     flow.generation |= UDP_JOINED;
+    // The node of the leg it joined, to find the leg by.
+    flow.cone_node = node;
     connection.mark_active();
     budget.udp_joined_leases.insert(key, connection);
     let _ = reply.send(UdpJoinReply::Joined);
@@ -3261,6 +3263,7 @@ fn try_apply_stack_event(
             remove_udp_flow_generation(
                 udp_flows,
                 &mut flow_budget_state.udp_cone_legs,
+                &flow_budget_state.udp_joined_leases,
                 key,
                 generation,
             );
@@ -3278,6 +3281,7 @@ fn try_apply_stack_event(
 fn remove_udp_flow_generation(
     udp_flows: &mut HashMap<UdpFlowKey, UdpFlow>,
     legs: &mut UdpConeLegs,
+    joined: &HashMap<UdpFlowKey, ConnectionLease>,
     key: UdpFlowKey,
     generation: u64,
 ) -> bool {
@@ -3287,7 +3291,7 @@ fn remove_udp_flow_generation(
     {
         return false;
     }
-    remove_udp_flow_and_joined(udp_flows, legs, key);
+    remove_udp_flow_and_joined(udp_flows, legs, joined, key);
     true
 }
 
@@ -5689,7 +5693,12 @@ fn forward_udp_payload(
         Err(mpsc::error::TrySendError::Full(_)) => flow_budget_state.record_udp_channel_drop(),
         Err(mpsc::error::TrySendError::Closed(_)) => {
             flow_budget_state.record_udp_channel_drop();
-            remove_udp_flow_and_joined(flows, &mut flow_budget_state.udp_cone_legs, key);
+            remove_udp_flow_and_joined(
+                flows,
+                &mut flow_budget_state.udp_cone_legs,
+                &flow_budget_state.udp_joined_leases,
+                key,
+            );
         }
     }
 }
@@ -9339,6 +9348,7 @@ mod tests {
         assert!(remove_udp_flow_generation(
             &mut flows,
             &mut budget.udp_cone_legs,
+            &budget.udp_joined_leases,
             leg,
             1
         ));
@@ -9354,6 +9364,7 @@ mod tests {
         assert!(!remove_udp_flow_generation(
             &mut flows,
             &mut budget.udp_cone_legs,
+            &budget.udp_joined_leases,
             third,
             4
         ));
@@ -9692,6 +9703,7 @@ mod tests {
         assert!(remove_udp_flow_generation(
             &mut flows,
             &mut UdpConeLegs::new(),
+            &HashMap::new(),
             key,
             1
         ));
@@ -9901,7 +9913,13 @@ mod tests {
         let mut flows = HashMap::new();
         insert_udp_flow(&mut flows, key, 2);
 
-        let removed = remove_udp_flow_generation(&mut flows, &mut UdpConeLegs::new(), key, 1);
+        let removed = remove_udp_flow_generation(
+            &mut flows,
+            &mut UdpConeLegs::new(),
+            &HashMap::new(),
+            key,
+            1,
+        );
 
         assert!(!removed && flows.contains_key(&key));
     }
