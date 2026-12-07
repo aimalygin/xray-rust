@@ -19,7 +19,14 @@ The harness reads the client's exact counters around the transfer window
 writes perf-gate.json, then runs check-perf-gate.py on it. A run that covers
 less than the whole contract, or uses --smoke, is written with the scope
 "diagnostic": the checker judges the rows that are there and never treats
-the archive as release evidence. The M family (memory) is not collected yet.
+the archive as release evidence.
+
+An ambient compiler spoils a sample, not the campaign: a run whose only fault
+is a compiler seen during it is discarded (kept in manifest.json, its files
+renamed NAME.discarded-N) and repeated once no compiler has been seen for 20 s
+in a row, at most 3 attempts per run and 30 discarded attempts per campaign;
+a compiler before the first run or a round waits the same way. A machine that
+stays busy for 15 minutes, or any other fault, ends the campaign.
 """
 import argparse
 import copy
@@ -70,6 +77,12 @@ BURSTS = {"freedom": (48, 256, "download"), "xhttp-h2-packet-up": (1, 256, "uplo
           "hysteria2": (8, 64, "upload"), "wireguard": (8, 16, "upload")}
 HELD = ("freedom", "vless-tls")
 REFERENCE_WIREGUARD = ["10.44.0.3/32", "fd44::3/128"]
+# A run beside a compiler is repeated once the machine is clear: no compiler
+# for QUIET_SECONDS in a row, waited for at most QUIET_LIMIT_SECONDS.
+QUIET_SECONDS = 20
+QUIET_LIMIT_SECONDS = 15 * 60
+MAX_ATTEMPTS = 3   # per (case, engine, round)
+MAX_DISCARDED = 30  # per campaign
 
 
 def campaign_builds(campaign, contract, build):
@@ -290,9 +303,107 @@ def build_archive(builds, reference_sha256, samples, complete, contract_path):
             "contract_sha256": bench.sha(contract_path), "engines": engines, "rows": samples}
 
 
+def run_samples(rows, engine, values, protocol=None):
+    """One run's values as ({row id: {engine: [value]}}, errors), stored nowhere
+    yet: a run's samples count only once the run itself counts."""
+    pending, errors = {}, []
+    for key, value in values.items():
+        error = keep_sample(pending, rows, f"{protocol}-{key}" if protocol else key, engine, value)
+        if error:
+            errors.append(error)
+    return pending, errors
+
+
+def merge_samples(samples, pending):
+    for row_id, engines in pending.items():
+        for engine, values in engines.items():
+            samples.setdefault(row_id, {}).setdefault(engine, []).extend(values)
+
+
+def wait_until_clear(ambient=None, clock=time.monotonic, sleep=time.sleep, quiet=QUIET_SECONDS,
+                     limit=QUIET_LIMIT_SECONDS):
+    """Seconds waited until the ambient check reports no compiler for `quiet`
+    seconds in a row; RuntimeError once `limit` seconds pass without that."""
+    ambient = ambient or comparison.ambient
+    started, clear_since, seen = clock(), None, []
+    while True:
+        busy = ambient()["compiler_load_detected"]
+        now = clock()
+        if busy:
+            clear_since, seen = None, busy
+        elif clear_since is None:
+            clear_since = now
+        if clear_since is not None and now - clear_since >= quiet:
+            return now - started
+        if now - started >= limit:
+            names = sorted({p.get("name", "?") for p in seen})
+            raise RuntimeError(f"the machine never got quiet: no {quiet:g} s without a compiler in "
+                               f"{limit / 60:g} min (last seen: {', '.join(names) or 'none'})")
+        sleep(1)
+
+
+class CompilerRetry:
+    """An ambient compiler spoils a sample, not the campaign. A run whose only
+    fault is compiler load seen during it is discarded (kept in the manifest,
+    its files renamed NAME.discarded-N*) and run again once the machine is
+    clear: at most `attempts` attempts per run and `budget` discarded attempts
+    per campaign, past either the run fails as any failed run does. Any other
+    fault wins over a compiler and fails at once."""
+
+    def __init__(self, out, manifest, save, wait=wait_until_clear, attempts=MAX_ATTEMPTS, budget=MAX_DISCARDED):
+        self.out, self.manifest, self.save, self.wait = out, manifest, save, wait
+        self.attempts, self.budget = attempts, budget
+        manifest.setdefault("discarded_attempts", 0)
+
+    def quiet(self, at):
+        """Wait for a clear machine; a campaign that never gets one fails."""
+        try:
+            waited = self.wait()
+        except RuntimeError as error:
+            self.manifest.update(status="fail", error=f"{at}: {error}", finished_unix=time.time())
+            self.save()
+            raise RuntimeError(f"{at}: {error}") from None
+        self.manifest.setdefault("quiet_waits", []).append({"at": at, "seconds": round(waited, 1)})
+        self.save()
+        return waited
+
+    def discard(self, run, name, number, compiler):
+        renamed = f"{name}.discarded-{number}"
+        for suffix in ("", ".json", ".log"):
+            path = self.out / (name + suffix)
+            if path.exists():
+                path.rename(self.out / (renamed + suffix))
+        run.update(discarded={"reason": "compiler load during the run", "compiler_load_detected": compiler},
+                   output_relative=renamed)
+        self.manifest["discarded_attempts"] += 1
+        self.manifest["runs"].append(run)
+        self.save()
+        names = sorted({p.get("name", "?") for p in compiler})
+        print(name, "discarded", f"attempt {number}: {', '.join(names)}", flush=True)
+
+    def collect(self, name, attempt, finish):
+        """attempt() -> (run, fault, compiler, keep): fault is anything other than
+        compiler load, compiler the compiler processes seen, keep() stores the
+        run's samples. finish(run, failed) records the counted attempt."""
+        for number in range(1, self.attempts + 1):
+            run, fault, compiler, keep = attempt()
+            run["attempt"] = number
+            if fault or not compiler:
+                if not fault:
+                    keep()
+                return finish(run, fault)
+            if number == self.attempts or self.manifest["discarded_attempts"] >= self.budget:
+                run["error"] = (f"compiler load in {number} attempts of this run" if number == self.attempts else
+                                f"compiler load after {self.budget} discarded attempts in this campaign")
+                return finish(run, True)
+            self.discard(run, name, number, compiler)
+            self.quiet(f"after discarding {name} attempt {number}")
+
+
 def observed(function, *args, **kwargs):
     """Run a memory measurement while sampling for a compiler once a second,
-    as measured_execute does for the T runs: (result, compiler samples)."""
+    as measured_execute does for the T runs: (result, compiler samples,
+    observer errors)."""
     stopped, busy, errors = threading.Event(), [], []
 
     def observe():
@@ -311,9 +422,7 @@ def observed(function, *args, **kwargs):
     finally:
         stopped.set()
         observer.join()
-    if errors:
-        busy.append({"observer_error": "; ".join(errors)})
-    return result, busy
+    return result, busy, errors
 
 
 def main():
@@ -356,8 +465,14 @@ def main():
     paths["xray"] = reference
     harness = Path(builds["harness"]["path"])
     engines_all = [*paths.values(), harness]
-    if followup.inventory(engines_all) or comparison.ambient()["compiler_load_detected"]:
-        raise RuntimeError("benchmark/compiler already running")
+    if followup.inventory(engines_all):
+        raise RuntimeError("benchmark already running")
+    if comparison.ambient()["compiler_load_detected"]:
+        print("a compiler is running; waiting for a quiet machine", flush=True)
+        try:
+            wait_until_clear()
+        except RuntimeError as error:
+            raise RuntimeError(f"before the first run: {error}") from None
     out = a.output.resolve()
     out.mkdir(parents=True, exist_ok=False)
     cases = []
@@ -378,22 +493,17 @@ def main():
                 "held_flows": a.held_flows, "fd_limit": fd_limit, "builds": builds,
                 "reference_sha256": bench.sha(reference), "reference_commit": bench.REFERENCE,
                 "platform": platform.platform(), "file_hashes": hashes, "load_average_start": os.getloadavg(),
-                "started_unix": time.time(), "runs": []}
+                "started_unix": time.time(), "runs": [], "discarded_attempts": 0}
     bench.save(out / "manifest.json", manifest)
     samples = {}
+    retry = CompilerRetry(out, manifest, lambda: bench.save(out / "manifest.json", manifest))
 
-    def keep_all(run, values, protocol=None):
-        """Every value of one run; a non-positive one fails the run."""
-        errors = []
-        for key, value in values.items():
-            row_id = f"{protocol}-{key}" if protocol else key
-            if row_id in rows and run["engine"] in rows[row_id]["engines"]:
-                error = keep_sample(samples, rows, row_id, run["engine"], value)
-                if error:
-                    errors.append(error)
+    def values_of(run, values, protocol=None):
+        """(keep, failed) for one run's values; a non-positive one fails the run."""
+        pending, errors = run_samples(rows, run["engine"], values, protocol)
         if errors:
             run["error"] = "; ".join(errors)
-        return bool(errors)
+        return (lambda: merge_samples(samples, pending)), bool(errors)
 
     def finish(run, name, failed):
         manifest["runs"].append(run)
@@ -406,59 +516,78 @@ def main():
         if failed:
             manifest.update(status="fail", finished_unix=time.time())
             bench.save(out / "manifest.json", manifest)
-            raise RuntimeError(f"run {name} failed or leaked a process; see {out / name}")
+            detail = f" ({run['error']})" if run.get("error") else ""
+            raise RuntimeError(f"run {name} failed or leaked a process{detail}; see {out / name}")
 
     address = memory.host_address()
     for round_ in range(1, max(rounds[f] for f in families) + 1):
         if comparison.ambient()["compiler_load_detected"]:
-            raise RuntimeError("compiler started during measurement; results retained")
+            print(f"a compiler is running before round {round_}; waiting for a quiet machine", flush=True)
+            retry.quiet(f"before round {round_}")
         with collector.fixture(reference, out / f"server-{round_}") as (configs, server):
             for index, case in enumerate(cases if round_ <= rounds["T"] else []):
                 engines = [e for e in ENGINES if any(e in rows[f"{case['protocol']}-{f}"]["engines"]
                                                      for f in case["families"])]
                 for engine in order_for(engines, index, round_):
-                    if server.poll() is not None:
-                        raise RuntimeError("the reference server exited; results retained")
                     name = f"{case['id']}-{engine}-{round_}"
-                    request = {k: case[k] for k in ("path", "traffic", "connections", "iterations", "payload_size")}
-                    request.update(binary=str(paths[engine]), output=str(out / name), warmup=True, counters=True,
-                                   config=comparison.client_config(configs[case["protocol"]],
-                                                                   "reference" if engine == "xray" else "candidate"),
-                                   client_preface=case["traffic"] not in ("tcp-latency", "udp"))
-                    bench.save(out / (name + ".json"), request)
-                    run = comparison.measured_execute([str(harness), "protocol-run", str(out / (name + ".json"))],
-                                                      out / (name + ".log"))
-                    remaining = [s for s in followup.inventory(engines_all) if int(s.split(None, 1)[0]) != server.pid]
-                    run.update(case=case["id"], engine=engine, round=round_, output_relative=name,
-                               remaining_engine_processes=remaining, load1=os.getloadavg()[0])
-                    bad = False
-                    if run["returncode"] == 0:
-                        result = json.loads((out / name / "result.json").read_text())
-                        run["metrics"] = metrics(result, case)
-                        run["level_shares"] = shares(result)
-                        bad = keep_all(run, run["metrics"], case["protocol"])
-                    # A run measured beside a compiler is not evidence (as in the v0.10 collector).
-                    compiler = run["ambient_cpu"]["compiler_load_detected"]
-                    finish(run, name, run["returncode"] or remaining or run["surviving_process_group"]
-                           or compiler or bad)
+
+                    def t_attempt(case=case, engine=engine, name=name):
+                        if server.poll() is not None:
+                            raise RuntimeError("the reference server exited; results retained")
+                        request = {k: case[k] for k in ("path", "traffic", "connections", "iterations",
+                                                        "payload_size")}
+                        request.update(binary=str(paths[engine]), output=str(out / name), warmup=True,
+                                       counters=True, client_preface=case["traffic"] not in ("tcp-latency", "udp"),
+                                       config=comparison.client_config(
+                                           configs[case["protocol"]], "reference" if engine == "xray" else "candidate"))
+                        bench.save(out / (name + ".json"), request)
+                        run = comparison.measured_execute([str(harness), "protocol-run", str(out / (name + ".json"))],
+                                                          out / (name + ".log"))
+                        remaining = [s for s in followup.inventory(engines_all)
+                                     if int(s.split(None, 1)[0]) != server.pid]
+                        run.update(case=case["id"], engine=engine, round=round_, output_relative=name,
+                                   remaining_engine_processes=remaining, load1=os.getloadavg()[0])
+                        keep, bad = (lambda: None), False
+                        if run["returncode"] == 0:
+                            result = json.loads((out / name / "result.json").read_text())
+                            run["metrics"] = metrics(result, case)
+                            run["level_shares"] = shares(result)
+                            keep, bad = values_of(run, run["metrics"], case["protocol"])
+                        # A run measured beside a compiler is not evidence (as in the v0.10
+                        # collector); CompilerRetry discards and repeats it.
+                        fault = run["returncode"] or remaining or run["surviving_process_group"] or bad
+                        return run, fault, run["ambient_cpu"]["compiler_load_detected"], keep
+
+                    retry.collect(name, t_attempt, lambda run, failed, name=name: finish(run, name, failed))
             for index, case in enumerate(memory_cases if round_ <= rounds["M"] else []):
                 for engine in order_for(case["engines"], index, round_):
                     name = f"m-{case['id']}-{engine}-{round_}"
-                    run = {"case": case["id"], "engine": engine, "round": round_, "output_relative": name,
-                           "load1": os.getloadavg()[0], "started_unix": time.time()}
-                    try:
-                        (values, run["result"]), compiler = observed(
-                            m_run, case, paths[engine], out / name, configs, address,
-                            "reference" if engine == "xray" else "candidate")
-                        run["metrics"] = values
-                        run["compiler_load_detected"] = compiler
-                        failed = keep_all(run, values) or bool(compiler)
-                    except (OSError, RuntimeError, ValueError, KeyError) as error:
-                        run["error"] = str(error)
-                        failed = True
-                    remaining = [s for s in followup.inventory(engines_all) if int(s.split(None, 1)[0]) != server.pid]
-                    run["remaining_engine_processes"] = remaining
-                    finish(run, name, failed or bool(remaining))
+
+                    def m_attempt(case=case, engine=engine, name=name):
+                        run = {"case": case["id"], "engine": engine, "round": round_, "output_relative": name,
+                               "load1": os.getloadavg()[0], "started_unix": time.time()}
+                        keep, failed, compiler = (lambda: None), False, []
+                        try:
+                            (values, run["result"]), compiler, errors = observed(
+                                m_run, case, paths[engine], out / name, configs, address,
+                                "reference" if engine == "xray" else "candidate")
+                            run["metrics"] = values
+                            run["compiler_load_detected"] = compiler
+                            keep, failed = values_of(run, values)
+                            if errors:
+                                # The observer itself failed: a fault, not a compiler.
+                                run["error"] = "; ".join(filter(None, [
+                                    run.get("error"), "environment observer failed: " + "; ".join(errors)]))
+                                failed = True
+                        except (OSError, RuntimeError, ValueError, KeyError) as error:
+                            run["error"] = str(error)
+                            failed = True
+                        remaining = [s for s in followup.inventory(engines_all)
+                                     if int(s.split(None, 1)[0]) != server.pid]
+                        run["remaining_engine_processes"] = remaining
+                        return run, failed or bool(remaining), compiler, keep
+
+                    retry.collect(name, m_attempt, lambda run, failed, name=name: finish(run, name, failed))
         if followup.inventory(engines_all):
             raise RuntimeError("server/engine survived fixture cleanup")
     if any(bench.sha(path) != expected for path, expected in hashes.items()):
@@ -473,6 +602,7 @@ def main():
                     load_average_end=os.getloadavg())
     for name in manifest.get("failed_runs", []):
         print("FAILED RUN", name)
+    print(f"discarded attempts (compiler load): {manifest['discarded_attempts']}", flush=True)
     bench.save(out / "manifest.json", manifest)
     try:
         result = gate.evaluate(archive, contract)

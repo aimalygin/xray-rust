@@ -77,12 +77,29 @@ python3 scripts/run-perf-gate.py --campaign <dir> --build \
 `--build` makes the four isolated builds (`build-isolated-release.py`: the
 candidate, v0.9.0, v0.11.0 and the candidate's `xray-bench`) when the campaign
 directory lacks them. `--go` names the `go` tool that reads the reference's
-build identity. The run refuses to start beside a compiler or a leaked engine.
+build identity. The run refuses to start beside a leaked engine.
+
+An ambient compiler (the collector's list, including `ANECompilerService`,
+the system's Neural Engine compiler) spoils a sample, not the campaign. A run
+whose only fault is a compiler seen during it is discarded: it gives no
+sample, stays in `manifest.json` marked `discarded` with what was seen, and
+its files are renamed `NAME.discarded-N`. The same case, engine and round
+then runs again once the ambient check has seen no compiler for 20 s in a
+row. A compiler seen before the first run or before a round waits the same
+way. Bounds: 3 attempts per run, 30 discarded attempts per campaign, and 15
+minutes of waiting for a quiet machine; past any of them the campaign fails.
+Any other fault (a non-zero exit, a leaked or surviving process, a bad
+value, the reference server exiting) ends the campaign at once, also when a
+compiler was seen too.
+
 It writes `perf-gate.json` and prints the checker's verdicts. The archive is
 `release` scope only for a complete run (every row, the contract's rounds,
-1000 held flows, no `--smoke`); anything else is `diagnostic` and is never
-release evidence. A complete campaign takes about 2 h 15 min of a quiet Mac
-(estimate: T 5 rounds of about 13 min, M 3 rounds of about 22 min).
+1000 held flows, no `--smoke`), however many attempts were discarded on the
+way; the manifest's `discarded_attempts` counts them and the collector prints
+the count at the end. Anything else is `diagnostic` and is never release
+evidence. A complete campaign takes about 2 h 15 min of a quiet Mac
+(estimate: T 5 rounds of about 13 min, M 3 rounds of about 22 min), plus
+any repeated runs and waits for a quiet machine.
 
 `--family`, `--protocol`, `--traffic`, `--rounds`, `--held-flows`, `--smoke`
 and `--keep-going` exist for diagnosis.
