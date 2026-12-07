@@ -1561,4 +1561,84 @@ mod transport_tests {
 
         assert_vision_direct_switch_over_tls(&mut client, &mut server).await;
     }
+
+    /// A REALITY engine that can only dial its own socket.
+    #[derive(Debug)]
+    struct SocketOnlyRealityEngine;
+
+    #[async_trait]
+    impl RealityTlsEngine for SocketOnlyRealityEngine {
+        async fn connect(
+            &self,
+            _config: &RealityClientConfig,
+            _target: &Target,
+        ) -> Result<BoxedTransportStream, TransportError> {
+            panic!("a chained dial must not reach the engine's own socket")
+        }
+
+        async fn connect_socket_addr(
+            &self,
+            _config: &RealityClientConfig,
+            _original_target: &Target,
+            _candidate: SocketAddr,
+        ) -> Result<BoxedTransportStream, TransportError> {
+            panic!("a chained dial must not reach the engine's own socket")
+        }
+    }
+
+    struct PanickingProtector;
+
+    impl SocketProtector for PanickingProtector {
+        fn protect(&self, _socket: SocketHandle) -> std::io::Result<()> {
+            panic!("a chained REALITY dial must not open a socket")
+        }
+    }
+
+    struct PanickingHop;
+
+    #[async_trait]
+    impl ResolvedTcpConnector for PanickingHop {
+        async fn connect_resolved(
+            &self,
+            _original_target: &Target,
+            _candidates: &[SocketAddr],
+            _happy_eyeballs: Option<&HappyEyeballsConfig>,
+        ) -> Result<BoxedTransportStream, TransportError> {
+            panic!("an engine that cannot take the hop's stream fails before the hop dials")
+        }
+    }
+
+    /// Under `dialerProxy`, an engine that cannot run over a preconnected
+    /// stream fails by name: it never dials its own socket, which would leave
+    /// the chain, and the hop is not dialed for nothing.
+    #[tokio::test]
+    async fn chained_reality_refuses_an_engine_that_dials_its_own_socket() {
+        let (client_config, _) = tls_test_configs();
+        let dialer = TransportDialer::with_tls_connector(TlsConnector::with_pinned_client_config(
+            client_config,
+        ))
+        .with_socket_protector(Arc::new(PanickingProtector))
+        .with_reality_engine(Arc::new(SocketOnlyRealityEngine))
+        .with_resolved_tcp_connector(Arc::new(PanickingHop));
+        let target = Target::new(
+            TargetAddr::Domain("server.test".to_owned()),
+            443,
+            Network::Tcp,
+        );
+        let candidate = SocketAddr::from((Ipv4Addr::LOCALHOST, 443));
+
+        let result = dialer
+            .connect_resolved(
+                &ConnectorConfig::Reality(reality_test_config()),
+                &target,
+                &[candidate],
+                None,
+            )
+            .await;
+
+        assert!(matches!(
+            result,
+            Err(TransportError::UnsupportedChainedTransport("REALITY"))
+        ));
+    }
 }

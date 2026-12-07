@@ -199,3 +199,49 @@ async fn a_chained_carrier_runs_the_handshake_with_unspecified_addresses() {
     // The local port reads as zero.
     assert_eq!(server.await.unwrap(), [b'H', b'I', 0, 0]);
 }
+
+/// REALITY over a chained carrier takes the carrier's masks as TLS does
+/// there: the `header-custom` handshake with unspecified addresses, then the
+/// fragment mask cutting the ClientHello record, each from the one place
+/// that applies it to a chained carrier.
+#[tokio::test]
+async fn a_chained_reality_hello_follows_the_handshake_and_is_fragmented() {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let (mut server, _) = listener.accept().await.unwrap();
+        let mut handshake = [0; 4];
+        server.read_exact(&mut handshake).await.unwrap();
+        server.write_all(b"OK").await.unwrap();
+        let mut hello = [0; 14];
+        let _ = tokio::time::timeout(Duration::from_secs(5), server.read_exact(&mut hello)).await;
+        (handshake, hello)
+    });
+    let dialer = TransportDialer::system()
+        .unwrap()
+        .with_resolved_tcp_connector(Arc::new(Chained(address)))
+        .with_tcp_fragment(Arc::new(
+            TcpFragmentConfig::new(vec![2..=2], vec![0..=0], 0..=0).unwrap(),
+        ))
+        .with_tcp_header_custom(config());
+    // The hop resolves the server: no candidates reach the dialer.
+    let target = Target::new(TargetAddr::Domain("server.test".into()), 443, Network::Tcp);
+    let reality = ConnectorConfig::Reality(RealityClientConfig {
+        server_name: "example.com".into(),
+        fingerprint: "chrome".into(),
+        public_key: [1; 32],
+        short_id: vec![1, 2],
+        spider_x: "/".into(),
+        mldsa65_verify: None,
+    });
+    let client = tokio::spawn(async move {
+        let _ = dialer.connect_resolved(&reality, &target, &[], None).await;
+    });
+    let (handshake, hello) = server.await.unwrap();
+    client.abort();
+    assert_eq!(handshake, [b'H', b'I', 0, 0]);
+    // Two-byte handshake records: the ClientHello type and the first byte
+    // of its length, then the next two bytes in a record of their own.
+    assert_eq!(hello[..7], [22, 3, 1, 0, 2, 1, 0]);
+    assert_eq!(hello[7..12], [22, 3, 1, 0, 2]);
+}

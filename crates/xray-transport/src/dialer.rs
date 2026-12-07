@@ -735,12 +735,24 @@ impl TransportDialer {
                 }
             }
             ConnectorConfig::Reality(reality_config) => {
-                if self.resolved_tcp_connector.is_some() {
-                    return Err(TransportError::UnsupportedChainedTransport("REALITY"));
-                }
                 let Some(reality) = &self.reality else {
                     return Err(TransportError::UnsupportedConnectorConfig("reality"));
                 };
+                if self.resolved_tcp_connector.is_some() {
+                    // Xray-core runs `reality.UClient` over whatever its
+                    // `dialerProxy` returns. Validate before the chain does
+                    // any I/O; an engine that dials its own socket would
+                    // leave the chain, so it fails instead.
+                    let prepared = reality
+                        .prepare_preconnected(reality_config, original_target)?
+                        .ok_or(TransportError::UnsupportedChainedTransport("REALITY"))?;
+                    // The chained carrier with its masks and fragment, each
+                    // applied once, as under chained TLS.
+                    let stream = self
+                        .connect_tcp_carrier(original_target, candidates, happy_eyeballs)
+                        .await?;
+                    return prepared.complete_over_stream(stream).await;
+                }
 
                 let first = candidates
                     .first()
