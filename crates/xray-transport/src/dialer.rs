@@ -50,6 +50,7 @@ struct Replaced {
     tcp_sudoku: Option<Arc<crate::sudoku::SudokuConfig>>,
     tcp_xmc: Option<Arc<crate::xmc::XmcConfig>>,
     realm_resolver: Option<Arc<dyn crate::DnsResolver>>,
+    datagram_hop: Option<Arc<dyn std::any::Any + Send + Sync>>,
 }
 
 #[derive(Clone)]
@@ -396,6 +397,19 @@ impl TransportDialer {
     /// instead of a direct socket.
     pub fn carries_tcp_through_outbound(&self) -> bool {
         self.resolved_tcp_connector.is_some()
+    }
+
+    /// Attaches what carries datagrams that would otherwise leave on a
+    /// socket of their own, beside the outbound that carries TCP. The core
+    /// owns its type; this dialer only hands it back.
+    pub fn with_datagram_hop(mut self, hop: Arc<dyn std::any::Any + Send + Sync>) -> Self {
+        Arc::make_mut(self.replaced.get_or_insert_with(Default::default)).datagram_hop = Some(hop);
+        self
+    }
+
+    /// What [`Self::with_datagram_hop`] attached.
+    pub fn datagram_hop(&self) -> Option<&(dyn std::any::Any + Send + Sync)> {
+        self.replaced.as_ref()?.datagram_hop.as_deref()
     }
 
     /// The addresses a dial through the outbound that carries TCP takes for

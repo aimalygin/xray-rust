@@ -4,10 +4,10 @@
 //! through the carrier, so every transport and its TLS or REALITY apply to
 //! it, while datagrams use a plain, protected UDP socket connected to the
 //! relay, as in Xray-core. There is no Mux path.
+use super::server_udp::DatagramPath;
 use super::*;
 use std::sync::atomic::AtomicBool;
 use tokio::io::AsyncReadExt;
-use tokio::net::UdpSocket;
 use tokio::sync::Mutex as AsyncMutex;
 use xray_proxy::inbound::SocksAccount;
 use xray_proxy::outbound::{
@@ -115,17 +115,23 @@ impl SocksOutbound {
         target: &Target,
         resolver: &dyn DnsResolver,
         dialer: &TransportDialer,
+        global_id: [u8; 8],
     ) -> Result<UdpSession, CoreError> {
         if target.network != RoutingNetwork::Udp {
             return Err(CoreError::UnsupportedOutboundNetwork);
         }
         // Validate before DNS or dialing, including programmatically built targets.
         encode_socks5_udp_request(target, &[])?;
-        // The relay socket takes this outbound's socket options too. Its
-        // datagrams leave on a socket of their own, which a chained control
-        // connection would not carry: refused before any I/O.
+        // The relay socket takes this outbound's socket options too. Under
+        // `dialerProxy` the hop carries the relay datagrams, or the flow is
+        // refused before any I/O.
         let relay_dialer = socket_options::dialer(dialer, self.0.carrier.socket_options.as_ref());
         let relay_udp = super::server_udp::ServerUdp::new(&relay_dialer, "SOCKS UDP")?;
+        if let super::server_udp::ServerUdp::Hop(hop) = relay_udp {
+            return self
+                .open_udp_through(hop, resolver, dialer, global_id)
+                .await;
+        }
         // DNS lookups already canonicalize mapped IPv6, but literal endpoints
         // bypass DNS. Use the same normalization before selecting a UDP family.
         let candidates = xray_transport::DnsLookup::new(
@@ -182,7 +188,7 @@ impl SocksOutbound {
             }
             socket.connect(relay).await?;
             return Ok(UdpSession {
-                socket,
+                path: DatagramPath::Socket(socket),
                 relay,
                 closed: AtomicBool::new(false),
                 reader: AsyncMutex::new(Reader {
@@ -192,6 +198,47 @@ impl SocksOutbound {
             });
         }
         Err(last_error.unwrap_or_else(|| io::Error::other("no SOCKS server address").into()))
+    }
+
+    /// The association through a `dialerProxy` chain, as Xray-core makes
+    /// it there: the control connection through the chain, `0.0.0.0:0`
+    /// declared since the hop's exit is unknown here, a relay of
+    /// `0.0.0.0` or `::` read as the configured server, name included, and
+    /// the relay datagrams carried by the hop.
+    async fn open_udp_through(
+        &self,
+        hop: &super::server_udp::DatagramHop,
+        resolver: &dyn DnsResolver,
+        dialer: &TransportDialer,
+        global_id: [u8; 8],
+    ) -> Result<UdpSession, CoreError> {
+        let mut control = self.0.carrier.open(&[], &[], dialer).await?;
+        control.release_record_alignment();
+        let unspecified = IpAddr::from([0, 0, 0, 0]);
+        let relay = socks5_udp_associate(
+            &mut control,
+            self.0.account.as_ref(),
+            SocketAddr::new(unspecified, 0),
+            unspecified,
+        )
+        .await?;
+        let address = if relay.ip().is_unspecified() {
+            self.server().addr.clone()
+        } else {
+            RoutingTargetAddr::Ip(relay.ip())
+        };
+        let relay_target = Target::new(address, relay.port(), RoutingNetwork::Udp);
+        let datagrams = hop.open(&relay_target, resolver, global_id).await?;
+        Ok(UdpSession {
+            path: DatagramPath::Hop(Box::new(datagrams)),
+            // Every datagram on the hop is the relay's.
+            relay: SocketAddr::new(unspecified, 0),
+            closed: AtomicBool::new(false),
+            reader: AsyncMutex::new(Reader {
+                control,
+                buffer: Vec::new(),
+            }),
+        })
     }
 
     /// Opens the control connection over `family`, the candidates of one
@@ -235,7 +282,7 @@ impl SocksOutbound {
 /// connection or the flow drops the session, which closes both sockets; no
 /// detached task watches the control connection.
 pub(crate) struct UdpSession {
-    socket: UdpSocket,
+    path: DatagramPath,
     relay: SocketAddr,
     closed: AtomicBool,
     reader: AsyncMutex<Reader>,
@@ -255,12 +302,26 @@ fn control_closed() -> CoreError {
 }
 
 impl UdpSession {
+    /// What fits one IP datagram on a socket; through a hop, what the hop
+    /// carries whole after this datagram's header for `target`.
+    pub(super) fn max_payload(&self, target: &Target) -> usize {
+        match &self.path {
+            DatagramPath::Socket(_) => usize::MAX,
+            DatagramPath::Hop(hop) => encode_socks5_udp_request(target, &[])
+                .map_or(0, |header| hop.max_datagram().saturating_sub(header.len())),
+        }
+    }
+
     pub(super) async fn send(&self, target: &Target, payload: &[u8]) -> Result<(), CoreError> {
         if self.closed.load(Ordering::Acquire) {
             return Err(control_closed());
         }
         let datagram = encode_socks5_udp_request(target, payload)?;
-        let sent = self.socket.send(&datagram).await?;
+        let socket = match &self.path {
+            DatagramPath::Socket(socket) => socket,
+            DatagramPath::Hop(hop) => return hop.send(&datagram).await,
+        };
+        let sent = socket.send(&datagram).await?;
         if sent != datagram.len() {
             return Err(
                 io::Error::new(io::ErrorKind::WriteZero, "partial SOCKS UDP datagram").into(),
@@ -290,9 +351,9 @@ impl UdpSession {
                         self.closed.store(true, Ordering::Release);
                     }
                 }
-                received = self.socket.recv_from(buffer) => {
-                    let (len, source) = received?;
-                    if let Ok(datagram) = decode_socks5_udp_reply(self.relay, source, &buffer[..len]) {
+                received = recv_relay(&self.path, buffer) => {
+                    let (raw, source) = received?;
+                    if let Ok(datagram) = decode_socks5_udp_reply(self.relay, source, &raw) {
                         return Ok(datagram::Datagram {
                             source: datagram.target,
                             payload: datagram.payload.into(),
@@ -301,6 +362,25 @@ impl UdpSession {
                 }
             }
         }
+    }
+}
+
+/// The next datagram from the relay with its source: the socket's sender,
+/// or for the hop, which carries the relay's datagrams alone, the
+/// unspecified address the session holds as its relay.
+async fn recv_relay<'a>(
+    path: &DatagramPath,
+    buffer: &'a mut [u8],
+) -> Result<(std::borrow::Cow<'a, [u8]>, SocketAddr), CoreError> {
+    match path {
+        DatagramPath::Socket(socket) => {
+            let (len, source) = socket.recv_from(buffer).await?;
+            Ok((std::borrow::Cow::Borrowed(&buffer[..len]), source))
+        }
+        DatagramPath::Hop(hop) => Ok((
+            std::borrow::Cow::Owned(hop.recv().await?),
+            SocketAddr::from(([0, 0, 0, 0], 0)),
+        )),
     }
 }
 
@@ -389,7 +469,7 @@ mod tests {
         );
         let association = tokio::spawn(async move {
             let dialer = TransportDialer::system().unwrap();
-            socks.open_udp(&target, &NoDns, &dialer).await.err()
+            socks.open_udp(&target, &NoDns, &dialer, [0; 8]).await.err()
         });
         let accepted =
             tokio::time::timeout(std::time::Duration::from_secs(5), listener.accept()).await;
@@ -425,7 +505,7 @@ mod tests {
             .with_resolved_tcp_connector(Arc::new(NoTcp));
         for stream in [json!({}), json!({"network":"ws"})] {
             let socks = SocksOutbound::new(&outbound(stream.clone())).unwrap();
-            let Err(error) = socks.open_udp(&target, &NoDns, &dialer).await else {
+            let Err(error) = socks.open_udp(&target, &NoDns, &dialer, [0; 8]).await else {
                 panic!("{stream}: a chained association opened");
             };
             assert_eq!(

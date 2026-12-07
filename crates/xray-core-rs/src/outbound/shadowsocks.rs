@@ -1,5 +1,5 @@
+use super::server_udp::DatagramPath;
 use super::*;
-use tokio::net::UdpSocket;
 use tokio::sync::Mutex as AsyncMutex;
 use xray_proxy::shadowsocks::{self as wire, Method};
 
@@ -174,6 +174,19 @@ impl Shadowsocks2022Outbound {
         Method::validate_target(target)?;
         let socket_dialer = socket_options::dialer(dialer, self.0.carrier.socket_options.as_ref());
         let udp = super::server_udp::ServerUdp::new(&socket_dialer, "Shadowsocks UDP")?;
+        if let super::server_udp::ServerUdp::Hop(hop) = udp {
+            // Under `dialerProxy` the hop carries the datagrams to the server,
+            // whose name it looks up itself.
+            let server = &self.0.carrier.server;
+            let server = Target::new(server.addr.clone(), server.port, RoutingNetwork::Udp);
+            let hop = hop.open(&server, resolver, flow_id).await?;
+            return Ok(UdpSession::Native(Box::new(NativeUdpSession {
+                path: DatagramPath::Hop(Box::new(hop)),
+                codec: Mutex::new(wire::UdpSession::new(&self.0.method)?),
+                // The hop's session hands out each datagram's own buffer.
+                reader: AsyncMutex::new(Vec::new()),
+            })));
+        }
         let candidates = self.0.carrier.resolve_server(resolver, dialer).await?;
         let mut last = None;
         for address in candidates {
@@ -184,7 +197,7 @@ impl Shadowsocks2022Outbound {
             match result {
                 Ok(socket) => {
                     return Ok(UdpSession::Native(Box::new(NativeUdpSession {
-                        socket,
+                        path: DatagramPath::Socket(socket),
                         codec: Mutex::new(wire::UdpSession::new(&self.0.method)?),
                         reader: AsyncMutex::new(vec![0; wire::MAX_UDP_WIRE_LENGTH + 1]),
                     })))
@@ -202,7 +215,7 @@ impl Shadowsocks2022Outbound {
 /// silently truncated (and Xray's own AEAD-2017 encoder cannot build it).
 const PEER_UDP_BUFFER: usize = 8192;
 pub(crate) struct NativeUdpSession {
-    socket: UdpSocket,
+    path: DatagramPath,
     codec: Mutex<wire::UdpSession>,
     reader: AsyncMutex<Vec<u8>>,
 }
@@ -215,7 +228,12 @@ impl NativeUdpSession {
             .unwrap_or_else(|p| p.into_inner())
             .overhead(target)
             .map_or(usize::MAX, |overhead| {
-                PEER_UDP_BUFFER.saturating_sub(overhead)
+                let limit = match &self.path {
+                    DatagramPath::Socket(_) => PEER_UDP_BUFFER,
+                    // What the peer takes and the hop carries whole.
+                    DatagramPath::Hop(hop) => PEER_UDP_BUFFER.min(hop.max_datagram()),
+                };
+                limit.saturating_sub(overhead)
             })
     }
     pub(super) async fn send(&self, target: &Target, payload: &[u8]) -> Result<(), CoreError> {
@@ -231,7 +249,11 @@ impl NativeUdpSession {
             )
             .into());
         }
-        let sent = self.socket.send(&bytes).await?;
+        let socket = match &self.path {
+            DatagramPath::Socket(socket) => socket,
+            DatagramPath::Hop(hop) => return hop.send(&bytes).await,
+        };
+        let sent = socket.send(&bytes).await?;
         if sent != bytes.len() {
             return Err(
                 io::Error::new(io::ErrorKind::WriteZero, "partial Shadowsocks datagram").into(),
@@ -242,12 +264,22 @@ impl NativeUdpSession {
     pub(super) async fn recv(&self) -> Result<datagram::Datagram, CoreError> {
         let mut buffer = self.reader.lock().await;
         loop {
-            let len = self.socket.recv(&mut buffer).await?;
+            let hop_datagram;
+            let datagram = match &self.path {
+                DatagramPath::Socket(socket) => {
+                    let len = socket.recv(&mut buffer).await?;
+                    &buffer[..len]
+                }
+                DatagramPath::Hop(hop) => {
+                    hop_datagram = hop.recv().await?;
+                    &hop_datagram[..]
+                }
+            };
             let result = self
                 .codec
                 .lock()
                 .unwrap_or_else(|p| p.into_inner())
-                .decode(&buffer[..len]);
+                .decode(datagram);
             if let Ok((source, payload)) = result {
                 return Ok(datagram::Datagram { source, payload });
             }
@@ -295,12 +327,12 @@ mod tests {
     async fn oversize_native_datagram_is_dropped_and_the_flow_keeps_relaying() {
         tokio::time::timeout(std::time::Duration::from_secs(5), async {
             let method = Method::new("aes-128-gcm", "synthetic").unwrap();
-            let server = UdpSocket::bind("127.0.0.1:0").await.unwrap();
-            let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+            let server = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+            let socket = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
             socket.connect(server.local_addr().unwrap()).await.unwrap();
             let session = datagram::Session::Shadowsocks2022(Box::new(UdpSession::Native(
                 Box::new(NativeUdpSession {
-                    socket,
+                    path: DatagramPath::Socket(socket),
                     codec: Mutex::new(wire::UdpSession::new(&method).unwrap()),
                     reader: AsyncMutex::new(vec![0; wire::MAX_UDP_WIRE_LENGTH + 1]),
                 }),
