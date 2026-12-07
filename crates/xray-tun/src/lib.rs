@@ -88,6 +88,9 @@ pub struct TunStats {
     pub active_udp_flows: u64,
     pub udp_flow_limit: u64,
     pub udp_budget_drops: u64,
+    /// UDP flows evicted to make room for new ones. A destination joined to
+    /// a full-cone leg, which shares the leg's socket or session, counts as
+    /// one.
     pub udp_evicted_flows: u64,
     pub udp_channel_dropped_packets: u64,
     pub udp_remote_open_events: u64,

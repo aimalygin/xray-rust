@@ -3139,7 +3139,10 @@ fn apply_or_delay_stack_event(
 ) -> bool {
     let tcp_stack_dirty = !matches!(
         &event,
-        StackEvent::UdpDatagram { .. } | StackEvent::UdpClosed { .. }
+        StackEvent::UdpDatagram { .. }
+            | StackEvent::UdpClosed { .. }
+            | StackEvent::UdpJoin(_)
+            | StackEvent::UdpForget { .. }
     );
     match try_apply_stack_event(event, tcp_flows, flow_budget_state, udp_flows, device) {
         Ok(()) => {}
