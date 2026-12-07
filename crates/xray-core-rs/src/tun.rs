@@ -6503,12 +6503,14 @@ async fn bridge_udp_freedom_flow_loop<T>(
                     }
                 };
                 let payload_len = payload.len();
-                if socket
-                    .send_to(&payload, joined.unwrap_or(target_addr))
-                    .await
-                    .is_err()
-                {
+                if let Err(error) = socket.send_to(&payload, joined.unwrap_or(target_addr)).await {
                     context.tun.record_udp_remote_write_error();
+                    // A full send buffer drops the datagram, as a full queue
+                    // would, and says nothing of the path or the destination.
+                    if error.raw_os_error() == Some(libc::ENOBUFS) {
+                        rearm_idle = false;
+                        continue;
+                    }
                     // One destination's error, such as an unreachable host,
                     // drops its datagram on a leg with several, and a joined
                     // one is routed again with its next. A flow, or a socket
@@ -6571,6 +6573,8 @@ async fn bridge_udp_freedom_flow_loop<T>(
             }
         }
     }
+    // No destination joins a leg that has ended.
+    drop(from_stack);
 
     let _ = context
         .stack_tx
@@ -6967,6 +6971,8 @@ async fn bridge_udp_vless_flow_loop<R, W, T>(
             }
         }
     }
+    // No destination joins a leg that has ended.
+    drop(from_stack);
 
     let _ = context
         .stack_tx
