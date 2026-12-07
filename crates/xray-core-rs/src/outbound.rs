@@ -509,6 +509,21 @@ impl UdpOutbound {
     /// ends on refuses it at its dial, as [`TcpOutbound::for_reverse`] does.
     pub(crate) fn for_reverse(self, target: &Target) -> Self {
         match self {
+            // The hop's own chain is not converted for reverse sessions, so
+            // its freedom could not refuse: such a flow fails closed instead.
+            Self::Chained {
+                outbound,
+                proxy,
+                hop: Some(_),
+            } => Self::Chained {
+                outbound,
+                proxy,
+                hop: Some(Box::new(ChainedDatagrams(Err(
+                    CachedOutboundError::UnsupportedOutboundProxyNetwork(
+                        "UDP of a reverse session through a hop",
+                    ),
+                )))),
+            },
             Self::Chained {
                 outbound,
                 proxy,
@@ -14374,5 +14389,51 @@ mod chain_udp_tests {
                 RoutingNetwork::Tcp
             )]
         );
+    }
+
+    /// A VLESS reverse session's Shadowsocks UDP through a hop, which could
+    /// not meet the refusal of a freedom the hop's own chain ends on, opens
+    /// nothing: no lookup, no socket, no dial.
+    #[tokio::test]
+    async fn a_reverse_native_udp_flow_through_a_hop_fails_closed() {
+        let mut hop = vless("hop", "127.0.0.1");
+        hop = through(hop, "link");
+        let router = router(
+            "entry",
+            vec![
+                native("entry", "shadowsocks", 443),
+                hop,
+                json!({"tag": "link", "protocol": "freedom"}),
+            ],
+        );
+        let platform = Arc::new(Platform::default());
+        let dialer = TransportDialer::system()
+            .unwrap()
+            .with_socket_protector(Arc::new(NoSocket))
+            .with_resolved_tcp_connector(platform.clone());
+        let (primary, chained) = router
+            .select_udp_outbound_for_session(None, &udp_target())
+            .unwrap()
+            .for_reverse(&udp_target())
+            .into_flow(&IpOnly, &dialer, None)
+            .await
+            .unwrap();
+        let Err(error) = datagram::open(
+            &primary,
+            &udp_target(),
+            &IpOnly,
+            &IpOnly,
+            &chained.unwrap(),
+            [0; 8],
+        )
+        .await
+        else {
+            panic!("a reverse session's datagrams opened through the hop");
+        };
+        assert_eq!(
+            error.to_string(),
+            "outbound chaining does not support UDP of a reverse session through a hop"
+        );
+        assert!(platform.dials.lock().unwrap().is_empty());
     }
 }

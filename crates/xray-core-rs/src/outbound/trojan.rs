@@ -181,7 +181,7 @@ struct Reader {
     closed: bool,
 }
 impl NativeUdpSession {
-    fn new(stream: BoxedTransportStream) -> Self {
+    pub(super) fn new(stream: BoxedTransportStream) -> Self {
         let (reader, writer) = tokio::io::split(stream);
         Self {
             writer: AsyncMutex::new(Some(writer)),

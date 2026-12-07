@@ -6,7 +6,7 @@ use std::io;
 use tokio::net::UdpSocket;
 use xray_transport::TransportDialer;
 
-use super::{datagram, CachedOutboundError, InboundSource, Target, UdpOutbound};
+use super::{datagram, CachedOutboundError, InboundSource, RoutingTargetAddr, Target, UdpOutbound};
 use crate::{CoreError, DnsResolver};
 
 /// What [`UdpOutbound::into_flow`] attaches to a chain's dialer when the
@@ -102,15 +102,19 @@ impl DatagramHop {
         Ok(HopDatagrams {
             session,
             server: server.clone(),
+            replies_from: std::sync::OnceLock::new(),
         })
     }
 }
 
-/// The hop's UDP flow to the outer server. Every datagram on it is the
-/// outer outbound's, whatever source the hop reports for it.
+/// The hop's UDP flow to the outer server. Replies are taken as a socket
+/// connected to that server takes them: from the server's address when it
+/// is an IP, else from the address the first reply came from, which the hop
+/// looked the name up to. A hop that reports no source reports the server.
 pub(crate) struct HopDatagrams {
     session: datagram::Session,
     server: Target,
+    replies_from: std::sync::OnceLock<(std::net::IpAddr, u16)>,
 }
 
 impl HopDatagrams {
@@ -129,17 +133,44 @@ impl HopDatagrams {
         }
     }
 
-    /// The next datagram, in the buffer the hop's session hands out.
+    /// The next datagram from the server, in the buffer the hop's session
+    /// hands out; replies from anyone else are dropped.
     pub(super) async fn recv(&self) -> Result<Vec<u8>, CoreError> {
-        let datagram = match &self.session {
+        loop {
+            let datagram = self.recv_any().await?;
+            if self.from_server(&datagram.source) {
+                return Ok(datagram.payload);
+            }
+        }
+    }
+
+    async fn recv_any(&self) -> Result<datagram::Datagram, CoreError> {
+        match &self.session {
             datagram::Session::VlessMux(hop) => hop.recv().await,
             datagram::Session::VlessXudp(hop) => hop.recv().await,
             datagram::Session::VlessUdp(hop) => hop.recv().await,
             datagram::Session::Trojan(hop) => hop.recv().await,
             datagram::Session::Vmess(hop) => hop.recv().await,
             hop => Box::pin(hop.recv()).await,
+        }
+    }
+
+    /// Whether a reply from `source` is the server's.
+    fn from_server(&self, source: &Target) -> bool {
+        let address = |target: &Target| match &target.addr {
+            RoutingTargetAddr::Ip(ip) => Some((ip.to_canonical(), target.port)),
+            RoutingTargetAddr::Domain(_) => None,
         };
-        Ok(datagram?.payload)
+        let expected = match address(&self.server) {
+            Some(server) => server,
+            // A hop that reports no source echoes the name it was given.
+            None if source == &self.server => return true,
+            None => match address(source) {
+                Some(first) => *self.replies_from.get_or_init(|| first),
+                None => return false,
+            },
+        };
+        address(source) == Some(expected)
     }
 
     /// The largest datagram the hop carries whole.
@@ -152,4 +183,68 @@ impl HopDatagrams {
 pub(crate) enum DatagramPath {
     Socket(UdpSocket),
     Hop(Box<HopDatagrams>),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::AsyncWriteExt;
+    use xray_routing::Network;
+
+    fn target(addr: RoutingTargetAddr, port: u16) -> Target {
+        Target::new(addr, port, Network::Udp)
+    }
+
+    fn ip(last: u8, port: u16) -> Target {
+        target(RoutingTargetAddr::Ip([192, 0, 2, last].into()), port)
+    }
+
+    /// A Trojan hop's flow to `server`, and the far end that writes its
+    /// replies, each with the source the hop server reports.
+    fn hop(server: Target) -> (HopDatagrams, tokio::io::DuplexStream) {
+        let (near, far) = tokio::io::duplex(64 * 1024);
+        let session = super::super::trojan::UdpSession::Native(
+            super::super::trojan::NativeUdpSession::new(Box::new(near)),
+        );
+        (
+            HopDatagrams {
+                session: datagram::Session::Trojan(session),
+                server,
+                replies_from: std::sync::OnceLock::new(),
+            },
+            far,
+        )
+    }
+
+    async fn reply(far: &mut tokio::io::DuplexStream, source: Target, payload: &[u8]) {
+        let packet = xray_proxy::trojan::encode_udp_packet(&xray_proxy::trojan::UdpPacket {
+            target: source,
+            payload,
+        })
+        .unwrap();
+        far.write_all(&packet).await.unwrap();
+    }
+
+    /// The server is an IP: only replies from that address and port count.
+    #[tokio::test]
+    async fn replies_to_an_ip_server_come_from_it_alone() {
+        let (hop, mut far) = hop(ip(10, 1080));
+        reply(&mut far, ip(66, 1080), b"injected").await;
+        reply(&mut far, ip(10, 2000), b"other port").await;
+        reply(&mut far, ip(10, 1080), b"relay").await;
+        assert_eq!(hop.recv().await.unwrap(), b"relay");
+    }
+
+    /// The server is a name the hop looks up: the first reply's address is
+    /// the server's from then on.
+    #[tokio::test]
+    async fn replies_to_a_named_server_are_pinned_to_the_first() {
+        let named = target(RoutingTargetAddr::Domain("server.test".into()), 8388);
+        let (hop, mut far) = hop(named);
+        reply(&mut far, ip(10, 8388), b"first").await;
+        reply(&mut far, ip(66, 8388), b"injected").await;
+        reply(&mut far, ip(10, 8388), b"second").await;
+        assert_eq!(hop.recv().await.unwrap(), b"first");
+        assert_eq!(hop.recv().await.unwrap(), b"second");
+    }
 }
