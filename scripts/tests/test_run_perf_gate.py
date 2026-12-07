@@ -207,24 +207,28 @@ class Retry(unittest.TestCase):
         self.assertEqual(self.samples, {})
         self.assertEqual(len(self.manifest["runs"]), 1)
 
-    def test_three_attempts_per_run(self):
-        with self.assertRaisesRegex(RuntimeError, "compiler load in 3 attempts"):
-            self.retry().collect("socks-download-cand-1", self.attempt([(0, ANE)] * 3), self.finish)
-        self.assertEqual(self.manifest["discarded_attempts"], 2)
+    def test_attempts_per_run_are_bounded(self):
+        with self.assertRaisesRegex(RuntimeError, f"compiler load in {RUN.MAX_ATTEMPTS} attempts"):
+            self.retry().collect("socks-download-cand-1", self.attempt([(0, ANE)] * RUN.MAX_ATTEMPTS), self.finish)
+        self.assertEqual(self.manifest["discarded_attempts"], RUN.MAX_ATTEMPTS - 1)
         self.assertEqual(self.samples, {})
 
-    def test_thirty_discarded_attempts_per_campaign(self):
+    def test_discarded_attempts_per_campaign_are_bounded(self):
         retry = self.retry()
-        for index in range(15):
-            # Each run is discarded twice; the 30th discard is still allowed.
+        per_run = RUN.MAX_ATTEMPTS - 1
+        runs = RUN.MAX_DISCARDED // per_run
+        self.assertEqual(runs * per_run, RUN.MAX_DISCARDED)
+        for index in range(runs):
+            # Each run is discarded as often as one run may be; the last allowed discard still passes.
             name = f"socks-download-cand-{index}"
-            retry.collect(name, self.attempt([(0, ANE), (0, ANE), (0, [])], name), self.finish)
+            retry.collect(name, self.attempt([(0, ANE)] * per_run + [(0, [])], name), self.finish)
         self.assertEqual(self.manifest["discarded_attempts"], RUN.MAX_DISCARDED)
-        with self.assertRaisesRegex(RuntimeError, "after 30 discarded attempts in this campaign"):
+        with self.assertRaisesRegex(RuntimeError,
+                                    f"after {RUN.MAX_DISCARDED} discarded attempts in this campaign"):
             retry.collect("socks-download-cand-x", self.attempt([(0, ANE), (0, [])], "socks-download-cand-x"),
                           self.finish)
         self.assertEqual(self.manifest["discarded_attempts"], RUN.MAX_DISCARDED)
-        self.assertEqual(len(self.samples["socks-dl-instructions"]["cand"]), 15)
+        self.assertEqual(len(self.samples["socks-dl-instructions"]["cand"]), runs)
 
     def test_a_machine_that_never_clears_ends_the_campaign(self):
         def never():

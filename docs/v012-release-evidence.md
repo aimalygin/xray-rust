@@ -86,7 +86,7 @@ sample, stays in `manifest.json` marked `discarded` with what was seen, and
 its files are renamed `NAME.discarded-N`. The same case, engine and round
 then runs again once the ambient check has seen no compiler for 20 s in a
 row. A compiler seen before the first run or before a round waits the same
-way. Bounds: 3 attempts per run, 30 discarded attempts per campaign, and 15
+way. Bounds: 5 attempts per run, 60 discarded attempts per campaign, and 15
 minutes of waiting for a quiet machine; past any of them the campaign fails.
 Any other fault (a non-zero exit, a leaked or surviving process, a bad
 value, the reference server exiting) ends the campaign at once, also when a
@@ -111,11 +111,14 @@ and `--keep-going` exist for diagnosis.
 - The reference of a row is the better of `anchor` and `prev`. Total drift from
   0.9.0 is bounded by one threshold, and an improvement since 0.9.0 cannot be
   given back at once. A row 0.9.0 cannot run (mKCP, MASQUE) is judged against
-  `prev` alone. So is one row the 0.9.0 build runs unreliably, named in the
-  contract's `rowOverrides` with `"anchor": "prev"`: UDP over XHTTP on
-  HTTP/2, where that build hung past the 120-second limit in three runs of
-  five on main `74471c25` and 0.11.0 and the candidate in none. A failed run
-  ends a campaign, so the row is not run at 0.9.0 at all.
+  `prev` alone. So is every UDP row: the family's `engines` in the contract
+  leave the anchor out. The 0.9.0 build hangs past the 120-second limit on
+  UDP now and then: in three runs of five over XHTTP on HTTP/2, and in one
+  of 26 over the other transports in the third campaign (VLESS with
+  REALITY), while 0.11.0 and the candidate hung in none. A failed run ends a
+  campaign, so UDP is not run at 0.9.0 at all. The contract's `rowOverrides`
+  can take a single row off the anchor the same way (`"anchor": "prev"`);
+  none is set.
 - A/A = |median(copy) / median(cand) − 1|. A row fails when the candidate is
   worse than its reference by more than max(floor, 2 × A/A). An A/A above the
   class cap marks it noisy (re-run) unless the candidate is better by more than

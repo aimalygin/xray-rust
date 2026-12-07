@@ -24,7 +24,7 @@ the archive as release evidence.
 An ambient compiler spoils a sample, not the campaign: a run whose only fault
 is a compiler seen during it is discarded (kept in manifest.json, its files
 renamed NAME.discarded-N) and repeated once no compiler has been seen for 20 s
-in a row, at most 3 attempts per run and 30 discarded attempts per campaign;
+in a row, at most 5 attempts per run and 60 discarded attempts per campaign;
 a compiler before the first run or a round waits the same way. A machine that
 stays busy for 15 minutes, or any other fault, ends the campaign.
 """
@@ -81,8 +81,8 @@ REFERENCE_WIREGUARD = ["10.44.0.3/32", "fd44::3/128"]
 # for QUIET_SECONDS in a row, waited for at most QUIET_LIMIT_SECONDS.
 QUIET_SECONDS = 20
 QUIET_LIMIT_SECONDS = 15 * 60
-MAX_ATTEMPTS = 3   # per (case, engine, round)
-MAX_DISCARDED = 30  # per campaign
+MAX_ATTEMPTS = 5   # per (case, engine, round)
+MAX_DISCARDED = 60  # per campaign
 
 
 def campaign_builds(campaign, contract, build):

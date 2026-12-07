@@ -141,6 +141,7 @@
     },
     {
       "id": "udp-instructions", "family": "T", "traffic": "udp", "flows": 1,
+      "engines": ["cand", "copy", "prev"],
       "metric": "instructions_per_round_trip", "unit": "instr/round trip", "better": "lower", "xray": true,
       "classes": {"instr-other": ["stream", "quic", ["wireguard"]]}
     },
@@ -188,7 +189,5 @@
       "classes": {"recorded": [["freedom", "xhttp-h2-packet-up", "hysteria2", "wireguard"]]}
     }
   ],
-  "rowOverrides": {
-    "xhttp-h2-udp-instructions": {"anchor": "prev"}
-  }
+  "rowOverrides": {}
 }
