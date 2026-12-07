@@ -934,3 +934,155 @@ async fn v08_carrier_native_udp_rides_the_hops_udp_through_a_dialer_proxy_chain(
         );
     }
 }
+
+/// An IPv4 UDP datagram from the TUN app at 10.10.0.2, port `port`.
+fn tun_udp_packet(port: u16, target: SocketAddr, payload: &[u8]) -> Vec<u8> {
+    let SocketAddr::V4(target) = target else {
+        unreachable!("loopback IPv4 echo servers")
+    };
+    let mut packet = vec![0; 28 + payload.len()];
+    packet[0] = 0x45;
+    let total = packet.len() as u16;
+    packet[2..4].copy_from_slice(&total.to_be_bytes());
+    packet[8] = 64;
+    packet[9] = 17;
+    packet[12..16].copy_from_slice(&[10, 10, 0, 2]);
+    packet[16..20].copy_from_slice(&target.ip().octets());
+    let mut sum = packet[..20]
+        .chunks(2)
+        .map(|pair| u32::from(u16::from_be_bytes([pair[0], pair[1]])))
+        .sum::<u32>();
+    while sum > 0xffff {
+        sum = (sum & 0xffff) + (sum >> 16);
+    }
+    let checksum = !(sum as u16);
+    packet[10..12].copy_from_slice(&checksum.to_be_bytes());
+    packet[20..22].copy_from_slice(&port.to_be_bytes());
+    packet[22..24].copy_from_slice(&target.port().to_be_bytes());
+    packet[24..26].copy_from_slice(&((8 + payload.len()) as u16).to_be_bytes());
+    // A zero UDP checksum over IPv4 means none.
+    packet[28..].copy_from_slice(payload);
+    packet
+}
+
+/// The next datagram the TUN sends the app's `port` with `payload`, and its
+/// source.
+async fn tun_udp_reply(core: &Core, port: u16, payload: &[u8]) -> SocketAddr {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        while let Some(packet) = core.tun().try_poll_outbound().await.unwrap() {
+            if packet.len() >= 28
+                && packet[9] == 17
+                && u16::from_be_bytes([packet[22], packet[23]]) == port
+                && &packet[28..] == payload
+            {
+                return SocketAddr::from((
+                    [packet[12], packet[13], packet[14], packet[15]],
+                    u16::from_be_bytes([packet[20], packet[21]]),
+                ));
+            }
+        }
+        assert!(
+            Instant::now() < deadline,
+            "no reply to port {port} reached the app"
+        );
+        sleep(Duration::from_millis(2)).await;
+    }
+}
+
+/// A loopback echo server that records the peers it hears from.
+async fn recording_echo() -> (SocketAddr, Arc<std::sync::Mutex<Vec<SocketAddr>>>, Task) {
+    let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let address = socket.local_addr().unwrap();
+    let peers = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let recorded = peers.clone();
+    let task = Task(tokio::spawn(async move {
+        let mut bytes = [0; 2048];
+        while let Ok((n, peer)) = socket.recv_from(&mut bytes).await {
+            {
+                let mut peers = recorded.lock().unwrap();
+                if !peers.contains(&peer) {
+                    peers.push(peer);
+                }
+            }
+            let _ = socket.send_to(&bytes[..n], peer).await;
+        }
+    }));
+    (address, peers, task)
+}
+
+/// Full-cone UDP through the TUN against Xray-core's servers: two
+/// destinations of one app port reach the server's freedom through one
+/// session and leave from one socket, and a datagram a third address sends
+/// to that socket reaches the app from that address.
+#[tokio::test]
+#[ignore = "requires local pinned oracles; run check-v08-carrier-interop.sh"]
+async fn v08_carrier_tun_udp_is_full_cone_through_xray() {
+    let checkout = resolve_xray_checkout();
+    for protocol in ["vless", "trojan", "shadowsocks"] {
+        let server = start_xray_vless_server_customized(
+            &checkout,
+            XrayVlessServerConfig {
+                security: XrayInboundSecurity::None,
+                transport: XrayInboundTransport::Raw,
+                flow: None,
+            },
+            |config| {
+                if protocol != "vless" {
+                    inbound(config, protocol);
+                }
+            },
+        )
+        .await;
+        let outbound_settings = if protocol == "vless" {
+            vless_settings("upload.test", server.addr.port(), "")
+        } else {
+            settings(protocol, server.addr.port())
+        };
+        let config = json!({"inbounds":[{"protocol":"tun"}],
+            "outbounds":[{"protocol":protocol,"settings":outbound_settings}]});
+        let mut core = Core::with_runtime_dependencies(
+            parse_xray_json(&config.to_string()).unwrap().config,
+            Arc::new(Resolver),
+            Arc::new(TransportDialer::system_with_socket_protector(None).unwrap()),
+        )
+        .unwrap();
+        core.start().await.unwrap();
+        let result = timeout(Duration::from_secs(30), async {
+            let (first, first_peers, _first) = recording_echo().await;
+            let (second, second_peers, _second) = recording_echo().await;
+            for (target, payload) in [(first, &b"one"[..]), (second, b"two"), (first, b"three")] {
+                core.tun()
+                    .push_inbound(tun_udp_packet(41000, target, payload).into())
+                    .await
+                    .unwrap();
+                assert_eq!(tun_udp_reply(&core, 41000, payload).await, target);
+            }
+            let peers = first_peers.lock().unwrap().clone();
+            assert_eq!(
+                peers.len(),
+                1,
+                "{protocol}: the first destination saw {peers:?}"
+            );
+            assert_eq!(
+                *second_peers.lock().unwrap(),
+                peers,
+                "{protocol}: both destinations see one server-side socket"
+            );
+            let third = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+            third
+                .send_to(b"from a third address", peers[0])
+                .await
+                .unwrap();
+            assert_eq!(
+                tun_udp_reply(&core, 41000, b"from a third address").await,
+                third.local_addr().unwrap(),
+                "{protocol}: a third address reaches the app as itself"
+            );
+            assert_eq!(core.tun().stats().await.udp_remote_open_events, 1);
+        })
+        .await;
+        core.stop().await.unwrap();
+        assert!(result.is_ok(), "{protocol}: timed out; {}", server.logs());
+    }
+}

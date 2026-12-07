@@ -17,6 +17,29 @@ pub(super) async fn bridge(
     connection: ConnectionLease,
     mut connection_close: watch::Receiver<bool>,
 ) {
+    // A full-cone flow shares its client port's session on this outbound,
+    // or opens it.
+    let cone_node = udp_session_cone_node(outbound.full_cone(&target), key, &target, node);
+    let (first_payload, from_stack, connection) = if cone_node != 0 {
+        let led = Box::pin(lead_or_join_udp_leg(
+            &context,
+            key,
+            generation,
+            cone_node,
+            &target,
+            crate::debug_log::udp_outbound_label(&outbound),
+            first_payload,
+            from_stack,
+            connection,
+        ))
+        .await;
+        match led {
+            Some(led) => led,
+            None => return,
+        }
+    } else {
+        (first_payload, from_stack, connection)
+    };
     let traffic = connection.traffic();
     {
         let flow = async {
@@ -27,7 +50,7 @@ pub(super) async fn bridge(
                 context.dns_resolver.as_ref(),
                 context.bootstrap_dns_resolver(),
                 &context.transport_dialer,
-                udp_flow_global_id(key),
+                udp_flow_global_id(key, cone_node, cone_node != 0),
             )
             .await
             .inspect_err(|error| {
@@ -43,28 +66,43 @@ pub(super) async fn bridge(
                 crate::debug_log::udp_outbound_label(&outbound),
             );
             crate::outbound::datagram::relay_udp(
-                session,
+                &session,
                 &target,
                 from_stack,
                 first_payload,
                 &traffic,
                 UDP_IDLE_TIMEOUT,
                 Some(&context.tun),
-                |payload: Bytes, max_payload| {
+                |joined, payload: Bytes, max_payload| {
                     let context = &context;
+                    let key = joined_flow_key(key, joined);
                     async move {
                         reject_oversize_udp_datagram(context, key, &payload, max_payload).await;
                     }
                 },
-                |_source, payload| {
+                |several, source, payload| {
                     let stack = &context.stack_tx;
+                    // A flow that is no full-cone leg, to a name or on a
+                    // session for one destination, answers every reply as
+                    // its destination, as it always did. On a leg, a reply
+                    // that may name a peer the app knows by a fake address
+                    // is dropped.
+                    let source = if cone_node == 0 {
+                        Some(udp_flow_reply_source(key, Some(&source), false))
+                    } else {
+                        udp_leg_reply_source(key, Some(&source), several)
+                    };
+                    let event = source.map(|source| StackEvent::UdpDatagram {
+                        client: key.client.into_endpoint(),
+                        source,
+                        payload,
+                    });
                     async move {
+                        let Some(event) = event else {
+                            return Ok(());
+                        };
                         stack
-                            .send(StackEvent::UdpDatagram {
-                                client: key.client.into_endpoint(),
-                                source: key.target.into_endpoint(),
-                                payload,
-                            })
+                            .send(event)
                             .await
                             .map_err(|_| std::io::Error::other("TUN stack closed"))
                     }

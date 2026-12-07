@@ -577,6 +577,7 @@ fn test_udp_flow(
         last_used_sequence: 0,
         task: None,
         permit: None,
+        cone_node: 0,
     };
     (key, flow, from_stack)
 }

@@ -37,14 +37,14 @@ pub(super) async fn bridge(
             crate::debug_log::udp_outbound_label(&outbound),
         );
         crate::outbound::datagram::relay_udp(
-            session,
+            &session,
             &target,
             from_client,
             first_payload,
             &traffic,
             SOCKS_UDP_FLOW_IDLE_TIMEOUT,
             None,
-            |payload: bytes::Bytes, max_payload| {
+            |_, payload: bytes::Bytes, max_payload| {
                 crate::outbound::datagram::log_oversize_udp_datagram(
                     &context.runtime_logger,
                     "socks",
@@ -53,7 +53,7 @@ pub(super) async fn bridge(
                 );
                 std::future::ready(())
             },
-            |source, payload| {
+            |_, source, payload| {
                 let source = client_visible_target.clone().unwrap_or(source);
                 let context = &context;
                 async move { context.deliver(&source, &payload).await }

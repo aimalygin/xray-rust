@@ -52,6 +52,18 @@ impl VmessOutbound {
             m.join().await;
         }
     }
+    /// Whether a UDP flow to `target` may share its session with the
+    /// client port's other destinations: on its own XUDP stream, whose
+    /// frames name each datagram's address, and not on a Mux.Cool child or
+    /// native UDP, which have one destination.
+    pub(crate) fn udp_full_cone(&self, target: &Target) -> bool {
+        match self.mux_pool(target) {
+            Ok(Some(_)) => false,
+            Ok(None) => !matches!(target.port, 53 | 443),
+            Err(_) => false,
+        }
+    }
+
     fn mux_pool(&self, target: &Target) -> Result<Option<&super::mux::Pool>, CoreError> {
         self.0.mux.as_ref().map_or(Ok(None), |m| m.pool(target))
     }

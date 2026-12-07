@@ -1526,8 +1526,11 @@ Differences from Xray-core:
   accepts it as an empty domain that never resolves.
 - Xray-core's UDP is full cone: one freedom flow serves every destination a
   client source sends to, so only the first destination gets the PROXY protocol
-  header and the noises. Here each destination is a flow of its own and gets
-  both.
+  header and the noises. Here a TUN app port's destinations share one freedom
+  socket only when the outbound has no `redirect`, `proxyProtocol`, `noises`
+  or `finalmask.udp`; with any of them each destination is a flow of its own
+  and gets the header and the noises. See
+  [full-cone UDP](xray-core-differences.md#full-cone-udp-through-the-tun).
 - With a FinalMask fragment instead of freedom's own `fragment`, Xray-core
   writes the header through the fragmenter, which then leaves the TLS hello
   unfragmented. Here the header always goes beneath the fragmenter.
