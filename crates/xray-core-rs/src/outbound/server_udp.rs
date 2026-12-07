@@ -138,7 +138,7 @@ impl HopDatagrams {
     pub(super) async fn recv(&self) -> Result<Vec<u8>, CoreError> {
         loop {
             let datagram = self.recv_any().await?;
-            if self.from_server(&datagram.source) {
+            if self.is_the_servers(&datagram.source) {
                 return Ok(datagram.payload);
             }
         }
@@ -156,7 +156,7 @@ impl HopDatagrams {
     }
 
     /// Whether a reply from `source` is the server's.
-    fn from_server(&self, source: &Target) -> bool {
+    fn is_the_servers(&self, source: &Target) -> bool {
         let address = |target: &Target| match &target.addr {
             RoutingTargetAddr::Ip(ip) => Some((ip.to_canonical(), target.port)),
             RoutingTargetAddr::Domain(_) => None,
