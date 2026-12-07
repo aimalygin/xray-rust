@@ -5961,6 +5961,17 @@
     },
     {
       "name": "xray-fakedns-after-another-server",
+      "accepted": true,
+      "base": "xray-fakedns-pools",
+      "set": {
+        "/dns/servers": [
+          "192.0.2.53",
+          "fakedns"
+        ]
+      }
+    },
+    {
+      "name": "xray-fakedns-split-parallel-query",
       "accepted": false,
       "errorPath": "$.dns.servers[1]",
       "base": "xray-fakedns-pools",
@@ -5968,7 +5979,8 @@
         "/dns/servers": [
           "192.0.2.53",
           "fakedns"
-        ]
+        ],
+        "/dns/enableParallelQuery": true
       }
     },
     {

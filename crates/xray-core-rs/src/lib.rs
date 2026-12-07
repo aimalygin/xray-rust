@@ -803,7 +803,12 @@ impl Core {
         {
             return Err(CoreError::InvalidObservatoryProbeUrl);
         }
-        if config.dns.fake_ip.as_ref().is_some_and(|fake_ip| {
+        // A split `fakedns` plans over `dns.servers`, which only the managed
+        // resolver asks.
+        if config.dns.fake_dns_split.is_some() && !dns.managed {
+            return Err(CoreError::InvalidFakeIpConfiguration);
+        }
+        if fake_ip_pool(&config).is_some_and(|fake_ip| {
             fake_ip.enabled
                 && fake_dns::FakeIpMapper::from_config(
                     fake_ip,
@@ -1305,10 +1310,7 @@ impl Core {
                 dns_limits.idle_ttl_cap,
             ),
         ));
-        let fake_ip_mapper = config
-            .dns
-            .fake_ip
-            .as_ref()
+        let fake_ip_mapper = fake_ip_pool(config)
             .and_then(|fake_ip| {
                 fake_dns::FakeIpMapper::from_config(
                     fake_ip,
@@ -1335,15 +1337,14 @@ impl Core {
         });
         self.unconfigured_records
             .set(self.configured_record_resolver(query_transport.as_ref()));
-        let destination = if self.managed_dns_resolver {
-            let fallback = self
-                .managed_dns_fallback_resolver
-                .as_ref()
-                .cloned()
-                .expect("managed DNS retains its destination fallback resolver");
+        let fallback = self
+            .managed_dns_fallback_resolver
+            .as_ref()
+            .filter(|_| self.managed_dns_resolver);
+        let destination = if let Some(fallback) = fallback {
             let resolver = configured_dns_resolver_from_config_with_transport(
                 config.as_ref(),
-                fallback,
+                Arc::clone(fallback),
                 None,
                 self.dns_rules.clone(),
                 query_transport.clone(),
@@ -1355,17 +1356,56 @@ impl Core {
                 self.dns_rules.route_probe.as_ref(),
             )
         } else {
+            assert!(
+                !self.managed_dns_resolver,
+                "managed DNS retains its destination fallback resolver"
+            );
             Arc::clone(&self.dns_resolver)
         };
-        let outbound = Arc::new(
+        let mut outbound =
             dns_outbound_runtime::DnsOutboundRuntime::with_direct_executor_and_fake_ip(
                 Arc::clone(&destination),
-                direct_executor,
-                fake_ip_mapper,
+                direct_executor.clone(),
+                fake_ip_mapper.clone(),
                 Arc::clone(&self.dns_rules.static_hosts),
                 dns_limits.max_concurrent_operations,
-            ),
-        );
+            );
+        // A split `fakedns` answers applications from its own plan; names it
+        // does not fake go to `destination` and its cache.
+        if let (Some(split), Some(mapper), Some(fallback)) =
+            (&self.dns_rules.fake_split, &fake_ip_mapper, fallback)
+        {
+            let inner = configured_dns_resolver_parts(
+                config.as_ref(),
+                Arc::clone(fallback),
+                None,
+                self.dns_rules.clone(),
+                query_transport.clone(),
+                transport_dns_query_strategy(config.dns.query_strategy),
+                DnsResolverRole::Destination,
+            );
+            let mut answering: Arc<dyn DnsResolver> =
+                Arc::new(xray_transport::FakeSplitDnsResolver::answering(
+                    inner,
+                    Arc::clone(split),
+                    Arc::new(fake_dns::FakeIpAddresses(Arc::clone(mapper))),
+                    Arc::clone(&destination),
+                ));
+            if let Some(probe) = self.dns_rules.route_probe.as_ref() {
+                if config.dns.check_system_routes {
+                    answering = Arc::new(SystemRouteDnsResolver::new(answering, Arc::clone(probe)));
+                }
+            }
+            outbound = dns_outbound_runtime::DnsOutboundRuntime::with_direct_executor_and_fake_ip(
+                answering,
+                direct_executor,
+                None,
+                Arc::clone(&self.dns_rules.static_hosts),
+                dns_limits.max_concurrent_operations,
+            )
+            .with_split_fake_dns(Arc::clone(mapper));
+        }
+        let outbound = Arc::new(outbound);
         dns::RuntimeDnsResolvers {
             destination,
             bootstrap,
@@ -1480,7 +1520,7 @@ impl Core {
         // without fake IP or with another pool drops them.
         let fake_ip_carry_over = fake_dns::FakeIpCarryOver::adopt(
             &self.fake_ip_store,
-            runtime_dns_resolvers.outbound.fake_ip_mapper(),
+            runtime_dns_resolvers.outbound.restore_fake_ip_mapper(),
         );
         if let Some(adopted) = fake_ip_carry_over
             .as_ref()
@@ -1912,6 +1952,8 @@ fn ensure_effective_dns_tag(config: &mut CoreConfig) {
 #[derive(Clone)]
 struct DnsRules {
     name_servers: Option<Arc<CompiledNameServerPolicies>>,
+    /// The `fakedns` entries of a split, in place among `name_servers`.
+    fake_split: Option<Arc<xray_transport::FakeDnsSplit>>,
     static_hosts: Arc<DomainHostIndex<DnsHostTarget>>,
     /// The dialer's route probe, shared so its cached result is, for
     /// `queryStrategy: "UseSystem"`.
@@ -1920,8 +1962,28 @@ struct DnsRules {
 
 impl DnsRules {
     fn from_config(config: &mut CoreConfig) -> Self {
+        let name_servers = take_name_server_policy_set(config);
+        let fake_split = config.dns.fake_dns_split.as_mut().map(|split| {
+            let fakes = std::mem::take(&mut split.servers)
+                .into_iter()
+                .map(|server| {
+                    let policy = xray_transport::FakeDnsPolicy {
+                        domains: server.domains,
+                        expected_ips: server.expected_ips,
+                        unexpected_ips: server.unexpected_ips,
+                        skip_fallback: server.skip_fallback,
+                        final_query: server.final_query,
+                        query_strategy: transport_dns_query_strategy(server.query_strategy),
+                        check_system_routes: server.check_system_routes,
+                    };
+                    (server.position, policy)
+                })
+                .collect();
+            Arc::new(xray_transport::FakeDnsSplit::new(fakes, name_servers.len()))
+        });
         Self {
-            name_servers: Some(take_name_server_policy_set(config)),
+            name_servers: Some(name_servers),
+            fake_split,
             static_hosts: Arc::new(std::mem::take(&mut config.dns.hosts)),
             route_probe: None,
         }
@@ -1930,6 +1992,7 @@ impl DnsRules {
     fn injected(config: &mut CoreConfig) -> Self {
         Self {
             name_servers: Some(Arc::default()),
+            fake_split: None,
             static_hosts: Arc::new(std::mem::take(&mut config.dns.hosts)),
             route_probe: None,
         }
@@ -1938,6 +2001,7 @@ impl DnsRules {
     fn hosts(static_hosts: Arc<DomainHostIndex<DnsHostTarget>>) -> Self {
         Self {
             name_servers: None,
+            fake_split: None,
             static_hosts,
             route_probe: None,
         }
@@ -2041,6 +2105,38 @@ fn configured_dns_resolver_from_config_with_transport_mode(
     query_strategy: TransportDnsQueryStrategy,
     role: DnsResolverRole,
 ) -> Arc<dyn DnsResolver> {
+    // A split `fakedns` shapes the plan of every lookup over `dns.servers`,
+    // which then skips it, as Xray-core's internal lookups do.
+    let split = dns_rules
+        .fake_split
+        .clone()
+        .filter(|_| dns_rules.name_servers.is_some());
+    let resolver = configured_dns_resolver_parts(
+        config,
+        fallback,
+        socket_protector,
+        dns_rules,
+        query_transport,
+        query_strategy,
+        role,
+    );
+    match split {
+        Some(split) => Arc::new(xray_transport::FakeSplitDnsResolver::internal(
+            resolver, split,
+        )),
+        None => Arc::new(resolver),
+    }
+}
+
+fn configured_dns_resolver_parts(
+    config: &CoreConfig,
+    fallback: Arc<dyn DnsResolver>,
+    socket_protector: Option<Arc<dyn SocketProtector>>,
+    dns_rules: DnsRules,
+    query_transport: Option<Arc<dyn DnsQueryTransport>>,
+    query_strategy: TransportDnsQueryStrategy,
+    role: DnsResolverRole,
+) -> ConfiguredDnsResolver {
     let mut resolver = ConfiguredDnsResolver::new(dns_rules.static_hosts, Vec::new(), fallback);
     if let Some(name_servers) = dns_rules.name_servers {
         resolver = resolver.with_name_server_policy_set(name_servers);
@@ -2066,7 +2162,16 @@ fn configured_dns_resolver_from_config_with_transport_mode(
     } else if let Some(protector) = socket_protector {
         resolver = resolver.with_socket_protector(protector);
     }
-    Arc::new(resolver)
+    resolver
+}
+
+/// The fake pool: `dns.fakeIp`, or that of a split `fakedns`.
+fn fake_ip_pool(config: &CoreConfig) -> Option<&xray_config::DnsFakeIpConfig> {
+    config.dns.fake_ip.as_ref().or(config
+        .dns
+        .fake_dns_split
+        .as_ref()
+        .map(|split| &split.fake_ip))
 }
 
 fn transport_dns_query_strategy(
@@ -2157,6 +2262,44 @@ mod tests {
             .unwrap()
             .unwrap();
         assert!(cleaned.load(Ordering::Acquire));
+    }
+
+    /// Only a split `fakedns` builds split state: a config without
+    /// `fakedns`, or with the every-name one, keeps the destination resolver
+    /// as the hijack resolver and its fake IP path as it was.
+    #[tokio::test]
+    async fn only_a_split_fakedns_builds_split_state() {
+        let addr = |resolver: &Arc<dyn DnsResolver>| Arc::as_ptr(resolver).cast::<()>();
+        for (servers, split, every_name) in [
+            (r#"["192.0.2.53"]"#, false, false),
+            (r#"["fakedns","192.0.2.53"]"#, false, true),
+            (r#"["192.0.2.53","fakedns"]"#, true, false),
+        ] {
+            let config = parse_xray_json(&format!(
+                r#"{{"outbounds":[{{"protocol":"freedom"}}],"dns":{{"servers":{servers}}}}}"#
+            ))
+            .unwrap()
+            .config;
+            assert_eq!(config.dns.fake_dns_split.is_some(), split, "{servers}");
+            let core = Core::new(config).unwrap();
+            assert_eq!(core.dns_rules.fake_split.is_some(), split, "{servers}");
+            let resolvers = core.runtime_dns_resolvers(&core.config, &core.outbound_router, true);
+            assert_eq!(
+                addr(&resolvers.outbound.hijack_resolver()) == addr(&resolvers.destination),
+                !split,
+                "{servers}"
+            );
+            assert_eq!(
+                resolvers.outbound.fake_ip_mapper().is_some(),
+                every_name,
+                "{servers}"
+            );
+            assert_eq!(
+                resolvers.outbound.restore_fake_ip_mapper().is_some(),
+                split || every_name,
+                "{servers}"
+            );
+        }
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -2449,6 +2592,7 @@ mod tests {
             Arc::new(DualStackResolver),
             DnsRules {
                 name_servers: Some(Arc::default()),
+                fake_split: None,
                 static_hosts: static_host_index(&parsed.config),
                 route_probe: None,
             },
@@ -2570,6 +2714,7 @@ mod tests {
             Arc::new(PendingResolver),
             DnsRules {
                 name_servers: Some(Arc::default()),
+                fake_split: None,
                 static_hosts: static_host_index(&parsed.config),
                 route_probe: None,
             },
@@ -2632,6 +2777,7 @@ mod tests {
             Arc::new(StaticResolver),
             DnsRules {
                 name_servers: Some(Arc::default()),
+                fake_split: None,
                 static_hosts: static_host_index(&parsed.config),
                 route_probe: None,
             },
@@ -2719,6 +2865,7 @@ mod tests {
             None,
             DnsRules {
                 name_servers: Some(name_servers),
+                fake_split: None,
                 static_hosts: static_host_index(&config),
                 route_probe: None,
             },
@@ -2768,6 +2915,7 @@ mod tests {
             None,
             DnsRules {
                 name_servers: Some(name_servers),
+                fake_split: None,
                 static_hosts: static_host_index(&config),
                 route_probe: None,
             },

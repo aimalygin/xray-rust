@@ -689,7 +689,11 @@ fn is_dns_tcp_transfer_query(message: &[u8]) -> bool {
 pub(crate) struct DnsOutboundRuntime {
     resolver: Arc<dyn DnsResolver>,
     direct_executor: Arc<DnsDirectExecutor>,
+    /// Fakes every hijacked A query: `dns.fakeIp`.
     fake_ip_mapper: Option<Arc<Mutex<FakeIpMapper>>>,
+    /// Turns fake addresses back into names: the same mapper, or the pool of
+    /// a split `fakedns`, whose fakes `resolver` hands out.
+    restore_fake_ip_mapper: Option<Arc<Mutex<FakeIpMapper>>>,
     static_hosts: Arc<DomainHostIndex<DnsHostTarget>>,
     operation_permits: Arc<Semaphore>,
 }
@@ -746,6 +750,7 @@ impl DnsOutboundRuntime {
         Self {
             resolver,
             direct_executor,
+            restore_fake_ip_mapper: fake_ip_mapper.clone(),
             fake_ip_mapper,
             static_hosts,
             operation_permits: Arc::new(Semaphore::new(max_concurrent_operations.max(1))),
@@ -760,6 +765,23 @@ impl DnsOutboundRuntime {
         self.fake_ip_mapper.clone()
     }
 
+    /// A split `fakedns`: `resolver` hands out the fakes of `mapper`, which
+    /// restores them, and no query is faked whole.
+    pub(crate) fn with_split_fake_dns(mut self, mapper: Arc<Mutex<FakeIpMapper>>) -> Self {
+        self.fake_ip_mapper = None;
+        self.restore_fake_ip_mapper = Some(mapper);
+        self
+    }
+
+    pub(crate) fn restore_fake_ip_mapper(&self) -> Option<Arc<Mutex<FakeIpMapper>>> {
+        self.restore_fake_ip_mapper.clone()
+    }
+
+    /// The resolver that answers applications' A and AAAA queries.
+    pub(crate) fn hijack_resolver(&self) -> Arc<dyn DnsResolver> {
+        Arc::clone(&self.resolver)
+    }
+
     /// Restores a client-supplied fake IPv4 target before sniffing, routing,
     /// or dialing. Internal/control-plane targets deliberately never call this
     /// method, so DNS bootstrap and outbound server addresses cannot recurse
@@ -771,7 +793,7 @@ impl DnsOutboundRuntime {
                 provenance: FakeIpTargetProvenance::Outside,
             };
         };
-        let Some(mapper) = self.fake_ip_mapper.as_ref() else {
+        let Some(mapper) = self.restore_fake_ip_mapper.as_ref() else {
             return RestoredClientTarget {
                 target: target.clone(),
                 provenance: FakeIpTargetProvenance::Outside,
@@ -1421,6 +1443,7 @@ mod tests {
         ));
         let mut runtime = test_runtime();
         runtime.fake_ip_mapper = Some(Arc::clone(&mapper));
+        runtime.restore_fake_ip_mapper = Some(Arc::clone(&mapper));
         (runtime, mapper)
     }
 

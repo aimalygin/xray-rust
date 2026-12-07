@@ -80,6 +80,8 @@ mod blackhole;
 mod chain_udp_dns;
 #[path = "runtime_data_path_tests/dns_use_system.rs"]
 mod dns_use_system;
+#[path = "runtime_data_path_tests/fake_dns_split.rs"]
+mod fake_dns_split;
 #[path = "runtime_data_path_tests/finalmask_filter.rs"]
 mod finalmask_filter;
 #[path = "runtime_data_path_tests/freedom_domain_strategy.rs"]

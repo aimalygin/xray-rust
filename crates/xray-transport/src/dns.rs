@@ -27,6 +27,9 @@ use crate::{
     TlsClientConfig, TlsConnector, TransportError,
 };
 
+mod fake_split;
+pub use fake_split::{FakeAddressSource, FakeDnsPolicy, FakeDnsSplit, FakeSplitDnsResolver};
+
 /// A DNS lookup result containing every usable address and its remaining TTL.
 ///
 /// `ttl = None` means the resolver cannot expose an authoritative TTL (for
@@ -2329,11 +2332,12 @@ impl ConfiguredDnsResolver {
         }
     }
 
-    async fn resolve_configured(
+    async fn resolve_configured<P: ServerPlan>(
         &self,
         domain: &str,
         port: u16,
         query_strategy: DnsQueryStrategy,
+        plan: &P,
     ) -> ConfiguredLookupResult {
         let mut current_domain = normalize_dns_name(domain).unwrap_or_else(|| domain.to_owned());
         let mut ttl_cap = None;
@@ -2391,22 +2395,7 @@ impl ConfiguredDnsResolver {
             }
 
             let started_at = Instant::now();
-            let server_plan = self.name_servers.select_indices(
-                &current_domain,
-                self.disable_fallback,
-                self.disable_fallback_if_match,
-            );
-            let result = if self.parallel_query {
-                self.query_configured_servers_parallel(
-                    &current_domain,
-                    &server_plan,
-                    query_strategy,
-                )
-                .await
-            } else {
-                self.query_configured_servers(&current_domain, &server_plan, query_strategy)
-                    .await
-            };
+            let result = plan.query(self, &current_domain, query_strategy).await;
             ttl_cap = age_ttl_cap(ttl_cap, started_at.elapsed());
             match result {
                 ConfiguredServersResult::Answer(answer) => {
@@ -2600,11 +2589,12 @@ fn merge_configured_family_results<const N: usize>(
 }
 
 impl ConfiguredDnsResolver {
-    async fn resolve_all_for_strategy(
+    async fn resolve_all_for_strategy<P: ServerPlan>(
         &self,
         domain: &str,
         port: u16,
         requested_strategy: DnsQueryStrategy,
+        plan: &P,
     ) -> Result<DnsLookup, TransportError> {
         let Some(query_strategy) = self.query_strategy.intersect(requested_strategy) else {
             return Err(TransportError::DnsNoData(domain.to_owned(), port));
@@ -2621,7 +2611,10 @@ impl ConfiguredDnsResolver {
             query_strategy
         };
         let resolution = async {
-            match self.resolve_configured(domain, port, query_strategy).await {
+            match self
+                .resolve_configured(domain, port, query_strategy, plan)
+                .await
+            {
                 ConfiguredLookupResult::Resolved(lookup) => Ok(lookup),
                 ConfiguredLookupResult::Fallback { domain, ttl_cap } => {
                     let started_at = Instant::now();
@@ -2696,7 +2689,7 @@ impl DnsResolver for ConfiguredDnsResolver {
     }
 
     async fn resolve_all(&self, domain: &str, port: u16) -> Result<DnsLookup, TransportError> {
-        self.resolve_all_for_strategy(domain, port, DnsQueryStrategy::UseIp)
+        self.resolve_all_for_strategy(domain, port, DnsQueryStrategy::UseIp, &ConfiguredPlan)
             .await
     }
 
@@ -2706,7 +2699,47 @@ impl DnsResolver for ConfiguredDnsResolver {
         port: u16,
         strategy: DnsQueryStrategy,
     ) -> Result<DnsLookup, TransportError> {
-        self.resolve_all_for_strategy(domain, port, strategy).await
+        self.resolve_all_for_strategy(domain, port, strategy, &ConfiguredPlan)
+            .await
+    }
+}
+
+/// How a lookup picks and asks its servers once `dns.hosts` is done with
+/// the name: Xray-core's plan over the configured servers, or, with a
+/// `fakedns` that fakes some names, the plan that counts it too.
+trait ServerPlan: Sync {
+    fn query<'a>(
+        &'a self,
+        resolver: &'a ConfiguredDnsResolver,
+        domain: &'a str,
+        query_strategy: DnsQueryStrategy,
+    ) -> impl std::future::Future<Output = ConfiguredServersResult> + Send + 'a;
+}
+
+/// Xray-core's plan over the configured servers.
+struct ConfiguredPlan;
+
+impl ServerPlan for ConfiguredPlan {
+    async fn query(
+        &self,
+        resolver: &ConfiguredDnsResolver,
+        domain: &str,
+        query_strategy: DnsQueryStrategy,
+    ) -> ConfiguredServersResult {
+        let server_plan = resolver.name_servers.select_indices(
+            domain,
+            resolver.disable_fallback,
+            resolver.disable_fallback_if_match,
+        );
+        if resolver.parallel_query {
+            resolver
+                .query_configured_servers_parallel(domain, &server_plan, query_strategy)
+                .await
+        } else {
+            resolver
+                .query_configured_servers(domain, &server_plan, query_strategy)
+                .await
+        }
     }
 }
 
@@ -3732,6 +3765,8 @@ mod tests {
         NetworkChanges, RouteFamilies, RouteProbe, SocketHandle, SocketProtector, TlsConnector,
         TransportError,
     };
+
+    mod fake_split;
 
     /// `getaddrinfo` cannot be cancelled, and a runtime waits for its
     /// blocking pool when it is dropped: a lookup there held `xray_core_free`

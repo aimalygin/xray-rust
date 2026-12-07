@@ -1473,23 +1473,34 @@ Deliberate differences:
   `localhost` upstream fails them, so the next upstream answers; Xray-core's
   app DNS asks this client for addresses only.
 
-## Xray-core's FakeDNS as `dns.fakeIp`
+## Xray-core's FakeDNS
 
-A `fakedns` DNS server with root `fakeDns` pools runs as `dns.fakeIp`
-([details](config-compatibility.md#dns)), source-derived from
-`infra/conf/fakedns.go` and `app/dns/nameserver_fakedns.go`. Deliberate
-differences:
+A `fakedns` DNS server with root `fakeDns` pools runs as `dns.fakeIp` when
+Xray-core's plan (`sortClients` in `app/dns/dns.go`) reaches it first for
+every name, and otherwise as a server in its place that fakes the names
+whose plan reaches it ([details](config-compatibility.md#dns)),
+source-derived from `infra/conf/fakedns.go`, `app/dns/dns.go`,
+`app/dns/nameserver.go` and `app/dns/nameserver_fakedns.go`. Covered by
+parser tests, resolver unit tests of the plan and the answers, and TUN DNS
+tests over UDP and TCP; not by interop. Deliberate differences:
 
-- Fake addresses are IPv4 only; IPv6 pools are ignored with a warning.
-- Every name is answered with a fake address, so only a `fakedns` entry
-  that Xray-core's plan (`sortClients` in `app/dns/dns.go`) reaches first for
-  every name is accepted: first, without `domains`, beside no server with
-  `domains` and no `localhost`. A `fakedns` Xray-core asks for some names
-  only, or only after another server fails, is refused, since `dns.fakeIp`
-  has no domain filter.
+- Fake addresses are IPv4 only; IPv6 pools are ignored with a warning, and
+  an AAAA query a `fakedns` entry would answer is answered empty rather than
+  with an address from the IPv6 pool, and not passed on to the real servers
+  after it.
 - The answer TTL is 60 seconds where Xray-core's is 1, so applications do not
   ask again for every connection; addresses stay stable across restarts as
   described below.
+- A `fakedns` that fakes some names only fails beside `enableParallelQuery`,
+  where Xray-core races it against the servers of its group; beside an
+  explicit `dns.fakeIp`; without another server; and without an IPv4 pool.
+- When the servers ahead of a `fakedns` entry all fail, the answer is the
+  fake address as in Xray-core; when every entry of a plan fails, the error
+  answered is the last real server's (or an empty answer), where Xray-core
+  merges the errors of all.
+- The TUN DNS anchor in this mode answers the names it does not fake as it
+  does without fake addresses, and leaves port 53 of other addresses alone;
+  Xray-core fakes only what a DNS outbound asks.
 
 ## RAW `http` header
 

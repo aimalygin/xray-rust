@@ -6,6 +6,17 @@ use std::time::{Duration, Instant};
 use xray_config::{DnsFakeIpConfig, DnsQueryStrategy};
 use xray_transport::RouteProbe;
 
+/// The addresses of a shared mapper, as a split `fakedns` hands them out.
+pub(crate) struct FakeIpAddresses(pub(crate) Arc<Mutex<FakeIpMapper>>);
+
+impl xray_transport::FakeAddressSource for FakeIpAddresses {
+    fn fake_ipv4(&self, domain: &str) -> Option<(Ipv4Addr, Duration)> {
+        let mut mapper = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let address = mapper.allocate_ipv4(domain)?;
+        Some((address, Duration::from_secs(u64::from(mapper.ttl()))))
+    }
+}
+
 /// Stateful, bounded mapping between DNS names and synthetic IPv4 addresses.
 ///
 /// The mapper owns no ingress or transport concerns. Callers decide how DNS

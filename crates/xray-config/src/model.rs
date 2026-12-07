@@ -208,6 +208,9 @@ pub struct RoutingLeastLoadCost {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DnsConfig {
     pub fake_ip: Option<DnsFakeIpConfig>,
+    /// Xray-core's `fakedns` servers when they fake only some names: kept
+    /// in place among `servers`, which then lists the other servers only.
+    pub fake_dns_split: Option<DnsFakeSplitConfig>,
     pub servers: Vec<DnsServerConfig>,
     /// `dns.hosts` entries, keyed by DNS-normalized `full:` names with the
     /// remaining matchers scanned in config order.
@@ -419,6 +422,28 @@ pub struct DnsFakeIpConfig {
     pub ipv4_pool: IpCidr,
     pub pool_size: u32,
     pub ttl: u32,
+}
+
+/// `fakedns` entries that Xray-core asks for some names only, and the pool
+/// they share.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DnsFakeSplitConfig {
+    pub fake_ip: DnsFakeIpConfig,
+    pub servers: Vec<DnsFakeServerConfig>,
+}
+
+/// One `fakedns` entry: its index in `dns.servers` as written, and the
+/// fields Xray-core's client reads.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DnsFakeServerConfig {
+    pub position: usize,
+    pub domains: DomainMatcherSet,
+    pub expected_ips: DnsIpFilter,
+    pub unexpected_ips: DnsIpFilter,
+    pub skip_fallback: bool,
+    pub final_query: bool,
+    pub query_strategy: DnsQueryStrategy,
+    pub check_system_routes: bool,
 }
 
 /// A routing rule. Each condition is `None` when the rule sets none and
