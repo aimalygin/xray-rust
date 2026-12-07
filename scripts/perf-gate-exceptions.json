@@ -1,0 +1,5 @@
+{
+  "schemaVersion": 1,
+  "comment": "Each entry excuses one failing row of a gate class for one release: row, release (the contract's), reason, reference (pull request or decision), decidedBy, and exactly one bound: maxPercentOfReference (the worst percent of the reference it accepts) or worstValue (the worst median, in the row's unit). NOISY and MISSING are never excused; an entry whose row passes fails a release run.",
+  "exceptions": []
+}

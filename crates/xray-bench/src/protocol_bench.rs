@@ -25,6 +25,10 @@ struct Request {
     client_preface: bool,
     #[serde(default)]
     client_env: std::collections::BTreeMap<String, String>,
+    /// Exact process counters around the transfer window (instructions,
+    /// cycles, system calls, footprint, per-level thread figures).
+    #[serde(default)]
+    counters: bool,
 }
 
 #[derive(Deserialize)]
@@ -228,9 +232,12 @@ pub async fn run(args: Vec<String>) -> Result<(), BenchError> {
         ..BenchOptions::default()
     };
     let phase = BenchmarkPhaseTracker::default();
+    let pid = child.child.id();
+    let snapshot = || r.counters.then(|| process_metrics::read_counters(pid));
     let measured = async {
         sleep(Duration::from_millis(500)).await;
         phase.set(BenchmarkPhase::Traffic);
+        let counters_before = snapshot();
         let started = Instant::now();
         let outcome = match (fd.as_ref(), r.traffic.as_str()) {
             (Some(fd), "udp") => run_tun_udp(fd.raw(), &options).await?,
@@ -262,9 +269,12 @@ pub async fn run(args: Vec<String>) -> Result<(), BenchError> {
             }
         };
         let elapsed = started.elapsed();
+        let counters = counters_before
+            .zip(snapshot())
+            .map(|(before, after)| process_metrics::counters_window_json(&before, &after));
         phase.set(BenchmarkPhase::Settle);
         sleep(Duration::from_millis(500)).await;
-        Ok((outcome, elapsed))
+        Ok((outcome, elapsed, counters))
     };
     let result = sample_while_phased(
         child.child.id(),
@@ -281,7 +291,7 @@ pub async fn run(args: Vec<String>) -> Result<(), BenchError> {
     // measured window exactly, including spikes between 100 ms RSS samples.
     let footprint = process_metrics::process_footprint_kib(child.child.id());
     let report = match result {
-        Ok(((outcome, elapsed), samples)) => {
+        Ok(((outcome, elapsed, counters), samples)) => {
             let seconds = outcome
                 .transfer_window
                 .map(|(a, b)| (b - a).as_secs_f64())
@@ -302,6 +312,7 @@ pub async fn run(args: Vec<String>) -> Result<(), BenchError> {
                 "peak_rss_kib":summary.peak_rss_kib,"cpu_millis":cpu_ms,
                 "peak_footprint_kib":footprint.map(|(_, peak)| peak),
                 "final_footprint_kib":footprint.map(|(current, _)| current),
+                "counters":counters,
                 "warmup":r.warmup,"prepare_client":r.prepare_client,
                 "client_preface":r.client_preface,
                 "client_startup_seconds":client_startup_seconds,
@@ -748,6 +759,7 @@ mod tests {
             warmup: false,
             client_preface: false,
             client_env: Default::default(),
+            counters: false,
         };
         assert!(validate(&r).is_ok());
         r.warmup = true;
@@ -790,6 +802,7 @@ mod tests {
         assert!(!r.client_preface);
         assert_eq!(r.idle_connections, 0);
         assert!(r.client_env.is_empty());
+        assert!(!r.counters);
         assert!(validate(&r).is_ok());
     }
 }

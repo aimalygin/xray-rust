@@ -104,7 +104,7 @@ class V010ReleaseEvidenceTests(unittest.TestCase):
         self.assertEqual(self.profile("v0.6.1"), (0, "v06"))
         # "0.1" is a prefix of "0.10": neither it nor a longer minor may match.
         for version in ["0.1.0", "v0.1.10", "0.100.0", "0.101.0", "0.10", "0.1", "0.10.", "0.10.01",
-                        "v0.10.0-rc.0", "0.12.0", "v1.0.0", "1.10.0", "00.10.0", "0.10.0 ", "0.10.0/../x"]:
+                        "v0.10.0-rc.0", "0.13.0", "v1.0.0", "1.10.0", "00.10.0", "0.10.0 ", "0.10.0/../x"]:
             self.assertNotEqual(self.profile(version)[0], 0, version)
 
     def test_release_boundary_dispatches_0_10_to_this_policy(self):
