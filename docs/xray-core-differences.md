@@ -2202,15 +2202,19 @@ The TUN here shares a leg the same way, and differs where noted:
   reaches the app from its sender as it is, a destination of the port or a
   stranger, as in Xray-core; an IPv4-mapped sender of an IPv4 app is the IPv4
   address. A reply that names nobody, an unspecified address, port 0, a name
-  or no address, comes from the destination while the leg has one, and is
-  dropped once it has several: Xray-core's TUN answers it as the first
-  destination.
-- A send that fails for one destination of a leg with several drops that
-  datagram, and a joined destination is routed again with its next; a socket
-  whose sends fail eight times in a row, with nothing sent or received in
-  between, ends its leg. A session drops an empty datagram on such a leg
-  instead of failing; any other session error, and any error of a leg with
-  one destination, ends the leg as it ended a flow.
+  or no address, or an address of the other family than the app's, comes
+  from the destination while the leg has only had that one, and is dropped
+  once it has had several, even after they left: Xray-core's TUN answers it
+  as the first destination.
+- A send that fails for one destination of a leg that has had several drops
+  that datagram, and a joined destination is routed again with its next; a
+  socket whose sends fail eight times in a row, with nothing sent or received
+  in between, ends its leg. The count is of sends to any destination, so a
+  port that for a while sends only to unreachable destinations loses its
+  leg. A session drops an empty datagram on such a leg instead of failing;
+  any other session error, and any error of a leg that only had one
+  destination, ends the leg as it ended a flow. A freedom send that fails
+  with `ENOBUFS` drops the datagram and counts for nothing.
 - A port's destinations, its legs among them, count against the profile's
   UDP flow limit as flows of their own did, evicted least recently used
   first; a leg counts as used when any destination joined to it last was. A
@@ -2218,11 +2222,19 @@ The TUN here shares a leg the same way, and differs where noted:
   forgotten, swept once per period, and its next datagram is routed again.
   Each leg holds one of the flow budget's task permits and ends after 60
   seconds without a datagram either way, as a flow did; the destinations
-  joined to it end with it. Xray-core bounds neither and ends a TUN flow at
-  the outbound's `connIdle`.
+  joined to it end with it. One queue to the leg, of 256 datagrams under one
+  byte budget, serves all its destinations. Xray-core bounds neither and ends
+  a TUN flow at the outbound's `connIdle`.
 - A joined destination writes its access line and keeps its connection: the
   host lists it and can close it alone, which takes effect at the TUN loop's
-  next housekeeping turn. Its bytes count on its leg's connection.
+  next housekeeping turn. Its bytes count on its leg's connection. Closing a
+  joined destination forgets it and routes its next datagram again; it does
+  not stop that remote's datagrams while the leg lives, as any remote reaches
+  a full-cone port. Closing the leg's own connection, its first
+  destination's, ends the leg and every destination joined to it; their next
+  datagrams open a new leg on a new socket.
+- A joining destination's datagrams, those sent while it was routed among
+  them, reach the leg in the order the app sent them.
 
 Covered by `tests/tun_udp_full_cone.rs`, the unit tests of `tun` and
 `udp_ingress`, the heap bounds in `tests/tun_flow_memory.rs`, and against
