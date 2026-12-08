@@ -117,8 +117,14 @@ class Expansion(unittest.TestCase):
         self.assertEqual(rows["xhttp-h1-lat-p95"]["class"], "recorded")
         self.assertEqual(rows["mkcp-lat-p95"]["class"], "recorded")
         self.assertEqual(rows["http-fd-throughput"]["class"], "recorded")
-        # Until the first A/A campaign nothing gates.
-        self.assertEqual({c["mode"] for c in contract["classes"].values()}, {"record"})
+        # The first A/A campaign set these classes to gate; the classes too noisy on the
+        # Mac it ran on stay in record.
+        self.assertEqual({name for name, c in contract["classes"].items() if c["mode"] == "gate"},
+                         {"instr-stream", "instr-quic", "instr-other", "per-flow", "idle-footprint", "residue"})
+        self.assertEqual(rows["mkcp-ul-instructions"]["class"], "recorded")
+        for row_id in ("freedom", "xhttp-h2-packet-up", "hysteria2", "wireguard"):
+            self.assertIn("ceiling", rows[f"{row_id}-burst-held-heap"])
+            self.assertIn("ceiling", rows[f"{row_id}-burst-held-heap-mobile"])
         exceptions = json.loads((ROOT / "scripts/perf-gate-exceptions.json").read_text())
         found, _ = GATE.load_exceptions(ROOT / "scripts/perf-gate-exceptions.json", rows, contract["release"])
         self.assertEqual(found, {e["row"]: e for e in exceptions["exceptions"]
@@ -137,6 +143,18 @@ class Verdicts(unittest.TestCase):
     def test_row_absent_at_anchor_uses_prev(self):
         verdict = by_id(evaluate(archive()))["mkcp-dl-instructions"]
         self.assertEqual(verdict["reference"], "prev")
+
+    def test_row_override_takes_one_row_off_the_anchor(self):
+        contract = copy.deepcopy(CONTRACT)
+        contract["rowOverrides"] = {"socks-dl-instructions": {"anchor": "prev"}}
+        rows = GATE.expand(contract)
+        self.assertEqual(rows["socks-dl-instructions"]["anchor"], "prev")
+        self.assertNotIn("anchor", rows["socks-dl-instructions"]["engines"])
+        self.assertIn("prev", rows["socks-dl-instructions"]["engines"])
+        self.assertIn("anchor", rows["vmess-dl-instructions"]["engines"])
+        contract["rowOverrides"] = {"socks-dl-instructions": {"anchor": "anchor"}}
+        with self.assertRaises(GATE.GateError):
+            GATE.expand(contract)
 
     def test_regression_against_the_ratchet_fails_with_one_line(self):
         rows = archive()["rows"]["socks-dl-instructions"]

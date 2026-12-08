@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "release": "0.12.0",
-  "comment": "The v012 performance contract. check-perf-gate.py expands the families into rows. A class in mode gate needs floorPercent and capPercent; every class stays in record until the first A/A campaign sets its numbers (docs/v012-release-evidence.md once written).",
+  "comment": "The v012 performance contract. check-perf-gate.py expands the families into rows. A class in mode gate needs floorPercent and capPercent; the first A/A campaign set the numbers of the classes in gate; the others stay in record (docs/v012-release-evidence.md).",
   "engines": {
     "cand": "the candidate",
     "copy": "a byte-identical copy of the candidate (A/A)",
@@ -31,58 +31,58 @@
   },
   "classes": {
     "instr-stream": {
-      "mode": "record",
-      "floorPercent": 2,
+      "mode": "gate",
+      "floorPercent": 2.5,
       "capPercent": 3,
-      "evidence": "E5 A/A medians -1.2..+0.7 % over 9 single-direction cases; proposed 103 %"
+      "evidence": "first A/A campaign (2026-12-07, bceb64b9, release scope): 20 rows, A/A median 0.4 %, largest 2.05 %"
     },
     "instr-quic": {
-      "mode": "record",
+      "mode": "gate",
       "floorPercent": 2,
       "capPercent": 5,
-      "evidence": "D6 A/A medians -2.5..+2.1 % over 8 cases; proposed 105 %"
+      "evidence": "first A/A campaign (2026-12-07, bceb64b9, release scope): 6 rows, A/A median 0.35 %, largest 0.8 %"
     },
     "instr-other": {
-      "mode": "record",
-      "floorPercent": null,
-      "capPercent": null,
-      "evidence": "to be set from the first A/A campaign"
+      "mode": "gate",
+      "floorPercent": 2,
+      "capPercent": 5,
+      "evidence": "first A/A campaign (2026-12-07, bceb64b9, release scope): 15 rows, A/A median 0.3 %, largest 0.8 %; mkcp-ul-instructions (A/A 7.0 %) is recorded by a row override"
     },
     "throughput": {
       "mode": "record",
       "floorPercent": null,
       "capPercent": null,
-      "evidence": "to be set from the first A/A campaign"
+      "evidence": "first A/A campaign (2026-12-07, bceb64b9, release scope): 39 rows, A/A median 1.2 %, largest 9.0 %, on a Mac that was in use (load 3 to 7); left in record until a campaign on a quiet Mac"
     },
     "latency": {
       "mode": "record",
       "floorPercent": null,
       "capPercent": null,
-      "evidence": "to be set from the first A/A campaign"
+      "evidence": "first A/A campaign (2026-12-07, bceb64b9, release scope): 11 rows, A/A median 5.4 %, largest 18.7 %; left in record"
     },
     "peak-footprint": {
       "mode": "record",
       "floorPercent": null,
       "capPercent": null,
-      "evidence": "to be set from the first A/A campaign"
+      "evidence": "first A/A campaign (2026-12-07, bceb64b9, release scope): 17 rows, A/A median 1.6 %, largest 5.6 %, and one row 13 % apart between builds; left in record"
     },
     "idle-footprint": {
-      "mode": "record",
-      "floorPercent": null,
-      "capPercent": null,
-      "evidence": "to be set from the first A/A campaign"
+      "mode": "gate",
+      "floorPercent": 3,
+      "capPercent": 3,
+      "evidence": "first A/A campaign (2026-12-07, bceb64b9, release scope): 1 row, A/A 0.9 %, about one 16 KiB page of 1.8 MiB"
     },
     "per-flow": {
-      "mode": "record",
+      "mode": "gate",
       "floorPercent": 2,
       "capPercent": 1,
-      "evidence": "D8 per-flow footprint at 1000 flows within 0.3 % between runs; proposed 102 %"
+      "evidence": "first A/A campaign (2026-12-07, bceb64b9, release scope): 2 rows, A/A 0.1 % and 0.4 %"
     },
     "residue": {
-      "mode": "record",
-      "floorPercent": null,
-      "capPercent": null,
-      "evidence": "to be set from the first A/A campaign; absolute ceilings likewise"
+      "mode": "gate",
+      "floorPercent": 2,
+      "capPercent": 1,
+      "evidence": "first A/A campaign (2026-12-07, bceb64b9, release scope): 4 rows, A/A 0.0 %; each row also has a ceiling about 10 % above its measured level"
     },
     "recorded": {
       "mode": "record",
@@ -141,6 +141,7 @@
     },
     {
       "id": "udp-instructions", "family": "T", "traffic": "udp", "flows": 1,
+      "engines": ["cand", "copy", "prev"],
       "metric": "instructions_per_round_trip", "unit": "instr/round trip", "better": "lower", "xray": true,
       "classes": {"instr-other": ["stream", "quic", ["wireguard"]]}
     },
@@ -188,5 +189,15 @@
       "classes": {"recorded": [["freedom", "xhttp-h2-packet-up", "hysteria2", "wireguard"]]}
     }
   ],
-  "rowOverrides": {}
+  "rowOverrides": {
+    "mkcp-ul-instructions": {"class": "recorded"},
+    "freedom-burst-held-heap": {"ceiling": 320},
+    "xhttp-h2-packet-up-burst-held-heap": {"ceiling": 500},
+    "hysteria2-burst-held-heap": {"ceiling": 420},
+    "wireguard-burst-held-heap": {"ceiling": 355},
+    "freedom-burst-held-heap-mobile": {"ceiling": 320},
+    "xhttp-h2-packet-up-burst-held-heap-mobile": {"ceiling": 500},
+    "hysteria2-burst-held-heap-mobile": {"ceiling": 420},
+    "wireguard-burst-held-heap-mobile": {"ceiling": 355}
+  }
 }

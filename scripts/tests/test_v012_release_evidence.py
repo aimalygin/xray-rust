@@ -121,19 +121,31 @@ class V012ReleaseEvidenceTests(unittest.TestCase):
         with self.assertRaises(V012.COMMON.ValidationError):
             V012.validate_archive(self.write_zip(old), legacy.REVISION, legacy.TREE)
 
-    def test_rows_behind_xray_are_printed_until_their_class_gates(self):
-        def behind(manifest, blobs):
-            document = perf_gate()
-            document["rows"]["vmess-dl-instructions"]["xray"] = [90.0] * 5
-            v011_tests.put(manifest, blobs, PERF_GATE, json.dumps(document).encode())
-        # Every class is in mode record until the first A/A campaign: nothing to disclose yet.
-        V012.validate_archive(self.write_zip(behind), legacy.REVISION, legacy.TREE)
-        contract = copy.deepcopy(CONTRACT)
-        contract["classes"]["instr-stream"]["mode"] = "gate"
+    def test_a_row_behind_xray_is_named_once_its_class_gates(self):
+        def behind(row_id, value, limitations=None):
+            def mutate(manifest, blobs):
+                document = perf_gate()
+                document["rows"][row_id]["xray"] = [value] * len(document["rows"][row_id]["xray"])
+                v011_tests.put(manifest, blobs, PERF_GATE, json.dumps(document).encode())
+                if limitations is not None:
+                    v011_tests.put(manifest, blobs, LIMITATIONS, limitations)
+            return self.write_zip(mutate)
+        # Instructions on TCP streams gate: the row must be named in known-limitations.
+        with self.assertRaisesRegex(V012.COMMON.ValidationError,
+                                    "does not name rows behind Xray-core: vmess-dl-instructions"):
+            V012.validate_archive(behind("vmess-dl-instructions", 90.0), legacy.REVISION, legacy.TREE)
+        V012.validate_archive(behind("vmess-dl-instructions", 90.0, b"vmess-dl-instructions: slower\n"),
+                              legacy.REVISION, legacy.TREE)
+        # Throughput is still in mode record: such a row is only printed.
+        self.assertEqual(CONTRACT["classes"]["throughput"]["mode"], "record")
+        V012.validate_archive(behind("vmess-dl-throughput", 110.0), legacy.REVISION, legacy.TREE)
         document = perf_gate()
-        document["rows"]["vmess-dl-instructions"]["xray"] = [90.0] * 5
+        document["rows"]["vmess-dl-throughput"]["xray"] = [110.0] * len(document["rows"]["vmess-dl-throughput"]["xray"])
+        self.assertEqual(V012.GATE.evaluate(document, CONTRACT, None, None, require_release=True)["disclose"], [])
+        contract = copy.deepcopy(CONTRACT)
+        contract["classes"]["throughput"].update(mode="gate", floorPercent=5, capPercent=10)
         result = V012.GATE.evaluate(document, contract, None, None, require_release=True)
-        self.assertEqual(result["disclose"], ["vmess-dl-instructions"])
+        self.assertEqual(result["disclose"], ["vmess-dl-throughput"])
 
 
 if __name__ == "__main__":

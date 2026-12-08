@@ -9,7 +9,8 @@ samples of each engine. The thresholds, modes, anchors and exceptions come
 from the repository, never from the archive. For each row:
 
 - the reference is the better median of the anchor (v0.9.0) and prev
-  (v0.11.0); a row absent at the anchor is judged against prev alone;
+  (v0.11.0); a row absent at the anchor, by its protocol or by a row
+  override, is judged against prev alone;
 - A/A is |median(copy) / median(cand) - 1|; the row may be worse than its
   reference by at most its limit, max(floor, 2 x A/A); an A/A above the
   class cap marks the row noisy (re-run it) unless cand is better than its
@@ -49,7 +50,7 @@ MODES = {"gate", "record"}
 BETTER = {"lower", "higher"}
 ENGINES = ("cand", "copy", "anchor", "prev", "xray")
 DEFAULT_ENGINES = ("cand", "copy", "anchor", "prev")
-OVERRIDE_KEYS = {"factor", "ceiling", "class"}
+OVERRIDE_KEYS = {"factor", "ceiling", "class", "anchor"}
 EXCEPTION_KEYS = {"row", "release", "reason", "reference", "decidedBy"}
 EXCEPTION_BOUNDS = ("maxPercentOfReference", "worstValue")
 # A sanity bound on samples: no metric comes near it (instructions per round
@@ -189,6 +190,12 @@ def expand(contract):
         row = rows[row_id]
         if "class" in override and override["class"] not in contract["classes"]:
             raise GateError(f"rowOverrides.{row_id}: unknown class {override['class']!r}")
+        if "anchor" in override:
+            # One row the v0.9.0 build cannot run reliably: it is not run there
+            # and is judged against prev alone, as a protocol absent at the anchor.
+            if override["anchor"] != "prev":
+                raise GateError(f"rowOverrides.{row_id}.anchor: only \"prev\" is allowed")
+            row["engines"] = [e for e in row["engines"] if e != "anchor"]
         if override.get("factor") is not None:
             positive(override["factor"], f"rowOverrides.{row_id}.factor")
             if "prev" not in row["engines"]:
