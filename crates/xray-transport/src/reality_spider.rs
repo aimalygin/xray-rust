@@ -331,8 +331,13 @@ impl Crawler {
 
     async fn fetch(&self, url: &str, headers: &HeaderMap, cookies: &[String]) -> Option<Vec<u8>> {
         let mut request = http::Request::get(url);
+        // The value as bytes, not as a `&str`: since `http` 1.6.0 the string
+        // conversions take ASCII only, and the first `Referer` is the raw
+        // first URL, which Go's HTTP/2 transport sends as it is even when a
+        // configured or learned path is not ASCII. See `resolve_user_agent`
+        // in `stream::grpc::config`.
         for (name, value) in headers.iter() {
-            request = request.header(name, value);
+            request = request.header(name, value.as_bytes());
         }
         for cookie in cookies {
             request = request.header(http::header::COOKIE, cookie.as_str());
@@ -574,5 +579,47 @@ mod tests {
         assert!(SpiderSlot::take(&active, 3).is_none());
         drop(slots);
         assert_eq!(active.load(Ordering::Acquire), 0);
+    }
+
+    /// The first `Referer` of a later round is the raw first URL, as Go sets
+    /// it, and a path in it that is not ASCII goes out byte for byte, as Go's
+    /// HTTP/2 transport sends it. `http` 1.6.0 refuses non-ASCII in its string
+    /// conversions, so this is what holds the field to the byte one; without
+    /// it the request is never built and the round ends at its first page.
+    #[tokio::test]
+    async fn a_referer_that_is_not_ascii_goes_out_unchanged() {
+        let (client, server) = tokio::io::duplex(64 * 1024);
+        let peer = tokio::spawn(async move {
+            let mut connection = h2::server::handshake(server).await.unwrap();
+            let (request, mut respond) = connection.accept().await.unwrap().unwrap();
+            respond
+                .send_response(http::Response::new(()), true)
+                .unwrap();
+            tokio::spawn(async move { while connection.accept().await.is_some() {} });
+            request.into_parts().0
+        });
+        let (send_request, connection) = h2::client::handshake(client).await.unwrap();
+        tokio::spawn(connection);
+        let crawler = Crawler {
+            send_request,
+            server_name: "site.example".to_owned(),
+            prefix: "https://site.example".to_owned(),
+            first_url: "https://site.example/статья".to_owned(),
+            spider: RealitySpider::parse("/"),
+        };
+        let mut headers = HeaderMap::new();
+        headers.set("Referer", &crawler.first_url);
+
+        let body = within_five_seconds(
+            "the fetch",
+            crawler.fetch("https://site.example/", &headers, &[]),
+        )
+        .await;
+        assert_eq!(body, Some(Vec::new()));
+        let head = within_five_seconds("the request", peer).await.unwrap();
+        assert_eq!(
+            head.headers["referer"].as_bytes(),
+            crawler.first_url.as_bytes()
+        );
     }
 }

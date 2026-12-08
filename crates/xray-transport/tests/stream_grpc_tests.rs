@@ -3008,6 +3008,30 @@ mod stream_grpc_request_headers_tests {
         }
     }
 
+    /// A user agent grpc-go sends verbatim reaches the peer byte for byte,
+    /// a byte above `0x7f` and a tab included (`utf8_multibyte` and
+    /// `htab_interior` in the validity fixture).
+    ///
+    /// Building the config is not the whole claim: `http` 1.6.0 made its
+    /// string constructors ASCII-only, and a value that built but went out
+    /// re-encoded or trimmed would be a user agent nobody configured. This
+    /// reads it back off the wire, through `h2`'s own decoder.
+    #[tokio::test]
+    async fn a_user_agent_that_is_not_ascii_goes_out_byte_for_byte() {
+        for configured in ["Mozilla/5.0 (例え)", "grpc-go/1.81.0\tspaced"] {
+            let config = GrpcConfig {
+                user_agent: resolve_user_agent(Some(configured)).expect("a sendable user agent"),
+                ..config("grpc.example.com")
+            };
+            let head = captured_head(&config).await;
+            assert_eq!(
+                head.headers.get("user-agent").map(HeaderValue::as_bytes),
+                Some(configured.as_bytes()),
+                "{configured:?}"
+            );
+        }
+    }
+
     /// `multiMode` picks a different stream name, so the `:path` is derived per
     /// dial from the config rather than resolved once when it is built
     /// (`Xray-core/transport/internet/grpc/dial.go:59-72`).

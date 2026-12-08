@@ -116,9 +116,10 @@ pub struct GrpcConfig {
     /// every *stream* on it is reset by the peer with RST_STREAM
     /// PROTOCOL_ERROR before the handler is entered. Sixteen values, one real
     /// dial each, are pinned in `tests/fixtures/grpc/user_agent_validity.json`,
-    /// and the boundary is exact: `http`'s rule is
+    /// and the boundary is exact: `http`'s rule for a value built from bytes is
     /// `b >= 32 && b != 127 || b == b'\t'`
-    /// (`http-1.5.0/src/header/value.rs:563-565`) and Go's
+    /// (`http-1.6.0/src/header/value.rs:551-553`; [`resolve_user_agent`] says
+    /// why it has to be the byte constructor) and Go's
     /// `ValidHeaderFieldValue` is `!(isCTL(b) && !isLWS(b))`
     /// (`x/net@v0.53.0/http/httpguts/httplex.go:173-183,303-311`), which is the
     /// same set once `isLWS`'s space is folded into `b >= 32`. So the values
@@ -257,12 +258,24 @@ pub fn resolve_keepalive(config: &GrpcConfig) -> Option<GrpcKeepalive> {
 /// in the masquerade block would trip. The signature is fallible because the one
 /// arm that reads a user-typed string is, and [`GrpcConfig::user_agent`] has why
 /// that arm is refused here instead of at the dial.
+///
+/// **The verbatim arm goes through [`HeaderValue::from_bytes`], and has to.**
+/// Since `http` 1.6.0 every string constructor — `from_str`,
+/// `TryFrom<&str>`, `TryFrom<String>` — accepts printable ASCII and tab only
+/// (`http-1.6.0/src/header/value.rs:105-111,511-517,543-545`), so a user
+/// agent with a byte above `0x7f` in it, which grpc-go sends and a grpc-go
+/// peer accepts (`utf8_multibyte` in the fixture), would be refused at
+/// startup. The byte constructors kept the rule the string ones had through
+/// 1.5.0, `b >= 32 && b != 127 || b == b'\t'` (`value.rs:155-157,551-553`),
+/// which is the peer's boundary. The browser arms stay on the string
+/// constructor on purpose: the table builds ASCII, and the stricter check is
+/// one more way a template change would fail the test that says it cannot.
 pub fn resolve_user_agent(configured: Option<&str>) -> Result<HeaderValue, InvalidHeaderValue> {
     match configured.unwrap_or_default() {
         "chrome" | "" => HeaderValue::try_from(anchored_chrome_user_agent()),
         "firefox" => HeaderValue::try_from(anchored_firefox_user_agent()),
         "edge" => HeaderValue::try_from(anchored_edge_user_agent()),
         "golang" => Ok(HeaderValue::from_static("")),
-        verbatim => HeaderValue::try_from(verbatim),
+        verbatim => HeaderValue::from_bytes(verbatim.as_bytes()),
     }
 }

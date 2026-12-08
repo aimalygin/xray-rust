@@ -172,8 +172,11 @@ pub async fn dial_h3(
             Some(_) => h3::ext::Protocol::CF_CONNECT_IP,
             None => h3::ext::Protocol::CONNECT_IP,
         });
+    // The value as bytes, not as a `String`: since `http` 1.6.0 the string
+    // conversions take ASCII only, and quic-go sends any byte above 0x7f.
+    // See `resolve_user_agent` in `stream::grpc::config`.
     for (name, value) in request_fields(&config.request, true, Some(QUIC_GO_USER_AGENT)) {
-        builder = builder.header(name, value);
+        builder = builder.header(name, value.into_bytes());
     }
     let request = match builder.body(()) {
         Ok(request) => request,

@@ -10620,9 +10620,11 @@ mod tests {
     /// `resolve_user_agent`'s three browser arms resolve through the masquerade
     /// draw rather than through the configured string, so a refusal that fired
     /// on one of them would be refusing a value the user did not write. The
-    /// last row is the other half: `http` and `httpguts` both accept a byte
-    /// above `0x7f`, so an outbound whose user agent is not ASCII at all still
-    /// builds — a divergence would be silently narrowing what runs.
+    /// last two rows are the other half: `http`'s byte constructor and
+    /// `httpguts` both accept a byte above `0x7f` and a tab, so an outbound
+    /// whose user agent is not ASCII at all still builds — a divergence would
+    /// be silently narrowing what runs. `http` 1.6.0 made its string
+    /// constructors ASCII-only, which is the divergence this row caught.
     #[test]
     fn a_sendable_user_agent_still_builds_whatever_it_looks_like() {
         for configured in [
