@@ -193,7 +193,10 @@ pub(super) fn build_request(prepared: &Prepared<'_>) -> Result<Request<()>, Serv
         }
         let name = HeaderName::from_bytes(lower.as_bytes())
             .map_err(|_| ServiceError::Request(format!("invalid HTTP header name {name:?}")))?;
-        let value = HeaderValue::from_str(value)
+        // Bytes, not `from_str`: since `http` 1.6.0 the string constructors
+        // take ASCII only, and Go's transport sends any byte above 0x7f. See
+        // `resolve_user_agent` in `stream::grpc::config`.
+        let value = HeaderValue::from_bytes(value.as_bytes())
             .map_err(|_| ServiceError::Request(format!("invalid HTTP header value for {name}")))?;
         builder = builder.header(name, value);
     }
@@ -208,7 +211,7 @@ pub(super) fn build_request(prepared: &Prepared<'_>) -> Result<Request<()>, Serv
         // An empty one sends none.
         Some(agent) if agent.is_empty() => {}
         Some(agent) => {
-            let value = HeaderValue::from_str(&agent)
+            let value = HeaderValue::from_bytes(agent.as_bytes())
                 .map_err(|_| ServiceError::Request("invalid HTTP user agent".to_owned()))?;
             builder = builder.header(http::header::USER_AGENT, value);
         }
@@ -217,4 +220,53 @@ pub(super) fn build_request(prepared: &Prepared<'_>) -> Result<Request<()>, Serv
     builder
         .body(())
         .map_err(|error| ServiceError::Request(format!("failed to build request > {error}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use bytes::Bytes;
+    use http::Method;
+
+    use super::build_request;
+    use crate::xdrive::client::{Prepared, ServiceError, ServiceRequest, ServiceUrl};
+
+    fn service_request(headers: &[(&str, &str)]) -> ServiceRequest {
+        ServiceRequest {
+            method: Method::GET,
+            url: ServiceUrl::parse("https://storage.example/object").unwrap(),
+            headers: headers
+                .iter()
+                .map(|&(name, value)| (name.to_owned(), value.to_owned()))
+                .collect(),
+            body: Bytes::new(),
+            max_body: 1,
+        }
+    }
+
+    /// A field Go's HTTP/2 transport sends goes out byte for byte, a byte
+    /// above `0x7f` and a tab included, the user agent too, and one no field
+    /// can carry is refused. `http` 1.6.0 refuses non-ASCII in its string
+    /// constructors, so this is what holds both fields to the byte one.
+    #[test]
+    fn a_field_go_sends_goes_out_unchanged() {
+        let custom = "значение\t(例え)";
+        let agent = "агент/1.0";
+        let request = service_request(&[("X-Custom", custom), ("User-Agent", agent)]);
+        let built = build_request(&Prepared::new(&request)).unwrap();
+        assert_eq!(built.headers()["x-custom"].as_bytes(), custom.as_bytes());
+        assert_eq!(built.headers()["user-agent"].as_bytes(), agent.as_bytes());
+
+        for unsendable in ["a\r\nb", "a\0b", "a\u{7f}b"] {
+            for name in ["X-Custom", "User-Agent"] {
+                let request = service_request(&[(name, unsendable)]);
+                assert!(
+                    matches!(
+                        build_request(&Prepared::new(&request)),
+                        Err(ServiceError::Request(_))
+                    ),
+                    "{name}: {unsendable:?}"
+                );
+            }
+        }
+    }
 }

@@ -237,6 +237,54 @@ async fn a_refusal_reports_its_status() {
     assert!(matches!(error, MasqueError::Status(407)), "{error}");
 }
 
+/// A configured field Go's HTTP/2 client sends reaches the proxy byte for
+/// byte, a byte above `0x7f` and a tab included, and one no field can carry
+/// is refused before anything is sent. `http` 1.6.0 refuses non-ASCII in its
+/// string conversions, so this is what holds the request to the byte one.
+#[tokio::test]
+async fn a_field_go_sends_reaches_the_proxy_unchanged() {
+    let with = |value: &str, agent: Option<&str>| {
+        let mut config = config();
+        config.request.headers = std::iter::once(("X-Custom", value))
+            .chain(agent.map(|agent| ("User-Agent", agent)))
+            .map(|(name, value)| (name.to_owned(), zeroize::Zeroizing::new(value.to_owned())))
+            .collect();
+        config
+    };
+
+    let custom = "значение\t(例え)";
+    let agent = "агент/1.0";
+    let (client, server) = tokio::io::duplex(1 << 16);
+    let server = tokio::spawn(serve(server, true, 407, Proxy::Echo));
+    let error = timeout(
+        Duration::from_secs(5),
+        dial_h2(client, with(custom, Some(agent))),
+    )
+    .await
+    .unwrap()
+    .unwrap_err();
+    assert!(matches!(error, MasqueError::Status(407)), "{error}");
+    let request = server.await.unwrap().unwrap().request;
+    assert_eq!(request.headers["x-custom"].as_bytes(), custom.as_bytes());
+    assert_eq!(request.headers["user-agent"].as_bytes(), agent.as_bytes());
+
+    for unsendable in ["a\r\nb", "a\0b", "a\u{7f}b"] {
+        let (client, server) = tokio::io::duplex(1 << 16);
+        tokio::spawn(serve(server, true, 200, Proxy::Echo));
+        let error = timeout(
+            Duration::from_secs(5),
+            dial_h2(client, with(unsendable, None)),
+        )
+        .await
+        .unwrap()
+        .unwrap_err();
+        assert!(
+            error.to_string().contains("failed to create request"),
+            "{unsendable:?}: {error}"
+        );
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_spent_window_holds_writers_back_after_32_kib() {
     let (client, server) = tokio::io::duplex(1 << 20);

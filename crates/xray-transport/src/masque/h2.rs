@@ -163,8 +163,11 @@ async fn open(
             .extension(h2::ext::Protocol::from_static(CONNECT_IP));
         h2_request_fields(&config.request, &[("Capsule-Protocol", "?1")])
     };
+    // The value as bytes, not as a `String`: since `http` 1.6.0 the string
+    // conversions take ASCII only, and Go's HTTP/2 client sends any byte
+    // above 0x7f. See `resolve_user_agent` in `stream::grpc::config`.
     for (name, value) in fields {
-        builder = builder.header(name, value);
+        builder = builder.header(name, value.into_bytes());
     }
     let request = builder.body(()).map_err(|error| {
         MasqueError::Request(format!("connect-ip: failed to create request: {error}"))

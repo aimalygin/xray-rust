@@ -139,8 +139,12 @@ fn connect_request(
     for &(name, value) in fields {
         let name =
             HeaderName::from_bytes(name.as_bytes()).map_err(|_| Http2ConnectError::InvalidField)?;
-        let mut value =
-            HeaderValue::from_str(value).map_err(|_| Http2ConnectError::InvalidField)?;
+        // Bytes, not `from_str`: since `http` 1.6.0 the string constructors
+        // take ASCII only, and Go's HTTP/2 client sends any byte above 0x7f
+        // (`encode_http2_connect_request` already checked the value as Go
+        // does). See `resolve_user_agent` in `grpc::config`.
+        let mut value = HeaderValue::from_bytes(value.as_bytes())
+            .map_err(|_| Http2ConnectError::InvalidField)?;
         if name == PROXY_AUTHORIZATION {
             value.set_sensitive(true);
         }
@@ -324,11 +328,24 @@ mod tests {
             &[("x-line", "a\r\nb")][..],
             &[("bad name", "v")][..],
             &[("x-nul", "a\0b")][..],
+            &[("x-del", "a\u{7f}b")][..],
         ] {
             assert!(matches!(
                 connect_request("example.com:443", fields),
                 Err(Http2ConnectError::InvalidField)
             ));
+        }
+    }
+
+    /// A value Go's HTTP/2 client sends goes out byte for byte, a byte above
+    /// `0x7f` included: `http` 1.6.0 refuses those in its string
+    /// constructors, so this is what holds the field to the byte one.
+    #[test]
+    fn a_field_go_sends_goes_out_unchanged() {
+        for value in ["значение", "a\tb", "Mozilla/5.0 (例え)"] {
+            let request = connect_request("example.com:443", &[("x-value", value)])
+                .unwrap_or_else(|error| panic!("{value:?}: {error}"));
+            assert_eq!(request.headers()["x-value"].as_bytes(), value.as_bytes());
         }
     }
 
