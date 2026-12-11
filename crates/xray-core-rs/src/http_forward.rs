@@ -190,15 +190,17 @@ pub(crate) async fn forward_plain_request(
             }
             connection.mark_active();
             let reply = std::io::Cursor::new(blackhole.response_bytes().to_vec());
-            exchange(
-                inbound,
-                Discarding(reply),
-                request,
-                &forwarded,
-                context.policy.conn_idle,
-                &traffic,
-            )
-            .await
+            tokio::select! {
+                result = exchange(
+                    inbound,
+                    Discarding(reply),
+                    request,
+                    &forwarded,
+                    context.policy.conn_idle,
+                    &traffic,
+                ) => result,
+                () = wait_for_connection_close(&mut connection_close) => false,
+            }
         }
         TcpSessionOutbound::Dns(_) => {
             let _ = inbound.write_all(HTTP_SERVICE_UNAVAILABLE).await;
@@ -383,3 +385,6 @@ impl AsyncWrite for Discarding {
         Poll::Ready(Ok(()))
     }
 }
+
+#[cfg(test)]
+mod blackhole_close_tests;
