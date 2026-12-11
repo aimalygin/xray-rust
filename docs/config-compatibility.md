@@ -1333,8 +1333,9 @@ chain, declares `0.0.0.0:0` in `UDP ASSOCIATE`, as Xray-core does, and reads a
 relay of `0.0.0.0` or `::` as the configured server. No socket of this side's
 own carries those datagrams. Replies are taken as a socket connected to the
 server takes them: only from the server's address and port when it is an IP,
-as a SOCKS relay usually is, and when it is a name the hop looks up, only from
-the address the first reply came from; a hop that reports no source (VLESS
+as a SOCKS relay usually is. When the hop looks up a name, the first valid
+SOCKS or authenticated Shadowsocks reply from the configured port fixes the
+server IP for the session. A hop that reports no source (VLESS
 with its length prefix, VMess) has nothing to check. A VLESS reverse session's
 UDP through such a hop fails closed ("outbound chaining does not support UDP
 of a reverse session through a hop"), since a freedom the hop's own chain ends

@@ -228,7 +228,7 @@ impl SocksOutbound {
         let datagrams = hop.open(&relay_target, resolver, global_id).await?;
         Ok(UdpSession {
             path: DatagramPath::Hop(Box::new(datagrams)),
-            // Every datagram on the hop is the relay's.
+            // The hop checks the source before decoding the relay datagram.
             relay: SocketAddr::new(unspecified, 0),
             closed: AtomicBool::new(false),
             reader: AsyncMutex::new(Reader { control }),
@@ -356,7 +356,7 @@ impl UdpSession {
     /// The next datagram from the relay, or `None` for one dropped as
     /// malformed, fragmented or foreign. From the socket it lands in a
     /// buffer on the stack of one poll, left uninitialized, and is decoded
-    /// before the poll returns; the hop carries the relay's datagrams alone.
+    /// before the poll returns. The hop checks the reported relay source.
     async fn recv_relay(&self) -> Result<Option<datagram::Datagram>, CoreError> {
         let decode = |source, raw: &[u8]| {
             decode_socks5_udp_reply(self.relay, source, raw)
@@ -377,17 +377,49 @@ impl UdpSession {
                 })
                 .await
             }
-            DatagramPath::Hop(hop) => Ok(decode(self.relay, &hop.recv().await?)),
+            DatagramPath::Hop(hop) => hop.recv(|raw| decode(self.relay, raw)).await,
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::server_udp::tests::{hop, ip, reply};
     use super::*;
     use async_trait::async_trait;
     use serde_json::{json, Value};
     use xray_transport::{HappyEyeballsConfig, ResolvedTcpConnector};
+
+    #[tokio::test]
+    async fn socks_udp_malformed_reply_does_not_pin_a_named_relay() {
+        let relay = Target::new(
+            RoutingTargetAddr::Domain("relay.test".into()),
+            1080,
+            RoutingNetwork::Udp,
+        );
+        let (hop, mut peer) = hop(relay);
+        let (control, _control_peer) = tokio::io::duplex(128);
+        let session = UdpSession {
+            path: DatagramPath::Hop(Box::new(hop)),
+            relay: SocketAddr::from(([0, 0, 0, 0], 0)),
+            closed: AtomicBool::new(false),
+            reader: AsyncMutex::new(Reader {
+                control: Box::new(control),
+            }),
+        };
+        let source = ip(20, 53);
+        let valid = encode_socks5_udp_request(&source, b"reply").unwrap();
+        let mut fragmented = valid.clone();
+        fragmented[2] = 1;
+        reply(&mut peer, ip(66, 1080), &[0, 0, 0]).await;
+        reply(&mut peer, ip(66, 1080), &fragmented).await;
+        reply(&mut peer, ip(10, 1080), &valid).await;
+        drop(peer);
+
+        let packet = session.recv().await.unwrap();
+        assert_eq!(packet.source, source);
+        assert_eq!(packet.payload, b"reply");
+    }
 
     fn outbound(stream: Value) -> OutboundConfig {
         let raw = json!({"outbounds":[{"protocol":"socks",
