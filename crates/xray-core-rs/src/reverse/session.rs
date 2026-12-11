@@ -19,7 +19,9 @@ use crate::dns_outbound_runtime::FakeIpTargetProvenance;
 use crate::outbound::{
     final_rules, open_tcp_stream_with_resolvers_and_dialer, InboundSource, TcpSessionOutbound,
 };
-use crate::policy::{copy_bidirectional_with_idle_timeout_and_traffic, EffectivePolicy};
+use crate::policy::{
+    await_with_optional_timeout, copy_bidirectional_with_idle_timeout_and_traffic, EffectivePolicy,
+};
 use xray_transport::BoxedTransportStream;
 
 /// Serves one session to its end.
@@ -228,13 +230,13 @@ async fn serve_tcp(
         () = wait_for_connection_close(&mut connection_close) => None,
     };
     let opened = match refusal {
-        None => None,
-        Some(Err(error)) => Some(Ok(Err(error))),
-        Some(Ok(Some(delay))) => Some(Ok(Ok(
+        None => return true,
+        Some(Err(error)) => Some(Err(error)),
+        Some(Ok(Some(delay))) => Some(Ok(
             Box::new(final_rules::BlockedStream::new(delay)) as BoxedTransportStream
-        ))),
+        )),
         Some(Ok(None)) => tokio::select! {
-            result = tokio::time::timeout(
+            result = await_with_optional_timeout(
                 open_timeout,
                 open_tcp_stream_with_resolvers_and_dialer(
                     &outbound,
@@ -244,20 +246,19 @@ async fn serve_tcp(
                     context.dialer.as_ref(),
                     client.as_ref(),
                 ),
-            ) => Some(result),
-            () = wait_for_connection_close(&mut connection_close) => None,
+            ) => result,
+            () = wait_for_connection_close(&mut connection_close) => return true,
         },
     };
     let mut outbound_stream = match opened {
-        None => return true,
-        Some(Ok(Ok(stream))) => stream,
-        Some(Ok(Err(error))) => {
+        Some(Ok(stream)) => stream,
+        Some(Err(error)) => {
             if let Some(label) = label.as_deref() {
                 crate::debug_log::log_access_rejected(logger, label, &dial_target, error);
             }
             return true;
         }
-        Some(Err(_)) => {
+        None => {
             if let Some(label) = label.as_deref() {
                 crate::debug_log::log_access_rejected(
                     logger,

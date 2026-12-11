@@ -51,6 +51,7 @@ use crate::outbound::{
     TcpSessionOutbound, UdpOutbound, UdpSessionOutbound, VlessTcpOutbound, VlessUdpFraming,
     VlessUdpOpenOptions,
 };
+use crate::policy::{await_with_optional_timeout, tcp_outbound_policy};
 use crate::policy::{effective_policy_for_level, EffectivePolicy};
 use crate::udp_ingress::{sniff_udp_flow, Ingress, QueuedBytes, QueuedDatagram, UdpIngress};
 use crate::{
@@ -4593,36 +4594,8 @@ async fn open_tcp_bridge(
             client_target.clone(),
         );
         let mut connection_close = connection.close_receiver();
-        let policy_timeout = match outbound.primary() {
-            TcpOutbound::Hysteria(_) | TcpOutbound::Wireguard(_) => {
-                effective_policy_for_level(&context.config, Some(0)).handshake
-            }
-            TcpOutbound::Masque(_) => crate::outbound::masque::open_timeout(
-                effective_policy_for_level(&context.config, Some(0)).handshake,
-            ),
-            TcpOutbound::Freedom(_) => context.inbound_policy.handshake,
-            TcpOutbound::Trojan(outbound) => {
-                effective_policy_for_level(&context.config, Some(outbound.level())).handshake
-            }
-            TcpOutbound::Socks(outbound) => {
-                effective_policy_for_level(&context.config, Some(outbound.level())).handshake
-            }
-            TcpOutbound::Http(outbound) => {
-                effective_policy_for_level(&context.config, Some(outbound.level())).handshake
-            }
-            TcpOutbound::Vmess(outbound) => {
-                effective_policy_for_level(&context.config, Some(outbound.level())).handshake
-            }
-            TcpOutbound::Shadowsocks2022(outbound) => {
-                effective_policy_for_level(&context.config, Some(outbound.level())).handshake
-            }
-            TcpOutbound::Vless(outbound) => {
-                effective_policy_for_level(&context.config, Some(outbound.user().level)).handshake
-            }
-            TcpOutbound::Chained { .. } => {
-                unreachable!("primary outbound is never a chain wrapper")
-            }
-        };
+        let (policy_timeout, _) =
+            tcp_outbound_policy(&context.config, context.inbound_policy, &outbound);
         let open_timeout = match candidate_deadline {
             Some(deadline) => {
                 let remaining = deadline.saturating_duration_since(TokioInstant::now());
@@ -4640,9 +4613,8 @@ async fn open_tcp_bridge(
                     }
                     continue;
                 }
-                policy_timeout
-                    .min(dns_proxy::DNS_TCP_PROXY_ATTEMPT_TIMEOUT)
-                    .min(remaining)
+                let dns_timeout = dns_proxy::DNS_TCP_PROXY_ATTEMPT_TIMEOUT.min(remaining);
+                Some(policy_timeout.map_or(dns_timeout, |timeout| timeout.min(dns_timeout)))
             }
             None => policy_timeout,
         };
@@ -4650,7 +4622,7 @@ async fn open_tcp_bridge(
             biased;
             () = wait_for_tun_shutdown(&mut shutdown) => return None,
             () = wait_for_connection_close(&mut connection_close) => return None,
-            result = tokio::time::timeout(
+            result = await_with_optional_timeout(
                 open_timeout,
                 open_tcp_bridge_stream(
                     &outbound,
@@ -4662,7 +4634,7 @@ async fn open_tcp_bridge(
             ) => result,
         };
         match open_result {
-            Ok(Ok(stream)) => {
+            Some(Ok(stream)) => {
                 opened = Some((
                     stream,
                     outbound,
@@ -4675,13 +4647,14 @@ async fn open_tcp_bridge(
                 ));
                 break;
             }
-            Ok(Err(error)) => {
+            Some(Err(error)) => {
                 if let Some(node) = outbound_node {
                     context.outbound_router.report_open_error(node, &error);
                 }
                 last_failure = Some((error.to_string(), outbound_tag));
             }
-            Err(_) => {
+            None => {
+                let elapsed_timeout = open_timeout.expect("a TCP open deadline elapsed");
                 // A DNS upstream's share of the query deadline can be shorter
                 // than the outbound's handshake, and says nothing about it.
                 if let (Some(node), None) = (outbound_node, candidate_deadline) {
@@ -4690,7 +4663,7 @@ async fn open_tcp_bridge(
                 last_failure = Some((
                     format!(
                         "outbound open timed out after {} ms",
-                        open_timeout.as_millis()
+                        elapsed_timeout.as_millis()
                     ),
                     outbound_tag,
                 ));
@@ -4900,28 +4873,6 @@ async fn wait_for_tun_shutdown(shutdown: &mut watch::Receiver<bool>) {
         if *shutdown.borrow() {
             return;
         }
-    }
-}
-
-/// `future` under `timeout`, or to its end without one: `None` when the
-/// timeout ran out first.
-///
-/// What it returns is `future` itself with the timer beside it. An `async fn`
-/// here held `future` twice, as its argument and where it awaited it, and
-/// every flow kept the largest future it passes through here at that size.
-fn await_with_optional_timeout<F>(
-    timeout: Option<Duration>,
-    future: F,
-) -> impl std::future::Future<Output = Option<F::Output>>
-where
-    F: std::future::Future,
-{
-    use futures_util::future::Either;
-    use futures_util::FutureExt as _;
-
-    match timeout {
-        Some(timeout) => Either::Left(tokio::time::timeout(timeout, future).map(Result::ok)),
-        None => Either::Right(future.map(Some)),
     }
 }
 
