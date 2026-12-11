@@ -118,12 +118,13 @@ async fn pair_with_options(
 async fn server_with_options(
     server_stream_receive_window: Option<u32>,
 ) -> (Arc<rustls::ClientConfig>, SocketAddr, TestServer) {
-    server_with_transport_options(server_stream_receive_window, None).await
+    server_with_transport_options(server_stream_receive_window, None, None).await
 }
 
 async fn server_with_transport_options(
     server_stream_receive_window: Option<u32>,
     max_concurrent_bidi_streams: Option<u32>,
+    max_concurrent_uni_streams: Option<u32>,
 ) -> (Arc<rustls::ClientConfig>, SocketAddr, TestServer) {
     let certified = rcgen::generate_simple_self_signed(vec!["localhost".to_owned()])
         .expect("generate test certificate");
@@ -142,13 +143,19 @@ async fn server_with_transport_options(
     server_tls.alpn_protocols = vec![b"h3".to_vec()];
     let server_crypto = QuicServerConfig::try_from(server_tls).expect("QUIC server TLS");
     let mut server_config = quinn::ServerConfig::with_crypto(Arc::new(server_crypto));
-    if server_stream_receive_window.is_some() || max_concurrent_bidi_streams.is_some() {
+    if server_stream_receive_window.is_some()
+        || max_concurrent_bidi_streams.is_some()
+        || max_concurrent_uni_streams.is_some()
+    {
         let mut transport = quinn::TransportConfig::default();
         if let Some(window) = server_stream_receive_window {
             transport.stream_receive_window(quinn::VarInt::from_u32(window));
         }
         if let Some(limit) = max_concurrent_bidi_streams {
             transport.max_concurrent_bidi_streams(quinn::VarInt::from_u32(limit));
+        }
+        if let Some(limit) = max_concurrent_uni_streams {
+            transport.max_concurrent_uni_streams(limit.into());
         }
         server_config.transport_config(Arc::new(transport));
     }
@@ -2177,7 +2184,8 @@ async fn xhttp_h3_pool_reuses_one_dial_for_sequential_streams() {
 
 #[tokio::test]
 async fn h3_pool_fans_out_at_peer_stream_limit_one_then_reuses_connections() {
-    let (client_tls, server_addr, server) = server_with_transport_options(None, Some(1)).await;
+    let (client_tls, server_addr, server) =
+        server_with_transport_options(None, Some(1), None).await;
     let dials = Arc::new(AtomicUsize::new(0));
     let dial = h3_network_dial(client_tls, server_addr, Arc::clone(&dials));
     let handler = tokio::spawn({
@@ -2604,6 +2612,70 @@ async fn xhttp_h3_local_hop_keeps_the_servers_address() {
     })
     .await
     .expect("bounded local hop scenario");
+}
+
+#[tokio::test]
+async fn cancelled_h3_setup_releases_the_network_follower() {
+    // With no stream credit the HTTP/3 builder waits after QUIC connects.
+    for masque in [false, true] {
+        let (tls_config, remote_addr, _server) =
+            server_with_transport_options(None, None, Some(0)).await;
+        let changes = xray_transport::NetworkChanges::default();
+        let observer = changes.clone();
+        let setup = tokio::spawn(async move {
+            if masque {
+                use xray_transport::masque::{dial_h3, MasqueH3Config};
+                let connector = TlsConnector::with_pinned_client_config(tls_config);
+                let config = MasqueH3Config {
+                    remote_addr,
+                    tls: TlsClientConfig {
+                        server_name: "localhost".to_owned(),
+                        allow_insecure: false,
+                        pinned_peer_cert_sha256: vec![],
+                        verify_peer_cert_by_name: vec![],
+                        alpn: vec![],
+                        fingerprint: None,
+                    },
+                    socket_protector: None,
+                    authority: "localhost".into(),
+                    request: Default::default(),
+                    warp: None,
+                    quic: H3QuicConfig::default(),
+                    realm: None,
+                    network_changes: Some(observer),
+                };
+                dial_h3(config, &connector).await.expect("MASQUE setup");
+            } else {
+                connect_h3(H3ConnectConfig {
+                    remote_addr,
+                    server_name: "localhost".to_owned(),
+                    tls_config,
+                    socket_protector: None,
+                    quic: H3QuicConfig::default(),
+                    realm: None,
+                    network_changes: Some(observer),
+                })
+                .await
+                .expect("XHTTP setup");
+            }
+        });
+        timeout(DEADLINE, async {
+            while changes.notify() == 0 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("QUIC reached HTTP/3 setup");
+        setup.abort();
+        assert!(setup.await.unwrap_err().is_cancelled());
+        timeout(DEADLINE, async {
+            while changes.notify() != 0 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("cancelled setup released the follower");
+    }
 }
 
 /// A change of the OS network: the connection takes a fresh protected

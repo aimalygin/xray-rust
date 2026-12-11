@@ -102,8 +102,8 @@ pub async fn dial_h3(
     )
     .await
     .map_err(dial_error)?;
-    let mut tasks = Vec::new();
-    tasks.extend(move_udp_carrier(
+    let mut tasks = super::DialTasks(Vec::new());
+    tasks.0.extend(move_udp_carrier(
         &endpoint,
         &connection,
         carrier,
@@ -130,40 +130,35 @@ pub async fn dial_h3(
             return Err(MasqueError::Request(error.to_string()));
         }
     };
-    tasks.push(tokio::spawn(async move {
+    tasks.0.push(tokio::spawn(async move {
         let _ = poll_fn(|cx| driver.poll_close(cx)).await;
     }));
-    let fail = |tasks: &[tokio::task::JoinHandle<()>], error: MasqueError| {
+    let fail = |error: MasqueError| {
         close(&connection);
-        for task in tasks {
-            task.abort();
-        }
         Err(error)
     };
 
     // Xray's `ClientConn.Dial`: the server's SETTINGS must allow extended
     // CONNECT and datagrams before the request goes out.
     let Some(settings) = send_request.peer_settings().await else {
-        return fail(
-            &tasks,
-            MasqueError::Request("the connection closed before the server's SETTINGS".into()),
-        );
+        return fail(MasqueError::Request(
+            "the connection closed before the server's SETTINGS".into(),
+        ));
     };
     // Cloudflare needs neither extended CONNECT nor RFC 9297 datagrams:
     // its draft-00 datagrams carry the same frames.
     if !settings.enable_extended_connect() && warp.is_none() {
-        return fail(&tasks, MasqueError::NoExtendedConnect);
+        return fail(MasqueError::NoExtendedConnect);
     }
     let draft = warp.is_some() && settings.enable_datagram_draft00();
     if !settings.enable_datagram() && !draft {
-        return fail(&tasks, MasqueError::NoDatagrams);
+        return fail(MasqueError::NoDatagrams);
     }
 
     let Some(authority) = ascii_authority(&config.authority) else {
-        return fail(
-            &tasks,
-            MasqueError::Request("connect-ip: invalid request authority".into()),
-        );
+        return fail(MasqueError::Request(
+            "connect-ip: invalid request authority".into(),
+        ));
     };
     let mut builder = Request::builder()
         .method(Method::CONNECT)
@@ -181,38 +176,35 @@ pub async fn dial_h3(
     let request = match builder.body(()) {
         Ok(request) => request,
         Err(error) => {
-            return fail(
-                &tasks,
-                MasqueError::Request(format!("connect-ip: failed to create request: {error}")),
-            )
+            return fail(MasqueError::Request(format!(
+                "connect-ip: failed to create request: {error}"
+            )))
         }
     };
     let mut stream = match send_request.send_request(request).await {
         Ok(stream) => stream,
         Err(error) => {
-            return fail(
-                &tasks,
-                MasqueError::Request(format!("connect-ip: failed to send request: {error}")),
-            )
+            return fail(MasqueError::Request(format!(
+                "connect-ip: failed to send request: {error}"
+            )))
         }
     };
     let response = match stream.recv_response().await {
         Ok(response) => response,
         Err(error) => {
-            return fail(
-                &tasks,
-                MasqueError::Request(format!("connect-ip: failed to read response: {error}")),
-            )
+            return fail(MasqueError::Request(format!(
+                "connect-ip: failed to read response: {error}"
+            )))
         }
     };
     let status = response.status().as_u16();
     if !(200..=299).contains(&status) {
-        return fail(&tasks, MasqueError::Status(status));
+        return fail(MasqueError::Status(status));
     }
     let quarter_stream_id = stream.id().index();
     let max = quic_max_packet(&connection, quarter_stream_id);
     if max < MIN_PACKET_SIZE {
-        return fail(&tasks, MasqueError::PacketSize(max));
+        return fail(MasqueError::PacketSize(max));
     }
     let (send, recv) = stream.split();
     session::start(
@@ -226,7 +218,7 @@ pub async fn dial_h3(
             endpoint,
             connection,
             _send_request: send_request,
-            tasks,
+            tasks: std::mem::take(&mut tasks.0),
         },
         match warp {
             Some(warp) => Addressing::Fixed(warp.addresses.clone()),

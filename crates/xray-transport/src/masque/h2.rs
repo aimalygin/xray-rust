@@ -13,7 +13,7 @@ use std::time::Duration;
 use bytes::Bytes;
 use http::{Method, Request};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
-use tokio::task::{AbortHandle, JoinHandle};
+use tokio::task::AbortHandle;
 use tokio::time::Instant;
 
 use super::capsule::IpPrefix;
@@ -88,7 +88,7 @@ where
     });
     let connection = driver.abort_handle();
     // Until the tunnel owns them, a dropped dial aborts the tasks too.
-    let mut tasks = Tasks(vec![driver]);
+    let mut tasks = super::DialTasks(vec![driver]);
     if let (Some(period), Some(ping_pong)) = (config.keep_alive, ping_pong) {
         tasks.0.push(tokio::spawn(keep_alive(
             ping_pong, last_frame, period, connection,
@@ -111,18 +111,6 @@ where
         },
     )
     .await
-}
-
-/// The connection's tasks while the dial runs: aborted when it fails or is
-/// dropped, as a Happy Eyeballs loser or a cancelled flow drops it.
-struct Tasks(Vec<JoinHandle<()>>);
-
-impl Drop for Tasks {
-    fn drop(&mut self) {
-        for task in &self.0 {
-            task.abort();
-        }
-    }
 }
 
 /// Xray's `HTTP2ClientConn.Dial` on its client: after the server's first
