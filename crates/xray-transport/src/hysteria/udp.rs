@@ -54,7 +54,7 @@ impl Activity {
     fn touch(&self, now: u64) -> bool {
         self.0
             .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |at| {
-                (at != Self::EVICTED).then_some(now)
+                (at != Self::EVICTED).then_some(at.max(now))
             })
             .is_ok()
     }
@@ -471,6 +471,17 @@ mod tests {
 
     fn at(registry: &Registry, millis: u64) -> Instant {
         registry.epoch + Duration::from_millis(millis)
+    }
+
+    #[test]
+    fn activity_never_moves_backwards_or_revives_an_evicted_session() {
+        let activity = Activity(AtomicU64::new(0));
+        assert!(activity.touch(30));
+        assert!(activity.touch(20));
+        assert_eq!(activity.at(), 30);
+        activity.evict();
+        assert!(!activity.touch(40));
+        assert_eq!(activity.at(), Activity::EVICTED);
     }
 
     #[test]
