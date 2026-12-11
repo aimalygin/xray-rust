@@ -47,9 +47,9 @@ use crate::fake_dns::FakeIpMapper;
 use crate::outbound::{
     absorb_udp_datagrams_until, final_rules, open_tcp_stream_with_resolvers_and_dialer,
     open_vless_udp_stream_with_resolver_dialer_and_options, proxy_protocol, DnsOutbound,
-    DomainStrategyResolver, FreedomOutbound, InboundSource, OutboundNodeId, TcpOutbound,
-    TcpSessionOutbound, UdpOutbound, UdpSessionOutbound, VlessTcpOutbound, VlessUdpFraming,
-    VlessUdpOpenOptions,
+    DomainStrategyResolver, FreedomOutbound, InboundSource, OutboundNodeId, OutboundNodeKind,
+    TcpOutbound, TcpSessionOutbound, UdpOutbound, UdpSessionOutbound, VlessTcpOutbound,
+    VlessUdpFraming, VlessUdpOpenOptions,
 };
 use crate::policy::{effective_policy_for_level, EffectivePolicy};
 use crate::udp_ingress::{sniff_udp_flow, Ingress, QueuedBytes, QueuedDatagram, UdpIngress};
@@ -1640,107 +1640,36 @@ async fn process_tun_packet(
                 };
             }
         }
-        let dns_selection = match context
-            .selected_dns_outbound_with_resolver(
-                udp_packet.target,
-                RoutingNetwork::Udp,
-                Some(endpoint_socket_addr(udp_packet.client)),
-            )
-            .await
-        {
-            Ok(outbound) => outbound,
-            Err(_) => {
-                if let Some(reply) =
-                    dns_proxy::dns_error_reply_packet(&udp_packet, DNS_RCODE_SERVFAIL)
-                {
-                    let _ = tun.push_outbound(reply).await;
-                }
-                return TunPacketOutcome::Continue {
-                    tcp_stack_dirty: false,
-                };
-            }
-        };
-        let dns_outbound = dns_selection.as_ref().map(|(outbound, _)| outbound.clone());
-        match dns_proxy::udp_action(&context.dns_mode, &udp_packet, dns_outbound) {
-            DnsUdpAction::Drop => {
-                return TunPacketOutcome::Continue {
-                    tcp_stack_dirty: false,
-                };
-            }
-            DnsUdpAction::Reply(reply) => {
-                return match tun.push_outbound(reply).await {
-                    Err(TunError::QueueClosed) => TunPacketOutcome::QueueClosed,
-                    Ok(()) | Err(TunError::QueueFull | TunError::PacketTooLarge { .. }) => {
+        let admission_key = UdpFlowKey::new(udp_packet.client, udp_packet.target);
+        if context.dns_mode.handles_endpoint(udp_packet.target) {
+            let local = match udp_flows.get(&admission_key) {
+                Some(flow) => flow.local_dns,
+                None => target_from_endpoint_with_network(udp_packet.target, RoutingNetwork::Udp)
+                    .is_some_and(|target| {
+                        !context
+                            .outbound_router
+                            .may_select_dns_outbound(context.inbound_tag.as_deref(), &target)
+                    }),
+            };
+            if local {
+                let action = dns_proxy::udp_action(&context.dns_mode, &udp_packet, None);
+                if !matches!(action, DnsUdpAction::Pass) {
+                    let result =
+                        dispatch_dns_udp(action, &udp_packet, None, context, &shutdown, udp_tasks)
+                            .await;
+                    if result.budget_drop {
+                        flow_budget_state.record_udp_budget_drop();
+                    }
+                    return if result.closed {
+                        TunPacketOutcome::QueueClosed
+                    } else {
                         TunPacketOutcome::Continue {
                             tcp_stack_dirty: false,
                         }
-                    }
-                };
-            }
-            DnsUdpAction::Proxy(plan) => {
-                let Some((dns_permit, global_permit)) = try_acquire_dns_udp_task_permits(
-                    &context.dns_udp_task_permits,
-                    &context.udp_task_permits,
-                ) else {
-                    flow_budget_state.record_udp_budget_drop();
-                    if let Some(reply) =
-                        dns_proxy::dns_error_reply_packet(&udp_packet, DNS_RCODE_SERVFAIL)
-                    {
-                        let _ = tun.push_outbound(reply).await;
-                    }
-                    return TunPacketOutcome::Continue {
-                        tcp_stack_dirty: false,
                     };
-                };
-                udp_tasks.spawn(dns_proxy::bridge_udp_query(
-                    plan,
-                    udp_packet.detached(),
-                    context.clone(),
-                    shutdown,
-                    global_permit,
-                    dns_permit,
-                ));
-                return TunPacketOutcome::Continue {
-                    tcp_stack_dirty: false,
-                };
+                }
             }
-            DnsUdpAction::Outbound { outbound, decision } => {
-                let Some((_, client_target)) = dns_selection else {
-                    return TunPacketOutcome::Continue {
-                        tcp_stack_dirty: false,
-                    };
-                };
-                let Some((dns_permit, global_permit)) = try_acquire_dns_udp_task_permits(
-                    &context.dns_udp_task_permits,
-                    &context.udp_task_permits,
-                ) else {
-                    flow_budget_state.record_udp_budget_drop();
-                    if let Some(reply) =
-                        dns_proxy::dns_error_reply_packet(&udp_packet, DNS_RCODE_SERVFAIL)
-                    {
-                        let _ = tun.push_outbound(reply).await;
-                    }
-                    return TunPacketOutcome::Continue {
-                        tcp_stack_dirty: false,
-                    };
-                };
-                udp_tasks.spawn(dns_proxy::bridge_dns_outbound_udp_query(
-                    outbound,
-                    decision,
-                    client_target,
-                    udp_packet.detached(),
-                    context.clone(),
-                    shutdown,
-                    global_permit,
-                    dns_permit,
-                ));
-                return TunPacketOutcome::Continue {
-                    tcp_stack_dirty: false,
-                };
-            }
-            DnsUdpAction::Pass => {}
         }
-        let admission_key = UdpFlowKey::new(udp_packet.client, udp_packet.target);
         handle_udp_packet(
             udp_packet,
             packet,
@@ -1918,40 +1847,6 @@ impl TunRuntimeContext {
             ..xray_config::RouteContext::inbound(self.inbound_tag.as_deref())
         }
     }
-
-    fn selected_dns_outbound(
-        &self,
-        endpoint: IpEndpoint,
-        network: RoutingNetwork,
-        client: Option<SocketAddr>,
-    ) -> Result<Option<(DnsOutbound, Target)>, crate::CoreError> {
-        let Some(target) = self.target_from_endpoint(endpoint, network) else {
-            return Ok(None);
-        };
-        self.outbound_router
-            .select_dns_outbound_for_route(&self.app_route(client), &target)
-            .map(|outbound| outbound.map(|outbound| (outbound, target)))
-    }
-
-    async fn selected_dns_outbound_with_resolver(
-        &self,
-        endpoint: IpEndpoint,
-        network: RoutingNetwork,
-        client: Option<SocketAddr>,
-    ) -> Result<Option<(DnsOutbound, Target)>, crate::CoreError> {
-        let Some(target) = self.target_from_endpoint(endpoint, network) else {
-            return Ok(None);
-        };
-        self.outbound_router
-            .select_dns_outbound_for_route_with_resolver(
-                &self.app_route(client),
-                &target,
-                &target,
-                self.dns_resolver.as_ref(),
-            )
-            .await
-            .map(|outbound| outbound.map(|outbound| (outbound, target)))
-    }
 }
 
 #[derive(Debug)]
@@ -2016,10 +1911,6 @@ enum TcpBridgeDestination {
         client_target: Target,
         plan: Arc<dns_proxy::DnsProxyPlan>,
     },
-    DnsOutbound {
-        client_target: Target,
-        outbound: DnsOutbound,
-    },
 }
 
 enum ReadyTcpFlow {
@@ -2066,10 +1957,6 @@ impl TcpBridgeDestination {
             Self::DnsProxy {
                 client_target: target,
                 ..
-            }
-            | Self::DnsOutbound {
-                client_target: target,
-                ..
             } => target,
         }
     }
@@ -2093,12 +1980,11 @@ impl TcpBridgeDestination {
                     dns_upstream: Some(upstream.clone()),
                 })
                 .collect(),
-            Self::DnsOutbound { .. } => Vec::new(),
         }
     }
 
     fn is_dns_proxy(&self) -> bool {
-        matches!(self, Self::DnsProxy { .. } | Self::DnsOutbound { .. })
+        matches!(self, Self::DnsProxy { .. })
     }
 }
 
@@ -2187,6 +2073,8 @@ struct UdpFlow {
     /// For a full-cone leg, the [`udp_cone_node`] of its outbound, which the
     /// port's other destinations to that outbound join; for a joined
     /// destination, that of its leg; else zero.
+    /// The flow selected a non-DNS outbound but its port also has a local DNS adapter.
+    local_dns: bool,
     cone_node: u64,
 }
 
@@ -2521,10 +2409,11 @@ impl UdpTunPacket {
     /// descriptor shares one read buffer with the packets around it (64 KiB
     /// on Darwin and Linux), and a payload kept past the packet's turn would
     /// keep all of it alive.
-    fn detached(self) -> Self {
+    fn detached(&self) -> Self {
         Self {
             payload: Bytes::copy_from_slice(&self.payload),
-            ..self
+            client: self.client,
+            target: self.target,
         }
     }
 }
@@ -2555,6 +2444,9 @@ enum StackEvent {
         source: IpEndpoint,
         payload: Bytes,
     },
+    /// Install local per-message DNS handling before passing a mixed flow to its outbound.
+    UdpLocalDns(Box<UdpLocalDns>),
+    UdpDnsBudgetDrop,
     UdpClosed {
         key: UdpFlowKey,
         generation: u64,
@@ -2566,6 +2458,22 @@ enum StackEvent {
     UdpForget {
         key: UdpFlowKey,
     },
+}
+
+struct UdpLocalDns {
+    key: UdpFlowKey,
+    generation: u64,
+    mode: TunDnsMode,
+    ingress: UdpIngress,
+    reply: oneshot::Sender<UdpIngress>,
+}
+
+impl std::fmt::Debug for UdpLocalDns {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("UdpLocalDns")
+            .field("key", &self.key)
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Debug)]
@@ -2701,52 +2609,32 @@ fn open_ready_tcp_flows(
             let Some(local_endpoint) = socket.local_endpoint() else {
                 return Some((*endpoint, ReadyTcpFlow::Closed));
             };
-            let client = socket.remote_endpoint().map(endpoint_socket_addr);
-            let dns_selection =
-                context.selected_dns_outbound(local_endpoint, RoutingNetwork::Tcp, client);
-            let ready = match dns_selection {
-                Err(_) => ReadyTcpFlow::Reject("TUN DNS outbound selection failed"),
-                Ok(dns_selection) => {
-                    let dns_outbound = dns_selection.as_ref().map(|(outbound, _)| outbound.clone());
-                    match dns_proxy::tcp_action(&context.dns_mode, local_endpoint, dns_outbound) {
-                        DnsTcpAction::Pass => context
-                            .restored_target_from_endpoint(local_endpoint, RoutingNetwork::Tcp)
-                            .map(TcpBridgeDestination::standard)
-                            .map(ReadyTcpFlow::Bridge)
-                            .unwrap_or(ReadyTcpFlow::Reject(
-                                "TUN TCP target mapping is unavailable",
-                            )),
-                        DnsTcpAction::Proxy(plan) => {
-                            match target_from_endpoint_with_network(
-                                local_endpoint,
-                                RoutingNetwork::Tcp,
-                            ) {
-                                Some(client_target) => {
-                                    ReadyTcpFlow::Bridge(TcpBridgeDestination::DnsProxy {
-                                        client_target,
-                                        plan,
-                                    })
-                                }
-                                None => ReadyTcpFlow::Reject("TUN DNS TCP target is invalid"),
-                            }
-                        }
-                        DnsTcpAction::Outbound(outbound) => {
-                            match dns_selection.map(|(_, target)| target) {
-                                Some(client_target) => {
-                                    ReadyTcpFlow::Bridge(TcpBridgeDestination::DnsOutbound {
-                                        client_target,
-                                        outbound,
-                                    })
-                                }
-                                None => ReadyTcpFlow::Reject("TUN DNS TCP target is invalid"),
-                            }
-                        }
-                        DnsTcpAction::FakeIp(mapper) => ReadyTcpFlow::FakeDns(mapper),
-                        DnsTcpAction::Reject => {
-                            ReadyTcpFlow::Reject("TUN DNS TCP proxy is unavailable")
-                        }
-                    }
-                }
+            let Some(raw) = target_from_endpoint_with_network(local_endpoint, RoutingNetwork::Tcp)
+            else {
+                return Some((*endpoint, ReadyTcpFlow::Reject("TUN TCP target is invalid")));
+            };
+            // A local DNS adapter can take the flow immediately only if routing
+            // cannot select a DNS handler, even after the client is sniffed.
+            let action = if context.dns_mode.handles_endpoint(local_endpoint)
+                && context
+                    .outbound_router
+                    .may_select_dns_outbound(context.inbound_tag.as_deref(), &raw)
+            {
+                DnsTcpAction::Pass
+            } else {
+                dns_proxy::tcp_action(&context.dns_mode, local_endpoint, None)
+            };
+            let ready = match action {
+                DnsTcpAction::Pass => ReadyTcpFlow::Bridge(TcpBridgeDestination::standard(
+                    context.dns_outbound_runtime.restore_client_target(&raw),
+                )),
+                DnsTcpAction::Proxy(plan) => ReadyTcpFlow::Bridge(TcpBridgeDestination::DnsProxy {
+                    client_target: raw,
+                    plan,
+                }),
+                DnsTcpAction::FakeIp(mapper) => ReadyTcpFlow::FakeDns(mapper),
+                DnsTcpAction::Reject => ReadyTcpFlow::Reject("TUN DNS TCP proxy is unavailable"),
+                DnsTcpAction::Outbound(_) => unreachable!("no DNS handler was passed"),
             };
             Some((*endpoint, ready))
         })
@@ -2885,34 +2773,6 @@ fn open_ready_tcp_flows(
                             shutdown.clone(),
                             pending_open,
                             dns_flow,
-                        ),
-                    )
-                }
-                TcpBridgeDestination::DnsOutbound {
-                    client_target,
-                    outbound,
-                } => {
-                    let TcpBridgePermits {
-                        pending_open,
-                        dns_flow,
-                    } = permits;
-                    spawn_admitted_tcp_bridge(
-                        bridge_tasks,
-                        &context,
-                        raw_tuple,
-                        shutdown.clone(),
-                        handle,
-                        generation,
-                        dns_proxy::bridge_dns_outbound_tcp_flow(
-                            handle,
-                            generation,
-                            client_target,
-                            outbound,
-                            context.clone(),
-                            from_stack,
-                            shutdown.clone(),
-                            Some(pending_open),
-                            dns_flow,
                             false,
                             VecDeque::new(),
                         ),
@@ -2939,6 +2799,7 @@ fn open_ready_tcp_flows(
                             shutdown.clone(),
                             permits,
                             client,
+                            endpoint,
                         ),
                     )
                 }
@@ -2958,6 +2819,8 @@ fn open_ready_tcp_flows(
                     from_stack,
                     shutdown.clone(),
                     permit,
+                    false,
+                    VecDeque::new(),
                 ),
             ),
         };
@@ -3191,6 +3054,8 @@ fn apply_or_delay_stack_event(
         &event,
         StackEvent::UdpDatagram { .. }
             | StackEvent::UdpClosed { .. }
+            | StackEvent::UdpLocalDns(_)
+            | StackEvent::UdpDnsBudgetDrop
             | StackEvent::UdpJoin(_)
             | StackEvent::UdpForget { .. }
     );
@@ -3295,6 +3160,42 @@ fn try_apply_stack_event(
                 key,
                 generation,
             );
+        }
+        StackEvent::UdpDnsBudgetDrop => flow_budget_state.record_udp_budget_drop(),
+        StackEvent::UdpLocalDns(request) => {
+            let UdpLocalDns {
+                key,
+                generation,
+                mode,
+                mut ingress,
+                reply,
+            } = *request;
+            if let Some(flow) = udp_flows
+                .get_mut(&key)
+                .filter(|flow| flow.generation == generation)
+            {
+                flow.local_dns = true;
+                // Datagrams queued while routing was pending must see the same adapter
+                // as subsequent packets. Only this loop writes to the counted queue.
+                ingress.retain_tun_payloads(&flow.to_remote, |payload| {
+                    let packet = UdpTunPacket {
+                        client: key.client.into_endpoint(),
+                        target: key.target.into_endpoint(),
+                        payload: payload.clone(),
+                    };
+                    match dns_proxy::udp_action(&mode, &packet, None) {
+                        DnsUdpAction::Pass => true,
+                        DnsUdpAction::Reply(reply) => {
+                            device.push_outbound(reply);
+                            false
+                        }
+                        _ => unreachable!(
+                            "only a local adapter that passed a datagram can reach the outbound"
+                        ),
+                    }
+                });
+                let _ = reply.send(ingress);
+            }
         }
         StackEvent::UdpJoin(request) => join_udp_flow(udp_flows, flow_budget_state, *request),
         StackEvent::UdpForget { key } => {
@@ -3843,6 +3744,7 @@ fn bridge_tcp_flow(
     shutdown: watch::Receiver<bool>,
     permits: TcpBridgePermits,
     client: Option<SocketAddr>,
+    endpoint: IpEndpoint,
 ) -> impl std::future::Future<Output = ()> + Send + 'static {
     serve_tcp_flow(open_tcp_flow(
         handle,
@@ -3853,6 +3755,7 @@ fn bridge_tcp_flow(
         shutdown,
         permits,
         client,
+        endpoint,
     ))
 }
 
@@ -3897,6 +3800,7 @@ async fn open_tcp_flow(
     mut shutdown: watch::Receiver<bool>,
     permits: TcpBridgePermits,
     client: Option<SocketAddr>,
+    endpoint: IpEndpoint,
 ) -> Option<OpenTcpFlow> {
     let mut client_already_opened = false;
     let mut initial_upload = VecDeque::new();
@@ -3955,85 +3859,112 @@ async fn open_tcp_flow(
         );
     }
 
-    if let TcpBridgeDestination::Standard {
-        restored,
-        route_target,
-    } = &destination
-    {
-        let client_target = &restored.target;
-        let route = xray_config::RouteContext {
-            protocol: protocol.map(crate::sniffing::SniffedProtocol::name),
-            attributes: attributes.as_ref(),
-            ..context.app_route(client)
-        };
-        let selected_dns_outbound = tokio::select! {
-            biased;
-            () = wait_for_tun_shutdown(&mut shutdown) => return None,
-            result = context
-                .outbound_router
-                .select_dns_outbound_for_route_with_resolver(
-                    &route,
-                    route_target.as_ref().unwrap_or(client_target),
-                    client_target,
-                    context.dns_resolver.as_ref(),
-                ) => result,
-        };
-        match selected_dns_outbound {
-            Ok(Some(outbound)) => {
-                let TcpBridgePermits {
-                    pending_open,
-                    dns_flow,
-                } = permits;
-                debug_assert!(dns_flow.is_none());
-                let dns_flow = match Arc::clone(&context.dns_tcp_flow_permits).try_acquire_owned() {
-                    Ok(permit) => permit,
-                    Err(_) => {
-                        record_tcp_target_rejection(
-                            &context,
-                            client_target,
-                            "TUN DNS TCP flow limit reached",
-                        );
-                        let mut close_guard =
-                            TcpBridgeCloseGuard::new(handle, generation, context.stack_tx.clone());
-                        close_guard.abort().await;
-                        return None;
-                    }
-                };
-                return Some(OpenTcpFlow::Dns(Box::pin(
-                    dns_proxy::bridge_dns_outbound_tcp_flow(
-                        handle,
-                        generation,
-                        client_target.clone(),
-                        outbound,
-                        context,
-                        from_stack,
-                        shutdown,
-                        Some(pending_open),
-                        Some(dns_flow),
-                        client_already_opened,
-                        initial_upload,
-                    ),
-                )));
-            }
-            Ok(None) => {}
+    let client_target = destination.client_target();
+    let TcpBridgeDestination::Standard { route_target, .. } = &destination else {
+        unreachable!("only ordinary TCP flows need a route after sniffing")
+    };
+    let route = xray_config::RouteContext {
+        protocol: protocol.map(crate::sniffing::SniffedProtocol::name),
+        attributes: attributes.as_ref(),
+        ..context.app_route(client)
+    };
+    let mut close_guard = TcpBridgeCloseGuard::new(handle, generation, context.stack_tx.clone());
+    let node = tokio::select! {
+        biased;
+        () = wait_for_tun_shutdown(&mut shutdown) => return None,
+        result = context.outbound_router.select_session_node_with_resolver(
+            &route, route_target.as_ref().unwrap_or(client_target), client_target,
+            context.dns_resolver.as_ref(),
+        ) => result,
+    };
+    let Ok(node) = node else {
+        record_tcp_target_rejection(&context, client_target, "TUN TCP outbound selection failed");
+        close_guard.abort().await;
+        return None;
+    };
+    let action = if context.outbound_router.graph().node(node)?.kind() == OutboundNodeKind::Dns {
+        match context.outbound_router.factory().cached_dns_outbound(node) {
+            Ok(outbound) => DnsTcpAction::Outbound(outbound),
             Err(_) => {
                 record_tcp_target_rejection(
                     &context,
                     client_target,
-                    "TUN DNS outbound selection failed",
+                    "TUN DNS TCP outbound is unavailable",
                 );
-                let mut close_guard =
-                    TcpBridgeCloseGuard::new(handle, generation, context.stack_tx.clone());
                 close_guard.abort().await;
                 return None;
             }
         }
-    }
+    } else {
+        dns_proxy::tcp_action(&context.dns_mode, endpoint, None)
+    };
     let TcpBridgePermits {
         pending_open,
-        dns_flow: dns_flow_permit,
+        dns_flow,
     } = permits;
-    let close_guard = TcpBridgeCloseGuard::new(handle, generation, context.stack_tx.clone());
+    debug_assert!(dns_flow.is_none());
+    if !matches!(action, DnsTcpAction::Pass) {
+        if matches!(action, DnsTcpAction::Reject) {
+            record_tcp_target_rejection(
+                &context,
+                client_target,
+                "TUN DNS TCP proxy is unavailable",
+            );
+            close_guard.abort().await;
+            return None;
+        }
+        let Ok(permit) = Arc::clone(&context.dns_tcp_flow_permits).try_acquire_owned() else {
+            record_tcp_target_rejection(&context, client_target, "TUN DNS TCP flow limit reached");
+            close_guard.abort().await;
+            return None;
+        };
+        // Each DNS bridge owns its close guard.
+        close_guard.armed = false;
+        let served: std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> = match action {
+            DnsTcpAction::Outbound(outbound) => Box::pin(dns_proxy::bridge_dns_outbound_tcp_flow(
+                handle,
+                generation,
+                client_target.clone(),
+                outbound,
+                context,
+                from_stack,
+                shutdown,
+                Some(pending_open),
+                Some(permit),
+                client_already_opened,
+                initial_upload,
+            )),
+            DnsTcpAction::Proxy(plan) => Box::pin(dns_proxy::bridge_raw_dns_tcp_flow(
+                handle,
+                generation,
+                target_from_endpoint_with_network(endpoint, RoutingNetwork::Tcp)?,
+                plan,
+                context,
+                from_stack,
+                shutdown,
+                pending_open,
+                Some(permit),
+                client_already_opened,
+                initial_upload,
+            )),
+            DnsTcpAction::FakeIp(mapper) => {
+                drop(pending_open);
+                Box::pin(dns_proxy::bridge_fake_ip_tcp_flow(
+                    handle,
+                    generation,
+                    mapper,
+                    context,
+                    from_stack,
+                    shutdown,
+                    permit,
+                    client_already_opened,
+                    initial_upload,
+                ))
+            }
+            DnsTcpAction::Pass | DnsTcpAction::Reject => unreachable!(),
+        };
+        return Some(OpenTcpFlow::Dns(served));
+    }
     open_tcp_bridge(
         handle,
         generation,
@@ -4042,7 +3973,7 @@ async fn open_tcp_flow(
         from_stack,
         shutdown,
         Some(pending_open),
-        dns_flow_permit,
+        None,
         close_guard,
         client_already_opened,
         true,
@@ -4050,8 +3981,7 @@ async fn open_tcp_flow(
         None,
         initial_upload,
         client.map(InboundSource::tcp),
-        protocol,
-        attributes,
+        Some(node),
     )
     .await
     .map(OpenTcpFlow::Bridge)
@@ -4204,7 +4134,6 @@ async fn bridge_preopened_dns_tcp_flow(
         initial_upload,
         None,
         None,
-        None,
     )
     .await;
 }
@@ -4342,8 +4271,7 @@ fn bridge_tcp_flow_inner(
     operation_timeout_override: Option<Duration>,
     initial_upload: VecDeque<StackToRemoteData>,
     source: Option<InboundSource>,
-    protocol: Option<crate::sniffing::SniffedProtocol>,
-    attributes: Option<xray_config::ContentAttributes>,
+    selected: Option<OutboundNodeId>,
 ) -> impl std::future::Future<Output = ()> + Send {
     // Boxed here: as arguments of the returned future these would stay in
     // it, moved out of and empty, for as long as the flow lives.
@@ -4363,8 +4291,7 @@ fn bridge_tcp_flow_inner(
         operation_timeout_override,
         initial_upload,
         source,
-        protocol,
-        attributes,
+        selected,
     ));
     async move {
         // The box ends with this statement.
@@ -4398,8 +4325,7 @@ async fn open_tcp_bridge(
     operation_timeout_override: Option<Duration>,
     mut initial_upload: VecDeque<StackToRemoteData>,
     source: Option<InboundSource>,
-    protocol: Option<crate::sniffing::SniffedProtocol>,
-    attributes: Option<xray_config::ContentAttributes>,
+    mut selected: Option<OutboundNodeId>,
 ) -> Option<OpenTcpBridge> {
     let collect_tcp_timings = context.tun_runtime_options.collect_tcp_timings;
     let tcp_timing_start = collect_tcp_timings.then(StdInstant::now);
@@ -4424,16 +4350,6 @@ async fn open_tcp_bridge(
             .or(context.inbound_tag.as_deref());
         // A query sent on to a configured DNS server is the built-in DNS's
         // own, with no app behind it.
-        let route = xray_config::RouteContext {
-            source: source
-                .filter(|_| dns_upstream.is_none())
-                .map(|source| source.addr),
-            protocol: protocol
-                .filter(|_| dns_upstream.is_none())
-                .map(crate::sniffing::SniffedProtocol::name),
-            attributes: attributes.as_ref().filter(|_| dns_upstream.is_none()),
-            ..xray_config::RouteContext::inbound(routing_inbound_tag)
-        };
         let candidate_deadline = dns_deadline.map(|total_deadline| {
             let now = TokioInstant::now();
             let remaining = total_deadline.saturating_duration_since(now);
@@ -4447,7 +4363,13 @@ async fn open_tcp_bridge(
             last_failure = Some(("DNS TCP proxy deadline elapsed".to_owned(), None));
             break;
         }
-        let outbound_result = if dns_upstream
+        let outbound_result = if let Some(node) = selected.take() {
+            context
+                .outbound_router
+                .tcp_session_outbound_for_node(node, true)
+                .map(|selected| (selected.outbound, selected.tag, Some(node)))
+                .map_err(|error| error.to_string())
+        } else if dns_upstream
             .as_ref()
             .is_some_and(dns_proxy::DnsProxyUpstream::is_local)
         {
@@ -4457,51 +4379,22 @@ async fn open_tcp_bridge(
                 None,
             ))
         } else {
-            tokio::select! {
-                biased;
-                () = wait_for_tun_shutdown(&mut shutdown) => return None,
-                result = async {
-                    let select = async {
-                        if is_dns_proxy {
-                            context
-                                .outbound_router
-                                .select_tcp_outbound_for_session_with_tag(
-                                    &route,
-                                    &dial_target,
-                                    true,
-                                )
-                                .map(|selection| {
-                                    (
-                                        TcpSessionOutbound::Transport(selection.outbound),
-                                        selection.tag,
-                                        Some(selection.node),
-                                    )
-                                })
-                        } else {
-                            context.outbound_router
-                                .select_tcp_session_outbound_with_tag_and_resolver(
-                                    &route,
-                                    route_target.as_ref().unwrap_or(&dial_target),
-                                    &dial_target,
-                                    true,
-                                    context.dns_resolver.as_ref(),
-                                )
-                                .await
-                                .map(|selection| {
-                                    (selection.outbound, selection.tag, Some(selection.node))
-                                })
-                        }
-                    };
-                    if let Some(remaining) = selection_remaining {
-                        tokio::time::timeout(remaining, select)
-                            .await
-                            .map_err(|_| "DNS TCP route selection timed out".to_owned())?
-                            .map_err(|error| error.to_string())
-                    } else {
-                        select.await.map_err(|error| error.to_string())
-                    }
-                } => result,
-            }
+            debug_assert!(is_dns_proxy);
+            context
+                .outbound_router
+                .select_tcp_outbound_for_session_with_tag(
+                    &xray_config::RouteContext::inbound(routing_inbound_tag),
+                    &dial_target,
+                    true,
+                )
+                .map(|selection| {
+                    (
+                        TcpSessionOutbound::Transport(selection.outbound),
+                        selection.tag,
+                        Some(selection.node),
+                    )
+                })
+                .map_err(|error| error.to_string())
         };
         let (outbound, outbound_tag, outbound_node) = match outbound_result {
             Ok((TcpSessionOutbound::Transport(outbound), tag, node)) => (outbound, tag, node),
@@ -5681,6 +5574,7 @@ where
     flows.insert(
         key,
         UdpFlow {
+            local_dns: false,
             to_remote,
             queued: flow_budget_state.udp_queued_bytes_for_new_flow(),
             generation,
@@ -5777,7 +5671,7 @@ async fn bridge_udp_flow(
     generation: u64,
     target: Target,
     provenance: FakeIpTargetProvenance,
-    first_packet: Bytes,
+    mut first_packet: Bytes,
     mut context: TunRuntimeContext,
     mut from_stack: UdpIngress,
     mut shutdown: watch::Receiver<bool>,
@@ -5806,32 +5700,108 @@ async fn bridge_udp_flow(
             .map(crate::sniffing::SniffedProtocol::name),
         ..xray_config::RouteContext::inbound(context.inbound_tag.as_deref())
     };
-    let selected = match context
+    let node = match context
         .outbound_router
-        .select_udp_session_outbound_with_tag_and_resolver(
+        .select_session_node_with_resolver(
             &route,
             &route_target,
             &dial_target,
-            true,
             context.dns_resolver.as_ref(),
         )
         .await
     {
-        Ok(outbound) => outbound,
+        Ok(node) => node,
         Err(_) => {
-            if context.runtime_logger.is_enabled() {
-                crate::debug_log::log_access_rejected(
-                    &context.runtime_logger,
-                    "tun",
-                    &route_target,
-                    "udp outbound selection failed",
-                );
-            }
+            crate::debug_log::log_access_rejected(
+                &context.runtime_logger,
+                "tun",
+                &route_target,
+                "udp outbound selection failed",
+            );
             context.tun.record_udp_open_error();
             return;
         }
     };
-
+    let leaf = context
+        .outbound_router
+        .graph()
+        .node(node)
+        .expect("routed outbound node");
+    let dns = if leaf.kind() == OutboundNodeKind::Dns {
+        match context.outbound_router.factory().cached_dns_outbound(node) {
+            Ok(outbound) => Some(outbound),
+            Err(_) => {
+                context.tun.record_udp_open_error();
+                return;
+            }
+        }
+    } else {
+        None
+    };
+    let connection = context.connection_registry.register(
+        context.inbound_tag.clone(),
+        leaf.tag().map(str::to_owned),
+        dial_target.clone(),
+    );
+    let mut connection_close = connection.close_receiver();
+    if dns.is_some() || dial_target.port != 443 {
+        first_packet = Bytes::new();
+    }
+    if dns.is_some() && context.runtime_logger.is_enabled() {
+        crate::debug_log::log_route_decision(
+            &context.runtime_logger,
+            crate::debug_log::RouteDecisionLog {
+                inbound_tag: context.inbound_tag.as_deref(),
+                network: target.network,
+                original_target: &target,
+                sniffed_protocol,
+                route_target: &route_target,
+                dial_target: &dial_target,
+                selected_outbound: leaf.tag().unwrap_or("dns"),
+            },
+        );
+    }
+    let (first_payload, from_stack) = if dns.is_some()
+        || context
+            .dns_mode
+            .handles_endpoint(key.target.into_endpoint())
+    {
+        let passed = Box::pin(serve_udp_dns_flow(
+            key,
+            generation,
+            &dial_target,
+            dns.as_ref(),
+            &context,
+            from_stack,
+            &mut shutdown,
+            first_payload,
+            &connection,
+            &mut connection_close,
+        ))
+        .await;
+        let Some((payload, ingress)) = passed else {
+            return;
+        };
+        (payload, ingress)
+    } else {
+        (first_payload, from_stack)
+    };
+    let selected = match context
+        .outbound_router
+        .udp_session_outbound_for_node(node, true)
+    {
+        Ok(selected) => selected,
+        Err(error) => {
+            context.tun.record_udp_open_error();
+            crate::debug_log::log_access_rejected(
+                &context.runtime_logger,
+                "tun",
+                &route_target,
+                error,
+            );
+            return;
+        }
+    };
     if context.runtime_logger.is_enabled() {
         let selected_outbound =
             selected
@@ -5858,36 +5828,9 @@ async fn bridge_udp_flow(
         );
     }
 
-    let connection = context.connection_registry.register(
-        context.inbound_tag.clone(),
-        selected.tag.clone(),
-        dial_target.clone(),
-    );
-    let connection_close = connection.close_receiver();
     let outbound = match selected.outbound {
         UdpSessionOutbound::Transport(outbound) => outbound,
-        UdpSessionOutbound::Dns(outbound) => {
-            drop(first_packet);
-            let Ok(dns_permit) = Arc::clone(&context.dns_udp_task_permits).try_acquire_owned()
-            else {
-                return;
-            };
-            bridge_udp_dns_outbound_flow(
-                key,
-                generation,
-                dial_target,
-                outbound,
-                context,
-                from_stack,
-                shutdown,
-                first_payload,
-                dns_permit,
-                connection,
-                connection_close,
-            )
-            .await;
-            return;
-        }
+        UdpSessionOutbound::Dns(_) => unreachable!("the DNS handler consumed its flow"),
         UdpSessionOutbound::Blackhole(blackhole) => {
             if context.runtime_logger.is_enabled() {
                 crate::debug_log::log_access_accepted(
@@ -6024,97 +5967,181 @@ async fn bridge_udp_flow(
     }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "TUN DNS UDP flow owns flow identity, routing, shutdown, and admission"
-)]
-async fn bridge_udp_dns_outbound_flow(
-    key: UdpFlowKey,
-    generation: u64,
-    routed_target: Target,
-    outbound: DnsOutbound,
-    context: TunRuntimeContext,
-    mut from_stack: UdpIngress,
-    mut shutdown: watch::Receiver<bool>,
-    first_payload: Bytes,
-    _dns_permit: OwnedSemaphorePermit,
-    connection: ConnectionLease,
-    mut connection_close: watch::Receiver<bool>,
-) {
-    let client = key.client.into_endpoint();
-    let response_source = key.target.into_endpoint();
-    let path_payload_cap = dns_proxy::dns_udp_path_payload_cap(context.tun.mtu(), response_source);
-    let idle_timeout = UDP_IDLE_TIMEOUT.min(outbound.conn_idle_timeout());
-    let mut pending_payload = Some(first_payload);
-    let traffic = connection.traffic();
-    connection.mark_active();
+struct DnsUdpDispatch {
+    closed: bool,
+    budget_drop: bool,
+}
 
+async fn dispatch_dns_udp(
+    action: DnsUdpAction,
+    packet: &UdpTunPacket,
+    routed: Option<(&Target, &ConnectionLease)>,
+    context: &TunRuntimeContext,
+    shutdown: &watch::Receiver<bool>,
+    tasks: &mut JoinSet<()>,
+) -> DnsUdpDispatch {
+    let mut result = DnsUdpDispatch {
+        closed: false,
+        budget_drop: false,
+    };
+    let reply = match action {
+        DnsUdpAction::Pass => unreachable!("ordinary datagrams go to the flow relay"),
+        DnsUdpAction::Drop => None,
+        DnsUdpAction::Reply(reply) => Some(reply),
+        DnsUdpAction::Proxy(_) | DnsUdpAction::Outbound { .. } => {
+            if let Some((dns, global)) = try_acquire_dns_udp_task_permits(
+                &context.dns_udp_task_permits,
+                &context.udp_task_permits,
+            ) {
+                let packet = packet.detached();
+                match action {
+                    DnsUdpAction::Proxy(plan) => tasks.spawn(dns_proxy::bridge_udp_query(
+                        plan,
+                        packet,
+                        context.clone(),
+                        shutdown.clone(),
+                        global,
+                        dns,
+                    )),
+                    DnsUdpAction::Outbound { outbound, decision } => {
+                        let (client_target, connection) = routed.expect("selected DNS target");
+                        tasks.spawn(dns_proxy::bridge_dns_outbound_udp_query(
+                            outbound,
+                            decision,
+                            client_target.clone(),
+                            connection.traffic(),
+                            packet,
+                            context.clone(),
+                            shutdown.clone(),
+                            global,
+                            dns,
+                        ))
+                    }
+                    _ => unreachable!(),
+                };
+                None
+            } else {
+                result.budget_drop = true;
+                dns_proxy::dns_error_reply_packet(packet, DNS_RCODE_SERVFAIL)
+            }
+        }
+    };
+    if let Some(reply) = reply {
+        if let Some((_, connection)) = routed {
+            // The local reply includes the IP and UDP headers.
+            let payload_len = dns_proxy::dns_udp_path_payload_cap(reply.len(), packet.target);
+            connection.traffic().record_downlink(payload_len as u64);
+        }
+        result.closed = matches!(
+            context.tun.push_outbound(reply).await,
+            Err(TunError::QueueClosed)
+        );
+    }
+    result
+}
+
+/// A pending query is activity. Start the idle interval when the last
+/// query completes and drain queued input before closing an idle flow.
+async fn next_udp_dns_payload(
+    ingress: &mut UdpIngress,
+    queries: &mut JoinSet<()>,
+    idle: Duration,
+    shutdown: &mut watch::Receiver<bool>,
+    close: &mut watch::Receiver<bool>,
+) -> Option<Bytes> {
     loop {
-        let payload = match pending_payload.take() {
-            Some(payload) => payload,
-            None => {
-                tokio::select! {
-                    biased;
-                    () = wait_for_connection_close(&mut connection_close) => break,
-                    changed = shutdown.changed() => {
-                        if changed.is_err() || *shutdown.borrow() {
-                            break;
-                        }
-                        continue;
-                    }
-                    () = sleep(idle_timeout) => break,
-                    payload = from_stack.recv() => {
-                        let Some(payload) = payload else {
-                            break;
-                        };
-                        payload
-                    }
-                }
-            }
-        };
-
-        let payload_len = payload.len();
-        let outcome = tokio::select! {
+        tokio::select! {
             biased;
-            () = wait_for_connection_close(&mut connection_close) => break,
-            changed = shutdown.changed() => {
-                if changed.is_err() || *shutdown.borrow() {
-                    break;
-                }
-                continue;
-            }
-            outcome = context.dns_outbound_runtime.execute_message(
-                &outbound,
-                &routed_target,
-                payload,
-                crate::dns_outbound_runtime::DnsClientTransport::Udp { path_payload_cap },
-            ) => outcome,
-        };
-        traffic.record_uplink(payload_len as u64);
-        let crate::dns_outbound_runtime::DnsMessageOutcome::Reply(response) = outcome else {
-            continue;
-        };
-        traffic.record_downlink(response.len() as u64);
-        let sent = tokio::select! {
-            biased;
-            () = wait_for_connection_close(&mut connection_close) => false,
-            changed = shutdown.changed() => changed.is_ok() && !*shutdown.borrow(),
-            sent = context.stack_tx.send(StackEvent::UdpDatagram {
-                client,
-                source: response_source,
-                payload: response,
-            }) => sent.is_ok(),
-        };
-        if !sent {
-            break;
+            () = wait_for_connection_close(close) => return None,
+            () = wait_for_tun_shutdown(shutdown) => return None,
+            _ = queries.join_next(), if !queries.is_empty() => continue,
+            payload = ingress.recv() => return payload,
+            () = sleep(idle), if queries.is_empty() => return None,
         }
     }
+}
 
-    let _ = context
-        .stack_tx
-        .send(StackEvent::UdpClosed { key, generation })
+/// Serves locally handled datagrams with the flow's single routing decision.
+/// Raw and outbound queries retain their runtime-wide per-query limits and may
+/// complete independently. A passing datagram starts the already selected relay.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a DNS flow owns its ingress and cancellation state"
+)]
+async fn serve_udp_dns_flow(
+    key: UdpFlowKey,
+    generation: u64,
+    target: &Target,
+    outbound: Option<&DnsOutbound>,
+    context: &TunRuntimeContext,
+    mut ingress: UdpIngress,
+    shutdown: &mut watch::Receiver<bool>,
+    first: Bytes,
+    connection: &ConnectionLease,
+    close: &mut watch::Receiver<bool>,
+) -> Option<(Bytes, UdpIngress)> {
+    let mut next = Some(first);
+    let mut queries = JoinSet::new();
+    let idle = outbound.map_or(UDP_IDLE_TIMEOUT, |outbound| {
+        UDP_IDLE_TIMEOUT.min(outbound.conn_idle_timeout())
+    });
+    loop {
+        let payload = if let Some(payload) = next.take() {
+            payload
+        } else {
+            next_udp_dns_payload(&mut ingress, &mut queries, idle, shutdown, close).await?
+        };
+        let packet = UdpTunPacket {
+            client: key.client.into_endpoint(),
+            target: key.target.into_endpoint(),
+            payload,
+        };
+        let action = dns_proxy::udp_action(&context.dns_mode, &packet, outbound.cloned());
+        if matches!(action, DnsUdpAction::Pass) {
+            // A non-anchor native FakeIP adapter can answer A/AAAA and pass TXT
+            // on the same socket. Install its filter before joining a full-cone leg.
+            let (reply, installed) = oneshot::channel();
+            if context
+                .stack_tx
+                .send(StackEvent::UdpLocalDns(Box::new(UdpLocalDns {
+                    key,
+                    generation,
+                    mode: context.dns_mode.clone(),
+                    ingress,
+                    reply,
+                })))
+                .await
+                .is_err()
+            {
+                return None;
+            }
+            let Ok(ingress) = installed.await else {
+                return None;
+            };
+            return Some((packet.payload, ingress));
+        }
+        if outbound.is_some() {
+            connection.mark_active();
+            connection
+                .traffic()
+                .record_uplink(packet.payload.len() as u64);
+        }
+        let result = dispatch_dns_udp(
+            action,
+            &packet,
+            outbound.map(|_| (target, connection)),
+            context,
+            shutdown,
+            &mut queries,
+        )
         .await;
-    connection.finish();
+        if result.budget_drop {
+            let _ = context.stack_tx.send(StackEvent::UdpDnsBudgetDrop).await;
+        }
+        if result.closed {
+            return None;
+        }
+    }
 }
 
 async fn read_first_tun_udp_payload(
@@ -8948,6 +8975,33 @@ mod tests {
         assert!(!tcp_listener_capacity_available(policy, 128, 0));
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn udp_dns_idle_starts_after_the_last_query_and_yields_to_queued_input() {
+        let (tx, rx) = mpsc::channel::<Bytes>(1);
+        let mut ingress = UdpIngress::from(rx);
+        let (_shutdown_tx, mut shutdown) = watch::channel(false);
+        let (_close_tx, mut close) = watch::channel(false);
+        let idle = Duration::from_secs(1);
+        let mut queries = JoinSet::new();
+        let start = TokioInstant::now();
+        queries.spawn(sleep(idle));
+        assert_eq!(
+            next_udp_dns_payload(&mut ingress, &mut queries, idle, &mut shutdown, &mut close).await,
+            None
+        );
+        assert!(start.elapsed() >= idle * 2);
+        assert!(queries.is_empty());
+
+        let next =
+            next_udp_dns_payload(&mut ingress, &mut queries, idle, &mut shutdown, &mut close);
+        tokio::pin!(next);
+        assert!(futures_util::poll!(&mut next).is_pending());
+        tokio::time::advance(idle + Duration::from_millis(10)).await;
+        let packet = Bytes::from_static(b"queued");
+        tx.try_send(packet.clone()).unwrap();
+        assert_eq!(next.await, Some(packet));
+    }
+
     #[test]
     fn dns_udp_task_limit_reserves_capacity_for_ordinary_udp_flows() {
         assert_eq!(dns_udp_task_limit(0), 0);
@@ -8999,6 +9053,7 @@ mod tests {
         flows.insert(
             key,
             UdpFlow {
+                local_dns: false,
                 to_remote,
                 queued: Arc::new(QueuedBytes::new(Arc::default())),
                 generation: last_used_sequence,
@@ -9209,6 +9264,7 @@ mod tests {
         flows.insert(
             oldest_key,
             UdpFlow {
+                local_dns: false,
                 to_remote,
                 queued: Arc::new(QueuedBytes::new(Arc::default())),
                 generation: 1,
@@ -9242,6 +9298,7 @@ mod tests {
         flows.insert(
             key,
             UdpFlow {
+                local_dns: false,
                 to_remote,
                 queued: Arc::new(QueuedBytes::new(Arc::default())),
                 generation,

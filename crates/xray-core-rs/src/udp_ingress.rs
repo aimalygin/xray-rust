@@ -232,6 +232,26 @@ impl UdpIngress {
         }
     }
 
+    /// Filters the queue of a TUN destination before a relay takes it. The
+    /// caller owns the only producer while this runs. Rotate the original
+    /// counted items to preserve ordering, capacity, and their byte charges.
+    pub(crate) fn retain_tun_payloads(
+        &mut self,
+        tx: &mpsc::Sender<QueuedDatagram>,
+        mut keep: impl FnMut(&Bytes) -> bool,
+    ) {
+        self.replay.retain(&mut keep);
+        let DatagramQueue::Counted(rx) = &mut self.rx else {
+            unreachable!("TUN destinations have counted queues")
+        };
+        for _ in 0..rx.len() {
+            let datagram = rx.try_recv().expect("queued TUN datagram");
+            if keep(&datagram.payload) {
+                tx.try_send(datagram).expect("space freed by dequeue");
+            }
+        }
+    }
+
     /// Takes every datagram already here, in order, without waiting: what a
     /// flow holds when it joins a full-cone leg.
     pub(crate) fn drain_ready(&mut self, mut take: impl FnMut(Bytes)) {

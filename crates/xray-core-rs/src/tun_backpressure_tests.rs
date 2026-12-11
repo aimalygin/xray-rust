@@ -571,6 +571,7 @@ fn test_udp_flow(
     );
     let (to_remote, from_stack) = mpsc::channel(UDP_BRIDGE_CHANNEL_DEPTH);
     let flow = UdpFlow {
+        local_dns: false,
         to_remote,
         queued: budget.udp_queued_bytes_for_new_flow(),
         generation: 7,
