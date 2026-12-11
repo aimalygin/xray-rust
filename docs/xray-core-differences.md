@@ -1407,8 +1407,11 @@ Deliberate differences:
   request the server did not process; Xray-core's DoQ client reports the
   error.
 - A query that a kept connection leaves unanswered for 2 seconds takes it
-  out of the pool and goes on a fresh connection as well; whichever answers
-  first is its answer. A kept connection can die without a word, as when a
+  out of the pool and goes on a fresh connection as well. The first valid
+  reply wins, including NODATA and NXDOMAIN. For a standard lookup an
+  error, truncated reply or malformed response leaves the other attempt
+  running within the original deadline.
+  A kept connection can die without a word, as when a
   phone slept through its server's idle timeout while the clocks that would
   retire it stood still, and its first query would otherwise wait out its
   deadline and fail. A query given up after 2 seconds without a response

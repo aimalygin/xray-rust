@@ -4586,9 +4586,13 @@ dropped when a query fails on it, when the server closes it, after 300 seconds
 without a query for DoH (with Xray-core's 45-second PING while nothing is
 read) and 30 seconds for DoQ, and when the host reports an OS network change
 with `rebind_quic`; the next query dials a new one. A query that a kept
-connection drops before answering goes once more on a fresh one, and one it
-leaves unanswered for 2 seconds goes on a fresh one as well, the first answer
-taken. A Core keeps at most 8 connections of each kind and closes the least
+connection drops before answering goes once more on a fresh one. After 2
+seconds without a reply, the query also runs on a fresh connection. For a
+standard lookup the first valid answer wins, including an empty answer or
+NXDOMAIN. A malformed reply or transport error leaves the other attempt
+running until the original deadline. A truncated reply or server error can
+still be returned if the other attempt fails.
+A Core keeps at most 8 connections of each kind and closes the least
 recently used to make room; first queries at the same time wait for one dial.
 The differences from Xray-core are listed in
 [xray-core-differences.md](xray-core-differences.md#dns-over-https-and-quic-connection-reuse).
