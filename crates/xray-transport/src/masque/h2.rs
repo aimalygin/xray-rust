@@ -136,25 +136,17 @@ async fn open(
     let mut builder = Request::builder().method(Method::CONNECT);
     // Cloudflare's tunnel is a plain CONNECT to the authority with a port,
     // named by its header instead of `:protocol`, without Capsule-Protocol.
-    let fields = if warp {
+    if warp {
         builder = builder.uri(warp_authority(&authority));
-        h2_request_fields(
-            &config.request,
-            &[
-                ("Cf-Connect-Proto", "cf-connect-ip"),
-                ("Pq-Enabled", "false"),
-            ],
-        )
     } else {
         builder = builder
             .uri(format!("https://{authority}{}", config.request.path))
             .extension(h2::ext::Protocol::from_static(CONNECT_IP));
-        h2_request_fields(&config.request, &[("Capsule-Protocol", "?1")])
-    };
+    }
     // The value as bytes, not as a `String`: since `http` 1.6.0 the string
     // conversions take ASCII only, and Go's HTTP/2 client sends any byte
     // above 0x7f. See `resolve_user_agent` in `stream::grpc::config`.
-    for (name, value) in fields {
+    for (name, value) in h2_request_fields(&config.request, warp) {
         builder = builder.header(name, value.into_bytes());
     }
     let request = builder.body(()).map_err(|error| {
