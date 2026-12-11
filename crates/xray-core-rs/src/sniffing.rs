@@ -275,7 +275,7 @@ fn tls_record(payload: &[u8]) -> TlsRecord {
     if payload.len() < 5 {
         return TlsRecord::Partial;
     }
-    if payload[0] != 0x16 || payload[1] != 3 {
+    if payload[0] != 0x16 || payload[1] != 3 || !(1..=4).contains(&payload[2]) {
         return TlsRecord::NotTls;
     }
     let length = usize::from(u16::from_be_bytes([payload[3], payload[4]]));
@@ -591,6 +591,9 @@ fn xray_address_is_empty(host: &str) -> bool {
 
 fn sniff_tls_client_hello_sni(payload: &[u8]) -> Option<String> {
     if payload.len() < 9 || payload[0] != 22 {
+        return None;
+    }
+    if !matches!(payload.get(9..11), Some([3, 1..=4])) {
         return None;
     }
     let record_len = read_u16(payload, 3)? as usize;
@@ -1561,6 +1564,27 @@ mod tests {
             TargetAddr::Domain("routed.example".to_owned())
         );
         assert_eq!(sniffed.protocol, SniffingDestination::Http);
+    }
+
+    #[test]
+    fn tls_sniffing_checks_record_and_hello_versions() {
+        for offset in [1, 9] {
+            for minor in 0..=5 {
+                let mut record = tls_client_hello_with_sni("tls.example");
+                record[offset + 1] = minor;
+                assert_eq!(
+                    sniff_tcp_target(&sniffing_config(true), &original_ip_target(), &record)
+                        .is_some(),
+                    (1..=4).contains(&minor),
+                    "version 3.{minor} at byte {offset}",
+                );
+            }
+            let mut record = tls_client_hello_with_sni("tls.example");
+            record[offset] = 4;
+            assert!(
+                sniff_tcp_target(&sniffing_config(true), &original_ip_target(), &record).is_none()
+            );
+        }
     }
 
     #[test]
