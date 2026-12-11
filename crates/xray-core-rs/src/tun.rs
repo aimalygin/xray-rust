@@ -6521,22 +6521,36 @@ async fn bridge_udp_freedom_flow_loop<T>(
     let first_sent = tokio::select! {
         biased;
         () = wait_for_connection_close(&mut connection_close) => return,
-        result = socket.send_to(&first_payload, target_addr) => result,
+        result = async {
+            #[cfg(test)]
+            if let Some(error) = backpressure_tests::take_freedom_udp_first_send_error() {
+                return Err(error.await.expect("test supplies the first send error"));
+            }
+            socket.send_to(&first_payload, target_addr).await
+        } => result,
     };
-    if first_sent.is_err() {
-        context.tun.record_udp_remote_write_error();
-        let _ = context
-            .stack_tx
-            .send(StackEvent::UdpClosed { key, generation })
-            .await;
-        return;
+    match first_sent {
+        Ok(_) => {
+            context.tun.record_udp_remote_written(first_payload_len);
+            traffic.record_uplink(first_payload_len as u64);
+            timing.record_written(first_payload_len);
+        }
+        Err(error) => {
+            context.tun.record_udp_remote_write_error();
+            // Socket pressure drops the first datagram too, including when
+            // other destinations have already joined this leg.
+            if error.raw_os_error() != Some(libc::ENOBUFS) {
+                let _ = context
+                    .stack_tx
+                    .send(StackEvent::UdpClosed { key, generation })
+                    .await;
+                return;
+            }
+        }
     }
-    context.tun.record_udp_remote_written(first_payload_len);
-    traffic.record_uplink(first_payload_len as u64);
-    timing.record_written(first_payload_len);
 
     let mut idle_at = TokioInstant::now() + UDP_IDLE_TIMEOUT;
-    let mut rearm_idle = true;
+    let mut rearm_idle = false;
     loop {
         // Every turn re-arms the idle timer, as it always did, but one
         // that only dropped a datagram a full-cone leg could not send.
