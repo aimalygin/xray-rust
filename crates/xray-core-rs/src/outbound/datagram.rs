@@ -382,14 +382,14 @@ where
             item = input.recv_tagged() => {
                 let Some(item) = item else { break; };
                 match item {
-                    Ingress::Own(payload) | Ingress::To(_, payload)
+                    Ingress::Own(payload) | Ingress::To(_, _, payload)
                         if payload.is_empty() && (several || drop_empty_before_join) =>
                     {
                         continue;
                     },
                     Ingress::Own(payload) => send(target, None, &payload, &mut oversize).await?,
                     // A joined destination is dialed at the app's own address.
-                    Ingress::To(original, payload) => {
+                    Ingress::To(original, _, payload) => {
                         several = true;
                         let to = Target::new(
                             RoutingTargetAddr::Ip(original.ip()),
@@ -440,7 +440,9 @@ mod tests {
         for item in items {
             let packet = match item {
                 Ingress::Own(payload) => QueuedDatagram::new(payload, counted.clone()),
-                Ingress::To(addr, payload) => QueuedDatagram::to(addr, &payload, counted.clone()),
+                Ingress::To(addr, generation, payload) => {
+                    QueuedDatagram::to(addr, generation, &payload, counted.clone())
+                }
             };
             tx.try_send(packet).unwrap();
         }
@@ -497,8 +499,8 @@ mod tests {
         let (session, peer) = xudp(&owner);
         let input = ingress([
             Ingress::Own(Bytes::new()),
-            Ingress::To(joined, Bytes::new()),
-            Ingress::To(joined, Bytes::from_static(b"joined")),
+            Ingress::To(joined, 1, Bytes::new()),
+            Ingress::To(joined, 1, Bytes::from_static(b"joined")),
             Ingress::Own(Bytes::from_static(b"owner")),
         ]);
         let (result, wire) = relay_and_read(session, peer, &owner, Bytes::new(), input, true).await;

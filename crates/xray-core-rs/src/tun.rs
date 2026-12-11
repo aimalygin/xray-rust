@@ -2426,14 +2426,22 @@ fn udp_session_cone_node(
 }
 
 /// Tells the TUN loop that a full-cone leg of `client` no longer keeps the
-/// joined destination `original`, so the next datagram to it is routed
-/// again. A full event queue leaves the destination until the leg ends.
-fn forget_udp_destination(context: &TunRuntimeContext, client: EndpointKey, original: SocketAddr) {
+/// joined destination `original` of `generation`, so the next datagram to it
+/// is routed again. A destination registered again under another generation,
+/// including one that rejoined this same leg, is left in place. A full event
+/// queue leaves the destination until the leg ends.
+fn forget_udp_destination(
+    context: &TunRuntimeContext,
+    client: EndpointKey,
+    original: SocketAddr,
+    generation: u64,
+) {
     let _ = context.stack_tx.try_send(StackEvent::UdpForget {
         key: UdpFlowKey {
             client,
             target: original.into(),
         },
+        generation,
     });
 }
 
@@ -2564,9 +2572,12 @@ enum StackEvent {
     /// A flow routed to a full-cone outbound asks to join the port's leg
     /// to it; see [`join_udp_flow`].
     UdpJoin(Box<UdpJoinRequest>),
-    /// A full-cone leg no longer keeps the joined destination `key`.
+    /// A full-cone leg no longer keeps the joined destination `key` of this
+    /// generation: the one stored with the datagram that failed. A later
+    /// registration of the same key keeps its place and its connection.
     UdpForget {
         key: UdpFlowKey,
+        generation: u64,
     },
 }
 
@@ -2601,7 +2612,8 @@ enum UdpJoinReply {
 /// Joins the flow `request` names to its client port's full-cone leg to
 /// the same outbound, or makes it that leg when the port has none. The
 /// joining flow keeps its key and generation, marked joined, and from here
-/// on queues its datagrams, each behind its address, into the leg's queue.
+/// on queues its datagrams, each behind its address and that generation,
+/// into the leg's queue.
 fn join_udp_flow(
     flows: &mut HashMap<UdpFlowKey, UdpFlow>,
     budget: &mut FlowBudgetState,
@@ -2646,18 +2658,26 @@ fn join_udp_flow(
         return;
     };
     // The datagram in hand, then those queued, go to the leg's queue in the
-    // order the app sent them, under the room rule of every datagram, before
-    // the loop forwards the destination's next datagram there.
+    // order the app sent them, before the loop forwards the destination's
+    // next datagram there. The room rule counts the address, the generation
+    // and the payload, which are the bytes the queue holds. The generation
+    // is the one stored on the joined flow, including [`UDP_JOINED`].
     let UdpJoining {
         connection,
         first_payload,
         mut from_stack,
     } = joining;
     let original = key.target.socket_addr();
+    let joined_generation = generation | UDP_JOINED;
     let mut forward = |payload: Bytes| {
         if !budget.udp_queue_has_room(&queued, joined_datagram_len(original, payload.len()))
             || to_remote
-                .try_send(QueuedDatagram::to(original, &payload, Arc::clone(&queued)))
+                .try_send(QueuedDatagram::to(
+                    original,
+                    joined_generation,
+                    &payload,
+                    Arc::clone(&queued),
+                ))
                 .is_err()
         {
             budget.record_udp_channel_drop();
@@ -3299,9 +3319,13 @@ fn try_apply_stack_event(
             );
         }
         StackEvent::UdpJoin(request) => join_udp_flow(udp_flows, flow_budget_state, *request),
-        StackEvent::UdpForget { key } => {
-            if udp_flows.get(&key).is_some_and(UdpFlow::is_joined) {
+        StackEvent::UdpForget { key, generation } => {
+            if udp_flows
+                .get(&key)
+                .is_some_and(|flow| flow.is_joined() && flow.generation == generation)
+            {
                 udp_flows.remove(&key);
+                flow_budget_state.udp_joined_leases.remove(&key);
             }
         }
     }
@@ -5708,6 +5732,8 @@ fn forward_udp_payload(
     let Some(flow) = flows.get(&key) else {
         return;
     };
+    // A joined destination's datagram stores its address and registration
+    // generation with the payload. A flow's own datagram stays the payload.
     let original = flow.is_joined().then(|| key.target.socket_addr());
     let len = match original {
         Some(original) => joined_datagram_len(original, payload.len()),
@@ -5720,7 +5746,12 @@ fn forward_udp_payload(
     // The queue may hold the datagram for a while: give it its own
     // allocation instead of a share of the TUN read buffer.
     let datagram = match original {
-        Some(original) => QueuedDatagram::to(original, &payload, Arc::clone(&flow.queued)),
+        Some(original) => QueuedDatagram::to(
+            original,
+            flow.generation,
+            &payload,
+            Arc::clone(&flow.queued),
+        ),
         None => QueuedDatagram::new(Bytes::copy_from_slice(&payload), Arc::clone(&flow.queued)),
     };
     match flow.to_remote.try_send(datagram) {
@@ -6531,13 +6562,14 @@ async fn bridge_udp_freedom_flow_loop<T>(
                 // A joined destination is dialed at the app's own address.
                 let (payload, joined) = match item {
                     Ingress::Own(payload) => (payload, None),
-                    Ingress::To(original, payload) => {
+                    Ingress::To(original, joined_generation, payload) => {
                         several = true;
-                        (payload, Some(original))
+                        (payload, Some((original, joined_generation)))
                     }
                 };
                 let payload_len = payload.len();
-                if let Err(error) = socket.send_to(&payload, joined.unwrap_or(target_addr)).await {
+                let destination = joined.map(|(original, _)| original).unwrap_or(target_addr);
+                if let Err(error) = socket.send_to(&payload, destination).await {
                     context.tun.record_udp_remote_write_error();
                     // A full send buffer drops the datagram, as a full queue
                     // would, and says nothing of the path or the destination.
@@ -6553,8 +6585,8 @@ async fn bridge_udp_freedom_flow_loop<T>(
                     if !several || send_failures >= UDP_LEG_MAX_SEND_FAILURES {
                         break;
                     }
-                    if let Some(original) = joined {
-                        forget_udp_destination(&context, key.client, original);
+                    if let Some((original, joined_generation)) = joined {
+                        forget_udp_destination(&context, key.client, original, joined_generation);
                     }
                     rearm_idle = false;
                     continue;
@@ -6905,12 +6937,12 @@ async fn bridge_udp_vless_flow_loop<R, W, T>(
                     Ingress::Own(payload) => (payload, None),
                     // Only XUDP names a datagram's address; a joined
                     // destination is dialed at the app's own address.
-                    Ingress::To(original, payload) if framing == VlessUdpFraming::Xudp => {
+                    Ingress::To(original, _, payload) if framing == VlessUdpFraming::Xudp => {
                         several = true;
                         (payload, Some(original))
                     }
-                    Ingress::To(original, _) => {
-                        forget_udp_destination(&context, key.client, original);
+                    Ingress::To(original, joined_generation, _) => {
+                        forget_udp_destination(&context, key.client, original, joined_generation);
                         continue;
                     }
                 };
@@ -9323,6 +9355,24 @@ mod tests {
         replied.try_recv().unwrap()
     }
 
+    fn apply_udp_forget(
+        flows: &mut HashMap<UdpFlowKey, UdpFlow>,
+        budget: &mut FlowBudgetState,
+        key: UdpFlowKey,
+        generation: u64,
+    ) {
+        let mut tcp_flows = HashMap::new();
+        let mut device = PacketDevice::new(1500);
+        try_apply_stack_event(
+            StackEvent::UdpForget { key, generation },
+            &mut tcp_flows,
+            budget,
+            flows,
+            &mut device,
+        )
+        .expect("a UDP forget applies");
+    }
+
     #[test]
     fn a_port_routed_to_one_full_cone_outbound_shares_one_leg() {
         let mut flows = HashMap::new();
@@ -9354,7 +9404,7 @@ mod tests {
         assert!(joined.is_joined() && joined.task.is_none() && joined.permit.is_none());
         assert!(joined.to_remote.same_channel(&flows[&leg].to_remote));
         // The leg's queue holds the joined destination's datagrams, each
-        // behind its address.
+        // behind its address and the generation it joined under.
         forward_udp_payload(
             &mut flows,
             second,
@@ -9372,6 +9422,7 @@ mod tests {
                     ingress.recv_tagged().await,
                     Some(Ingress::To(
                         second.target.socket_addr(),
+                        2 | UDP_JOINED,
                         Bytes::copy_from_slice(payload)
                     ))
                 );
@@ -9618,10 +9669,72 @@ mod tests {
             for n in 1..=5 {
                 assert_eq!(
                     ingress.recv_tagged().await,
-                    Some(Ingress::To(second.target.socket_addr(), datagram(n)))
+                    Some(Ingress::To(
+                        second.target.socket_addr(),
+                        2 | UDP_JOINED,
+                        datagram(n)
+                    ))
                 );
             }
         });
+    }
+
+    /// A delayed forget can arrive after the same destination joins the same leg again.
+    #[tokio::test]
+    async fn a_stale_udp_forget_keeps_a_destination_that_rejoined_the_same_leg() {
+        let mut flows = HashMap::new();
+        let mut budget = test_flow_budget(8);
+        let (leg, leg_queue) = cone_flow(&mut flows, 1000, 1);
+        assert!(matches!(
+            join(&mut flows, &mut budget, leg, 1, 7),
+            UdpJoinReply::Leg(_)
+        ));
+        let mut ingress = UdpIngress::from(leg_queue);
+        let (key, _) = cone_flow(&mut flows, 2000, 4);
+        assert!(matches!(
+            join(&mut flows, &mut budget, key, 4, 7),
+            UdpJoinReply::Joined
+        ));
+        let old = flows[&key].generation;
+        forward_udp_payload(&mut flows, key, Bytes::from_static(b"delayed"), &mut budget);
+        assert_eq!(
+            ingress.recv_tagged().await,
+            Some(Ingress::To(key.target.socket_addr(), old, Bytes::new()))
+        );
+        apply_udp_forget(&mut flows, &mut budget, key, old);
+        assert!(!flows.contains_key(&key));
+        assert!(!budget.udp_joined_leases.contains_key(&key));
+
+        let (replacement, _) = cone_flow(&mut flows, 2000, 8);
+        assert_eq!(replacement, key);
+        assert!(matches!(
+            join(&mut flows, &mut budget, replacement, 8, 7),
+            UdpJoinReply::Joined
+        ));
+        let new = flows[&key].generation;
+        assert_ne!(old, new);
+        let Some(Ingress::To(original, delayed, payload)) = ingress.recv_tagged().await else {
+            panic!("expected the old destination's queued datagram");
+        };
+        assert_eq!(
+            (original, delayed, payload.as_ref()),
+            (key.target.socket_addr(), old, &b"delayed"[..])
+        );
+        apply_udp_forget(&mut flows, &mut budget, key, delayed);
+        apply_udp_forget(&mut flows, &mut budget, key, 8);
+        apply_udp_forget(&mut flows, &mut budget, leg, 1);
+        assert_eq!(flows[&key].generation, new);
+        assert!(budget.udp_joined_leases.contains_key(&key));
+        assert!(flows[&key].to_remote.same_channel(&flows[&leg].to_remote));
+        assert_eq!(
+            ingress.recv_tagged().await,
+            Some(Ingress::To(key.target.socket_addr(), new, Bytes::new()))
+        );
+
+        apply_udp_forget(&mut flows, &mut budget, key, new);
+        assert!(!flows.contains_key(&key));
+        assert!(budget.udp_joined_leases.is_empty());
+        assert!(flows.contains_key(&leg));
     }
 
     #[test]
@@ -9635,6 +9748,7 @@ mod tests {
             UdpJoinReply::Leg(_)
         ));
         let limit = joined_datagram_len(joined.target.socket_addr(), 1);
+        assert_eq!(limit, 1 + 7 + 8);
         budget.policy.udp.max_queued_bytes_per_flow = limit;
         assert!(matches!(
             join_with(
@@ -9657,6 +9771,9 @@ mod tests {
         assert_eq!(flows[&leg].queued.flow(), limit);
         drop(packets.try_recv().unwrap());
         assert_eq!(flows[&leg].queued.flow(), 0);
+        forward_udp_payload(&mut flows, leg, Bytes::from_static(b"ab"), &mut budget);
+        assert_eq!(budget.udp_channel_dropped_packets, 2);
+        assert_eq!(flows[&leg].queued.flow(), 2);
     }
 
     #[test]
