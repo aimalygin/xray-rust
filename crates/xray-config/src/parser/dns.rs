@@ -181,6 +181,10 @@ pub(super) fn parse_dns_tcp_server_uri(
         (DnsServerTransport::TlsRouted, 853)
     } else if scheme.eq_ignore_ascii_case("quic+local") {
         (DnsServerTransport::QuicLocal, 853)
+    } else if remainder.starts_with("//") {
+        // HTTPS URLs have already been handled. Reject other schemes before
+        // the classic hostname fallback can consume a port or IPv6 literal.
+        return Err(format!("unsupported dns server URL scheme `{scheme}`"));
     } else {
         return Ok(None);
     };

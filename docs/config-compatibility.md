@@ -4567,7 +4567,10 @@ accepts IP addresses, socket addresses, domain names with an optional nonzero
 port, `tcp://host[:port]` / `tcp+local://host[:port]`, routed
 `tls://host[:port]`, and `https://host[:port][/path][?query]` /
 `https+local://host[:port][/path][?query]`, plus provider-local
-`quic+local://host[:port]`. Schemes are case-insensitive, TCP defaults to port
+`quic+local://host[:port]`. Both strings and object addresses reject other
+URL schemes at load time. In particular, this client lacks Xray-core's
+`h2c://` and `h2c+local://` transports. Use a bare address for classic UDP.
+Schemes are case-insensitive, TCP defaults to port
 `53`, TLS and DoQ to `853`, and HTTPS to `443`; bracketed IPv6
 literals are supported, and these transports are used from the first query
 rather than as a truncation retry. `tcp://`, `tls://`, and `https://` enter

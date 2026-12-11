@@ -3450,7 +3450,7 @@ fn parses_dns_over_https_urls_with_path_query_and_port_443_default() {
           "https://resolver.example/dns-query",
           "HTTPS+LOCAL://192.0.2.53:8443/custom?profile=mobile",
           "https://[2001:db8::53]",
-          "https://resolver.example?dns=wire"
+          "https://resolver.example?upstream=https://backup.example/dns-query"
         "#,
     );
 
@@ -3499,7 +3499,7 @@ fn parses_dns_over_https_urls_with_path_query_and_port_443_default() {
                     domain: "resolver.example".to_owned(),
                     port: 443,
                 },
-                Some("/?dns=wire".to_owned()),
+                Some("/?upstream=https://backup.example/dns-query".to_owned()),
             ),
         ]
     );
@@ -3530,7 +3530,7 @@ fn rejects_malformed_dns_over_https_urls() {
 fn dns_over_https_object_ignores_sibling_port_and_keeps_policy_fields() {
     let raw = raw_with_dns_servers(
         r#"{
-          "address": "https://resolver.example:8443/dns-query",
+          "address": "https://resolver.example:8443/dns-query?upstream=https://backup.example",
           "port": 5353,
           "domains": ["full:internal.example"],
           "tag": "dns-doh",
@@ -3550,7 +3550,10 @@ fn dns_over_https_object_ignores_sibling_port_and_keeps_policy_fields() {
             port: 8443,
         }
     );
-    assert_eq!(server.https_path.as_deref(), Some("/dns-query"));
+    assert_eq!(
+        server.https_path.as_deref(),
+        Some("/dns-query?upstream=https://backup.example")
+    );
     assert!(server.domains.matches("internal.example"));
     assert_eq!(server.tag, "dns-doh");
     assert!(server.skip_fallback);
@@ -3681,6 +3684,41 @@ fn classic_dns_shorthands_report_classic_transport() {
         .servers
         .iter()
         .all(|server| server.transport() == DnsServerTransport::Classic));
+}
+
+#[test]
+fn rejects_unsupported_dns_server_url_schemes_in_both_entry_forms() {
+    for (address, scheme) in [
+        ("h2c://resolver.example", "h2c"),
+        ("h2c://resolver.example:8080/dns-query", "h2c"),
+        ("h2c://[2001:db8::53]/dns-query", "h2c"),
+        ("H2C+LOCAL://resolver.example:8080/dns-query", "H2C+LOCAL"),
+        ("h2c+local://[2001:db8::53]:8080/dns-query", "h2c+local"),
+        ("udp://192.0.2.53:5353", "udp"),
+        ("other://resolver.example:5353", "other"),
+    ] {
+        for (server, path) in [
+            (format!(r#""{address}""#), "$.dns.servers[0]"),
+            (
+                format!(r#"{{ "address": "{address}", "port": 5353 }}"#),
+                "$.dns.servers[0].address",
+            ),
+        ] {
+            let raw = raw_with_dns_servers(&server);
+            let error = parse_xray_json(&raw).unwrap_err();
+            let diagnostic = error
+                .diagnostics
+                .iter()
+                .find(|diagnostic| diagnostic.severity == DiagnosticSeverity::Error)
+                .unwrap();
+            assert_eq!(diagnostic.path.as_deref(), Some(path), "{server}");
+            assert_eq!(
+                diagnostic.message,
+                format!("unsupported dns server URL scheme `{scheme}`"),
+                "{server}"
+            );
+        }
+    }
 }
 
 #[test]
