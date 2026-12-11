@@ -186,7 +186,18 @@ fn elsewhere_a_socket_is_connected_to_its_address() {
         return;
     };
     assert!(connected);
-    assert_eq!(socket.peer_addr().unwrap().ip(), address);
+    match socket.peer_addr() {
+        // Linux can return ENOTCONN from getpeername for a ping socket
+        // connected to port zero. A destination-free send still requires
+        // the connection. Exercise it on loopback.
+        #[cfg(target_os = "linux")]
+        Err(error) if error.kind() == io::ErrorKind::NotConnected => {
+            assert_eq!(socket.local_addr().unwrap().ip(), address);
+            let request = message::echo(message::ECHO_REQUEST_V4, 7, 1, b"loopback");
+            assert_eq!(socket.send(&request).unwrap(), request.len());
+        }
+        peer => assert_eq!(peer.unwrap().ip(), address),
+    }
 }
 
 /// An unconnected socket reads every echo reply the system gets. A reply
