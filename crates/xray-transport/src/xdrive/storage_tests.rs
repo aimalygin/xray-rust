@@ -141,6 +141,7 @@ fn http() -> HttpShared {
     };
     let dialer = ServiceDialer {
         dialer: TransportDialer::system().unwrap(),
+        resolver: Arc::new(crate::SystemDnsResolver),
         tls,
         fronting: None,
         keep_alive: None,

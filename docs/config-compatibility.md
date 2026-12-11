@@ -3221,6 +3221,9 @@ that makes no progress for 60 seconds fails. Each session takes its
 connections from XMUX until it ends, and the sessions of one outbound share
 them; a connection closes once XMUX drops it and its requests are done.
 Connections go through the outbound's `sockopt`, chain and TCP masks.
+For HTTP storage, including HTTP/3, `sockopt.domainStrategy` selects the
+address family for the storage host or its fronting address. A literal IP
+needs no lookup. The server address in the VLESS settings stays unused.
 
 `s3` signs every request with SigV4 (`X-Amz-Date`,
 `X-Amz-Content-Sha256`, `Content-Type` on a put, `X-Amz-Security-Token`
@@ -4020,7 +4023,7 @@ Differences from Xray-core:
   strategy, so a server lookup never waits on a DNS server reached through
   that same proxy.
 - Outbounds other than freedom accept only `AsIs` in `targetStrategy`, and
-  `blackhole`, `dns`, `loopback` and XDRIVE only `AsIs` in
+  `blackhole`, `dns` and `loopback` only `AsIs` in
   `sockopt.domainStrategy`, as no server address of theirs is resolved for
   dialing.
 - `dialerProxy` refuses a dedicated freedom fragment handler that has a
