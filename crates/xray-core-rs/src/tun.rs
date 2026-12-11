@@ -4147,12 +4147,14 @@ async fn read_tun_tcp_sniff_payload(
                         }
                     },
                 };
-        let remaining = crate::sniffing::TCP_SNIFF_BUFFER_SIZE.saturating_sub(sniff_buffer.len());
+        let remaining = crate::sniffing::TLS_RECORD_LIMIT - sniff_buffer.len();
         let inspected = data.data.len().min(remaining);
         sniff_buffer.extend_from_slice(&data.data[..inspected]);
         initial_upload.push_back(data);
 
-        let full = sniff_buffer.len() >= crate::sniffing::TCP_SNIFF_BUFFER_SIZE;
+        let limit = crate::sniffing::tcp_sniff_limit(&sniff_buffer);
+        sniff_buffer.truncate(limit);
+        let full = sniff_buffer.len() == limit;
         if let crate::sniffing::TcpSniff::Done(sniffed) = crate::sniffing::sniff_tcp_initial_payload(
             config,
             target,
