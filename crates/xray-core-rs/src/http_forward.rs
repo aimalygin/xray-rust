@@ -24,7 +24,7 @@ use crate::dns::RuntimeDnsResolvers;
 use crate::outbound::{
     open_tcp_stream_with_resolvers_and_dialer, InboundSource, TcpSessionOutbound,
 };
-use crate::policy::EffectivePolicy;
+use crate::policy::{await_with_optional_timeout, EffectivePolicy};
 use crate::{ConnectionRegistry, OutboundRouter, RuntimeLogger};
 
 /// Xray's answer when a forwarded request gets no response, byte for byte.
@@ -121,7 +121,7 @@ pub(crate) async fn forward_plain_request(
                 .then(|| inbound.peer_addr().ok().map(InboundSource::tcp))
                 .flatten();
             let opened = tokio::select! {
-                result = tokio::time::timeout(
+                result = await_with_optional_timeout(
                     open_timeout,
                     open_tcp_stream_with_resolvers_and_dialer(
                         &outbound,
@@ -132,12 +132,12 @@ pub(crate) async fn forward_plain_request(
                         client.as_ref(),
                     ),
                 ) => match result {
-                    Ok(Ok(upstream)) => Some(upstream),
-                    Ok(Err(error)) => {
+                    Some(Ok(upstream)) => Some(upstream),
+                    Some(Err(error)) => {
                         context.router.report_open_error(selected.node, &error);
                         None
                     }
-                    Err(_) => {
+                    None => {
                         context.router.report_open_timeout(selected.node);
                         None
                     }

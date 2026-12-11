@@ -3292,35 +3292,12 @@ async fn open_raw_dns_tcp_candidate(
         );
         return RawDnsTcpOpenResult::TimedOut;
     }
-    let policy_timeout = match outbound.primary() {
-        TcpOutbound::Hysteria(_) | TcpOutbound::Wireguard(_) => {
-            effective_policy_for_level(&context.config, Some(0)).handshake
-        }
-        TcpOutbound::Masque(_) => crate::outbound::masque::open_timeout(
-            effective_policy_for_level(&context.config, Some(0)).handshake,
-        ),
-        TcpOutbound::Freedom(_) => context.inbound_policy.handshake,
-        TcpOutbound::Trojan(outbound) => {
-            effective_policy_for_level(&context.config, Some(outbound.level())).handshake
-        }
-        TcpOutbound::Socks(outbound) => {
-            effective_policy_for_level(&context.config, Some(outbound.level())).handshake
-        }
-        TcpOutbound::Http(outbound) => {
-            effective_policy_for_level(&context.config, Some(outbound.level())).handshake
-        }
-        TcpOutbound::Vmess(outbound) => {
-            effective_policy_for_level(&context.config, Some(outbound.level())).handshake
-        }
-        TcpOutbound::Shadowsocks2022(outbound) => {
-            effective_policy_for_level(&context.config, Some(outbound.level())).handshake
-        }
-        TcpOutbound::Vless(outbound) => {
-            effective_policy_for_level(&context.config, Some(outbound.user().level)).handshake
-        }
-        TcpOutbound::Chained { .. } => unreachable!("primary outbound is never a chain wrapper"),
-    };
-    let policy_deadline = TokioInstant::now() + DNS_TCP_PROXY_ATTEMPT_TIMEOUT.min(policy_timeout);
+    let (policy_timeout, _) =
+        tcp_outbound_policy(&context.config, context.inbound_policy, &outbound);
+    let attempt_timeout = policy_timeout.map_or(DNS_TCP_PROXY_ATTEMPT_TIMEOUT, |timeout| {
+        timeout.min(DNS_TCP_PROXY_ATTEMPT_TIMEOUT)
+    });
+    let policy_deadline = TokioInstant::now() + attempt_timeout;
     let open_deadline = candidate_deadline.min(policy_deadline);
     let result = tokio::select! {
         biased;

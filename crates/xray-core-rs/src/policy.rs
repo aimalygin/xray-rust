@@ -7,6 +7,7 @@ use tokio::io::{ReadHalf, WriteHalf};
 use xray_config::CoreConfig;
 
 use crate::connection::ConnectionTraffic;
+use crate::outbound::TcpOutbound;
 
 mod relay_buffer;
 #[cfg(target_os = "linux")]
@@ -150,6 +151,61 @@ pub(crate) fn effective_policy_for_level(
             .buffer_size
             .and_then(|size| usize::try_from(size).ok())
             .filter(|size| *size > 0),
+    }
+}
+
+/// Policy for a pending TCP open. The tunnel outbounds treat a zero
+/// handshake as no policy deadline and keep their own transport limits.
+pub(crate) fn tcp_outbound_policy(
+    config: &CoreConfig,
+    inbound: EffectivePolicy,
+    outbound: &TcpOutbound,
+) -> (Option<Duration>, EffectivePolicy) {
+    let outbound = outbound.primary();
+    let level = match outbound {
+        TcpOutbound::Freedom(_) => return (Some(inbound.handshake), inbound),
+        TcpOutbound::Hysteria(_) | TcpOutbound::Wireguard(_) | TcpOutbound::Masque(_) => 0,
+        TcpOutbound::Trojan(outbound) => outbound.level(),
+        TcpOutbound::Socks(outbound) => outbound.level(),
+        TcpOutbound::Http(outbound) => outbound.level(),
+        TcpOutbound::Vmess(outbound) => outbound.level(),
+        TcpOutbound::Shadowsocks2022(outbound) => outbound.level(),
+        TcpOutbound::Vless(outbound) => outbound.user().level,
+        TcpOutbound::Chained { .. } => unreachable!("primary outbound is never a chain wrapper"),
+    };
+    let policy = effective_policy_for_level(config, Some(level));
+    let handshake = policy.handshake;
+    let open_timeout = match outbound {
+        TcpOutbound::Masque(_) => {
+            (!handshake.is_zero()).then(|| crate::outbound::masque::open_timeout(handshake))
+        }
+        TcpOutbound::Hysteria(_) | TcpOutbound::Wireguard(_) => {
+            (!handshake.is_zero()).then_some(handshake)
+        }
+        _ => Some(handshake),
+    };
+    (open_timeout, policy)
+}
+
+/// `future` under `timeout`, or to its end without one: `None` when the
+/// timeout ran out first.
+///
+/// What it returns is `future` itself with the timer beside it. An `async fn`
+/// here held `future` twice, as its argument and where it awaited it, and
+/// every flow kept the largest future it passes through here at that size.
+pub(crate) fn await_with_optional_timeout<F>(
+    timeout: Option<Duration>,
+    future: F,
+) -> impl std::future::Future<Output = Option<F::Output>>
+where
+    F: std::future::Future,
+{
+    use futures_util::future::Either;
+    use futures_util::FutureExt as _;
+
+    match timeout {
+        Some(timeout) => Either::Left(tokio::time::timeout(timeout, future).map(Result::ok)),
+        None => Either::Right(future.map(Some)),
     }
 }
 
@@ -576,6 +632,75 @@ mod tests {
         assert_eq!(policy.uplink_only, Duration::from_secs(1));
         assert_eq!(policy.downlink_only, Duration::from_secs(1));
         assert_eq!(policy.buffer_size, None);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn tunnel_tcp_opens_skip_only_the_zero_policy_deadline() {
+        use serde_json::json;
+
+        let wireguard = json!({
+            "protocol": "wireguard",
+            "settings": {
+                "secretKey": "4242424242424242424242424242424242424242424242424242424242424242",
+                "address": ["10.44.0.2/32"],
+                "peers": [{
+                    "publicKey": "5353535353535353535353535353535353535353535353535353535353535353",
+                    "endpoint": "server.example:51820",
+                    "allowedIPs": ["0.0.0.0/0"]
+                }]
+            }
+        });
+        let hysteria = json!({
+            "protocol": "hysteria",
+            "settings": {"version": 2, "address": "server.example", "port": 443},
+            "streamSettings": {
+                "network": "hysteria",
+                "security": "tls",
+                "tlsSettings": {"serverName": "server.example", "alpn": ["h3"]},
+                "hysteriaSettings": {"version": 2, "auth": "synthetic-example-auth"}
+            }
+        });
+        let masque = json!({
+            "protocol": "masque",
+            "settings": {"address": "server.example", "port": 443},
+            "streamSettings": {"network": "masque", "security": "tls"}
+        });
+        let freedom = json!({"protocol": "freedom"});
+        for (outbound, zero_timeout, positive_seconds) in [
+            (wireguard, None, 4),
+            (hysteria, None, 4),
+            (masque, None, 14),
+            (freedom, Some(Duration::ZERO), 4),
+        ] {
+            let config = json!({
+                "policy": {"levels": {"0": {"handshake": 0}}},
+                "outbounds": [outbound],
+            });
+            let mut config = xray_config::parse_xray_json(&config.to_string())
+                .unwrap()
+                .config;
+            let outbound = crate::OutboundRouter::new(Arc::new(config.clone()))
+                .select_tcp_outbound()
+                .unwrap();
+            let inbound = effective_policy_for_level(&config, Some(0));
+            let (open_timeout, _, _) = crate::socks::tcp_relay_policy(&config, &inbound, &outbound);
+            assert_eq!(open_timeout, zero_timeout);
+            let delay = tokio::time::sleep(Duration::from_secs(1));
+            assert_eq!(
+                super::await_with_optional_timeout(open_timeout, delay).await,
+                zero_timeout.is_none().then_some(()),
+            );
+
+            config.policy.levels.get_mut(&0).unwrap().handshake = Some(4);
+            let inbound = effective_policy_for_level(&config, Some(0));
+            let (open_timeout, _) = super::tcp_outbound_policy(&config, inbound, &outbound);
+            assert_eq!(open_timeout, Some(Duration::from_secs(positive_seconds)));
+            assert_eq!(
+                super::await_with_optional_timeout(open_timeout, std::future::pending::<()>())
+                    .await,
+                None,
+            );
+        }
     }
 
     #[test]
