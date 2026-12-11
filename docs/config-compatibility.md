@@ -4640,7 +4640,11 @@ object's `address`, in any case) with the pools of root `fakeDns`:
   is the first entry, it has no `domains`, `skipFallback`, `expectIPs`,
   `unexpectedIPs` or `queryStrategy` other than `UseIP`, and no other server
   lists `domains` or is `localhost`, which takes Xray-core's local names
-  first. A `fakedns` entry later in such a list changes nothing. When the
+  first. Internal lookups still select servers before skipping imported
+  FakeDNS entries. If only those entries were selected (including a lone
+  `fakedns` or a first `finalQuery`), a name absent from `dns.hosts` gets
+  no address. Bootstrap DNS and an explicit `dns.fakeIp` keep their own
+  fallback behavior. When the
   effective pool is IPv6-only and the strategy allows IPv6, the parser
   rejects the profile to prevent real DNS fallback. An explicitly empty pool
   list, or IPv6-only pools under `UseIPv4`, leaves FakeDNS off with a warning.

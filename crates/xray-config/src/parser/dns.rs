@@ -441,7 +441,34 @@ impl Parser<'_> {
             );
         }
         let explicit_fake_ip = self.parse_dns_fake_ip(dns);
-        let (servers, fake_dns_server) = self.parse_dns_servers(dns, query_strategy);
+        let (servers, mut fake_dns_server) = self.parse_dns_servers(dns, query_strategy);
+        let disable_fallback = self
+            .optional_bool_at(dns, "disableFallback", "$.dns.disableFallback".to_owned())
+            .unwrap_or(false);
+        let disable_fallback_if_match = self
+            .optional_bool_at(
+                dns,
+                "disableFallbackIfMatch",
+                "$.dns.disableFallbackIfMatch".to_owned(),
+            )
+            .unwrap_or(false);
+        // Go selects the servers before skipping FakeDNS on internal lookups.
+        // Dropping a terminal entry or the only eligible fallback would expose
+        // a real server (or the platform resolver) that the plan never reached.
+        let mut fake_dns_internal = Vec::new();
+        if let Some(server) = &mut fake_dns_server {
+            if explicit_fake_ip.is_none()
+                && server.every_name
+                && (disable_fallback
+                    || servers.iter().all(DnsServerConfig::skip_fallback)
+                    || server.entries.iter().any(|entry| {
+                        entry.final_query
+                            || (disable_fallback_if_match && !entry.domains.is_empty())
+                    }))
+            {
+                fake_dns_internal = std::mem::take(&mut server.entries);
+            }
+        }
         let parallel = dns
             .get("enableParallelQuery")
             .and_then(Value::as_bool)
@@ -453,9 +480,13 @@ impl Parser<'_> {
             query_strategy,
             parallel,
         );
+        if fake_ip.is_none() {
+            fake_dns_internal.clear();
+        }
         DnsConfig {
             fake_ip,
             fake_dns_split,
+            fake_dns_internal,
             servers,
             hosts: self.parse_dns_hosts(dns),
             tag: self
@@ -467,16 +498,8 @@ impl Parser<'_> {
             disable_cache,
             serve_stale,
             serve_expired_ttl,
-            disable_fallback: self
-                .optional_bool_at(dns, "disableFallback", "$.dns.disableFallback".to_owned())
-                .unwrap_or(false),
-            disable_fallback_if_match: self
-                .optional_bool_at(
-                    dns,
-                    "disableFallbackIfMatch",
-                    "$.dns.disableFallbackIfMatch".to_owned(),
-                )
-                .unwrap_or(false),
+            disable_fallback,
+            disable_fallback_if_match,
             client_ip: self.parse_dns_client_ip(dns.get("clientIp"), "$.dns.clientIp"),
             // Go reads a JSON null into a bool as false.
             enable_parallel_query: match dns.get("enableParallelQuery") {

@@ -1372,9 +1372,14 @@ impl Core {
             );
         // A split `fakedns` answers applications from its own plan; names it
         // does not fake go to `destination` and its cache.
-        if let (Some(split), Some(mapper), Some(fallback)) =
-            (&self.dns_rules.fake_split, &fake_ip_mapper, fallback)
-        {
+        if let (Some(split), Some(mapper), Some(fallback)) = (
+            self.dns_rules
+                .fake_split
+                .as_ref()
+                .filter(|_| config.dns.fake_dns_split.is_some()),
+            &fake_ip_mapper,
+            fallback,
+        ) {
             let inner = configured_dns_resolver_parts(
                 config.as_ref(),
                 Arc::clone(fallback),
@@ -1952,7 +1957,7 @@ fn ensure_effective_dns_tag(config: &mut CoreConfig) {
 #[derive(Clone)]
 struct DnsRules {
     name_servers: Option<Arc<CompiledNameServerPolicies>>,
-    /// The `fakedns` entries of a split, in place among `name_servers`.
+    /// The `fakedns` entries affecting lookup order, including internal-only plans.
     fake_split: Option<Arc<xray_transport::FakeDnsSplit>>,
     static_hosts: Arc<DomainHostIndex<DnsHostTarget>>,
     /// The dialer's route probe, shared so its cached result is, for
@@ -1963,8 +1968,12 @@ struct DnsRules {
 impl DnsRules {
     fn from_config(config: &mut CoreConfig) -> Self {
         let name_servers = take_name_server_policy_set(config);
-        let fake_split = config.dns.fake_dns_split.as_mut().map(|split| {
-            let fakes = std::mem::take(&mut split.servers)
+        let fake_servers = match &mut config.dns.fake_dns_split {
+            Some(split) => std::mem::take(&mut split.servers),
+            None => std::mem::take(&mut config.dns.fake_dns_internal),
+        };
+        let fake_split = (!fake_servers.is_empty()).then(|| {
+            let fakes = fake_servers
                 .into_iter()
                 .map(|server| {
                     let policy = xray_transport::FakeDnsPolicy {
@@ -2264,11 +2273,10 @@ mod tests {
         assert!(cleaned.load(Ordering::Acquire));
     }
 
-    /// Only a split `fakedns` builds split state: a config without
-    /// `fakedns`, or with the every-name one, keeps the destination resolver
-    /// as the hijack resolver and its fake IP path as it was.
+    /// A plain every-name pool with a usable real fallback needs no separate
+    /// selection plan. Only a split changes the resolver answering applications.
     #[tokio::test]
-    async fn only_a_split_fakedns_builds_split_state() {
+    async fn only_a_split_fakedns_changes_the_answering_resolver() {
         let addr = |resolver: &Arc<dyn DnsResolver>| Arc::as_ptr(resolver).cast::<()>();
         for (servers, split, every_name) in [
             (r#"["192.0.2.53"]"#, false, false),
@@ -2300,6 +2308,64 @@ mod tests {
                 "{servers}"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn every_name_fakedns_preserves_internal_server_selection() {
+        for dns in [
+            r#""servers":["fakedns"]"#,
+            r#""servers":[{"address":"fakedns","finalQuery":true},"192.0.2.53"]"#,
+            r#""servers":["fakedns",{"address":"192.0.2.53","skipFallback":true}]"#,
+            r#""disableFallback":true,"servers":["fakedns","192.0.2.53"]"#,
+            r#""disableFallbackIfMatch":true,"servers":["fakedns","192.0.2.53",{"address":"fakedns","domains":["full:lookup.test"]}]"#,
+        ] {
+            let config = parse_xray_json(&format!(
+                r#"{{"outbounds":[{{"protocol":"freedom"}}],"dns":{{{dns},"hosts":{{"full:static.test":"192.0.2.10"}}}}}}"#
+            )).unwrap().config;
+            let platform = Arc::new(CountingResolver::new(IpAddr::V4(Ipv4Addr::LOCALHOST)));
+            let core = Core::with_platform_dns_resolver(config, platform.clone()).unwrap();
+            let runtime = core.runtime_dns_resolvers(&core.config, &core.outbound_router, true);
+            assert!(runtime.outbound.fake_ip_mapper().is_some(), "{dns}");
+            for resolver in [&core.dns_resolver, &runtime.destination] {
+                let result = resolver.resolve("lookup.test", 443).await;
+                assert!(
+                    matches!(result, Err(TransportError::DnsNoData(..))),
+                    "{dns}: {result:?}"
+                );
+                assert_eq!(
+                    resolver.resolve("static.test", 443).await.unwrap(),
+                    SocketAddr::from(([192, 0, 2, 10], 443))
+                );
+            }
+            assert_eq!(platform.calls.load(Ordering::Relaxed), 0);
+            assert_eq!(
+                runtime
+                    .bootstrap
+                    .resolve("upstream.test", 853)
+                    .await
+                    .unwrap(),
+                SocketAddr::from(([127, 0, 0, 1], 853))
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn native_fake_ip_keeps_the_platform_resolver() {
+        let config = parse_xray_json(
+            r#"{
+            "outbounds":[{"protocol":"freedom"}],
+            "dns":{"fakeIp":{"enabled":true,"ipv4Pool":"198.18.0.0/15"},"servers":["fakedns"]}
+        }"#,
+        )
+        .unwrap()
+        .config;
+        let platform = Arc::new(CountingResolver::new(IpAddr::V4(Ipv4Addr::LOCALHOST)));
+        let core = Core::with_platform_dns_resolver(config, platform.clone()).unwrap();
+        assert_eq!(
+            core.dns_resolver.resolve("lookup.test", 443).await.unwrap(),
+            SocketAddr::from(([127, 0, 0, 1], 443))
+        );
+        assert_eq!(platform.calls.load(Ordering::Relaxed), 1);
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
