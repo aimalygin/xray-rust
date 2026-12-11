@@ -666,9 +666,11 @@ Xray's newer protocol name `tunnel` is accepted as an alias of `dokodemo-door`.
 Use separate IPv4/IPv6 inbounds; IPv6 listeners are v6-only. `network` accepts
 `tcp`, `udp`, comma-separated values or arrays; `allowedNetwork` is the alias
 and `network` takes precedence. Default is TCP. TCP uses the accepted socket's
-original local address; UDP uses kernel original-destination ancillary data,
-never the listener address as a substitute. Truncated/missing metadata is
-rejected. UDP flows include both source and original destination in their key,
+original local address. UDP destination rules use the original destination
+reported by the kernel. Truncated or missing metadata is rejected. UDP
+`localIP` and `localPort` rules match the bound listener address, including
+a wildcard IP and the actual port assigned by the kernel.
+UDP flows include both source and original destination in their key,
 and replies retain the original destination address/port even after DNS or
 sniffing rewrites. A connection directly to the local interception listener is
 rejected to avoid self-dial loops.
