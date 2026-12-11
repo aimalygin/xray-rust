@@ -322,6 +322,81 @@ fn limited_client(limits: FlowLimits) -> (Client, mpsc::Receiver<Command>) {
     }));
     (client, requests)
 }
+
+#[tokio::test(start_paused = true)]
+async fn pending_rebind_keeps_stack_and_shutdown_responsive() {
+    for stop_device in [false, true] {
+        let limits = FlowLimits::MOBILE;
+        let (client, commands) = limited_client(limits);
+        let flows = &client.0.flows;
+        let (out, _packets) = mpsc::channel(IP_PACKET_QUEUE);
+        let (_incoming, input) = mpsc::channel(IP_PACKET_QUEUE);
+        let stack = stack::Stack::new(
+            &flows.addresses,
+            flows.mtu,
+            limits.tcp_buffer(),
+            out,
+            input,
+            commands,
+            flows.wake.clone(),
+        );
+        let (device_done, device) = oneshot::channel::<()>();
+        let (started, mut attempts) = mpsc::unbounded_channel();
+        let stop = flows.stop.clone();
+        let requests = client.0.rebind.clone();
+        let actor = run_client(
+            stack,
+            async { device.await.unwrap() },
+            &stop,
+            &requests,
+            || async {
+                let (finish, wait) = oneshot::channel();
+                started.send(finish).unwrap();
+                wait.await.unwrap();
+                Ok(())
+            },
+        );
+        tokio::pin!(actor);
+        let poll_actor = |actor: Pin<&mut _>| {
+            assert!(
+                Future::poll(actor, &mut Context::from_waker(std::task::Waker::noop()))
+                    .is_pending()
+            );
+        };
+
+        assert!(client.rebind());
+        poll_actor(actor.as_mut());
+        let first = attempts.try_recv().unwrap();
+        for _ in 0..4 {
+            assert!(client.rebind());
+        }
+        let flow = tokio::select! { biased;
+            _ = &mut actor => panic!("actor stopped during rebind"),
+            result = client.open_udp(TARGET.parse().unwrap()) => result.unwrap(),
+        };
+        assert!(attempts.try_recv().is_err(), "only one bind at a time");
+        first.send(()).unwrap();
+        poll_actor(actor.as_mut());
+        attempts.try_recv().unwrap().send(()).unwrap();
+        poll_actor(actor.as_mut());
+        assert!(attempts.try_recv().is_err(), "burst started one follow-up");
+
+        assert!(client.rebind());
+        poll_actor(actor.as_mut());
+        let unfinished = attempts.try_recv().unwrap();
+        if stop_device {
+            device_done.send(()).unwrap();
+        } else {
+            drop(client);
+        }
+        tokio::time::timeout(Duration::from_secs(1), actor)
+            .await
+            .unwrap();
+        assert!(unfinished.is_closed(), "actor dropped unfinished bind");
+        assert!(matches!(flow.send(b"closed").await, Err(Error::Closed)));
+    }
+}
+
 /// An actor that opens every TCP flow and hands its place to the test, which
 /// closes the flow by dropping the place, as the stack drops it with the flow.
 fn open_every_tcp_flow(

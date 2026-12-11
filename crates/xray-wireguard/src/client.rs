@@ -3,7 +3,9 @@ use crate::{io as transport, stack};
 use crate::{Config, FlowLimits};
 use bytes::Bytes;
 use std::{
-    fmt, io,
+    fmt,
+    future::Future,
+    io,
     net::{IpAddr, SocketAddr},
     pin::Pin,
     sync::{
@@ -140,6 +142,33 @@ struct RebindRequest {
     pending: AtomicBool,
     wake: Notify,
 }
+
+async fn run_client<F: Future<Output = io::Result<()>>>(
+    stack: stack::Stack,
+    device: impl Future<Output = ()>,
+    stop: &Stop,
+    requests: &RebindRequest,
+    rebind: impl Fn() -> F,
+) {
+    let mut stack_task = Box::pin(stack.run(stop.clone()));
+    tokio::pin!(device);
+    loop {
+        tokio::select! { biased;
+            _ = stop.cancelled() => break,
+            _ = &mut stack_task => break,
+            _ = &mut device => break,
+            // Opening a masked carrier can wait on the network. Keep polling
+            // the same stack and device until the replacement finishes.
+            result = async {
+                requests.wake.notified().await;
+                requests.pending.store(false, Ordering::Release);
+                rebind().await
+            } => if result.is_err() { break; },
+        }
+    }
+    stop.close();
+}
+
 impl Drop for Owner {
     fn drop(&mut self) {
         self.flows.stop.close();
@@ -280,24 +309,10 @@ impl Client {
         let rebind = Arc::new(RebindRequest::default());
         let rebind_request = rebind.clone();
         tokio::spawn(async move {
-            // Keep both the inner stack and engine alive while replacing sockets.
-            // Notify coalesces repeated path updates instead of queueing work.
-            let mut stack_task = Box::pin(stack.run(task_stop.clone()));
-            loop {
-                tokio::select! { biased;
-                    _ = task_stop.cancelled() => break,
-                    _ = &mut stack_task => break,
-                    _ = device.wait() => break,
-                    _ = rebind_request.wake.notified() => {
-                        rebind_request.pending.store(false, Ordering::Release);
-                        if task_stop.is_closed() || carrier.rebind().await.is_err() {
-                            break;
-                        }
-                    },
-                }
-            }
-            task_stop.close();
-            drop(stack_task);
+            run_client(stack, device.wait(), &task_stop, &rebind_request, || {
+                carrier.rebind()
+            })
+            .await;
             device.stop().await;
             finished.send_replace(true);
         });
