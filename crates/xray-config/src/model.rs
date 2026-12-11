@@ -211,7 +211,8 @@ pub struct DnsConfig {
     /// Xray-core's `fakedns` servers when they fake only some names: kept
     /// in place among `servers`, which then lists the other servers only.
     pub fake_dns_split: Option<DnsFakeSplitConfig>,
-    /// Entries an imported every-name pool still needs for internal lookups.
+    /// Entries an imported plain first FakeDNS client still needs for
+    /// internal selection or for an application's higher-priority matches.
     /// Native `dns.fakeIp` does not participate in server selection.
     pub fake_dns_internal: Vec<DnsFakeServerConfig>,
     pub servers: Vec<DnsServerConfig>,

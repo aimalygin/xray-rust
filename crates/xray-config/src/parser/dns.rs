@@ -453,8 +453,8 @@ impl Parser<'_> {
             )
             .unwrap_or(false);
         // Go selects the servers before skipping FakeDNS on internal lookups.
-        // Dropping a terminal entry or the only eligible fallback would expose
-        // a real server (or the platform resolver) that the plan never reached.
+        // A terminal match or disabled fallback can also prevent applications
+        // reaching the plain first client. Preserve these entries for both.
         let mut fake_dns_internal = Vec::new();
         if let Some(server) = &mut fake_dns_server {
             if explicit_fake_ip.is_none()

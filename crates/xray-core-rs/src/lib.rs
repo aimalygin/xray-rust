@@ -1324,6 +1324,21 @@ impl Core {
                 }
                 Some(_) | None => mapper,
             })
+            .map(
+                |mapper| match (&self.dns_rules.fake_split, &self.dns_rules.route_probe) {
+                    (Some(clients), Some(probe))
+                        if config.dns.fake_ip.is_some() && clients.has_conditional_ipv4() =>
+                    {
+                        mapper.with_conditional_ipv4(
+                            Arc::clone(clients),
+                            config.dns.disable_fallback,
+                            config.dns.disable_fallback_if_match,
+                            Arc::clone(probe),
+                        )
+                    }
+                    _ => mapper,
+                },
+            )
             .map(|mapper| Arc::new(Mutex::new(mapper)));
         let query_transport = self.managed_dns_resolver.then(|| {
             Arc::new(dns::RoutedDnsQueryTransport::with_direct_executor(
@@ -1972,7 +1987,20 @@ impl DnsRules {
             Some(split) => std::mem::take(&mut split.servers),
             None => std::mem::take(&mut config.dns.fake_dns_internal),
         };
-        let fake_split = (!fake_servers.is_empty()).then(|| {
+        let fake_split = Self::fake_clients(fake_servers, name_servers.len());
+        Self {
+            name_servers: Some(name_servers),
+            fake_split,
+            static_hosts: Arc::new(std::mem::take(&mut config.dns.hosts)),
+            route_probe: None,
+        }
+    }
+
+    fn fake_clients(
+        fake_servers: Vec<xray_config::DnsFakeServerConfig>,
+        real_count: usize,
+    ) -> Option<Arc<xray_transport::FakeDnsSplit>> {
+        (!fake_servers.is_empty()).then(|| {
             let fakes = fake_servers
                 .into_iter()
                 .map(|server| {
@@ -1988,20 +2016,14 @@ impl DnsRules {
                     (server.position, policy)
                 })
                 .collect();
-            Arc::new(xray_transport::FakeDnsSplit::new(fakes, name_servers.len()))
-        });
-        Self {
-            name_servers: Some(name_servers),
-            fake_split,
-            static_hosts: Arc::new(std::mem::take(&mut config.dns.hosts)),
-            route_probe: None,
-        }
+            Arc::new(xray_transport::FakeDnsSplit::new(fakes, real_count))
+        })
     }
 
     fn injected(config: &mut CoreConfig) -> Self {
         Self {
             name_servers: Some(Arc::default()),
-            fake_split: None,
+            fake_split: Self::fake_clients(std::mem::take(&mut config.dns.fake_dns_internal), 0),
             static_hosts: Arc::new(std::mem::take(&mut config.dns.hosts)),
             route_probe: None,
         }
@@ -2314,6 +2336,7 @@ mod tests {
     async fn every_name_fakedns_preserves_internal_server_selection() {
         for dns in [
             r#""servers":["fakedns"]"#,
+            r#""servers":["fakedns",{"address":"fakedns","domains":["full:lookup.test"],"finalQuery":true,"queryStrategy":"UseIPv6"}]"#,
             r#""servers":[{"address":"fakedns","finalQuery":true},"192.0.2.53"]"#,
             r#""servers":["fakedns",{"address":"192.0.2.53","skipFallback":true}]"#,
             r#""disableFallback":true,"servers":["fakedns","192.0.2.53"]"#,

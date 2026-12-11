@@ -28,7 +28,9 @@ use crate::{
 };
 
 mod fake_split;
-pub use fake_split::{FakeAddressSource, FakeDnsPolicy, FakeDnsSplit, FakeSplitDnsResolver};
+pub use fake_split::{
+    FakeAddressSource, FakeDnsPolicy, FakeDnsSplit, FakeIpv4Error, FakeSplitDnsResolver,
+};
 
 /// A DNS lookup result containing every usable address and its remaining TTL.
 ///
