@@ -431,6 +431,7 @@ mod tests {
             &crate::connection::ConnectionTraffic::default(),
             std::time::Duration::from_secs(5),
             None,
+            false,
             |_, packet, limit| {
                 rejected.push((packet.len(), limit));
                 async {}

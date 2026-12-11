@@ -330,6 +330,7 @@ pub(crate) async fn relay_udp<O, OFut, F, Fut>(
     traffic: &crate::connection::ConnectionTraffic,
     idle: Duration,
     tun: Option<&xray_tun::TunEndpoint>,
+    shared_leg: bool,
     mut oversize: O,
     mut deliver: F,
 ) -> Result<(), CoreError>
@@ -365,9 +366,14 @@ where
         traffic.record_uplink(payload.len() as u64);
         Ok(())
     };
-    // Whether a destination joined this session, on a TUN full-cone leg.
+    // A destination can already have joined before its first tagged packet
+    // reaches this loop. An empty XUDP frame would close the entire session.
+    let drop_empty_before_join =
+        shared_leg && matches!(session, Session::Vmess(vmess::UdpSession::Xudp(_)));
     let mut several = false;
-    send(target, None, &first, &mut oversize).await?;
+    if !(drop_empty_before_join && first.is_empty()) {
+        send(target, None, &first, &mut oversize).await?;
+    }
     let idle_deadline = tokio::time::sleep(idle);
     tokio::pin!(idle_deadline);
     loop {
@@ -376,12 +382,11 @@ where
             item = input.recv_tagged() => {
                 let Some(item) = item else { break; };
                 match item {
-                    // A datagram a session refuses whatever carries it, an
-                    // empty one, drops on a leg with several destinations;
-                    // a flow's session fails on it, as before. Any other
-                    // error is the carrier's and ends the leg.
                     Ingress::Own(payload) | Ingress::To(_, payload)
-                        if several && payload.is_empty() => continue,
+                        if payload.is_empty() && (several || drop_empty_before_join) =>
+                    {
+                        continue;
+                    },
                     Ingress::Own(payload) => send(target, None, &payload, &mut oversize).await?,
                     // A joined destination is dialed at the app's own address.
                     Ingress::To(original, payload) => {
@@ -408,4 +413,131 @@ where
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::SocketAddr;
+    use std::sync::atomic::AtomicUsize;
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use bytes::Bytes;
+    use tokio::io::{AsyncReadExt, DuplexStream};
+    use tokio::sync::mpsc;
+    use xray_proxy::mux::{self, Status};
+    use xray_routing::{Network, Target, TargetAddr};
+
+    use super::super::{vmess, xudp};
+    use super::{relay_udp, Session, VlessUdpSession};
+    use crate::connection::ConnectionTraffic;
+    use crate::udp_ingress::{Ingress, QueuedBytes, QueuedDatagram, UdpIngress};
+    use crate::CoreError;
+
+    fn ingress(items: impl IntoIterator<Item = Ingress>) -> UdpIngress {
+        let counted = Arc::new(QueuedBytes::new(Arc::new(AtomicUsize::new(0))));
+        let (tx, rx) = mpsc::channel(8);
+        for item in items {
+            let packet = match item {
+                Ingress::Own(payload) => QueuedDatagram::new(payload, counted.clone()),
+                Ingress::To(addr, payload) => QueuedDatagram::to(addr, &payload, counted.clone()),
+            };
+            tx.try_send(packet).unwrap();
+        }
+        rx.into()
+    }
+
+    async fn relay_and_read(
+        session: Session,
+        mut peer: DuplexStream,
+        target: &Target,
+        first: Bytes,
+        input: UdpIngress,
+        shared: bool,
+    ) -> (Result<(), CoreError>, Vec<u8>) {
+        let result = relay_udp(
+            &session,
+            target,
+            input,
+            first,
+            &ConnectionTraffic::default(),
+            Duration::from_secs(2),
+            None,
+            shared,
+            |_, _, _| async {},
+            |_, _, _| async { Ok(()) },
+        )
+        .await;
+        drop(session);
+        let mut wire = Vec::new();
+        peer.read_to_end(&mut wire).await.unwrap();
+        (result, wire)
+    }
+
+    fn xudp(target: &Target) -> (Session, DuplexStream) {
+        let (stream, peer) = tokio::io::duplex(8192);
+        (
+            Session::Vmess(vmess::UdpSession::Xudp(xudp::Session::new(
+                Box::new(stream),
+                target.clone(),
+                [9; 8],
+            ))),
+            peer,
+        )
+    }
+
+    #[tokio::test]
+    async fn vmess_xudp_shared_empty_datagrams_keep_the_leg() {
+        let owner = Target::new(
+            TargetAddr::Ip("203.0.113.10".parse().unwrap()),
+            2408,
+            Network::Udp,
+        );
+        let joined: SocketAddr = "198.51.100.8:5353".parse().unwrap();
+        let (session, peer) = xudp(&owner);
+        let input = ingress([
+            Ingress::Own(Bytes::new()),
+            Ingress::To(joined, Bytes::new()),
+            Ingress::To(joined, Bytes::from_static(b"joined")),
+            Ingress::Own(Bytes::from_static(b"owner")),
+        ]);
+        let (result, wire) = relay_and_read(session, peer, &owner, Bytes::new(), input, true).await;
+        result.unwrap();
+        let mut rest = wire.as_slice();
+        let joined_target = Target::new(TargetAddr::Ip(joined.ip()), joined.port(), Network::Udp);
+        for (status, target, payload) in [
+            (Status::New, joined_target, b"joined".as_slice()),
+            (Status::Keep, owner, b"owner".as_slice()),
+        ] {
+            let (frame, length) = mux::decode(rest).unwrap().unwrap();
+            assert_eq!(frame.status, status);
+            assert_eq!(frame.target, Some(target));
+            assert_eq!(frame.payload, Some(payload));
+            rest = &rest[length..];
+        }
+        assert!(rest.is_empty());
+    }
+
+    #[tokio::test]
+    async fn vmess_xudp_independent_empty_and_vless_empty_keep_their_semantics() {
+        let owner = Target::new(
+            TargetAddr::Ip("203.0.113.10".parse().unwrap()),
+            2408,
+            Network::Udp,
+        );
+        let (session, peer) = xudp(&owner);
+        let (result, wire) =
+            relay_and_read(session, peer, &owner, Bytes::new(), ingress([]), false).await;
+        assert!(
+            matches!(result, Err(CoreError::Io(error)) if error.kind() == std::io::ErrorKind::InvalidInput)
+        );
+        assert!(wire.is_empty());
+
+        let (stream, peer) = tokio::io::duplex(8192);
+        let session = Session::VlessUdp(VlessUdpSession::new(Box::new(stream), owner.clone()));
+        let (result, wire) =
+            relay_and_read(session, peer, &owner, Bytes::new(), ingress([]), true).await;
+        result.unwrap();
+        assert_eq!(wire, [0, 0]);
+    }
 }
