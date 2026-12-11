@@ -2976,7 +2976,7 @@
 -name = "smoltcp"
 +name = "xray-smoltcp"
 -version = "0.14.0"
-+version = "0.14.2"
++version = "0.14.3"
  authors = ["whitequark <whitequark@whitequark.org>"]
  build = "build.rs"
 +exclude = [
@@ -3041,7 +3041,7 @@
  
  [[package]]
 +name = "xray-smoltcp"
-+version = "0.14.2"
++version = "0.14.3"
 +dependencies = [
 + "bitflags 1.1.0",
 + "byteorder",
@@ -3078,11 +3078,11 @@
 +The library is still named `smoltcp`:
 +
 +```toml
-+smoltcp = { package = "xray-smoltcp", version = "0.14.2" }
++smoltcp = { package = "xray-smoltcp", version = "0.14.3" }
 +```
 +
 +The patch number of a version is smoltcp's patch release times 100 plus the
-+fork's release: `0.14.2` is smoltcp 0.14.0, fork release 2.
++fork's release: `0.14.3` is smoltcp 0.14.0, fork release 3.
 +`XRAY-PATCH.md` in this package describes every change, and `XRAY-PATCH.diff`
 +is the whole difference from the crates.io archive of smoltcp 0.14.0.
 +
@@ -3093,3 +3093,43 @@
  # smoltcp
  
  [![docs.rs](https://docs.rs/smoltcp/badge.svg)](https://docs.rs/smoltcp)
+--- a/src/socket/tcp.rs
++++ b/src/socket/tcp.rs
+@@ -2434,3 +2434,8 @@ impl<'a> Socket<'a> {
+                     // peer already had.
+-                    if self.local_rx_dup_acks == 3 && self.fast_retransmit_allowed(ack_number) {
++                    // A socket without loss recovery retries a lone FIN only
++                    // on timeout. Keep that deadline when duplicates arrive.
++                    if self.local_rx_dup_acks == 3
++                        && (self.loss_recovery || !self.tx_buffer.is_empty())
++                        && self.fast_retransmit_allowed(ack_number)
++                    {
+                         self.timer.set_for_fast_retransmit();
+@@ -8678,3 +8683,3 @@ mod test {
+     #[test]
+-    fn test_without_loss_recovery_duplicate_acks_resend_no_fin() {
++    fn test_without_loss_recovery_duplicate_acks_preserve_fin_timeout() {
+         let mut s = socket_established();
+@@ -8693,4 +8698,4 @@ mod test {
+         s.close();
+-        recv!(s, time 1006, Ok(TcpRepr {
+-            control:    TcpControl::Fin,
++        let fin = TcpRepr {
++            control: TcpControl::Fin,
+             seq_number: LOCAL_SEQ + 1 + 3,
+@@ -8698,3 +8703,5 @@ mod test {
+             ..RECV_TEMPL
+-        }));
++        };
++        recv!(s, time 1006, Ok(fin));
++        let timeout_at = 1006 + s.rtte.retransmission_timeout().total_millis() as i64;
+         for time in [1010, 1011, 1012] {
+@@ -8706,5 +8713,7 @@ mod test {
+         }
+-        // Only the FIN is in flight: nothing is resent for the duplicates.
++        // Only the FIN is in flight. It is resent at its original deadline.
+         recv_nothing!(s, time 1012);
+         assert_eq!(s.recover, None);
++        recv_nothing!(s, time timeout_at - 1);
++        recv!(s, time timeout_at, Ok(fin));
+     }

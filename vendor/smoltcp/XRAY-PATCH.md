@@ -52,7 +52,7 @@ Upstream's licenses are unchanged.
 
 ## Package
 
-The copy is the package `xray-smoltcp` 0.14.2: smoltcp 0.14.0, fork release 2
+The copy is the package `xray-smoltcp` 0.14.3: smoltcp 0.14.0, fork release 3
 (`docs/vendored-forks.md`). The library is still named `smoltcp`.
 `XRAY-PATCH.diff` carries that in three more files: the manifest, the root
 entry of `Cargo.lock`, and a notice above upstream's README. The manifest
@@ -294,3 +294,12 @@ does: one segment per delay. The crate's own tests are built with four ranges
 whatever the feature (`config` is fixed under `cfg(test)`), so the adapter
 has a wire test of its own with 32. The selected-feature library suite runs
 482 tests and the default-feature suite 712.
+
+## FIN retransmission without fast recovery
+
+When only a FIN remains in flight, a socket with loss recovery disabled
+retries it on the retransmission timer. A third duplicate ACK used to replace
+that timer with a fast retransmit that had no buffered data to send. TUN
+sockets now keep the original deadline. The regression test checks that the
+FIN goes out again at that deadline and that duplicate ACKs send nothing
+earlier. Fast recovery on WireGuard and MASQUE sockets is unchanged.
