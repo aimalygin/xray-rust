@@ -1114,13 +1114,17 @@ where
     let deadline = tokio::time::Instant::now() + crate::sniffing::TCP_SNIFF_WAIT;
     let mut buffer = Vec::with_capacity(crate::sniffing::TCP_SNIFF_BUFFER_SIZE);
 
-    while buffer.len() < crate::sniffing::TCP_SNIFF_BUFFER_SIZE {
+    loop {
+        let remaining = crate::sniffing::tcp_sniff_limit(&buffer) - buffer.len();
+        if remaining == 0 {
+            break;
+        }
         let now = tokio::time::Instant::now();
         if now >= deadline {
             break;
         }
 
-        let mut chunk = vec![0; crate::sniffing::TCP_SNIFF_BUFFER_SIZE - buffer.len()];
+        let mut chunk = vec![0; remaining];
         let read = tokio::time::timeout(deadline - now, inbound.read(&mut chunk)).await;
         let len = match read {
             Ok(Ok(len)) if len > 0 => len,
