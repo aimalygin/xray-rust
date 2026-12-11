@@ -119,6 +119,77 @@ async fn tun_udp_goes_through_a_loopback() {
 }
 
 #[tokio::test]
+async fn tun_loopback_dns_tcp_pins_handler_per_connection() {
+    let mut core = start_tun_loopback_dns().await;
+    // The test client has a fixed source port. A second destination opens a new flow.
+    for (dest, rcode) in [("192.0.2.53:5353", 3), ("192.0.2.54:5353", 5)] {
+        let mut client = TunTcpClient::new();
+        client.connect(dest.parse().unwrap());
+        pump_tun_until(&mut client, core.tun(), TunTcpClient::may_send).await;
+        for id in [1, 2] {
+            let query = build_dns_a_query(id, "loopback.example");
+            let expected = xray_core_rs::build_return_response(&query, rcode).unwrap();
+            client.send_payload(&dns_tcp_stream_for_messages(std::slice::from_ref(&query)));
+            let replies =
+                receive_dns_tcp_frames(&mut client, core.tun(), 1, Duration::from_secs(2)).await;
+            assert_eq!(replies[0].as_slice(), expected.as_ref());
+        }
+    }
+    core.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn tun_loopback_dns_udp_pins_handler_per_flow() {
+    let mut core = start_tun_loopback_dns().await;
+    let app = Ipv4Addr::new(10, 10, 0, 2);
+    let dest = Ipv4Addr::new(192, 0, 2, 53);
+    for (id, source_port, rcode) in [
+        (1, 49_200, 3),
+        (2, 49_200, 3),
+        (3, 49_201, 5),
+        (4, 49_200, 3),
+    ] {
+        let query = build_dns_a_query(id, "loopback.example");
+        let expected = xray_core_rs::build_return_response(&query, rcode).unwrap();
+        core.tun()
+            .push_inbound(Bytes::from(ipv4_udp_packet(
+                app,
+                source_port,
+                dest,
+                5353,
+                &query,
+            )))
+            .await
+            .unwrap();
+        let reply = poll_tun_outbound_until(core.tun(), |p| ipv4_udp_payload(p).is_some()).await;
+        assert_ipv4_udp_packet(&reply, dest, 5353, app, source_port, &expected);
+    }
+    core.stop().await.unwrap();
+}
+
+async fn start_tun_loopback_dns() -> Core {
+    let config = r#"{
+        "inbounds":[{"tag":"tun-in","protocol":"tun"}],
+        "outbounds":[
+            {"tag":"block","protocol":"blackhole"},
+            {"tag":"lb","protocol":"loopback","settings":{"inboundTag":"again"}},
+            {"tag":"dns-a","protocol":"dns","settings":{"rules":[{"action":"return","rCode":3}]}},
+            {"tag":"dns-b","protocol":"dns","settings":{"rules":[{"action":"return","rCode":5}]}}
+        ],
+        "routing":{
+            "balancers":[{"tag":"rr","selector":["dns-"],"strategy":{"type":"roundRobin"}}],
+            "rules":[
+                {"inboundTag":["tun-in"],"outboundTag":"lb"},
+                {"inboundTag":["again"],"balancerTag":"rr"}
+            ]
+        }
+    }"#;
+    let mut core = Core::new(parse_xray_json(config).unwrap().config).unwrap();
+    core.start().await.unwrap();
+    core
+}
+
+#[tokio::test]
 async fn a_loopback_that_loops_fails_the_connection() {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
     let mut core = start(
