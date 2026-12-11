@@ -1475,11 +1475,11 @@ Deliberate differences:
 
 ## Xray-core's FakeDNS
 
-A `fakedns` DNS server with root `fakeDns` pools runs as `dns.fakeIp` when
-Xray-core's plan (`sortClients` in `app/dns/dns.go`) reaches it first for
-every name, and otherwise as a server in its place that fakes the names
-whose plan reaches it ([details](config-compatibility.md#dns)),
-source-derived from `infra/conf/fakedns.go`, `app/dns/dns.go`,
+A plain first `fakedns` uses `dns.fakeIp` when no real server can take
+priority by domain. Matching `fakedns` entries can still restrict which
+names get IPv4 answers. Other configurations keep each `fakedns` in
+Xray-core's server order ([details](config-compatibility.md#dns)).
+The selection and filters follow `infra/conf/fakedns.go`, `app/dns/dns.go`,
 `app/dns/nameserver.go` and `app/dns/nameserver_fakedns.go`. Covered by
 parser tests, resolver unit tests of the plan and the answers, and TUN DNS
 tests over UDP and TCP; not by interop. Deliberate differences:

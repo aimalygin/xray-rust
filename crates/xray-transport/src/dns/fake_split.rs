@@ -14,6 +14,29 @@ pub trait FakeAddressSource: Send + Sync {
     /// A fake IPv4 address for `domain` and the TTL to answer it with, or
     /// `None` when the pool has no address to give.
     fn fake_ipv4(&self, domain: &str) -> Option<(Ipv4Addr, Duration)>;
+
+    /// Applies this client's filters. Stateful pools should override this
+    /// method to check the candidate before committing or renewing a lease.
+    fn fake_ipv4_for_policy(
+        &self,
+        domain: &str,
+        policy: &FakeDnsPolicy,
+    ) -> Result<(Ipv4Addr, Duration), FakeIpv4Error> {
+        let answer = self.fake_ipv4(domain).ok_or(FakeIpv4Error::Unavailable)?;
+        policy
+            .accepts_fake_ipv4(answer.0)
+            .then_some(answer)
+            .ok_or(FakeIpv4Error::NoData)
+    }
+}
+
+/// Why a fake client could not supply an IPv4 address.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FakeIpv4Error {
+    /// The client excludes this address. Continue with the next server.
+    NoData,
+    /// The pool cannot allocate an address. Fail closed.
+    Unavailable,
 }
 
 /// One `fakedns` entry of `dns.servers`, with the fields Xray-core's client
@@ -27,6 +50,18 @@ pub struct FakeDnsPolicy {
     pub final_query: bool,
     pub query_strategy: DnsQueryStrategy,
     pub check_system_routes: bool,
+}
+
+impl FakeDnsPolicy {
+    /// There is one synthetic IPv4 answer, so a preference always retains
+    /// it. Each mandatory IP filter must accept the same address.
+    pub fn accepts_fake_ipv4(&self, address: Ipv4Addr) -> bool {
+        let ip = IpAddr::V4(address);
+        (self.expected_ips.is_soft()
+            || self.expected_ips.is_empty()
+            || self.expected_ips.matches(ip))
+            && (self.unexpected_ips.is_soft() || !self.unexpected_ips.matches(ip))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -127,6 +162,40 @@ impl FakeDnsSplit {
             selected.extend(self.order.first().copied());
         }
         selected
+    }
+
+    /// A later domain match can narrow a plain first FakeDNS client's A
+    /// answers when the plan ends before falling back to that first client.
+    pub fn has_conditional_ipv4(&self) -> bool {
+        self.fakes.iter().any(|policy| {
+            !policy.domains.is_empty()
+                && (policy.query_strategy == DnsQueryStrategy::UseIpv6
+                    || policy.check_system_routes
+                    || !policy.expected_ips.is_empty() && !policy.expected_ips.is_soft()
+                    || !policy.unexpected_ips.is_empty() && !policy.unexpected_ips.is_soft())
+        })
+    }
+
+    /// For an imported plain first FakeDNS with no matching real clients,
+    /// real servers can only follow that first client in fallback. Only the
+    /// fake clients in this plan can supply an application's IPv4 address.
+    pub fn every_name_ipv4_clients(
+        &self,
+        domain: &str,
+        disable_fallback: bool,
+        disable_fallback_if_match: bool,
+    ) -> impl Iterator<Item = &FakeDnsPolicy> {
+        self.select(
+            &CompiledNameServerPolicies::default(),
+            domain,
+            disable_fallback,
+            disable_fallback_if_match,
+        )
+        .into_iter()
+        .filter_map(move |entry| match entry {
+            Entry::Fake(index) => self.fakes.get(index),
+            Entry::Real(_) => None,
+        })
     }
 }
 
@@ -303,16 +372,20 @@ impl ServerPlan for SplitPlan<'_> {
             if strategy == DnsQueryStrategy::UseIpv6 {
                 return ConfiguredServersResult::Negative(ConfiguredDnsNegative::NoData);
             }
-            let Some((address, ttl)) = answering.fakes.fake_ipv4(domain) else {
-                return ConfiguredServersResult::Unavailable;
-            };
-            let mut addresses = vec![IpAddr::V4(address)];
-            if fake_answer_passes_filters(policy, &mut addresses) {
-                return ConfiguredServersResult::Answer(ConfiguredDnsAddresses { addresses, ttl });
+            match answering.fakes.fake_ipv4_for_policy(domain, policy) {
+                Ok((address, ttl)) => {
+                    return ConfiguredServersResult::Answer(ConfiguredDnsAddresses {
+                        addresses: vec![IpAddr::V4(address)],
+                        ttl,
+                    });
+                }
+                Err(FakeIpv4Error::Unavailable) => return ConfiguredServersResult::Unavailable,
+                Err(FakeIpv4Error::NoData) => {
+                    failure = Some(ConfiguredServersResult::Negative(
+                        ConfiguredDnsNegative::NoData,
+                    ));
+                }
             }
-            failure = Some(ConfiguredServersResult::Negative(
-                ConfiguredDnsNegative::NoData,
-            ));
         }
         if !segment.is_empty() {
             return resolver
@@ -323,17 +396,6 @@ impl ServerPlan for SplitPlan<'_> {
             ConfiguredDnsNegative::NoData,
         ))
     }
-}
-
-/// `expectIPs` and `unexpectedIPs` on a fake answer, in Xray-core's order
-/// (`app/dns/nameserver.go:196-226`): both mandatory filters, then both
-/// preferences.
-fn fake_answer_passes_filters(policy: &FakeDnsPolicy, addresses: &mut Vec<IpAddr>) -> bool {
-    let (expected, unexpected) = (&policy.expected_ips, &policy.unexpected_ips);
-    (expected.is_soft() || expected.apply_expected(addresses))
-        && (unexpected.is_soft() || unexpected.apply_unexpected(addresses))
-        && (!expected.is_soft() || expected.apply_expected(addresses))
-        && (!unexpected.is_soft() || unexpected.apply_unexpected(addresses))
 }
 
 fn servers_result_from_lookup(

@@ -4,7 +4,8 @@ use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use xray_config::{DnsFakeIpConfig, DnsQueryStrategy};
-use xray_transport::RouteProbe;
+pub(crate) use xray_transport::FakeIpv4Error;
+use xray_transport::{FakeDnsPolicy, FakeDnsSplit, RouteProbe};
 
 /// The addresses of a shared mapper, as a split `fakedns` hands them out.
 pub(crate) struct FakeIpAddresses(pub(crate) Arc<Mutex<FakeIpMapper>>);
@@ -14,6 +15,17 @@ impl xray_transport::FakeAddressSource for FakeIpAddresses {
         let mut mapper = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         let address = mapper.allocate_ipv4(domain)?;
         Some((address, Duration::from_secs(u64::from(mapper.ttl()))))
+    }
+
+    fn fake_ipv4_for_policy(
+        &self,
+        domain: &str,
+        policy: &FakeDnsPolicy,
+    ) -> Result<(Ipv4Addr, Duration), FakeIpv4Error> {
+        let mut mapper = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let address = mapper
+            .allocate_ipv4_matching(domain, Instant::now(), |ip| policy.accepts_fake_ipv4(ip))?;
+        Ok((address, Duration::from_secs(u64::from(mapper.ttl()))))
     }
 }
 
@@ -25,6 +37,7 @@ impl xray_transport::FakeAddressSource for FakeIpAddresses {
 #[derive(Debug)]
 pub(crate) struct FakeIpMapper {
     query_strategy: DnsQueryStrategy,
+    conditional_ipv4: Option<Arc<ConditionalIpv4>>,
     /// Set for `queryStrategy: "UseSystem"`: a family without a route gets
     /// no answers, as Xray-core's `checkSystem` leaves it.
     route_probe: Option<Arc<dyn RouteProbe>>,
@@ -40,6 +53,14 @@ pub(crate) struct FakeIpMapper {
     lease_index: BTreeSet<(Instant, usize)>,
     by_domain: HashMap<Arc<str>, usize>,
     by_ipv4: HashMap<Ipv4Addr, usize>,
+}
+
+#[derive(Debug)]
+struct ConditionalIpv4 {
+    clients: Arc<FakeDnsSplit>,
+    disable_fallback: bool,
+    disable_fallback_if_match: bool,
+    route_probe: Arc<dyn RouteProbe>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -138,6 +159,7 @@ impl FakeIpMapper {
 
         Some(Self {
             query_strategy,
+            conditional_ipv4: None,
             route_probe: None,
             ttl: config.ttl,
             network_base,
@@ -162,6 +184,48 @@ impl FakeIpMapper {
     pub(crate) fn with_route_probe(mut self, probe: Arc<dyn RouteProbe>) -> Self {
         self.route_probe = Some(probe);
         self
+    }
+
+    pub(crate) fn with_conditional_ipv4(
+        mut self,
+        clients: Arc<FakeDnsSplit>,
+        disable_fallback: bool,
+        disable_fallback_if_match: bool,
+        route_probe: Arc<dyn RouteProbe>,
+    ) -> Self {
+        self.conditional_ipv4 = Some(Arc::new(ConditionalIpv4 {
+            clients,
+            disable_fallback,
+            disable_fallback_if_match,
+            route_probe,
+        }));
+        self
+    }
+
+    /// Applies higher-priority FakeDNS clients before advertising or
+    /// renewing a lease from an imported plain first client's pool.
+    pub(crate) fn answer_ipv4(&mut self, domain: &str) -> Result<Ipv4Addr, FakeIpv4Error> {
+        let Some(policy) = self.conditional_ipv4.clone() else {
+            return self.allocate_ipv4(domain).ok_or(FakeIpv4Error::Unavailable);
+        };
+        let mut clients = policy
+            .clients
+            .every_name_ipv4_clients(
+                domain,
+                policy.disable_fallback,
+                policy.disable_fallback_if_match,
+            )
+            .filter(|client| {
+                client.query_strategy != xray_transport::DnsQueryStrategy::UseIpv6
+                    && (!client.check_system_routes || policy.route_probe.families().ipv4)
+            })
+            .peekable();
+        if clients.peek().is_none() {
+            return Err(FakeIpv4Error::NoData);
+        }
+        self.allocate_ipv4_matching(domain, Instant::now(), |ip| {
+            clients.any(|client| client.accepts_fake_ipv4(ip))
+        })
     }
 
     /// Whether an `A` query (or with `ipv6`, an `AAAA` query) may be
@@ -199,27 +263,54 @@ impl FakeIpMapper {
     }
 
     fn allocate_ipv4_at(&mut self, domain: &str, now: Instant) -> Option<Ipv4Addr> {
-        let domain = normalize_dns_domain(domain)?;
-        let reusable_after = now.checked_add(Duration::from_secs(u64::from(self.ttl)))?;
-        if let Some(&slot) = self.by_domain.get(domain.as_str()) {
-            let entry = self.entries.get_mut(slot)?.as_mut()?;
-            let ip = entry.ip;
+        self.allocate_ipv4_matching(domain, now, |_| true).ok()
+    }
+
+    fn allocate_ipv4_matching(
+        &mut self,
+        domain: &str,
+        now: Instant,
+        accepts: impl FnOnce(Ipv4Addr) -> bool,
+    ) -> Result<Ipv4Addr, FakeIpv4Error> {
+        use FakeIpv4Error::{NoData, Unavailable};
+        let domain = normalize_dns_domain(domain).ok_or(Unavailable)?;
+        let reusable_after = now
+            .checked_add(Duration::from_secs(u64::from(self.ttl)))
+            .ok_or(Unavailable)?;
+        let existing = self.by_domain.get(domain.as_str()).copied();
+        let slot = match existing {
+            Some(slot) => slot,
+            None if self.by_domain.len() >= self.max_mappings => {
+                let &(expires, slot) = self.lease_index.first().ok_or(Unavailable)?;
+                if expires > now {
+                    return Err(Unavailable);
+                }
+                slot
+            }
+            None => self.entries.len(),
+        };
+        let (ip, next_offset) = match self.entries.get(slot) {
+            Some(entry) => (entry.as_ref().ok_or(Unavailable)?.ip, self.next_offset),
+            None => self.next_available_ipv4().ok_or(Unavailable)?,
+        };
+        // A rejected candidate must not renew a lease, evict its previous
+        // owner or appear in reverse lookups.
+        if !accepts(ip) {
+            return Err(NoData);
+        }
+        if let Some(entry) = self.entries.get_mut(slot).and_then(Option::as_mut) {
             self.lease_index.remove(&(entry.reusable_after, slot));
-            entry.reusable_after = reusable_after;
-            self.lease_index.insert((reusable_after, slot));
-            return Some(ip);
+            if existing.is_some() {
+                entry.reusable_after = reusable_after;
+                self.lease_index.insert((reusable_after, slot));
+                return Ok(ip);
+            }
+            self.by_domain.remove(entry.domain.as_ref());
         }
-
-        if self.by_domain.len() >= self.max_mappings {
-            let (slot, ip) = self.remove_earliest_expired(now)?;
-            self.insert_mapping(slot, Arc::from(domain), ip, reusable_after)?;
-            return Some(ip);
-        }
-
-        let slot = self.entries.len();
-        let ip = self.next_available_ipv4()?;
-        self.insert_mapping(slot, Arc::from(domain), ip, reusable_after)?;
-        Some(ip)
+        self.next_offset = next_offset;
+        self.insert_mapping(slot, Arc::from(domain), ip, reusable_after)
+            .ok_or(Unavailable)?;
+        Ok(ip)
     }
 
     /// Resolves a synthetic IPv4 address back to its DNS name. Reverse lookups
@@ -249,17 +340,18 @@ impl FakeIpMapper {
             .is_some_and(|offset| offset < self.address_count)
     }
 
-    fn next_available_ipv4(&mut self) -> Option<Ipv4Addr> {
+    fn next_available_ipv4(&self) -> Option<(Ipv4Addr, u64)> {
+        let mut next = self.next_offset;
         for _ in 0..self.allocation_span {
-            let offset = self.first_offset + (self.next_offset % self.allocation_span);
-            self.next_offset = (self.next_offset + 1) % self.allocation_span;
+            let offset = self.first_offset + next;
+            next = (next + 1) % self.allocation_span;
             let raw_ip = self.network_base.checked_add(u32::try_from(offset).ok()?)?;
             let ip = Ipv4Addr::from(raw_ip);
             if self.reserved_ipv4.binary_search(&ip).is_ok() {
                 continue;
             }
             if !self.by_ipv4.contains_key(&ip) {
-                return Some(ip);
+                return Some((ip, next));
             }
         }
         None
@@ -287,18 +379,6 @@ impl FakeIpMapper {
         self.lease_index
             .insert((reusable_after, slot))
             .then_some(())
-    }
-
-    fn remove_earliest_expired(&mut self, now: Instant) -> Option<(usize, Ipv4Addr)> {
-        let &(reusable_after, slot) = self.lease_index.first()?;
-        if reusable_after > now {
-            return None;
-        }
-        self.lease_index.remove(&(reusable_after, slot));
-        let entry = self.entries.get_mut(slot)?.take()?;
-        self.by_domain.remove(entry.domain.as_ref());
-        self.by_ipv4.remove(&entry.ip);
-        Some((slot, entry.ip))
     }
 
     fn pool(&self) -> FakeIpPool {
@@ -605,6 +685,26 @@ mod tests {
             mapper.lookup_ipv4(Ipv4Addr::new(203, 0, 113, 1)),
             FakeIpLookup::Outside
         );
+    }
+
+    #[test]
+    fn rejected_conditional_ipv4_neither_renews_nor_reassigns_a_lease() {
+        let config = config(Ipv4Addr::new(198, 19, 0, 1), 32, 1, 60);
+        let mut mapper = FakeIpMapper::from_config(&config, DnsQueryStrategy::UseIp, &[]).unwrap();
+        let start = Instant::now();
+        let ip = mapper.allocate_ipv4_at("old.test", start).unwrap();
+        let expiry = start + Duration::from_secs(60);
+        assert_eq!(
+            mapper.allocate_ipv4_matching("old.test", expiry - Duration::from_secs(1), |_| false),
+            Err(FakeIpv4Error::NoData)
+        );
+        assert_eq!(
+            mapper.allocate_ipv4_matching("denied.test", expiry, |_| false),
+            Err(FakeIpv4Error::NoData)
+        );
+        assert_eq!(mapper.domain_for_ipv4(ip).as_deref(), Some("old.test"));
+        assert_eq!(mapper.allocate_ipv4_at("allowed.test", expiry), Some(ip));
+        assert_eq!(mapper.domain_for_ipv4(ip).as_deref(), Some("allowed.test"));
     }
 
     #[test]

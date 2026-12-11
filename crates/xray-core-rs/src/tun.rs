@@ -679,22 +679,12 @@ impl FakeIpMapper {
                     DNS_RCODE_NOERROR,
                 ));
             }
-            let Some(ip) = self.allocate_ipv4(&question.domain) else {
-                return Some(build_dns_response(
-                    query,
-                    &question,
-                    None,
-                    self.ttl(),
-                    DNS_RCODE_SERVFAIL,
-                ));
+            let (ip, rcode) = match self.answer_ipv4(&question.domain) {
+                Ok(ip) => (Some(ip), DNS_RCODE_NOERROR),
+                Err(crate::fake_dns::FakeIpv4Error::NoData) => (None, DNS_RCODE_NOERROR),
+                Err(crate::fake_dns::FakeIpv4Error::Unavailable) => (None, DNS_RCODE_SERVFAIL),
             };
-            return Some(build_dns_response(
-                query,
-                &question,
-                Some(ip),
-                self.ttl(),
-                DNS_RCODE_NOERROR,
-            ));
+            return Some(build_dns_response(query, &question, ip, self.ttl(), rcode));
         }
 
         if matches!(question.qtype, DNS_TYPE_A | DNS_TYPE_AAAA) || respond_nodata_for_unsupported {
