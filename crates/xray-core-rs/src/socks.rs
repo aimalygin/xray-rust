@@ -979,10 +979,18 @@ pub(crate) async fn handle_socks_connect<const SOCKS_REPLY: bool>(
         return None;
     }
     if !initial_payload.is_empty() {
-        if outbound_stream.write_all(&initial_payload).await.is_err() {
+        // The relay's flush timer only tracks bytes it reads itself.
+        let sent = tokio::select! {
+            result = tokio::time::timeout(relay_timeouts.conn_idle, async {
+                outbound_stream.write_all(&initial_payload).await?;
+                connection_traffic.record_uplink(initial_payload.len() as u64);
+                outbound_stream.flush().await
+            }) => result,
+            () = wait_for_connection_close(&mut connection_close) => return None,
+        };
+        if !matches!(sent, Ok(Ok(()))) {
             return None;
         }
-        connection_traffic.record_uplink(initial_payload.len() as u64);
     }
     connection.mark_active();
 
@@ -2531,6 +2539,9 @@ fn socks_udp_flow_global_id(client_addr: SocketAddr, target: &Target) -> [u8; 8]
     }
     hash.to_be_bytes()
 }
+
+#[cfg(test)]
+mod preread_tests;
 
 #[cfg(test)]
 mod tests {
