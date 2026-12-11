@@ -27,6 +27,39 @@ fn config(resolvers: Vec<XdnsResolver>, len_limit: i32) -> XdnsConfig {
     }
 }
 
+#[tokio::test]
+async fn failed_xdns_connect_releases_earlier_udp_reader() {
+    struct Protector;
+    impl crate::SocketProtector for Protector {
+        fn protect(&self, _: crate::SocketHandle) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    let protector = Arc::new(Protector);
+    let held_by_resolver = Arc::downgrade(&protector);
+    let settings = config(
+        vec![
+            XdnsResolver::Udp(vec!["127.0.0.1:53".parse().unwrap()]),
+            XdnsResolver::Udp(vec![]),
+        ],
+        255,
+    );
+    let error = XdnsClient::connect(&settings, Some(protector))
+        .await
+        .unwrap_err();
+    assert!(matches!(error, XdnsError::Resolver(_)));
+    // The failed constructor has returned; an idle reader must also release
+    // its socket and protector without waiting for a network packet.
+    timeout(WAIT, async {
+        while held_by_resolver.upgrade().is_some() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the UDP reader stopped");
+}
+
 /// The bytes a query's name carries.
 fn carried(query: &[u8], len_limit: i32) -> (Vec<u8>, u16, Option<u16>) {
     let (name, qtype, edns0) = message::question(query).unwrap();

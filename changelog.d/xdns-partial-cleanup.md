@@ -1,0 +1,1 @@
+- Release earlier UDP resolver sockets and reader tasks when XDNS client construction fails or is cancelled.
