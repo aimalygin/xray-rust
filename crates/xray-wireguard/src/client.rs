@@ -574,6 +574,7 @@ impl Flows {
             flow,
             _guard: guard,
             commands: self.commands.clone(),
+            sending: Mutex::new(()),
             incoming: Mutex::new(packets),
             stop: self.stop.clone(),
             max_payload: usize::from(self.mtu) - if remote.is_ipv4() { 28 } else { 48 },
@@ -689,6 +690,7 @@ pub struct UdpSession {
     flow: Arc<Flow>,
     _guard: FlowGuard,
     commands: mpsc::Sender<Command>,
+    sending: Mutex<()>,
     incoming: Mutex<mpsc::Receiver<Bytes>>,
     stop: Stop,
     max_payload: usize,
@@ -702,6 +704,8 @@ impl UdpSession {
     pub fn max_payload(&self) -> usize {
         self.max_payload
     }
+    /// Queues a datagram for transmission, waiting for space in this flow's
+    /// send buffer within the operation timeout.
     pub async fn send(&self, payload: &[u8]) -> Result<(), Error> {
         if payload.len() > self.max_payload {
             return Err(Error::PacketTooLarge);
@@ -712,6 +716,7 @@ impl UdpSession {
         tokio::select! { biased;
             _ = self.stop.cancelled() => Err(Error::Closed),
             result = tokio::time::timeout(OPEN_TIMEOUT, async {
+                let _send = self.sending.lock().await;
                 let permit = self.commands.reserve().await.map_err(|_| Error::Closed)?;
                 let (reply, ready) = oneshot::channel();
                 permit.send(Command::Send { id: self.flow.id, payload: Bytes::copy_from_slice(payload), reply });
