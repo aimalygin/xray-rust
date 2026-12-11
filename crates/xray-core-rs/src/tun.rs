@@ -1964,6 +1964,8 @@ struct TcpFlow {
     /// Bytes read from smoltcp whose upload reservation is still live.
     upload_pending: Arc<AtomicUsize>,
     upload_max_bytes: usize,
+    /// Set when both FINs arrived. Holds any unread tail across smoltcp's TIME-WAIT expiry.
+    final_upload: Option<Bytes>,
     pending_remote: VecDeque<Bytes>,
     pending_remote_bytes: usize,
     has_deferred_remote_data: bool,
@@ -2840,6 +2842,7 @@ fn open_ready_tcp_flows(
                 upload_queue_packets: None,
                 upload_pending: Arc::default(),
                 upload_max_bytes: context.runtime_policy.tcp_upload.max_flow_bytes,
+                final_upload: None,
                 pending_remote: VecDeque::new(),
                 pending_remote_bytes: 0,
                 has_deferred_remote_data: false,
@@ -3023,6 +3026,7 @@ fn insert_aborted_tcp_flow(
             upload_queue_packets: None,
             upload_pending: Arc::default(),
             upload_max_bytes: TCP_BRIDGE_FLOW_MAX_BYTES,
+            final_upload: None,
             pending_remote: VecDeque::new(),
             pending_remote_bytes: 0,
             has_deferred_remote_data: false,
@@ -3498,7 +3502,12 @@ fn read_socket_data_to_remote(
         if socket.can_recv() {
             grow_tcp_recv_buffer(socket, rx_buffer_size);
         }
-        while socket.can_recv() {
+        while socket.can_recv()
+            || flow
+                .final_upload
+                .as_ref()
+                .is_some_and(|tail| !tail.is_empty())
+        {
             if flow.upload_queue_full() {
                 flow_budget_state
                     .tcp_upload
@@ -3550,14 +3559,18 @@ fn read_socket_data_to_remote(
                     break;
                 }
             };
-            let data = match socket.recv(|data| {
-                let len = data.len().min(max_read);
-                (len, Bytes::copy_from_slice(&data[..len]))
-            }) {
-                Ok(data) => data,
-                Err(_) => {
-                    socket.abort();
-                    break;
+            let data = if let Some(tail) = &mut flow.final_upload {
+                tail.split_to(tail.len().min(max_read))
+            } else {
+                match socket.recv(|data| {
+                    let len = data.len().min(max_read);
+                    (len, Bytes::copy_from_slice(&data[..len]))
+                }) {
+                    Ok(data) => data,
+                    Err(_) => {
+                        socket.abort();
+                        break;
+                    }
                 }
             };
             if data.is_empty() {
@@ -3573,18 +3586,35 @@ fn read_socket_data_to_remote(
             tun.record_tcp_stack_to_remote(data.len());
             permit.send(StackToRemoteData::tracked(data, reservation));
         }
-        // may_recv remains true while bytes preceding FIN are buffered. Drop
-        // the sole sender only after draining them, including under pressure;
-        // the bridge then consumes the queued tail before shutting down upload.
-        if !socket.may_recv()
-            && matches!(
-                socket.state(),
-                tcp::State::CloseWait
-                    | tcp::State::Closing
-                    | tcp::State::LastAck
-                    | tcp::State::TimeWait
-            )
+        if flow.remote_closed
+            && socket.state() == tcp::State::TimeWait
+            && flow.final_upload.is_none()
         {
+            // Both FINs arrived. If backpressure left bytes in the receive ring,
+            // retain them before smoltcp's TIME-WAIT timer clears the ring.
+            let mut tail = vec![0; socket.recv_queue()];
+            if !tail.is_empty() {
+                let read = socket
+                    .recv_slice(&mut tail)
+                    .expect("TCP receive queue holds data");
+                tail.truncate(read);
+            }
+            flow.final_upload = Some(Bytes::from(tail));
+        }
+        let upload_finished = match &flow.final_upload {
+            Some(tail) => tail.is_empty(),
+            None => {
+                !socket.may_recv()
+                    && matches!(
+                        socket.state(),
+                        tcp::State::CloseWait
+                            | tcp::State::Closing
+                            | tcp::State::LastAck
+                            | tcp::State::TimeWait
+                    )
+            }
+        };
+        if upload_finished {
             flow.to_remote = None;
         }
     }
@@ -3596,9 +3626,16 @@ fn cleanup_closed_tcp_flows(
     flow_budget_state: &mut FlowBudgetState,
 ) {
     let closed = flows
-        .keys()
-        .copied()
-        .filter(|handle| !sockets.get::<tcp::Socket>(*handle).is_open())
+        .iter()
+        .filter_map(|(&handle, flow)| {
+            let socket = sockets.get::<tcp::Socket>(handle);
+            // TIME-WAIT starts at the client's FIN. The upload task may still
+            // be flushing the accepted bytes or shutting down its writer.
+            let draining = flow.final_upload.is_some()
+                && !flow.remote_aborted
+                && flow.task.as_ref().is_some_and(|task| !task.is_finished());
+            (!socket.is_open() && !draining).then_some(handle)
+        })
         .collect::<Vec<_>>();
 
     for handle in closed {
@@ -3648,6 +3685,11 @@ fn close_wait_deadline(waits: &HashMap<SocketHandle, TcpCloseWait>) -> Option<To
 /// buffers and its place under the flow limit for as long as the app keeps
 /// its side as it is.
 ///
+/// A bridge that still accepts upload is not stalled. A server FIN leaves
+/// the client free to keep sending, and that bridge ends on client FIN,
+/// cancel, or `uplinkOnly`. These bounds apply once the bridge has closed
+/// its receive side, which closes `to_remote`.
+///
 /// In FIN-WAIT-2 everything is delivered and nothing more goes either way,
 /// and the socket is given `TUN_TCP_LINGER`. Before that the app still has
 /// data to read or a FIN to acknowledge, and the socket is given
@@ -3663,6 +3705,14 @@ fn abort_stalled_closed_tcp_flows(
     waits.retain(|handle, _| flows.contains_key(handle));
     let mut aborted = false;
     for (handle, flow) in flows {
+        if flow
+            .to_remote
+            .as_ref()
+            .is_some_and(|to_remote| !to_remote.is_closed())
+        {
+            waits.remove(handle);
+            continue;
+        }
         let socket = sockets.get_mut::<tcp::Socket>(*handle);
         let state = socket.state();
         if state != tcp::State::FinWait2 && !(flow.remote_closed && socket.is_open()) {
@@ -4220,6 +4270,8 @@ struct TcpBridgeRuntime {
     upload_policy: TcpUploadBridgePolicy,
     /// The inbound's bound on a flow whose client has finished sending.
     downlink_only: Duration,
+    /// The inbound's bound on a flow whose server has finished sending.
+    uplink_only: Duration,
 }
 
 /// A TCP flow whose outbound is open: what its relay holds for as long as the
@@ -4807,6 +4859,7 @@ async fn open_tcp_bridge(
         download_serial: context.tcp_download_serial,
         upload_policy,
         downlink_only: context.inbound_policy.downlink_only,
+        uplink_only: context.inbound_policy.uplink_only,
     };
     let timing = match (tcp_timing_start, tcp_open_duration_ms) {
         (Some(start), Some(open_duration_ms)) => Some(Box::new(TcpFirstByteTimingEnabled::new(
@@ -4941,6 +4994,7 @@ where
     let mut pending_download: Option<PendingDownload<'_>> = None;
     let mut remote_read_end = None;
     let mut upload_open = true;
+    let mut download_open = true;
     let mut active_idle_timeout = idle_timeout;
     let upload_policy = runtime.upload_policy;
     let mut upload_batch = BytesMut::new();
@@ -4999,10 +5053,37 @@ where
             if pending_download.is_none() {
                 if let Some(end) = remote_read_end.take() {
                     match end {
-                        RemoteReadEnd::Closed => runtime.tun.record_tcp_remote_closed(),
-                        RemoteReadEnd::Failed => runtime.tun.record_tcp_remote_read_error(),
+                        RemoteReadEnd::Closed => {
+                            runtime.tun.record_tcp_remote_closed();
+                            download_open = false;
+                            // The last bytes are already queued. FIN follows
+                            // them. Upload continues until the client finishes,
+                            // the flow is cancelled, or uplinkOnly elapses.
+                            if !upload_open {
+                                break 'bridge TcpBridgeTermination::Graceful;
+                            }
+                            let signaled = await_with_optional_timeout(
+                                operation_timeout,
+                                runtime
+                                    .stack_tx
+                                    .send(StackEvent::RemoteClosed { handle, generation }),
+                            )
+                            .await;
+                            if !matches!(signaled, Some(Ok(()))) {
+                                break 'bridge TcpBridgeTermination::Graceful;
+                            }
+                            active_idle_timeout = idle_timeout.min(runtime.uplink_only);
+                            idle_sleep
+                                .as_mut()
+                                .reset(TokioInstant::now() + active_idle_timeout);
+                        }
+                        RemoteReadEnd::Failed => {
+                            // A failed read is not a half-close. Stop both
+                            // directions and let the caller clean up.
+                            runtime.tun.record_tcp_remote_read_error();
+                            break 'bridge TcpBridgeTermination::Graceful;
+                        }
                     }
-                    break 'bridge TcpBridgeTermination::Graceful;
                 }
             }
             tokio::select! {
@@ -5020,6 +5101,9 @@ where
                         Ok(true) => {},
                         Ok(false) => {
                             upload_open = false;
+                            if !download_open {
+                                break 'bridge TcpBridgeTermination::Graceful;
+                            }
                             // Packet-up transports may leave their independent
                             // download open after upload EOF. Apply the configured
                             // one-direction inactivity bound, refreshed by replies.
@@ -5037,7 +5121,7 @@ where
                     }
                     idle_sleep.as_mut().reset(TokioInstant::now() + active_idle_timeout);
                 }
-                (data, end) = read_remote_batch(remote_reader, TCP_DOWNLOAD_CHUNK_SIZE), if pending_download.is_none() => {
+                (data, end) = read_remote_batch(remote_reader, TCP_DOWNLOAD_CHUNK_SIZE), if pending_download.is_none() && download_open => {
                     remote_read_end = end;
                     let read = data.len();
                     if read == 0 {
@@ -10455,6 +10539,7 @@ mod tests {
                 upload_queue_packets: None,
                 upload_pending: Arc::default(),
                 upload_max_bytes: 400,
+                final_upload: None,
                 pending_remote: VecDeque::new(),
                 pending_remote_bytes: 0,
                 has_deferred_remote_data: false,
@@ -10567,6 +10652,7 @@ mod tests {
                 upload_queue_packets: None,
                 upload_pending: Arc::default(),
                 upload_max_bytes: TCP_BRIDGE_FLOW_MAX_BYTES,
+                final_upload: None,
                 pending_remote: VecDeque::new(),
                 pending_remote_bytes: 0,
                 has_deferred_remote_data: false,
@@ -10619,6 +10705,7 @@ mod tests {
                 upload_queue_packets: None,
                 upload_pending: Arc::default(),
                 upload_max_bytes: TCP_BRIDGE_FLOW_MAX_BYTES,
+                final_upload: None,
                 pending_remote: VecDeque::new(),
                 pending_remote_bytes: NORMAL_TCP_REMOTE_PENDING_LIMIT,
                 has_deferred_remote_data: false,
@@ -10676,6 +10763,7 @@ mod tests {
                 upload_queue_packets: None,
                 upload_pending: Arc::default(),
                 upload_max_bytes: TCP_BRIDGE_FLOW_MAX_BYTES,
+                final_upload: None,
                 pending_remote: VecDeque::new(),
                 pending_remote_bytes: 0,
                 has_deferred_remote_data: false,
@@ -10763,6 +10851,7 @@ mod tests {
                 upload_queue_packets: None,
                 upload_pending: Arc::default(),
                 upload_max_bytes: TCP_BRIDGE_FLOW_MAX_BYTES,
+                final_upload: None,
                 pending_remote: VecDeque::new(),
                 pending_remote_bytes: 0,
                 has_deferred_remote_data: false,
@@ -10816,6 +10905,7 @@ mod tests {
                 upload_queue_packets: None,
                 upload_pending: Arc::default(),
                 upload_max_bytes: TCP_BRIDGE_FLOW_MAX_BYTES,
+                final_upload: None,
                 pending_remote: VecDeque::new(),
                 pending_remote_bytes: 0,
                 has_deferred_remote_data: false,
@@ -10887,6 +10977,7 @@ mod tests {
             upload_queue_packets: None,
             upload_pending: Arc::default(),
             upload_max_bytes: TCP_BRIDGE_FLOW_MAX_BYTES,
+            final_upload: None,
             pending_remote: VecDeque::new(),
             pending_remote_bytes: 0,
             has_deferred_remote_data: false,
@@ -10945,6 +11036,7 @@ mod tests {
                 upload_queue_packets: None,
                 upload_pending: Arc::default(),
                 upload_max_bytes: TCP_BRIDGE_FLOW_MAX_BYTES,
+                final_upload: None,
                 pending_remote,
                 pending_remote_bytes: 1024 * 1024,
                 has_deferred_remote_data: false,
@@ -11005,6 +11097,7 @@ mod tests {
                 upload_queue_packets: None,
                 upload_pending: Arc::default(),
                 upload_max_bytes: TCP_BRIDGE_FLOW_MAX_BYTES,
+                final_upload: None,
                 pending_remote: VecDeque::new(),
                 pending_remote_bytes: 0,
                 has_deferred_remote_data: false,
@@ -11069,6 +11162,7 @@ mod tests {
                 upload_queue_packets: None,
                 upload_pending: Arc::default(),
                 upload_max_bytes: TCP_BRIDGE_FLOW_MAX_BYTES,
+                final_upload: None,
                 pending_remote,
                 pending_remote_bytes: PRESSURE_TCP_REMOTE_PENDING_LIMIT,
                 has_deferred_remote_data: false,
@@ -11169,6 +11263,7 @@ mod tests {
                 upload_queue_packets: None,
                 upload_pending: Arc::default(),
                 upload_max_bytes: TCP_BRIDGE_FLOW_MAX_BYTES,
+                final_upload: None,
                 pending_remote,
                 pending_remote_bytes: TCP_BUFFER_SIZE,
                 has_deferred_remote_data: false,
@@ -11270,6 +11365,7 @@ mod tests {
                 upload_queue_packets: None,
                 upload_pending: Arc::default(),
                 upload_max_bytes: TCP_BRIDGE_FLOW_MAX_BYTES,
+                final_upload: None,
                 pending_remote: VecDeque::new(),
                 pending_remote_bytes: 0,
                 has_deferred_remote_data: false,
@@ -11367,6 +11463,7 @@ mod tests {
                     upload_queue_packets: None,
                     upload_pending: Arc::default(),
                     upload_max_bytes: TCP_BRIDGE_FLOW_MAX_BYTES,
+                    final_upload: None,
                     pending_remote: VecDeque::new(),
                     pending_remote_bytes: 0,
                     has_deferred_remote_data: false,
@@ -11490,6 +11587,83 @@ mod tests {
             harness.resets_and_forgets_the_flow(),
             "the app was not told the connection is gone, or the flow kept its place"
         );
+    }
+
+    #[test]
+    fn backpressured_upload_survives_time_wait_expiry() {
+        let mut h = TcpCloseHarness::established();
+        let tun = TunEndpoint::new(xray_tun::TunConfig {
+            mtu: 1500,
+            queue_depth: 1,
+        });
+        let (sender, mut rx) = mpsc::channel(1);
+        sender
+            .try_send(StackToRemoteData::untracked(Bytes::from_static(b"busy")))
+            .unwrap();
+        let flow = h.tcp_flows.get_mut(&h.handle).unwrap();
+        flow.to_remote = Some(sender);
+        flow.remote_open = true;
+        h.remote_closes_after(b"");
+        h.client_acknowledges(2);
+        h.device.push_inbound(Bytes::from(build_ipv4_tcp_packet(
+            TcpCloseHarness::CLIENT_IP,
+            TcpCloseHarness::CLIENT_PORT,
+            TcpCloseHarness::SERVER_IP,
+            TcpCloseHarness::SERVER_PORT,
+            h.client_seq,
+            h.server_seq + 2,
+            TCP_ACK | 0x01,
+            b"tail",
+        )));
+        let now = Instant::now();
+        h.iface.poll(now, &mut h.device, &mut h.sockets);
+        assert_eq!(h.state(), tcp::State::TimeWait);
+        read_socket_data_to_remote(
+            &tun,
+            &mut h.sockets,
+            &mut h.tcp_flows,
+            &mut h.flow_budget_state,
+        );
+        h.iface.poll(
+            now + smoltcp::time::Duration::from_secs(30),
+            &mut h.device,
+            &mut h.sockets,
+        );
+        assert_eq!(h.state(), tcp::State::Closed);
+        assert_eq!(rx.try_recv().unwrap().data.as_ref(), b"busy");
+        read_socket_data_to_remote(
+            &tun,
+            &mut h.sockets,
+            &mut h.tcp_flows,
+            &mut h.flow_budget_state,
+        );
+        assert_eq!(rx.try_recv().unwrap().data.as_ref(), b"tail");
+        assert!(matches!(
+            rx.try_recv(),
+            Err(mpsc::error::TryRecvError::Disconnected)
+        ));
+    }
+
+    #[test]
+    fn a_half_closed_upload_is_not_reset_while_its_bridge_still_accepts_it() {
+        let mut harness = TcpCloseHarness::established();
+        // The linger tests drop the bridge receiver. This one still accepts
+        // upload, as the relay does after a server FIN.
+        let (to_remote, _bridge) = mpsc::channel(1);
+        harness
+            .tcp_flows
+            .get_mut(&harness.handle)
+            .unwrap()
+            .to_remote = Some(to_remote);
+        harness.remote_closes_after(b"");
+        harness.client_acknowledges(2);
+        assert_eq!(harness.state(), tcp::State::FinWait2);
+
+        let mut waits = HashMap::new();
+        let start = TokioInstant::now();
+        assert!(!harness.sweep(&mut waits, start + TUN_TCP_LINGER));
+        assert!(waits.is_empty());
+        assert_eq!(harness.state(), tcp::State::FinWait2);
     }
 
     #[test]
