@@ -1,0 +1,1 @@
+- Drop individual oversized SOCKS5 UDP requests at the relay or chained-hop limit and continue sending later datagrams on the association.

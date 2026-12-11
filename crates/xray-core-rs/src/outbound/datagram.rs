@@ -155,8 +155,7 @@ impl Session {
             // Shadowsocks of either family: what fits Xray's 8192-byte UDP
             // buffer after this method's framing for `target`, or one Mux frame.
             Self::Shadowsocks2022(session) => session.max_payload(target),
-            // SOCKS carries what fits one IP datagram, and Hysteria fragments
-            // a datagram across QUIC datagrams.
+            // SOCKS has a relay frame limit. Hysteria fragments across QUIC datagrams.
             Self::Socks(session) => session.max_payload(target),
             Self::Hysteria(_) => usize::MAX,
         }

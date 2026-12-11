@@ -12,7 +12,7 @@ use tokio::sync::Mutex as AsyncMutex;
 use xray_proxy::inbound::SocksAccount;
 use xray_proxy::outbound::{
     decode_socks5_udp_reply, encode_socks5_udp_request, socks5_connect, socks5_udp_associate,
-    validate_connect_target,
+    validate_connect_target, MAX_SOCKS_UDP_DATAGRAM_LENGTH,
 };
 
 /// Large enough for any UDP datagram, so a relay reply is never truncated.
@@ -295,14 +295,14 @@ fn control_closed() -> CoreError {
 }
 
 impl UdpSession {
-    /// What fits one IP datagram on a socket; through a hop, what the hop
-    /// carries whole after this datagram's header for `target`.
+    /// The smaller of the relay codec and carrier limits, including the target header.
     pub(super) fn max_payload(&self, target: &Target) -> usize {
-        match &self.path {
-            DatagramPath::Socket(_) => usize::MAX,
-            DatagramPath::Hop(hop) => encode_socks5_udp_request(target, &[])
-                .map_or(0, |header| hop.max_datagram().saturating_sub(header.len())),
-        }
+        let wire_limit = match &self.path {
+            DatagramPath::Socket(_) => MAX_SOCKS_UDP_DATAGRAM_LENGTH,
+            DatagramPath::Hop(hop) => MAX_SOCKS_UDP_DATAGRAM_LENGTH.min(hop.max_datagram()),
+        };
+        encode_socks5_udp_request(target, &[])
+            .map_or(0, |header| wire_limit.saturating_sub(header.len()))
     }
 
     pub(super) async fn send(&self, target: &Target, payload: &[u8]) -> Result<(), CoreError> {
@@ -397,6 +397,61 @@ mod tests {
             .config
             .outbounds
             .remove(0)
+    }
+
+    #[tokio::test]
+    async fn socks_udp_oversize_keeps_the_association_open() {
+        use bytes::Bytes;
+        let server = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let relay = server.local_addr().unwrap();
+        let socket = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        socket.connect(relay).await.unwrap();
+        let (control, _peer) = tokio::io::duplex(128);
+        let session = datagram::Session::Socks(UdpSession {
+            path: DatagramPath::Socket(socket),
+            relay,
+            closed: AtomicBool::new(false),
+            reader: AsyncMutex::new(Reader {
+                control: Box::new(control),
+            }),
+        });
+        let target = Target::new(RoutingTargetAddr::Ip(relay.ip()), 53, RoutingNetwork::Udp);
+        let max = MAX_SOCKS_UDP_DATAGRAM_LENGTH - 10;
+        assert_eq!(session.max_payload(&target), max);
+        let (input, ingress) = tokio::sync::mpsc::channel(2);
+        input.send(Bytes::from(vec![1; max])).await.unwrap();
+        input.send(Bytes::from_static(b"after")).await.unwrap();
+        drop(input);
+        let mut rejected = Vec::new();
+        datagram::relay_udp(
+            &session,
+            &target,
+            ingress.into(),
+            Bytes::from(vec![0; max + 1]),
+            &crate::connection::ConnectionTraffic::default(),
+            std::time::Duration::from_secs(5),
+            None,
+            |_, packet, limit| {
+                rejected.push((packet.len(), limit));
+                async {}
+            },
+            |_, _, _| async { Ok(()) },
+        )
+        .await
+        .unwrap();
+        assert_eq!(rejected, [(max + 1, max)]);
+        let mut buf = vec![0; MAX_SOCKS_UDP_DATAGRAM_LENGTH + 1];
+        for expected in [vec![1; max], b"after".to_vec()] {
+            let count =
+                tokio::time::timeout(std::time::Duration::from_secs(5), server.recv(&mut buf))
+                    .await
+                    .unwrap()
+                    .unwrap();
+            assert_eq!(
+                &buf[..count],
+                encode_socks5_udp_request(&target, &expected).unwrap()
+            );
+        }
     }
 
     #[test]
