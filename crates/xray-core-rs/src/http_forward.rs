@@ -27,6 +27,9 @@ use crate::outbound::{
 use crate::policy::{await_with_optional_timeout, EffectivePolicy};
 use crate::{ConnectionRegistry, OutboundRouter, RuntimeLogger};
 
+#[cfg(test)]
+mod response_error_tests;
+
 /// Xray's answer when a forwarded request gets no response, byte for byte.
 pub(crate) const HTTP_SERVICE_UNAVAILABLE: &[u8] =
     b"HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nProxy-Connection: close\r\nContent-Length: 0\r\n\r\n";
@@ -246,8 +249,8 @@ where
     };
     let download = async {
         let Ok(response) = read_http_response(&mut upstream_read, &request.method).await else {
-            let _ = client_write.write_all(HTTP_SERVICE_UNAVAILABLE).await;
-            return Err(std::io::ErrorKind::InvalidData.into());
+            client_write.write_all(HTTP_SERVICE_UNAVAILABLE).await?;
+            return Ok(false);
         };
         if let Some(informational) = &response.informational {
             client_write.write_all(informational).await?;
@@ -271,9 +274,13 @@ where
         client_write.flush().await?;
         std::io::Result::Ok(head.keeps_alive())
     };
-    let exchanged = async { tokio::join!(upload, download) };
+    let exchanged = async {
+        // A failed upload can still yield a response. A failed download ends
+        // the exchange, while a complete response still lets the upload finish.
+        tokio::try_join!(async { Ok(upload.await.is_ok()) }, download)
+    };
     tokio::select! {
-        (uploaded, downloaded) = exchanged => uploaded.is_ok() && downloaded.unwrap_or(false),
+        result = exchanged => matches!(result, Ok((true, true))),
         () = idle_timeout(&activity, idle) => false,
     }
 }
