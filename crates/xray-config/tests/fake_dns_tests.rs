@@ -325,25 +325,24 @@ fn todays_every_name_shape_still_maps_onto_dns_fake_ip() {
 }
 
 #[test]
-fn fakedns_without_an_ipv4_pool_stays_off_with_a_warning() {
-    let parsed = parse(&profile(json!({
-        "fakeDns": {"ipPool": "fc00::/18", "poolSize": 65535},
-        "dns": {"servers": ["fakedns", "192.0.2.53"]}
-    })));
-    assert_eq!(parsed.config.dns.fake_ip, None);
-    assert_eq!(parsed.config.dns.servers.len(), 1);
-    assert!(warnings(&parsed)
-        .iter()
-        .any(|(path, message)| path == "$.dns.servers[0]" && message.contains("no IPv4 pool")));
-
-    let parsed = parse(&profile(json!({"dns": {
+fn every_name_fakedns_rejects_an_unsupported_ipv6_pool_before_real_dns_fallback() {
+    for strategy in ["UseIP", "UseIPv6", "UseSystem"] {
+        let raw = profile(json!({
+            "fakeDns": {"ipPool": "fc00::/18", "poolSize": 65535},
+            "dns": {"queryStrategy": strategy, "servers": ["fakedns", "192.0.2.53"]}
+        }));
+        assert_eq!(error_paths(&raw), ["$.dns.servers[0]"], "{strategy}");
+    }
+    let raw = profile(json!({"dns": {
         "queryStrategy": "UseIPv6",
         "servers": ["fakedns", "192.0.2.53"]
-    }})));
-    assert_eq!(parsed.config.dns.fake_ip, None);
-    assert!(warnings(&parsed)
-        .iter()
-        .any(|(_, message)| message.contains("UseIPv6")));
+    }}));
+    assert_eq!(error_paths(&raw), ["$.dns.servers[0]"]);
+    let ipv4 = parse(&profile(json!({
+        "fakeDns": {"ipPool": "fc00::/18", "poolSize": 65535},
+        "dns": {"queryStrategy": "UseIPv4", "servers": ["fakedns", "192.0.2.53"]}
+    })));
+    assert!(ipv4.config.dns.fake_ip.is_none());
 }
 
 #[test]

@@ -1,0 +1,1 @@
+- Reject imported every-name FakeDNS profiles that require an IPv6-only pool, preventing their queries from falling through to ordinary DNS servers.

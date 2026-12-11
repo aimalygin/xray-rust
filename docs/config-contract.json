@@ -666,7 +666,7 @@
         "poolSize"
       ],
       "id": "FAKE_DNS_POOL",
-      "notes": "Xray-core's FakeDNS pools, one object or an array; fakedns is the same key. Used only while dns.servers has a fakedns entry, with a 60-second TTL: the first IPv4 pool, with poolSize (absent or 0: up to 65535) within its usable addresses. IPv6 pools are ignored with a warning, as fake addresses are IPv4 only. Without fakeDns, fakedns takes Xray-core's 198.18.0.0/15. dns.fakeIp, when set, wins."
+      "notes": "Xray-core's FakeDNS pools, one object or an array; fakedns is the same key. Used only while dns.servers has a fakedns entry, with a 60-second TTL: the first IPv4 pool, with poolSize (absent or 0: up to 65535) within its usable addresses. An every-name plan with only IPv6 pools and an IPv6-capable query strategy fails at load. When an IPv4 pool is present, extra IPv6 pools are ignored with a warning. Without fakeDns, fakedns takes Xray-core's 198.18.0.0/15. dns.fakeIp, when set, wins."
     },
     {
       "context": "$.dns.fakeIp",

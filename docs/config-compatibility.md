@@ -4640,9 +4640,10 @@ object's `address`, in any case) with the pools of root `fakeDns`:
   is the first entry, it has no `domains`, `skipFallback`, `expectIPs`,
   `unexpectedIPs` or `queryStrategy` other than `UseIP`, and no other server
   lists `domains` or is `localhost`, which takes Xray-core's local names
-  first. A `fakedns` entry later in such a list changes nothing. Without an
-  IPv4 pool (a `fakeDns` with none, or `UseIPv6` without `fakeDns`) it stays
-  off with a warning.
+  first. A `fakedns` entry later in such a list changes nothing. When the
+  effective pool is IPv6-only and the strategy allows IPv6, the parser
+  rejects the profile to prevent real DNS fallback. An explicitly empty pool
+  list, or IPv6-only pools under `UseIPv4`, leaves FakeDNS off with a warning.
 - Any other `fakedns` entry stays a server in its place, as in Xray-core
   (`app/dns/dns.go`). Each A query the TUN DNS anchor or a DNS outbound
   answers walks the name's plan, built from `domains`, `skipFallback`,

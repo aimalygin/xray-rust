@@ -739,8 +739,8 @@ impl Parser<'_> {
     }
 
     /// The fake pool of root `fakeDns`, or Xray-core's automatic one. With
-    /// `split`, a pool that hands out no IPv4 address fails, where the
-    /// every-name `fakedns` is skipped with a warning.
+    /// `split`, an IPv4 pool is required. An every-name plan must not fall
+    /// through to ordinary DNS when Go would answer from an IPv6 pool.
     fn fake_dns_pool(
         &mut self,
         root: Option<RootFakeDns>,
@@ -751,6 +751,7 @@ impl Parser<'_> {
         let (pool, pool_size, size_path) = match root {
             Some(root) => {
                 let mut ipv4 = None;
+                let has_pools = !root.pools.is_empty();
                 for pool in root.pools {
                     if matches!(pool.pool.network(), IpAddr::V6(_)) {
                         self.warning(
@@ -764,7 +765,7 @@ impl Parser<'_> {
                     }
                 }
                 let Some(pool) = ipv4 else {
-                    if split {
+                    if split || (has_pools && query_strategy != DnsQueryStrategy::UseIpv4) {
                         self.error(
                             server_path,
                             "`fakedns` needs an IPv4 fake pool: fakeDns has none, and fake addresses are IPv4 only here",
@@ -785,9 +786,9 @@ impl Parser<'_> {
                     // and never asks the pool.
                     DnsQueryStrategy::UseIpv6 if split => XRAY_FAKE_DNS_DUAL_POOL_SIZE,
                     DnsQueryStrategy::UseIpv6 => {
-                        self.warning(
+                        self.error(
                             server_path,
-                            "`fakedns` is skipped: under queryStrategy UseIPv6 Xray-core hands out IPv6 fake addresses, which are not supported here",
+                            "every-name `fakedns` under queryStrategy UseIPv6 requires an IPv6 fake pool, which this core cannot serve",
                         );
                         return None;
                     }
