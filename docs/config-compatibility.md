@@ -2093,6 +2093,9 @@ The Xray server unescapes the transport path back, so both round-trip.
 `heartbeatPeriod` is in seconds and applies to WebSocket only. It sends an
 empty ping every period, the first one a full period after connect. Closing
 writes a close frame with code 1000 and no reason before the socket closes.
+On reads, code 1000 or an empty close frame ends the byte stream. Other codes
+and a carrier EOF without a close frame return errors. A malformed one-byte
+close body also returns an error. Gorilla treats that body as an absent status.
 
 HTTPUpgrade now sends a fresh 16-byte base64 `Sec-Websocket-Key` and
 `Sec-Websocket-Version: 13`, matching v26.10.21. Explicit canonical spellings
