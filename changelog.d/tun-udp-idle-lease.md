@@ -1,0 +1,1 @@
+- Release the connection entry for an idle joined TUN UDP destination in the same pass that removes its flow.

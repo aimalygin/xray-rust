@@ -1060,22 +1060,22 @@ impl FlowBudgetState {
         flows: &mut HashMap<UdpFlowKey, UdpFlow>,
         now: TokioInstant,
     ) -> Option<TokioInstant> {
-        // A destination the host closed goes now; the connection of one
-        // that is gone goes with it.
+        let (swept, mark) = self.udp_idle_sweep;
+        let sweep_idle = now.saturating_duration_since(swept) >= UDP_IDLE_TIMEOUT;
         self.udp_joined_leases.retain(|key, lease| {
-            let joined = flows.get(key).is_some_and(UdpFlow::is_joined);
-            let closed = *lease.close_receiver().borrow();
-            if joined && closed {
+            let Some(flow) = flows.get(key).filter(|flow| flow.is_joined()) else {
+                return false;
+            };
+            if (sweep_idle && flow.last_used_sequence <= mark) || *lease.close_receiver().borrow() {
                 flows.remove(key);
+                return false;
             }
-            joined && !closed
+            true
         });
         if self.udp_joined_leases.is_empty() {
             return None;
         }
-        let (swept, mark) = self.udp_idle_sweep;
-        if now.saturating_duration_since(swept) >= UDP_IDLE_TIMEOUT {
-            flows.retain(|_, flow| !flow.is_joined() || flow.last_used_sequence > mark);
+        if sweep_idle {
             self.udp_idle_sweep = (now, self.udp_sequence);
         }
         Some(self.udp_idle_sweep.0 + UDP_IDLE_TIMEOUT)
@@ -9662,6 +9662,13 @@ mod tests {
         );
         assert!(!flows.contains_key(&joined[0]));
         assert!(flows.contains_key(&joined[1]));
+        assert!(!budget.udp_joined_leases.contains_key(&joined[0]));
+        assert!(budget.udp_joined_leases.contains_key(&joined[1]));
+        assert_eq!(
+            budget.sweep_idle_joined_udp_flows(&mut flows, second + UDP_IDLE_TIMEOUT),
+            None
+        );
+        assert!(budget.udp_joined_leases.is_empty());
         // The leg itself idles out on its own timer, not here.
         assert!(flows.contains_key(&leg));
     }
