@@ -2347,7 +2347,7 @@ async fn xhttp_h3_idle_connection_is_retired_before_the_next_checkout() {
 }
 
 #[test]
-fn xhttp_h3_keepalive_defaults_only_for_zero_xmux_policy() {
+fn xhttp_h3_keepalive_respects_xmux_and_explicit_quic_policy() {
     let (config, endpoint) = xhttp_config(XhttpModeSelection::StreamOne, 4);
     let transport = XhttpTransport::new(
         config.clone(),
@@ -2361,7 +2361,7 @@ fn xhttp_h3_keepalive_defaults_only_for_zero_xmux_policy() {
         Some(Duration::from_secs(10))
     );
 
-    for h_keep_alive_period_secs in [-1, 7] {
+    for (h_keep_alive_period_secs, expected) in [(-1, None), (7, Some(Duration::from_secs(7)))] {
         let mut xmux = unlimited_xmux();
         xmux.h_keep_alive_period_secs = h_keep_alive_period_secs;
         let transport = XhttpTransport::new(
@@ -2371,21 +2371,18 @@ fn xhttp_h3_keepalive_defaults_only_for_zero_xmux_policy() {
             xmux,
         )
         .expect("explicit xmux keepalive policy");
-        assert_eq!(transport.h3_quic_config().keep_alive_interval, None);
+        assert_eq!(transport.h3_quic_config().keep_alive_interval, expected);
     }
 
     let quic = H3QuicConfig {
         keep_alive_interval: Some(Duration::from_secs(3)),
         ..H3QuicConfig::default()
     };
-    let transport = XhttpTransport::new_with_h3_quic(
-        config,
-        endpoint,
-        XhttpHttpVersion::Http3,
-        unlimited_xmux(),
-        quic,
-    )
-    .expect("explicit QUIC keepalive");
+    let mut xmux = unlimited_xmux();
+    xmux.h_keep_alive_period_secs = 7;
+    let transport =
+        XhttpTransport::new_with_h3_quic(config, endpoint, XhttpHttpVersion::Http3, xmux, quic)
+            .expect("explicit QUIC keepalive");
     assert_eq!(
         transport.h3_quic_config().keep_alive_interval,
         Some(Duration::from_secs(3))
