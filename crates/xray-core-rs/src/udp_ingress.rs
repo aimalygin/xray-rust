@@ -90,7 +90,7 @@ impl QueuedDatagram {
     /// A datagram to `original`, a destination that joined the leg whose
     /// queue `queued` counts: one copy of `payload` behind the address.
     pub(crate) fn to(original: SocketAddr, payload: &[u8], queued: Arc<QueuedBytes>) -> Self {
-        let mut bytes = BytesMut::with_capacity(19 + payload.len());
+        let mut bytes = BytesMut::with_capacity(joined_datagram_len(original, payload.len()));
         put_addr(&mut bytes, original);
         bytes.extend_from_slice(payload);
         Self::with_kind(bytes.freeze(), DatagramKind::To, queued)
@@ -129,6 +129,15 @@ impl Drop for QueuedDatagram {
     fn drop(&mut self) {
         self.queued.release(self.len as usize);
     }
+}
+
+/// Space occupied by the encoded destination and its payload in a leg's queue.
+pub(crate) fn joined_datagram_len(original: SocketAddr, payload_len: usize) -> usize {
+    let address = match original {
+        SocketAddr::V4(_) => 1 + 4 + 2,
+        SocketAddr::V6(_) => 1 + 16 + 2,
+    };
+    address + payload_len
 }
 
 /// Writes `addr` as a family byte, the address and the port.

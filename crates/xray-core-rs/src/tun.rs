@@ -52,7 +52,9 @@ use crate::outbound::{
     VlessUdpOpenOptions,
 };
 use crate::policy::{effective_policy_for_level, EffectivePolicy};
-use crate::udp_ingress::{sniff_udp_flow, Ingress, QueuedBytes, QueuedDatagram, UdpIngress};
+use crate::udp_ingress::{
+    joined_datagram_len, sniff_udp_flow, Ingress, QueuedBytes, QueuedDatagram, UdpIngress,
+};
 use crate::{
     OutboundRouter, RuntimeLogger, TunAdmissionPolicy, TunRuntimeOptions, TunRuntimeProfile,
 };
@@ -2653,7 +2655,7 @@ fn join_udp_flow(
     } = joining;
     let original = key.target.socket_addr();
     let mut forward = |payload: Bytes| {
-        if !budget.udp_queue_has_room(&queued, payload.len())
+        if !budget.udp_queue_has_room(&queued, joined_datagram_len(original, payload.len()))
             || to_remote
                 .try_send(QueuedDatagram::to(original, &payload, Arc::clone(&queued)))
                 .is_err()
@@ -5706,16 +5708,20 @@ fn forward_udp_payload(
     let Some(flow) = flows.get(&key) else {
         return;
     };
-    if !flow_budget_state.udp_queue_has_room(&flow.queued, payload.len()) {
+    let original = flow.is_joined().then(|| key.target.socket_addr());
+    let len = match original {
+        Some(original) => joined_datagram_len(original, payload.len()),
+        None => payload.len(),
+    };
+    if !flow_budget_state.udp_queue_has_room(&flow.queued, len) {
         flow_budget_state.record_udp_channel_drop();
         return;
     }
     // The queue may hold the datagram for a while: give it its own
     // allocation instead of a share of the TUN read buffer.
-    let datagram = if flow.is_joined() {
-        QueuedDatagram::to(key.target.socket_addr(), &payload, Arc::clone(&flow.queued))
-    } else {
-        QueuedDatagram::new(Bytes::copy_from_slice(&payload), Arc::clone(&flow.queued))
+    let datagram = match original {
+        Some(original) => QueuedDatagram::to(original, &payload, Arc::clone(&flow.queued)),
+        None => QueuedDatagram::new(Bytes::copy_from_slice(&payload), Arc::clone(&flow.queued)),
     };
     match flow.to_remote.try_send(datagram) {
         Ok(()) => {}
@@ -9616,6 +9622,41 @@ mod tests {
                 );
             }
         });
+    }
+
+    #[test]
+    fn joined_queue_admission_counts_the_destination_prefix() {
+        let mut flows = HashMap::new();
+        let mut budget = test_flow_budget(8);
+        let (leg, mut packets) = cone_flow(&mut flows, 1, 1);
+        let (joined, _receiver) = cone_flow(&mut flows, 2, 2);
+        assert!(matches!(
+            join(&mut flows, &mut budget, leg, 1, 7),
+            UdpJoinReply::Leg(_)
+        ));
+        let limit = joined_datagram_len(joined.target.socket_addr(), 1);
+        budget.policy.udp.max_queued_bytes_per_flow = limit;
+        assert!(matches!(
+            join_with(
+                &mut flows,
+                &mut budget,
+                joined,
+                2,
+                7,
+                Bytes::from_static(b"ab"),
+                Vec::new()
+            ),
+            UdpJoinReply::Joined
+        ));
+        assert_eq!(budget.udp_channel_dropped_packets, 1);
+        assert_eq!(flows[&leg].queued.flow(), 0);
+
+        forward_udp_payload(&mut flows, joined, Bytes::from_static(b"ab"), &mut budget);
+        assert_eq!(budget.udp_channel_dropped_packets, 2);
+        forward_udp_payload(&mut flows, joined, Bytes::from_static(b"a"), &mut budget);
+        assert_eq!(flows[&leg].queued.flow(), limit);
+        drop(packets.try_recv().unwrap());
+        assert_eq!(flows[&leg].queued.flow(), 0);
     }
 
     #[test]
