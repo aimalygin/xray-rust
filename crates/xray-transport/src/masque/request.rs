@@ -159,16 +159,25 @@ pub(crate) fn request_fields(
 /// The request's header fields as Xray's HTTP/2 client writes them: its
 /// default User-Agent first when the `golang` preset leaves none, then
 /// every field of the request's `http.Header` in the order of its canonical
-/// names, lowercased. `extra` holds fields the dial adds, canonical names
-/// first: Capsule-Protocol, or WARP's own.
-pub(crate) fn h2_request_fields(
-    request: &MasqueRequest,
-    extra: &[(&str, &str)],
-) -> Vec<(String, String)> {
+/// names, lowercased. WARP replaces the configured tunnel headers and
+/// omits Capsule-Protocol.
+pub(crate) fn h2_request_fields(request: &MasqueRequest, warp: bool) -> Vec<(String, String)> {
+    let extra: &[(&str, &str)] = if warp {
+        &[
+            ("Cf-Connect-Proto", "cf-connect-ip"),
+            ("Pq-Enabled", "false"),
+        ]
+    } else {
+        &[("Capsule-Protocol", "?1")]
+    };
     let mut header: Vec<(String, String)> = request
         .headers
         .iter()
-        .filter(|(name, _)| !name.eq_ignore_ascii_case("user-agent"))
+        .filter(|(name, _)| {
+            !name.eq_ignore_ascii_case("user-agent")
+                && !name.eq_ignore_ascii_case("capsule-protocol")
+                && !extra.iter().any(|(key, _)| name.eq_ignore_ascii_case(key))
+        })
         .map(|(name, value)| (name.clone(), value.to_string()))
         .chain(
             extra
@@ -296,7 +305,9 @@ mod tests {
         };
         let kept = vec![("x-kept".to_owned(), "1".to_owned())];
         assert_eq!(request_fields(&request, false, None), kept);
-        assert_eq!(h2_request_fields(&request, &[]), kept);
+        let h2 = h2_request_fields(&request, false);
+        assert_eq!(h2[0], ("capsule-protocol".to_owned(), "?1".to_owned()));
+        assert_eq!(h2[1..], kept);
     }
 
     #[test]
@@ -313,7 +324,7 @@ mod tests {
         // `X-A` sorts before `X-_`, which lowercase names would reverse.
         request.headers.push(field("X-_", "2"));
         assert_eq!(
-            h2_request_fields(&request, &[("Capsule-Protocol", "?1")]),
+            h2_request_fields(&request, false),
             [
                 ("user-agent", GO_HTTP2_USER_AGENT),
                 ("authorization", "Basic dTpw"),
@@ -325,7 +336,7 @@ mod tests {
         );
         request.headers[1].1 = Zeroizing::new("custom/1.0".to_owned());
         assert_eq!(
-            h2_request_fields(&request, &[("Capsule-Protocol", "?1")])
+            h2_request_fields(&request, false)
                 .iter()
                 .map(|(name, _)| name.as_str())
                 .collect::<Vec<_>>(),

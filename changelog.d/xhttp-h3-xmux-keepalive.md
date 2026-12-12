@@ -1,0 +1,1 @@
+- Honor positive XHTTP Xmux keepalive periods on HTTP/3 when QUIC parameters do not specify an interval.
