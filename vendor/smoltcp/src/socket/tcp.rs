@@ -2432,7 +2432,12 @@ impl<'a> Socket<'a> {
                     // ACKs below resend what else is missing. Those that
                     // follow a retransmission timeout answer segments the
                     // peer already had.
-                    if self.local_rx_dup_acks == 3 && self.fast_retransmit_allowed(ack_number) {
+                    // A socket without loss recovery retries a lone FIN only
+                    // on timeout. Keep that deadline when duplicates arrive.
+                    if self.local_rx_dup_acks == 3
+                        && (self.loss_recovery || !self.tx_buffer.is_empty())
+                        && self.fast_retransmit_allowed(ack_number)
+                    {
                         self.timer.set_for_fast_retransmit();
                         net_debug!("started fast retransmit");
                     }
@@ -8676,7 +8681,7 @@ mod test {
     }
 
     #[test]
-    fn test_without_loss_recovery_duplicate_acks_resend_no_fin() {
+    fn test_without_loss_recovery_duplicate_acks_preserve_fin_timeout() {
         let mut s = socket_established();
         s.send_slice(b"abc").unwrap();
         recv!(s, time 1000, Ok(TcpRepr {
@@ -8691,12 +8696,14 @@ mod test {
             ..SEND_TEMPL
         });
         s.close();
-        recv!(s, time 1006, Ok(TcpRepr {
-            control:    TcpControl::Fin,
+        let fin = TcpRepr {
+            control: TcpControl::Fin,
             seq_number: LOCAL_SEQ + 1 + 3,
             ack_number: Some(REMOTE_SEQ + 1),
             ..RECV_TEMPL
-        }));
+        };
+        recv!(s, time 1006, Ok(fin));
+        let timeout_at = 1006 + s.rtte.retransmission_timeout().total_millis() as i64;
         for time in [1010, 1011, 1012] {
             send!(s, time time, TcpRepr {
                 seq_number: REMOTE_SEQ + 1,
@@ -8704,9 +8711,11 @@ mod test {
                 ..SEND_TEMPL
             });
         }
-        // Only the FIN is in flight: nothing is resent for the duplicates.
+        // Only the FIN is in flight. It is resent at its original deadline.
         recv_nothing!(s, time 1012);
         assert_eq!(s.recover, None);
+        recv_nothing!(s, time timeout_at - 1);
+        recv!(s, time timeout_at, Ok(fin));
     }
 
     #[test]
