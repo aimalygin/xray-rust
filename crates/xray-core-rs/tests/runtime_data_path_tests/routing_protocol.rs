@@ -149,3 +149,230 @@ async fn tun_tcp_flows_route_by_their_sniffed_protocol() {
     .await
     .unwrap();
 }
+
+#[tokio::test]
+async fn tun_sniffed_rules_precede_the_dns_port_rule_on_tcp_and_udp() {
+    let config = r#"{
+        "inbounds": [{"tag":"tun-in","protocol":"tun","sniffing":{"enabled":true,"destOverride":["http"],"routeOnly":true}}],
+        "outbounds": [
+            {"tag":"dns","protocol":"dns"},
+            {"tag":"block","protocol":"blackhole","settings":{"response":{"type":"http"}}}
+        ],
+        "routing":{"rules":[
+            {"domain":["full:sniffed.example"],"outboundTag":"block"},
+            {"protocol":["bittorrent"],"outboundTag":"block"},
+            {"port":53,"outboundTag":"dns"}
+        ]}
+    }"#;
+    let mut core = Core::new(parse_xray_json(config).unwrap().config).unwrap();
+    core.start().await.unwrap();
+    let dest = Ipv4Addr::new(192, 0, 2, 53);
+
+    let mut utp = vec![0x41, 0];
+    utp.resize(20, 0);
+    core.tun()
+        .push_inbound(Bytes::from(ipv4_udp_packet(
+            Ipv4Addr::new(10, 10, 0, 2),
+            49_300,
+            dest,
+            53,
+            &utp,
+        )))
+        .await
+        .unwrap();
+    assert_eq!(udp_outbound(&core, dest).await.as_deref(), Some("block"));
+
+    let mut client = TunTcpClient::new();
+    client.connect((dest, 53).into());
+    let mut sent = false;
+    let mut response = Vec::new();
+    timeout(
+        Duration::from_secs(3),
+        pump_tun_until(&mut client, core.tun(), |client| {
+            if !sent && client.may_send() {
+                client.send_payload(b"GET / HTTP/1.1\r\nHost: sniffed.example\r\n\r\n");
+                sent = true;
+            }
+            response.extend_from_slice(&client.recv_available());
+            response.starts_with(b"HTTP/1.1 403 Forbidden")
+        }),
+    )
+    .await
+    .unwrap();
+    core.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn tun_dns_round_robin_is_pinned_to_the_udp_flow() {
+    let config = r#"{
+        "inbounds":[{"tag":"tun-in","protocol":"tun"}],
+        "outbounds":[
+            {"tag":"choice-a","protocol":"dns","settings":{"rules":[{"action":"return","rCode":3}]}},
+            {"tag":"choice-b","protocol":"dns","settings":{"rules":[{"action":"return","rCode":5}]}}
+        ],
+        "routing":{
+            "balancers":[{"tag":"rr","selector":["choice-"],"strategy":{"type":"roundRobin"}}],
+            "rules":[{"port":53,"balancerTag":"rr"}]
+        }
+    }"#;
+    let mut core = Core::new(parse_xray_json(config).unwrap().config).unwrap();
+    core.start().await.unwrap();
+    let mut totals = (0, 0);
+    for (id, source_port, rcode) in [
+        (1, 49_200, 3),
+        (2, 49_200, 3),
+        (3, 49_201, 5),
+        (4, 49_200, 3),
+    ] {
+        let query = build_dns_a_query(id, "pinned.example");
+        let expected = xray_core_rs::build_return_response(&query, rcode).unwrap();
+        send_tun_dns_udp_query(&core, source_port, &query, &expected).await;
+        if source_port == 49_200 {
+            totals.0 += query.len() as u64;
+            totals.1 += expected.len() as u64;
+        }
+    }
+    let choice = core
+        .outbound_accounting_snapshot()
+        .outbounds
+        .into_iter()
+        .find(|stats| stats.outbound_tag.as_deref() == Some("choice-a"))
+        .unwrap();
+    assert_eq!((choice.uplink_bytes, choice.downlink_bytes), totals);
+    assert_eq!(choice.completed_connections, 3);
+    assert!(core.connection_snapshot().connections.is_empty());
+    core.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn tun_mixed_fake_dns_packets_keep_the_local_adapter_after_routing() {
+    let config = r#"{
+        "inbounds":[{"tag":"tun-in","protocol":"tun"}],
+        "dns":{"fakeIp":{"enabled":true,"ipv4Pool":"198.18.0.0/15"}},
+        "outbounds":[{"tag":"block","protocol":"blackhole"},{"tag":"dns","protocol":"dns"}],
+        "routing":{"rules":[
+            {"ip":["192.0.2.53"],"outboundTag":"block"},
+            {"port":53,"outboundTag":"dns"}
+        ]}
+    }"#;
+    let mut core = Core::new(parse_xray_json(config).unwrap().config)
+        .unwrap()
+        .with_fake_ip_store(own_fake_ip_store());
+    core.start().await.unwrap();
+    let dest = Ipv4Addr::new(192, 0, 2, 53);
+    let send = |id, qtype| {
+        core.tun().push_inbound(Bytes::from(ipv4_udp_packet(
+            Ipv4Addr::new(10, 10, 0, 2),
+            49_210,
+            dest,
+            53,
+            &build_dns_query(id, "local.test", qtype, 1),
+        )))
+    };
+    // TXT starts a routed flow. A queries queued alongside it and on the
+    // established flow must still be answered from the pool.
+    send(1, 16).await.unwrap();
+    for id in [2, 3] {
+        send(id, 1).await.unwrap();
+        let reply = poll_tun_outbound_until(core.tun(), |p| {
+            ipv4_udp_payload(p).is_some_and(|dns| dns.starts_with(&id.to_be_bytes()))
+        })
+        .await;
+        assert_in_fake_ip_pool(
+            dns_response_answer_ipv4(ipv4_udp_payload(&reply).unwrap()).unwrap(),
+        );
+    }
+    assert_eq!(udp_outbound(&core, dest).await.as_deref(), Some("block"));
+    core.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn tun_tcp_round_robin_opens_the_first_selected_handler() {
+    let config = r#"{
+        "inbounds":[{"tag":"tun-in","protocol":"tun"}],
+        "outbounds":[
+            {"tag":"choice-block","protocol":"blackhole","settings":{"response":{"type":"http"}}},
+            {"tag":"choice-dns","protocol":"dns"}
+        ],
+        "routing":{
+            "balancers":[{"tag":"rr","selector":["choice-"],"strategy":{"type":"roundRobin"}}],
+            "rules":[{"port":53,"balancerTag":"rr"}]
+        }
+    }"#;
+    let mut core = Core::new(parse_xray_json(config).unwrap().config).unwrap();
+    core.start().await.unwrap();
+    let mut client = TunTcpClient::new();
+    client.connect("192.0.2.53:53".parse().unwrap());
+    let mut response = Vec::new();
+    timeout(
+        Duration::from_secs(3),
+        pump_tun_until(&mut client, core.tun(), |client| {
+            response.extend_from_slice(&client.recv_available());
+            response.starts_with(b"HTTP/1.1 403 Forbidden")
+        }),
+    )
+    .await
+    .unwrap();
+    core.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn tun_dns_burst_preserves_low_memory_udp_flow() {
+    // An ordinary socket must keep the same leg even after more distinct DNS
+    // tuples than the low-memory profile allows ordinary UDP destinations.
+    for rule in [r#""outboundTag":"choice-a""#, r#""balancerTag":"rr""#] {
+        let config = r#"{
+            "inbounds":[{"protocol":"tun","tag":"tun-in"}],
+            "outbounds":[{"protocol":"freedom","tag":"game"},
+                {"tag":"choice-a","protocol":"dns","settings":{"rules":[{"action":"return","rCode":3}]}},
+                {"tag":"choice-b","protocol":"dns","settings":{"rules":[{"action":"return","rCode":5}]}}],
+            "routing":{"balancers":[{"tag":"rr","selector":["choice-"],"strategy":{"type":"roundRobin"}}],
+                "rules":[{"port":53,ROUTE}]}
+        }"#.replace("ROUTE",rule);
+        let mut core = Core::with_tun_runtime_options(
+            parse_xray_json(&config).unwrap().config,
+            TunRuntimeOptions::with_profile(TunRuntimeProfile::LowMemory),
+        )
+        .unwrap();
+        core.start().await.unwrap();
+        let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let probe = Bytes::from(ipv4_udp_packet(
+            Ipv4Addr::new(10, 10, 0, 2),
+            48_989,
+            Ipv4Addr::LOCALHOST,
+            socket.local_addr().unwrap().port(),
+            b"probe",
+        ));
+        let mut seen = Vec::new();
+        for lap in 0..2 {
+            core.tun().push_inbound(probe.clone()).await.unwrap();
+            let mut buf = [0; 16];
+            let (n, from) = timeout(Duration::from_secs(2), socket.recv_from(&mut buf))
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(&buf[..n], b"probe");
+            seen.push(from);
+            if lap == 0 {
+                let limit = core.tun().stats().await.udp_flow_limit;
+                assert_eq!(limit, 128);
+                for id in 0..(limit as u16 + 10) {
+                    let query = build_dns_a_query(id, "burst.example");
+                    let code = if rule.contains("balancerTag") && id % 2 == 1 {
+                        5
+                    } else {
+                        3
+                    };
+                    let expected = xray_core_rs::build_return_response(&query, code).unwrap();
+                    send_tun_dns_udp_query(&core, 50_000 + id, &query, &expected).await;
+                }
+            }
+        }
+        let stats = core.tun().stats().await;
+        assert_eq!(stats.udp_evicted_flows, 0);
+        assert_eq!(stats.active_udp_flows, 1);
+        assert_eq!(seen[0], seen[1]);
+        assert_eq!(core.connection_snapshot().connections.len(), 1);
+        core.stop().await.unwrap();
+    }
+}

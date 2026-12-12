@@ -3434,11 +3434,11 @@ pub struct RoutingPolicySnapshot {
 }
 
 #[derive(Debug)]
-struct RoutingPolicyState {
+pub(crate) struct RoutingPolicyState {
     revision: u64,
     routing: RoutingConfig,
     dns_route_prefilter: DnsRoutePrefilter,
-    sniffed_routing: SniffedRouting,
+    pub(crate) sniffed_routing: SniffedRouting,
 }
 
 /// What the rules route by that only sniffing a flow tells.
@@ -3507,6 +3507,7 @@ pub struct OutboundRouter {
     routing_update_lock: Mutex<()>,
     default_is_dns: bool,
     default_requires_selection: bool,
+    tun_loopback_may_select_dns: bool,
 }
 
 impl OutboundRouter {
@@ -3528,13 +3529,24 @@ impl OutboundRouter {
             .default_node()
             .and_then(|id| graph.node(id))
             .is_some_and(|node| node.kind() == OutboundNodeKind::Dns);
+        // A loopback can change the inbound tag and reach a DNS rule the
+        // original inbound does not match.
         let default_requires_selection = graph.has_unresolved_default_tag();
+        let tun_loopback_may_select_dns = graph
+            .nodes()
+            .iter()
+            .any(|node| node.kind() == OutboundNodeKind::Loopback)
+            && graph
+                .nodes()
+                .iter()
+                .any(|node| node.kind() == OutboundNodeKind::Dns);
         Self {
             factory,
             routing_policy: RwLock::new(Arc::new(routing_policy)),
             routing_update_lock: Mutex::new(()),
             default_is_dns,
             default_requires_selection,
+            tun_loopback_may_select_dns,
         }
     }
 
@@ -3617,7 +3629,7 @@ impl OutboundRouter {
         self.routing_policy_state().sniffed_routing
     }
 
-    fn routing_policy_state(&self) -> Arc<RoutingPolicyState> {
+    pub(crate) fn routing_policy_state(&self) -> Arc<RoutingPolicyState> {
         Arc::clone(
             &self
                 .routing_policy
@@ -3789,6 +3801,14 @@ impl OutboundRouter {
         let node = self
             .select_session_node_with_resolver(route, target, dial_target, dns_resolver)
             .await?;
+        self.tcp_session_outbound_for_node(node, include_tag)
+    }
+
+    pub(crate) fn tcp_session_outbound_for_node(
+        &self,
+        node: OutboundNodeId,
+        include_tag: bool,
+    ) -> Result<SelectedTcpSessionOutbound, CoreError> {
         let tag = include_tag
             .then(|| self.graph().node(node).and_then(|node| node.tag.clone()))
             .flatten();
@@ -3939,6 +3959,36 @@ impl OutboundRouter {
         self.factory.cached_dns_outbound(node).map(Some)
     }
 
+    /// TUN selects a node once and can reuse it even when a loopback
+    /// chain ends at an ordinary relay. A managed DNS probe cannot.
+    pub(crate) fn tun_may_select_dns(
+        &self,
+        policy: &RoutingPolicyState,
+        inbound_tag: Option<&str>,
+        target: &Target,
+    ) -> bool {
+        self.tun_loopback_may_select_dns
+            || self.may_select_dns_outbound_in_policy(policy, inbound_tag, target)
+    }
+
+    /// An IP destination without a sniffed name never needs a resolver.
+    pub(crate) fn select_ip_session_node(
+        &self,
+        policy: &RoutingPolicyState,
+        route: &RouteContext<'_>,
+        target: &Target,
+    ) -> Result<OutboundNodeId, CoreError> {
+        debug_assert!(target_ip(target).is_some());
+        self.select_configured_node_in_policy(
+            policy,
+            route,
+            None,
+            target_ip(target),
+            Some(target_network(target)),
+            Some(target.port),
+        )
+    }
+
     #[cfg(test)]
     fn may_select_dns_outbound(&self, inbound_tag: Option<&str>, target: &Target) -> bool {
         let policy = self.routing_policy_state();
@@ -4004,6 +4054,14 @@ impl OutboundRouter {
         let node = self
             .select_session_node_with_resolver(route, target, dial_target, dns_resolver)
             .await?;
+        self.udp_session_outbound_for_node(node, include_tag)
+    }
+
+    pub(crate) fn udp_session_outbound_for_node(
+        &self,
+        node: OutboundNodeId,
+        include_tag: bool,
+    ) -> Result<SelectedUdpSessionOutbound, CoreError> {
         let tag = include_tag
             .then(|| self.graph().node(node).and_then(|node| node.tag.clone()))
             .flatten();
@@ -4199,7 +4257,7 @@ impl OutboundRouter {
     /// is then that domain and `dial_target` the original destination, whose
     /// IP the rules see beside the domain, at the first route and at every
     /// loopback hop.
-    async fn select_session_node_with_resolver(
+    pub(crate) async fn select_session_node_with_resolver(
         &self,
         route: &RouteContext<'_>,
         target: &Target,
@@ -4219,7 +4277,7 @@ impl OutboundRouter {
         .await
     }
 
-    async fn select_configured_node_with_resolver_in_policy(
+    pub(crate) async fn select_configured_node_with_resolver_in_policy(
         &self,
         policy: &RoutingPolicyState,
         route: &RouteContext<'_>,
@@ -6923,6 +6981,46 @@ mod tests {
 
         assert_eq!(plain.runtime_identity(), plain_clone.runtime_identity());
         assert_ne!(plain.runtime_identity(), tls.runtime_identity());
+    }
+
+    #[test]
+    fn unrelated_loopback_does_not_consume_a_managed_dns_balancer_turn() {
+        let config = xray_config::parse_xray_json(
+            r#"{
+            "outbounds":[
+                {"protocol":"freedom","tag":"proxy-a"},
+                {"protocol":"freedom","tag":"proxy-b"},
+                {"protocol":"loopback","tag":"lb","settings":{"inboundTag":"again"}},
+                {"protocol":"dns","tag":"dns-out"}
+            ],
+            "routing":{
+                "balancers":[{"tag":"rr","selector":["proxy-"],"strategy":{"type":"roundRobin"}}],
+                "rules":[
+                    {"inboundTag":["again"],"port":53,"outboundTag":"dns-out"},
+                    {"inboundTag":["managed"],"port":853,"balancerTag":"rr"}
+                ]
+            }
+        }"#,
+        )
+        .unwrap()
+        .config;
+        let router = OutboundRouter::new(Arc::new(config));
+        let target = Target::new(
+            RoutingTargetAddr::Ip("192.0.2.1".parse().unwrap()),
+            853,
+            RoutingNetwork::Tcp,
+        );
+        let route = RouteContext::inbound(Some("managed"));
+        for expected in ["proxy-a", "proxy-b"] {
+            assert!(router
+                .select_dns_outbound_for_route(&route, &target)
+                .unwrap()
+                .is_none());
+            let transport = router
+                .select_tcp_outbound_for_session_with_tag(&route, &target, true)
+                .unwrap();
+            assert_eq!(transport.tag.as_deref(), Some(expected));
+        }
     }
 
     #[test]
