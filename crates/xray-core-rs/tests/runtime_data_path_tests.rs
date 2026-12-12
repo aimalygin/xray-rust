@@ -7663,6 +7663,108 @@ async fn run_tun_dns_proxy_udp_scenario() {
         .unwrap();
 }
 
+/// Both sides of the TUN DNS proxy must use the same HTTP/2 upstream. The
+/// default outbound refuses connections. Only the routed server's tag can
+/// reach freedom, while the local server must bypass the default entirely.
+#[tokio::test]
+async fn tun_dns_proxy_h2c_forwards_udp_and_tcp_on_one_connection() {
+    for (scheme, tag) in [("h2c", "via-route"), ("h2c+local", "local")] {
+        timeout(Duration::from_secs(8), run_tun_h2c_scenario(scheme, tag))
+            .await
+            .unwrap_or_else(|_| panic!("TUN DNS over {scheme} timed out"));
+    }
+}
+
+async fn run_tun_h2c_scenario(scheme: &str, tag: &str) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let config = serde_json::json!({
+        "inbounds": [{"protocol": "tun", "tag": "tun-in"}],
+        "outbounds": [
+            {"tag": "blocked", "protocol": "blackhole"},
+            {"tag": "direct", "protocol": "freedom"}
+        ],
+        "routing": {"rules": [{"type": "field", "inboundTag": ["via-route"], "outboundTag": "direct"}]},
+        "dns": {"servers": [{"address": format!("{scheme}://{addr}/dns-query?source=tun"), "tag": tag}]}
+    });
+    let config = parse_xray_json(&config.to_string()).unwrap().config;
+    let mut core = Core::new(config).unwrap();
+    let upstream = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let mut h2 = h2::server::handshake(stream).await.unwrap();
+        let mut requests = 0;
+        while let Some(Ok((request, mut respond))) = h2.accept().await {
+            assert_eq!(request.method(), http::Method::POST);
+            assert_eq!(
+                request.uri().path_and_query().unwrap().as_str(),
+                "/dns-query?source=tun"
+            );
+            assert_eq!(
+                request.uri().authority().unwrap().as_str(),
+                addr.to_string()
+            );
+            let mut body = request.into_body();
+            let mut query = Vec::new();
+            loop {
+                tokio::select! {
+                    next = body.data() => match next {
+                        None => break,
+                        Some(bytes) => query.extend_from_slice(&bytes.unwrap()),
+                    },
+                    _ = h2.accept() => panic!("DNS request ended before its body"),
+                }
+            }
+            requests += 1;
+            assert_eq!(query, build_dns_query(requests, "clear.example", 65, 1));
+            query[2..4].copy_from_slice(&0x8180_u16.to_be_bytes());
+            let response = http::Response::builder()
+                .header("content-type", "application/dns-message")
+                .body(())
+                .unwrap();
+            respond
+                .send_response(response, false)
+                .unwrap()
+                .send_data(Bytes::from(query), true)
+                .unwrap();
+        }
+        requests
+    });
+    core.start().await.unwrap();
+    let anchor = Ipv4Addr::new(198, 18, 0, 1);
+    let host = Ipv4Addr::new(10, 10, 0, 2);
+    let mut query = build_dns_query(1, "clear.example", 65, 1);
+    core.tun()
+        .push_inbound(Bytes::from(ipv4_udp_packet(
+            host, 53011, anchor, 53, &query,
+        )))
+        .await
+        .unwrap();
+    query[2..4].copy_from_slice(&0x8180_u16.to_be_bytes());
+    let reply = poll_tun_outbound_until(core.tun(), |packet| {
+        ipv4_udp_payload(packet) == Some(query.as_slice())
+    })
+    .await;
+    assert_ipv4_udp_packet(&reply, anchor, 53, host, 53011, &query);
+    let mut client = TunTcpClient::new();
+    client.connect(SocketAddr::from((anchor, 53)));
+    pump_tun_until(&mut client, core.tun(), TunTcpClient::may_send).await;
+    let query = build_dns_query(2, "clear.example", 65, 1);
+    let mut frame = (query.len() as u16).to_be_bytes().to_vec();
+    frame.extend_from_slice(&query);
+    client.send_payload(&frame);
+    let mut received = Vec::new();
+    pump_tun_until(&mut client, core.tun(), |client| {
+        received.extend_from_slice(&client.recv_available());
+        received.len() >= frame.len()
+    })
+    .await;
+    frame[4..6].copy_from_slice(&0x8180_u16.to_be_bytes());
+    assert_eq!(received, frame);
+    core.stop().await.unwrap();
+    drop(core);
+    assert_eq!(upstream.await.unwrap(), 2);
+}
+
 async fn run_tun_dns_proxy_udp_to_local_tcp_scenario() {
     let (upstream, upstream_handle) = spawn_tcp_dns_responder().await;
     let broken_proxy = SocketAddr::from((Ipv4Addr::LOCALHOST, allocate_unused_loopback_port()));

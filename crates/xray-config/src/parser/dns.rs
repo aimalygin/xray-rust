@@ -47,7 +47,7 @@ pub(super) fn dns_query_strategies_overlap(
     global == DnsQueryStrategy::UseIp || server == DnsQueryStrategy::UseIp || global == server
 }
 
-pub(super) fn parse_dns_https_server_uri(
+pub(super) fn parse_dns_http2_server_uri(
     address: &str,
 ) -> Result<Option<(DnsServerTransport, DnsServerEndpoint, String)>, String> {
     let Some((scheme, remainder)) = address.split_once(':') else {
@@ -57,88 +57,98 @@ pub(super) fn parse_dns_https_server_uri(
         DnsServerTransport::HttpsRouted
     } else if scheme.eq_ignore_ascii_case("https+local") {
         DnsServerTransport::HttpsLocal
+    } else if scheme.eq_ignore_ascii_case("h2c") {
+        DnsServerTransport::H2cRouted
+    } else if scheme.eq_ignore_ascii_case("h2c+local") {
+        DnsServerTransport::H2cLocal
     } else {
         return Ok(None);
     };
     let Some(rest) = remainder.strip_prefix("//") else {
-        return Err("dns HTTPS server URL must use `https://` or `https+local://`".to_owned());
+        return Err("dns HTTP/2 server URL requires // after the scheme".to_owned());
     };
     if address
         .chars()
         .any(|character| character.is_whitespace() || character.is_control())
     {
         return Err(
-            "dns HTTPS server URL must not contain whitespace or control characters".to_owned(),
+            "dns HTTP/2 server URL must not contain whitespace or control characters".to_owned(),
         );
     }
     if address.contains('#') {
-        return Err("dns HTTPS server URL must not include a fragment".to_owned());
+        return Err("dns HTTP/2 server URL must not include a fragment".to_owned());
     }
     let authority_end = rest.find(['/', '?']).unwrap_or(rest.len());
     let authority = &rest[..authority_end];
     if authority.is_empty() {
-        return Err("dns HTTPS server URL must include a host".to_owned());
+        return Err("dns HTTP/2 server URL must include a host".to_owned());
     }
     if authority.contains('@') {
-        return Err("dns HTTPS server URL must not include userinfo".to_owned());
+        return Err("dns HTTP/2 server URL must not include userinfo".to_owned());
     }
     let suffix = &rest[authority_end..];
     if !suffix.is_ascii() || suffix.contains('\\') {
-        return Err("dns HTTPS server URL contains an invalid path or query".to_owned());
+        return Err("dns HTTP/2 server URL contains an invalid path or query".to_owned());
     }
     let https_path = match suffix {
         "" => "/".to_owned(),
         suffix if suffix.starts_with('/') => suffix.to_owned(),
         suffix if suffix.starts_with('?') => format!("/{suffix}"),
-        _ => return Err("dns HTTPS server URL contains an invalid path or query".to_owned()),
+        _ => return Err("dns HTTP/2 server URL contains an invalid path or query".to_owned()),
     };
 
     let endpoint = if let Some(bracketed) = authority.strip_prefix('[') {
         let Some((host, suffix)) = bracketed.split_once(']') else {
-            return Err("dns HTTPS server URL contains a malformed bracketed IPv6 host".to_owned());
+            return Err(
+                "dns HTTP/2 server URL contains a malformed bracketed IPv6 host".to_owned(),
+            );
         };
         if host.is_empty() || host.contains(['[', ']']) {
-            return Err("dns HTTPS server URL contains a malformed bracketed IPv6 host".to_owned());
+            return Err(
+                "dns HTTP/2 server URL contains a malformed bracketed IPv6 host".to_owned(),
+            );
         }
         let port = match suffix {
             "" => 443,
             suffix => {
                 let Some(port) = suffix.strip_prefix(':') else {
                     return Err(
-                        "dns HTTPS server URL authority contains unexpected data".to_owned()
+                        "dns HTTP/2 server URL authority contains unexpected data".to_owned()
                     );
                 };
-                parse_dns_https_server_port(port)?
+                parse_dns_http2_server_port(port)?
             }
         };
         let socket = format!("[{host}]:{port}")
             .parse::<SocketAddr>()
-            .map_err(|_| "dns HTTPS server URL contains an invalid IPv6 host".to_owned())?;
+            .map_err(|_| "dns HTTP/2 server URL contains an invalid IPv6 host".to_owned())?;
         if !socket.is_ipv6() {
-            return Err("dns HTTPS server URL brackets are only valid for IPv6 hosts".to_owned());
+            return Err("dns HTTP/2 server URL brackets are only valid for IPv6 hosts".to_owned());
         }
         DnsServerEndpoint::Ip(socket)
     } else {
         if authority.contains(['[', ']']) {
-            return Err("dns HTTPS server URL contains malformed host brackets".to_owned());
+            return Err("dns HTTP/2 server URL contains malformed host brackets".to_owned());
         }
         if authority.bytes().filter(|byte| *byte == b':').count() > 1 {
-            return Err("dns HTTPS server URL requires brackets around an IPv6 host".to_owned());
+            return Err("dns HTTP/2 server URL requires brackets around an IPv6 host".to_owned());
         }
         let (host, port) = match authority.split_once(':') {
-            Some((host, port)) => (host, parse_dns_https_server_port(port)?),
+            Some((host, port)) => (host, parse_dns_http2_server_port(port)?),
             None => (authority, 443),
         };
         if host.is_empty() {
-            return Err("dns HTTPS server URL must include a host".to_owned());
+            return Err("dns HTTP/2 server URL must include a host".to_owned());
         }
         if host.contains(['\\', '%']) {
-            return Err("dns HTTPS server URL contains an invalid host".to_owned());
+            return Err("dns HTTP/2 server URL contains an invalid host".to_owned());
         }
         match host.parse::<IpAddr>() {
             Ok(IpAddr::V4(ip)) => DnsServerEndpoint::Ip(SocketAddr::new(ip.into(), port)),
             Ok(IpAddr::V6(_)) => {
-                return Err("dns HTTPS server URL requires brackets around an IPv6 host".to_owned());
+                return Err(
+                    "dns HTTP/2 server URL requires brackets around an IPv6 host".to_owned(),
+                );
             }
             Err(_) => DnsServerEndpoint::Domain {
                 domain: host.to_owned(),
@@ -154,13 +164,13 @@ pub(super) fn parse_dns_https_server_uri(
     Ok(Some((transport, endpoint, https_path)))
 }
 
-pub(super) fn parse_dns_https_server_port(port: &str) -> Result<u16, String> {
+pub(super) fn parse_dns_http2_server_port(port: &str) -> Result<u16, String> {
     if port.is_empty() || !port.bytes().all(|byte| byte.is_ascii_digit()) {
-        return Err("dns HTTPS server URL contains an invalid port".to_owned());
+        return Err("dns HTTP/2 server URL contains an invalid port".to_owned());
     }
     let port = port
         .parse::<u16>()
-        .map_err(|_| "dns HTTPS server URL contains an invalid port".to_owned())?;
+        .map_err(|_| "dns HTTP/2 server URL contains an invalid port".to_owned())?;
     if port == 0 {
         return Err("dns server port must be greater than zero".to_owned());
     }
@@ -182,7 +192,7 @@ pub(super) fn parse_dns_tcp_server_uri(
     } else if scheme.eq_ignore_ascii_case("quic+local") {
         (DnsServerTransport::QuicLocal, 853)
     } else if remainder.starts_with("//") {
-        // HTTPS URLs have already been handled. Reject other schemes before
+        // HTTP/2 URLs have already been handled. Reject other schemes before
         // the classic hostname fallback can consume a port or IPv6 literal.
         return Err(format!("unsupported dns server URL scheme `{scheme}`"));
     } else {
@@ -998,7 +1008,7 @@ impl Parser<'_> {
         let (transport, endpoint, https_path) = if system {
             (DnsServerTransport::System, system_dns_endpoint(), None)
         } else {
-            match parse_dns_https_server_uri(address) {
+            match parse_dns_http2_server_uri(address) {
                 Ok(Some((transport, endpoint, https_path))) => {
                     (transport, endpoint, Some(https_path))
                 }
@@ -1310,7 +1320,7 @@ impl Parser<'_> {
             }
             return Some(policy);
         }
-        match parse_dns_https_server_uri(server) {
+        match parse_dns_http2_server_uri(server) {
             Ok(Some((transport, endpoint, https_path))) => {
                 return Some(dns_stream_server_policy(
                     transport,

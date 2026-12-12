@@ -3708,13 +3708,7 @@ async fn open_tcp_bridge_stream(
     source: Option<InboundSource>,
 ) -> Result<BoxedTransportStream, crate::CoreError> {
     if let Some(upstream) = dns_upstream {
-        if matches!(
-            upstream.transport(),
-            xray_config::DnsServerTransport::HttpsRouted
-                | xray_config::DnsServerTransport::HttpsLocal
-                | xray_config::DnsServerTransport::QuicLocal
-                | xray_config::DnsServerTransport::System
-        ) {
+        if upstream.managed_query_kind().is_some() {
             return dns_proxy::open_managed_dns_tcp_bridge(upstream, context);
         }
         if upstream.is_local() {
@@ -4449,7 +4443,7 @@ async fn open_tcp_bridge(
         }
         let outbound_result = if dns_upstream
             .as_ref()
-            .is_some_and(dns_proxy::DnsProxyUpstream::is_local)
+            .is_some_and(dns_proxy::DnsProxyUpstream::skip_bridge_routing)
         {
             Ok((
                 TcpSessionOutbound::Transport(TcpOutbound::Freedom(FreedomOutbound::default())),

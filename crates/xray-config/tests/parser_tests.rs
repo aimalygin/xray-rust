@@ -3506,11 +3506,55 @@ fn parses_dns_over_https_urls_with_path_query_and_port_443_default() {
 }
 
 #[test]
+fn dns_h2c_urls_keep_dispatch_port_path_and_policy() {
+    let raw = raw_with_dns_servers(
+        r#"
+        "h2c://resolver.example",
+        "H2C+LOCAL://[2001:db8::53]:8080/dns-query?x=3",
+        {"address":"h2c://192.0.2.53:8053/custom", "tag":"clear", "port":5353},
+        {"address":"h2c+local://resolver.example?x=1", "port":5353}
+    "#,
+    );
+    let parsed = parse_xray_json(&raw).unwrap();
+    let servers = &parsed.config.dns.servers;
+    let domain = DnsServerEndpoint::Domain {
+        domain: "resolver.example".into(),
+        port: 443,
+    };
+    assert_eq!(servers.len(), 4);
+    for (server, (transport, endpoint, path)) in servers.iter().zip([
+        (DnsServerTransport::H2cRouted, domain.clone(), "/"),
+        (
+            DnsServerTransport::H2cLocal,
+            DnsServerEndpoint::Ip("[2001:db8::53]:8080".parse().unwrap()),
+            "/dns-query?x=3",
+        ),
+        (
+            DnsServerTransport::H2cRouted,
+            DnsServerEndpoint::Ip("192.0.2.53:8053".parse().unwrap()),
+            "/custom",
+        ),
+        (DnsServerTransport::H2cLocal, domain, "/?x=1"),
+    ]) {
+        assert_eq!(server.transport(), transport);
+        assert_eq!(server.endpoint(), endpoint);
+        assert_eq!(server.https_path(), Some(path));
+    }
+    assert!(matches!(&servers[2], DnsServerConfig::Policy(policy) if policy.tag=="clear"));
+}
+
+#[test]
 fn rejects_malformed_dns_over_https_urls() {
     for address in [
         "https://",
         "https:/resolver.example/dns-query",
         "https://user@resolver.example/dns-query",
+        "h2c:/resolver.example",
+        "h2c://user@resolver.example/dns-query",
+        "h2c://resolver.example:0/dns-query",
+        "h2c+local://resolver.example/dns-query#fragment",
+        "h2c+local://[::ffff:198.18.0.2]/dns-query",
+        "h2c://2001:db8::1/dns",
         "https://resolver.example:0/dns-query",
         "https://resolver.example:65536/dns-query",
         "https://2001:db8::53/dns-query",
@@ -3689,11 +3733,6 @@ fn classic_dns_shorthands_report_classic_transport() {
 #[test]
 fn rejects_unsupported_dns_server_url_schemes_in_both_entry_forms() {
     for (address, scheme) in [
-        ("h2c://resolver.example", "h2c"),
-        ("h2c://resolver.example:8080/dns-query", "h2c"),
-        ("h2c://[2001:db8::53]/dns-query", "h2c"),
-        ("H2C+LOCAL://resolver.example:8080/dns-query", "H2C+LOCAL"),
-        ("h2c+local://[2001:db8::53]:8080/dns-query", "h2c+local"),
         ("udp://192.0.2.53:5353", "udp"),
         ("other://resolver.example:5353", "other"),
     ] {

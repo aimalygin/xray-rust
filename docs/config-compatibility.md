@@ -4564,29 +4564,38 @@ system has a route for, as Xray-core v26.10.31's `checkSystem` narrows them:
 `dns.servers` accepts at most 32 string or object entries; Xray-core sets
 no limit, and the bound only keeps a server list small. String shorthand
 accepts IP addresses, socket addresses, domain names with an optional nonzero
-port, `tcp://host[:port]` / `tcp+local://host[:port]`, routed
-`tls://host[:port]`, and `https://host[:port][/path][?query]` /
-`https+local://host[:port][/path][?query]`, plus provider-local
-`quic+local://host[:port]`. Both strings and object addresses reject other
-URL schemes at load time. In particular, this client lacks Xray-core's
-`h2c://` and `h2c+local://` transports. Use a bare address for classic UDP.
-Schemes are case-insensitive, TCP defaults to port
-`53`, TLS and DoQ to `853`, and HTTPS to `443`; bracketed IPv6
-literals are supported, and these transports are used from the first query
-rather than as a truncation retry. `tcp://`, `tls://`, and `https://` enter
-normal outbound routing; the `+local` forms bypass routing and open protected
-direct sockets. DoT and DoH wrap the selected carrier in certificate-verified
-TLS and derive SNI/verification identity from the configured domain or IP
-literal. DoH negotiates HTTP/2 and sends bounded RFC 8484 POST messages; an
-omitted path becomes `/`, while a query-only suffix is attached to that path.
+port, `tcp://`, `tcp+local://`, `tls://`, `https://`, `https+local://`,
+`h2c://`, `h2c+local://` and `quic+local://`. Both strings and object
+addresses reject other URL schemes at load time. Use a bare address for
+classic UDP. Schemes are case-insensitive. TCP defaults to port `53`, TLS
+and DoQ to `853`, and both HTTPS and h2c to `443`. Bracketed IPv6 literals
+are supported. The chosen transport applies from the first query.
+`tcp://`, `tls://`, `https://` and `h2c://` enter normal outbound routing.
+The `+local` forms bypass routing and open protected direct sockets.
+
+DoT and DoH wrap the selected carrier in certificate-verified TLS and derive
+the verification identity from the configured domain or IP literal. DoH
+negotiates HTTP/2. For both HTTPS and h2c, the server URL accepts
+`host[:port][/path][?query]`. An omitted path becomes `/`, with any query
+string appended. The client sends bounded DNS POST messages.
+
+**Privacy.** `h2c://` and `h2c+local://` send HTTP/2 directly over the TCP
+stream without TLS or server authentication. Use them only when the server
+accepts cleartext HTTP/2 from the first byte and the path is trusted. Anyone
+on an unprotected path can read or alter DNS traffic. An HTTPS endpoint
+always requires TLS. Normal failover can still choose a separately configured
+h2c server. A phone's direct SRV/TXT bootstrap skips `h2c://` and can use
+`h2c+local://`.
+
 DoQ uses a protected provider-local UDP socket, QUIC v1, exact ALPN `doq`, and
 one RFC 9250 bidirectional stream per query. Routed DoQ is not implemented.
-DoH and DoQ keep their connection between queries. A DoH server has one
-HTTP/2 connection per route: one for `https+local://`, and for `https://` one
-per inbound tag and outbound that routing picks; queries at the same time are
-parallel streams of it. A DoQ server has one QUIC connection. A connection is
+HTTPS, h2c and DoQ keep connections between queries. HTTPS and h2c use
+separate pools even for the same host and port. Each pool keeps one HTTP/2
+connection per local server or per routed server, inbound tag and selected
+outbound. Concurrent queries use parallel streams. A DoQ server has one
+QUIC connection. A connection is
 dropped when a query fails on it, when the server closes it, after 300 seconds
-without a query for DoH (with Xray-core's 45-second PING while nothing is
+without a query for HTTP/2 (with Xray-core's 45-second PING while nothing is
 read) and 30 seconds for DoQ, and when the host reports an OS network change
 with `rebind_quic`; the next query dials a new one. A query that a kept
 connection drops before answering goes once more on a fresh one, and one it
@@ -4596,7 +4605,7 @@ recently used to make room; first queries at the same time wait for one dial.
 The differences from Xray-core are listed in
 [xray-core-differences.md](xray-core-differences.md#dns-over-https-and-quic-connection-reuse).
 TCP/TLS/DoQ URLs are authority-only.
-HTTPS permits an ASCII path/query but rejects
+HTTPS and h2c permit an ASCII path/query but reject
 userinfo, fragments, backslashes, whitespace/control characters, scoped or
 unbracketed IPv6, and zero ports. In an object entry, the port embedded in the
 stream URI is authoritative and the separate `port` field is ignored after validation,
@@ -4726,9 +4735,10 @@ configuration. The query then carries Xray-core's OPT record byte for byte: a
 1350-byte UDP payload size, the DNSSEC OK bit, an extended RCODE byte of
 `0xE0` (from Go packing `SetEDNS0(1350, 0xfe00, true)`), and the address cut to
 /24 for IPv4 or /96 for IPv6. With the DNSSEC OK bit, servers may add
-signature records; answers keep only the addresses. Every DoH query carries
-EDNS padding (RFC 7830) of 100 to 299 zero bytes, drawn once per lookup for both
-families, as Xray-core pads it, with or without a client subnet.
+signature records. Answers keep only the addresses. The built-in resolver
+pads HTTPS and h2c queries with 100 to 299 zero bytes of EDNS padding
+(RFC 7830), drawn once per lookup for both families, with or without a
+client subnet.
 
 Object servers support Xray's `expectedIPs`, legacy `expectIPs` alias, and
 `unexpectedIPs`. Each accepts an array, one comma-separated string, or `null`.
@@ -4877,11 +4887,12 @@ can use `198.18.0.1:53` as a local UDP/TCP DNS proxy. The proxy keeps
 server order and removes duplicates by endpoint, effective tag, and transport,
 and forwards to the first eight that remain: its five-second budget is shared
 among the servers it tries. Destination lookups use every server.
-Classic, `tcp://`, and `tls://` attempts enter the normal outbound router, so Freedom
-sockets retain platform socket protection and VLESS routes do not gain a
-hidden direct-DNS bypass. `tcp+local://` deliberately skips route selection and
-uses the same protected, non-recursive direct dialer as managed DNS. DNS
-sessions route on their original IP/domain metadata and the selected server's
+Classic, `tcp://`, `tls://`, `https://` and `h2c://` enter the normal outbound
+router. Freedom sockets retain platform socket protection. The `+local`
+forms use the same protected direct dialer as managed DNS. The proxy maps
+both UDP and TCP questions to HTTP/2 POST messages for HTTPS and h2c,
+preserving the application's DNS transaction ID. DNS sessions route on
+their original IP/domain metadata and the selected server's
 effective DNS tag. As in Xray's internal DNS context, upstream routing never
 runs the `IPIfNonMatch` DNS second pass; domain/tag rules apply to a domain
 upstream without recursively resolving the server needed to perform that
