@@ -956,13 +956,14 @@ impl DnsOutboundRuntime {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         match parsed.qtype() {
-            DNS_TYPE_A => Some(mapper.allocate_ipv4(&fake_domain).map_or(
-                HijackResolution::ServerFailure,
-                |address| HijackResolution::Answers {
+            DNS_TYPE_A => Some(match mapper.answer_ipv4(&fake_domain) {
+                Ok(address) => HijackResolution::Answers {
                     addresses: vec![IpAddr::V4(address)],
                     ttl: mapper.ttl(),
                 },
-            )),
+                Err(crate::fake_dns::FakeIpv4Error::NoData) => HijackResolution::NoData,
+                Err(crate::fake_dns::FakeIpv4Error::Unavailable) => HijackResolution::ServerFailure,
+            }),
             DNS_TYPE_AAAA => Some(HijackResolution::NoData),
             _ => Some(HijackResolution::ServerFailure),
         }
@@ -1582,6 +1583,43 @@ mod tests {
         assert_eq!(response[3] & 0x0f, 0, "NOERROR");
         assert_eq!(u16::from_be_bytes([response[6], response[7]]), 0);
         assert_eq!(mapper.lock().unwrap().mapping_count(), 0);
+    }
+
+    #[tokio::test]
+    async fn hijack_plain_fakedns_respects_matched_filters_and_native_pool_precedence() {
+        for (injected, native, expected) in [(false, false, 0), (true, false, 0), (false, true, 1)]
+        {
+            let mut raw = serde_json::json!({
+                "outbounds": [{"protocol": "freedom"}],
+                "dns": {"disableFallbackIfMatch": true, "enableParallelQuery": true, "servers": [
+                    "fakedns", "192.0.2.53",
+                    {"address": "fakedns", "domains": ["full:filtered.test"],
+                        "expectIPs": ["192.0.2.0/24"]}
+                ]}
+            });
+            if native {
+                raw["dns"]["fakeIp"] =
+                    serde_json::json!({"enabled": true, "ipv4Pool": "198.18.0.0/15"});
+            }
+            let config = xray_config::parse_xray_json(&raw.to_string())
+                .unwrap()
+                .config;
+            let core = if injected {
+                crate::Core::with_dns_resolver(config, Arc::new(SystemDnsResolver))
+            } else {
+                crate::Core::new(config)
+            }
+            .unwrap();
+            let runtime = core.runtime_dns_resolvers(&core.config, &core.outbound_router, true);
+            let response = hijack_reply(&runtime.outbound, query(0x2302, "filtered.test")).await;
+            assert_eq!(response[3] & 0x0f, 0);
+            assert_eq!(response[6..8], [0, expected]);
+            let mapper = runtime.outbound.fake_ip_mapper().unwrap();
+            assert_eq!(
+                mapper.lock().unwrap().mapping_count(),
+                usize::from(expected)
+            );
+        }
     }
 
     #[tokio::test]

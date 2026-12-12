@@ -4635,15 +4635,23 @@ object's `address`, in any case) with the pools of root `fakeDns`:
   servers after the entry: a real IPv6 address would take the flow around
   the fake address and the domain routing it carries.
 - Answers carry a 60-second TTL, not Xray-core's 1 second.
-- An entry Xray-core's server plan reaches first for every name turns on
-  `dns.fakeIp`, described [below](#dns-outbound), and leaves the servers: it
-  is the first entry, it has no `domains`, `skipFallback`, `expectIPs`,
-  `unexpectedIPs` or `queryStrategy` other than `UseIP`, and no other server
-  lists `domains` or is `localhost`, which takes Xray-core's local names
-  first. A `fakedns` entry later in such a list changes nothing. Without an
-  IPv4 pool (a `fakeDns` with none, or `UseIPv6` without `fakeDns`) it stays
-  off with a warning.
-- Any other `fakedns` entry stays a server in its place, as in Xray-core
+- A plain first `fakedns` turns on `dns.fakeIp`, described
+  [below](#dns-outbound), when no real server lists `domains` or is
+  `localhost`. A plain entry has no `domains`, `skipFallback`, `expectIPs`,
+  `unexpectedIPs` or `queryStrategy` other than `UseIP`. Other `fakedns`
+  entries with matching domains still take priority. If `finalQuery`,
+  `disableFallback` or `disableFallbackIfMatch` cuts off the plain entry,
+  an A query gets an empty answer when all selected clients exclude IPv4
+  or reject the pool address. This also applies without real servers.
+  Internal lookups still select servers before skipping imported
+  FakeDNS entries. If only those entries were selected (including a lone
+  `fakedns` or a first `finalQuery`), a name absent from `dns.hosts` gets
+  no address. Bootstrap DNS and an explicit `dns.fakeIp` keep their own
+  fallback behavior. When the
+  effective pool is IPv6-only and the strategy allows IPv6, the parser
+  rejects the profile to prevent real DNS fallback. An explicitly empty pool
+  list, or IPv6-only pools under `UseIPv4`, leaves FakeDNS off with a warning.
+- In other configurations each `fakedns` stays in its place, as in Xray-core
   (`app/dns/dns.go`). Each A query the TUN DNS anchor or a DNS outbound
   answers walks the name's plan, built from `domains`, `skipFallback`,
   `finalQuery`, `disableFallback` and `disableFallbackIfMatch` over every
@@ -4657,7 +4665,9 @@ object's `address`, in any case) with the pools of root `fakeDns`:
   own, for routing and for dialing, never get a fake address: they skip the
   `fakedns` entries, which still shape their plan, so a name only a `fakedns`
   entry would answer finds nothing, as in Xray-core. Several entries are
-  each a server in their place, sharing one pool.
+  each a server in their place, sharing one pool. If a client's IP filters
+  reject the proposed address, the core tries the next client without
+  creating or renewing a mapping for the rejected answer.
 - With such entries, the TUN DNS anchor forwards as it does without fake
   addresses and fakes only what the plan fakes, over UDP and TCP; queries to
   another resolver's address on port 53 pass through as they do without

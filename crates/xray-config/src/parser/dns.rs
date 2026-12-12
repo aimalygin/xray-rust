@@ -441,7 +441,34 @@ impl Parser<'_> {
             );
         }
         let explicit_fake_ip = self.parse_dns_fake_ip(dns);
-        let (servers, fake_dns_server) = self.parse_dns_servers(dns, query_strategy);
+        let (servers, mut fake_dns_server) = self.parse_dns_servers(dns, query_strategy);
+        let disable_fallback = self
+            .optional_bool_at(dns, "disableFallback", "$.dns.disableFallback".to_owned())
+            .unwrap_or(false);
+        let disable_fallback_if_match = self
+            .optional_bool_at(
+                dns,
+                "disableFallbackIfMatch",
+                "$.dns.disableFallbackIfMatch".to_owned(),
+            )
+            .unwrap_or(false);
+        // Go selects the servers before skipping FakeDNS on internal lookups.
+        // A terminal match or disabled fallback can also prevent applications
+        // reaching the plain first client. Preserve these entries for both.
+        let mut fake_dns_internal = Vec::new();
+        if let Some(server) = &mut fake_dns_server {
+            if explicit_fake_ip.is_none()
+                && server.every_name
+                && (disable_fallback
+                    || servers.iter().all(DnsServerConfig::skip_fallback)
+                    || server.entries.iter().any(|entry| {
+                        entry.final_query
+                            || (disable_fallback_if_match && !entry.domains.is_empty())
+                    }))
+            {
+                fake_dns_internal = std::mem::take(&mut server.entries);
+            }
+        }
         let parallel = dns
             .get("enableParallelQuery")
             .and_then(Value::as_bool)
@@ -453,9 +480,13 @@ impl Parser<'_> {
             query_strategy,
             parallel,
         );
+        if fake_ip.is_none() {
+            fake_dns_internal.clear();
+        }
         DnsConfig {
             fake_ip,
             fake_dns_split,
+            fake_dns_internal,
             servers,
             hosts: self.parse_dns_hosts(dns),
             tag: self
@@ -467,16 +498,8 @@ impl Parser<'_> {
             disable_cache,
             serve_stale,
             serve_expired_ttl,
-            disable_fallback: self
-                .optional_bool_at(dns, "disableFallback", "$.dns.disableFallback".to_owned())
-                .unwrap_or(false),
-            disable_fallback_if_match: self
-                .optional_bool_at(
-                    dns,
-                    "disableFallbackIfMatch",
-                    "$.dns.disableFallbackIfMatch".to_owned(),
-                )
-                .unwrap_or(false),
+            disable_fallback,
+            disable_fallback_if_match,
             client_ip: self.parse_dns_client_ip(dns.get("clientIp"), "$.dns.clientIp"),
             // Go reads a JSON null into a bool as false.
             enable_parallel_query: match dns.get("enableParallelQuery") {
@@ -739,8 +762,8 @@ impl Parser<'_> {
     }
 
     /// The fake pool of root `fakeDns`, or Xray-core's automatic one. With
-    /// `split`, a pool that hands out no IPv4 address fails, where the
-    /// every-name `fakedns` is skipped with a warning.
+    /// `split`, an IPv4 pool is required. An every-name plan must not fall
+    /// through to ordinary DNS when Go would answer from an IPv6 pool.
     fn fake_dns_pool(
         &mut self,
         root: Option<RootFakeDns>,
@@ -751,6 +774,7 @@ impl Parser<'_> {
         let (pool, pool_size, size_path) = match root {
             Some(root) => {
                 let mut ipv4 = None;
+                let has_pools = !root.pools.is_empty();
                 for pool in root.pools {
                     if matches!(pool.pool.network(), IpAddr::V6(_)) {
                         self.warning(
@@ -764,7 +788,7 @@ impl Parser<'_> {
                     }
                 }
                 let Some(pool) = ipv4 else {
-                    if split {
+                    if split || (has_pools && query_strategy != DnsQueryStrategy::UseIpv4) {
                         self.error(
                             server_path,
                             "`fakedns` needs an IPv4 fake pool: fakeDns has none, and fake addresses are IPv4 only here",
@@ -785,9 +809,9 @@ impl Parser<'_> {
                     // and never asks the pool.
                     DnsQueryStrategy::UseIpv6 if split => XRAY_FAKE_DNS_DUAL_POOL_SIZE,
                     DnsQueryStrategy::UseIpv6 => {
-                        self.warning(
+                        self.error(
                             server_path,
-                            "`fakedns` is skipped: under queryStrategy UseIPv6 Xray-core hands out IPv6 fake addresses, which are not supported here",
+                            "every-name `fakedns` under queryStrategy UseIPv6 requires an IPv6 fake pool, which this core cannot serve",
                         );
                         return None;
                     }
