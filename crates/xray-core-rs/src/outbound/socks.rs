@@ -12,7 +12,7 @@ use tokio::sync::Mutex as AsyncMutex;
 use xray_proxy::inbound::SocksAccount;
 use xray_proxy::outbound::{
     decode_socks5_udp_reply, encode_socks5_udp_request, socks5_connect, socks5_udp_associate,
-    validate_connect_target, MAX_SOCKS_UDP_DATAGRAM_LENGTH,
+    socks5_udp_request_header_len, validate_connect_target, MAX_SOCKS_UDP_DATAGRAM_LENGTH,
 };
 
 /// Large enough for any UDP datagram, so a relay reply is never truncated.
@@ -301,8 +301,9 @@ impl UdpSession {
             DatagramPath::Socket(_) => MAX_SOCKS_UDP_DATAGRAM_LENGTH,
             DatagramPath::Hop(hop) => MAX_SOCKS_UDP_DATAGRAM_LENGTH.min(hop.max_datagram()),
         };
-        encode_socks5_udp_request(target, &[])
-            .map_or(0, |header| wire_limit.saturating_sub(header.len()))
+        // Called for every datagram of a joined destination, so the header
+        // length is computed, not encoded.
+        socks5_udp_request_header_len(target).map_or(0, |header| wire_limit.saturating_sub(header))
     }
 
     pub(super) async fn send(&self, target: &Target, payload: &[u8]) -> Result<(), CoreError> {
@@ -429,6 +430,40 @@ mod tests {
             .config
             .outbounds
             .remove(0)
+    }
+
+    #[tokio::test]
+    async fn socks_udp_max_payload_subtracts_each_address_kind_header() {
+        let socket = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let relay = socket.local_addr().unwrap();
+        let (control, _peer) = tokio::io::duplex(128);
+        let session = UdpSession {
+            path: DatagramPath::Socket(socket),
+            relay,
+            closed: AtomicBool::new(false),
+            reader: AsyncMutex::new(Reader {
+                control: Box::new(control),
+            }),
+        };
+        let udp = |addr, port| Target::new(addr, port, RoutingNetwork::Udp);
+        let v6: std::net::IpAddr = "2001:db8::1".parse().unwrap();
+        for (target, header) in [
+            (udp(RoutingTargetAddr::Ip(relay.ip()), 53), 10),
+            (udp(RoutingTargetAddr::Ip(v6), 53), 22),
+            (udp(RoutingTargetAddr::Domain("dns.example".into()), 53), 18),
+            (udp(RoutingTargetAddr::Domain("d".repeat(255)), 53), 262),
+        ] {
+            assert_eq!(
+                session.max_payload(&target),
+                MAX_SOCKS_UDP_DATAGRAM_LENGTH - header
+            );
+            assert_eq!(
+                encode_socks5_udp_request(&target, &[]).unwrap().len(),
+                header
+            );
+        }
+        let refused = udp(RoutingTargetAddr::Domain(String::new()), 53);
+        assert_eq!(session.max_payload(&refused), 0);
     }
 
     #[tokio::test]
