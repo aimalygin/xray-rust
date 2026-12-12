@@ -2093,6 +2093,9 @@ The Xray server unescapes the transport path back, so both round-trip.
 `heartbeatPeriod` is in seconds and applies to WebSocket only. It sends an
 empty ping every period, the first one a full period after connect. Closing
 writes a close frame with code 1000 and no reason before the socket closes.
+On reads, code 1000 or an empty close frame ends the byte stream. Other codes
+and a carrier EOF without a close frame return errors. A malformed one-byte
+close body also returns an error. Gorilla treats that body as an absent status.
 
 HTTPUpgrade now sends a fresh 16-byte base64 `Sec-Websocket-Key` and
 `Sec-Websocket-Version: 13`, matching v26.10.21. Explicit canonical spellings
@@ -3744,13 +3747,15 @@ ECH and is accepted.
 
 `tlsSettings.alpn` is Xray-core's `StringList`: an array of strings, or one
 string split at commas (`"h2,http/1.1"`); a non-string entry is rejected with
-an indexed path. Where the configured list lands follows Xray rather than
-approximating it: uTLS takes ALPN from the fingerprint profile and overwrites
-the configured list, so on this transport the configured list reaches the
-ClientHello only when it is exactly `["http/1.1"]`, the one case Xray rebuilds
-the hello for. Every other list is ignored, leaving whatever ALPN the profile
-itself declares — for some profiles, none at all. With `fingerprint: "unsafe"`
-there is no profile, so a nonempty configured list is sent as-is.
+an indexed path. On RAW, a shaped ClientHello uses the profile's own ALPN
+unless the configured list is exactly `["http/1.1"]`. Some profiles have no
+ALPN extension. On RAW with `fingerprint: "unsafe"`, a nonempty configured
+list is sent as-is.
+
+WebSocket and HTTPUpgrade offer `["h2", "http/1.1"]` when configured with
+that exact pair in that order. Otherwise they offer only `http/1.1`. This
+also adds ALPN to a shaped profile that lacks the extension, such as Android.
+The upgrade request itself still uses HTTP/1.1.
 
 A shaped connection runs on the aws-lc-rs crypto backend rather than ring, and
 offers the post-quantum key share its profile plans — X25519MLKEM768 for
