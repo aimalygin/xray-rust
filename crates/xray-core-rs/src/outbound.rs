@@ -353,6 +353,8 @@ struct DnsOutboundPayload {
     stream_network: Network,
     tcp_connector: DnsTcpConnector,
     happy_eyeballs: DnsHappyEyeballsMode,
+    socket_options: Option<Arc<xray_transport::SocketOptions>>,
+    address_port: xray_config::AddressPortStrategy,
     conn_idle_timeout: Duration,
     operation_timeout: Duration,
 }
@@ -666,6 +668,7 @@ impl DnsOutbound {
             Network::Tcp,
             DnsTcpConnector::Static(ConnectorConfig::Tcp),
             DnsHappyEyeballsMode::DnsDefault,
+            None,
             conn_idle_timeout,
         )
     }
@@ -685,6 +688,7 @@ impl DnsOutbound {
             stream.network,
             tcp_connector,
             happy_eyeballs,
+            stream.socket_options.as_ref(),
             conn_idle_timeout,
         ))
     }
@@ -694,6 +698,7 @@ impl DnsOutbound {
         stream_network: Network,
         tcp_connector: DnsTcpConnector,
         happy_eyeballs: DnsHappyEyeballsMode,
+        socket_options: Option<&xray_config::SocketOptions>,
         conn_idle_timeout: Duration,
     ) -> Self {
         let policy = CompiledDnsOutboundPolicy::new(&settings);
@@ -707,6 +712,10 @@ impl DnsOutbound {
                 stream_network,
                 tcp_connector,
                 happy_eyeballs,
+                socket_options: socket_options.and_then(socket_options::compile_options),
+                address_port: socket_options
+                    .map(|options| options.address_port_strategy)
+                    .unwrap_or_default(),
                 conn_idle_timeout,
                 operation_timeout,
             }),
@@ -763,6 +772,28 @@ impl DnsOutbound {
 
     pub(crate) fn happy_eyeballs_mode(&self) -> DnsHappyEyeballsMode {
         self.payload.happy_eyeballs
+    }
+
+    pub(crate) fn dialer<'a>(
+        &self,
+        dialer: &'a TransportDialer,
+    ) -> std::borrow::Cow<'a, TransportDialer> {
+        socket_options::dialer(dialer, self.payload.socket_options.as_ref())
+    }
+
+    /// Only the socket destination changes. TLS still uses the DNS rewrite target.
+    pub(crate) async fn redirected_dial_target(
+        &self,
+        target: &Target,
+        dialer: &TransportDialer,
+    ) -> Option<Target> {
+        let strategy = self.payload.address_port;
+        if strategy == xray_config::AddressPortStrategy::None
+            || !matches!(target.addr, RoutingTargetAddr::Domain(_))
+        {
+            return None;
+        }
+        address_port::redirect(strategy, target, dialer.record_resolver().as_ref()).await
     }
 
     pub(crate) fn supports_direct_udp(&self) -> bool {

@@ -697,12 +697,7 @@ where
     F: FnOnce() -> io::Result<G> + Send,
 {
     let target = outbound.rewrite_target(original);
-    if target.port == 0 {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "direct DNS target port cannot be zero",
-        ));
-    }
+    validate_direct_dns_port(target.port)?;
     if query.len() > usize::from(u16::MAX) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -717,7 +712,8 @@ where
                 "DNS outbound stream security requires a TCP rewrite target",
             ));
         }
-        let candidates = resolve_direct_dns_candidates(&target, bootstrap, forbidden).await?;
+        let (dialer, candidates) =
+            prepare_direct_dns_dial(outbound, &target, bootstrap, dialer, forbidden).await?;
         match target.network {
             RoutingNetwork::Udp => {
                 let _udp_guard = acquire_udp_guard()?;
@@ -726,7 +722,7 @@ where
             }
             RoutingNetwork::Tcp => {
                 let mut session =
-                    DirectDnsTcpSession::open_resolved(dialer, outbound, &target, &candidates)
+                    DirectDnsTcpSession::open_resolved(&dialer, outbound, &target, &candidates)
                         .await?;
                 session.exchange(query).await
             }
@@ -756,14 +752,10 @@ impl DirectDnsTcpSession {
                 "reusable direct DNS session requires a TCP target",
             ));
         }
-        if target.port == 0 {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "direct DNS target port cannot be zero",
-            ));
-        }
-        let candidates = resolve_direct_dns_candidates(&target, bootstrap, forbidden).await?;
-        Self::open_resolved(dialer, outbound, &target, &candidates).await
+        validate_direct_dns_port(target.port)?;
+        let (dialer, candidates) =
+            prepare_direct_dns_dial(outbound, &target, bootstrap, dialer, forbidden).await?;
+        Self::open_resolved(&dialer, outbound, &target, &candidates).await
     }
 
     async fn open_resolved(
@@ -789,11 +781,19 @@ impl DirectDnsTcpSession {
     }
 }
 
-pub(crate) async fn resolve_direct_dns_candidates(
+/// Resolve the physical endpoint after the DNS rewrite. Only a fresh socket
+/// needs the SRV/TXT lookup, using the same protected dialer as that socket.
+async fn prepare_direct_dns_dial<'a>(
+    outbound: &DnsOutbound,
     target: &Target,
     bootstrap: &dyn DnsResolver,
+    dialer: &'a TransportDialer,
     forbidden: &[SocketAddr],
-) -> io::Result<Vec<SocketAddr>> {
+) -> io::Result<(std::borrow::Cow<'a, TransportDialer>, Vec<SocketAddr>)> {
+    let dialer = outbound.dialer(dialer);
+    let redirected = outbound.redirected_dial_target(target, &dialer).await;
+    let target = redirected.as_ref().unwrap_or(target);
+    validate_direct_dns_port(target.port)?;
     let mut candidates = Vec::with_capacity(MAX_DIRECT_DNS_CANDIDATES);
     match &target.addr {
         TargetAddr::Ip(ip) => push_direct_dns_candidate(
@@ -829,7 +829,17 @@ pub(crate) async fn resolve_direct_dns_candidates(
             "direct DNS target has no resolved address",
         ));
     }
-    Ok(candidates)
+    Ok((dialer, candidates))
+}
+
+fn validate_direct_dns_port(port: u16) -> io::Result<()> {
+    if port == 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "direct DNS target port cannot be zero",
+        ));
+    }
+    Ok(())
 }
 
 fn push_direct_dns_candidate(
@@ -1271,6 +1281,8 @@ fn canonical_ip(ip: IpAddr) -> IpAddr {
 
 #[cfg(test)]
 mod tests {
+    mod direct_sockopt;
+
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
     use std::sync::atomic::{AtomicUsize, Ordering};
 
