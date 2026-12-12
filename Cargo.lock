@@ -2929,7 +2929,7 @@ dependencies = [
 
 [[package]]
 name = "xray-gotatun"
-version = "0.9.100"
+version = "0.9.101"
 dependencies = [
  "aead 0.5.2",
  "base64 0.22.1",

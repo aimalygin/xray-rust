@@ -54,7 +54,7 @@ lifetime guarantee. Caller JSON/string buffers also remain caller-owned; the
 runtime guarantees redaction and cleanup for its decoded key owners, not removal
 of every compiler/crypto temporary or memory locking against swap/core dumps.
 
-The shared guard verifies all four patches with zero fuzz, compares the vendor tree,
+The shared guard verifies all five patches with zero fuzz, compares the vendor tree,
 runs all 90 engine tests, and tests PSK TCP/UDP and failed authentication against
 Xray-core v26.7.28. Algorithm code and both upstream reference revisions remain
 unchanged.
@@ -71,9 +71,19 @@ feature set, retaining all device, memory and protocol library tests.
 
 ## Receive backpressure patch
 
-Apply [gotatun-mobile-progress.patch](gotatun-mobile-progress.patch) last. A full
+Apply [gotatun-mobile-progress.patch](gotatun-mobile-progress.patch) after the build patch. A full
 inner IP receive queue must not hold the peer encryption lock: draining that
 queue can require outgoing TCP ACKs through the same peer. Release the peer and
 device locks after authentication/allowed-IP validation, before awaiting delivery.
 Packet and queue budgets are unchanged. The regression test saturates the bounded
 receive path and verifies that reverse traffic still arrives without draining it.
+
+## Windows oversized-datagram patch
+
+Apply [gotatun-windows-msgsize.patch](gotatun-windows-msgsize.patch) last. It is
+upstream commit `891e2137` (GotaTun 0.10.0), unchanged: the fix for
+RUSTSEC-2026-0663. On Windows, a datagram larger than the receive buffer made
+Winsock return `WSAEMSGSIZE`, and the receive worker ended instead of dropping
+it, so one oversized datagram stopped inbound processing. The patched receive
+path discards such a datagram and keeps receiving. Only
+`src/udp/socket/windows.rs` changes; it is compiled for Windows alone.
