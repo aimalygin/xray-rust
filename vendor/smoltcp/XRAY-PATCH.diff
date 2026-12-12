@@ -2976,7 +2976,7 @@
 -name = "smoltcp"
 +name = "xray-smoltcp"
 -version = "0.14.0"
-+version = "0.14.3"
++version = "0.14.4"
  authors = ["whitequark <whitequark@whitequark.org>"]
  build = "build.rs"
 +exclude = [
@@ -3041,7 +3041,7 @@
  
  [[package]]
 +name = "xray-smoltcp"
-+version = "0.14.3"
++version = "0.14.4"
 +dependencies = [
 + "bitflags 1.1.0",
 + "byteorder",
@@ -3078,11 +3078,11 @@
 +The library is still named `smoltcp`:
 +
 +```toml
-+smoltcp = { package = "xray-smoltcp", version = "0.14.3" }
++smoltcp = { package = "xray-smoltcp", version = "0.14.4" }
 +```
 +
 +The patch number of a version is smoltcp's patch release times 100 plus the
-+fork's release: `0.14.3` is smoltcp 0.14.0, fork release 3.
++fork's release: `0.14.4` is smoltcp 0.14.0, fork release 4.
 +`XRAY-PATCH.md` in this package describes every change, and `XRAY-PATCH.diff`
 +is the whole difference from the crates.io archive of smoltcp 0.14.0.
 +
@@ -3133,3 +3133,79 @@
 +        recv_nothing!(s, time timeout_at - 1);
 +        recv!(s, time timeout_at, Ok(fin));
      }
+--- a/src/wire/ipv6.rs
++++ b/src/wire/ipv6.rs
+@@ -373,2 +373,4 @@ mod field {
+ pub const HEADER_LEN: usize = field::DST_ADDR.end;
++/// Offset of the Next Header field in the IPv6 base header.
++pub(crate) const NEXT_HEADER_OFFSET: usize = field::NXT_HDR;
+
+--- a/src/iface/interface/ipv6.rs
++++ b/src/iface/interface/ipv6.rs
+@@ -203,4 +203,5 @@ impl InterfaceInner {
+
++        let original_payload = ipv6_packet.payload();
+         let (next_header, ip_payload) = if ipv6_repr.next_header == IpProtocol::HopByHop {
+-            match self.process_hopbyhop(ipv6_repr, ipv6_packet.payload()) {
++            match self.process_hopbyhop(ipv6_repr, original_payload) {
+                 HopByHopResponse::Discard(e) => return e,
+@@ -209,3 +210,3 @@ impl InterfaceInner {
+         } else {
+-            (ipv6_repr.next_header, ipv6_packet.payload())
++            (ipv6_repr.next_header, original_payload)
+         };
+@@ -256,5 +257,5 @@ impl InterfaceInner {
+             ipv6_repr,
+-            next_header,
++            (next_header, ip_payload),
+             handled_by_raw_socket,
+-            ip_payload,
++            original_payload,
+         )
+@@ -327,5 +328,5 @@ impl InterfaceInner {
+         ipv6_repr: Ipv6Repr,
+-        nxt_hdr: IpProtocol,
++        (nxt_hdr, ip_payload): (IpProtocol, &'frame [u8]),
+         handled_by_raw_socket: bool,
+-        ip_payload: &'frame [u8],
++        original_payload: &'frame [u8],
+     ) -> Option<Packet<'frame>> {
+@@ -352,11 +353,20 @@ impl InterfaceInner {
+             _ => {
+-                // Send back as much of the original payload as we can.
+-                let payload_len =
+-                    icmp_reply_payload_len(ip_payload.len(), IPV6_MIN_MTU, ipv6_repr.buffer_len());
++                // RFC 8200 section 4 points to the field naming the unknown
++                // header. A Hop-by-Hop header carries it in its first byte,
++                // so the quote must include that header too.
++                let offset = if ipv6_repr.next_header == IpProtocol::HopByHop {
++                    ipv6_repr.buffer_len()
++                } else {
++                    crate::wire::ipv6::NEXT_HEADER_OFFSET
++                };
++                let payload_len = icmp_reply_payload_len(
++                    original_payload.len(),
++                    IPV6_MIN_MTU,
++                    ipv6_repr.buffer_len(),
++                );
+                 let icmp_reply_repr = Icmpv6Repr::ParamProblem {
+                     reason: Icmpv6ParamProblem::UnrecognizedNxtHdr,
+-                    // The offending packet is after the IPv6 header.
+-                    pointer: ipv6_repr.buffer_len() as u32,
++                    pointer: offset as u32,
+                     header: ipv6_repr,
+-                    data: &ip_payload[0..payload_len],
++                    data: &original_payload[..payload_len],
+                 };
+--- a/src/iface/interface/tests/ipv6.rs
++++ b/src/iface/interface/tests/ipv6.rs
+@@ -527,3 +527,3 @@ fn unknown_proto_with_multicast_dst_address(#[case] medium: Medium) {
+             reason: Icmpv6ParamProblem::UnrecognizedNxtHdr,
+-            pointer: 40,
++            pointer: 6,
+             header: Ipv6Repr {
+@@ -577,3 +577,3 @@ fn unknown_proto(#[case] medium: Medium) {
+             reason: Icmpv6ParamProblem::UnrecognizedNxtHdr,
+-            pointer: 40,
++            pointer: 6,
+             header: Ipv6Repr {

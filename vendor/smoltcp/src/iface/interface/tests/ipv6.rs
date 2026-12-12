@@ -525,7 +525,7 @@ fn unknown_proto_with_multicast_dst_address(#[case] medium: Medium) {
         },
         IpPayload::Icmpv6(Icmpv6Repr::ParamProblem {
             reason: Icmpv6ParamProblem::UnrecognizedNxtHdr,
-            pointer: 40,
+            pointer: 6,
             header: Ipv6Repr {
                 src_addr: Ipv6Address::new(0xfdbe, 0, 0, 0, 0, 0, 0, 0x0002),
                 dst_addr: Ipv6Address::new(0xff02, 0, 0, 0, 0, 0, 0, 0x0001),
@@ -575,7 +575,7 @@ fn unknown_proto(#[case] medium: Medium) {
         },
         IpPayload::Icmpv6(Icmpv6Repr::ParamProblem {
             reason: Icmpv6ParamProblem::UnrecognizedNxtHdr,
-            pointer: 40,
+            pointer: 6,
             header: Ipv6Repr {
                 src_addr: Ipv6Address::new(0xfdbe, 0, 0, 0, 0, 0, 0, 0x0002),
                 dst_addr: Ipv6Address::new(0xfdbe, 0, 0, 0, 0, 0, 0, 0x0001),
