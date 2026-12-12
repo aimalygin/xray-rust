@@ -18,7 +18,7 @@ a crates.io package itself. All seven are, and the root manifest has no
 | `vendor/quinn-proto` | `xray-quinn-proto` | 0.11.1900 | quinn-proto 0.11.19 | 2026-11-23, from `06ad5e23` |
 | `vendor/quinn` | `xray-quinn` | 0.11.1200 | quinn 0.11.12 | 2026-11-23, from `06ad5e23` |
 | `vendor/smoltcp` | `xray-smoltcp` | 0.14.3 | smoltcp 0.14.0 | 0.14.0 on 2026-11-23, from `06ad5e23`; 0.14.1 on 2026-11-25, from `36f6ebcd`; 0.14.2 on 2026-12-04, from `2ba55ef2` |
-| `vendor/gotatun` | `xray-gotatun` | 0.9.100 | GotaTun 0.9.1, commit `dab390cd` | 2026-11-23, from `06ad5e23` |
+| `vendor/gotatun` | `xray-gotatun` | 0.9.101 | GotaTun 0.9.1, commit `dab390cd` | 0.9.100 on 2026-11-23, from `06ad5e23`; 0.9.101 waits for its upload |
 
 The last column is the day of the upload and the commit of this repository it
 was made from: `06ad5e23e60da92c7c5e1b12a40baa71de5a05fa` for the first release

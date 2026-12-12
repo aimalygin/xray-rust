@@ -26,8 +26,9 @@ trap 'rm -rf "$temporary"' EXIT
 # <vendored directory, or shaped-rustls> <advisory> <the upstream fix the copy
 # carries>, one per line, for example:
 #   shaped-rustls RUSTSEC-2026-0348 rustls 1aa987af, b10cdb0d (0.23.46): strict brotli
-# None at present: the rustls fork carried four until it took rustls 0.23.46.
+# The rustls fork carried four until it took rustls 0.23.46.
 readonly ACKNOWLEDGED='
+vendor/gotatun RUSTSEC-2026-0663 gotatun 891e2137 (0.10.0): Windows receive drops WSAEMSGSIZE datagrams
 '
 
 if ! cargo audit --version >/dev/null 2>&1; then

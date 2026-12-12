@@ -8,7 +8,7 @@ or endorsed by Mullvad or the GotaTun project: please report its bugs
 The library is still named `gotatun`:
 
 ```toml
-gotatun = { package = "xray-gotatun", version = "0.9.100" }
+gotatun = { package = "xray-gotatun", version = "0.9.101" }
 ```
 
 A version is `X.Y.PPRR`: GotaTun patch release `PP`, fork release `RR`.

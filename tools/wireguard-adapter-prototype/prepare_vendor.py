@@ -10,7 +10,7 @@ import tomllib
 # The vendored crate is a fork published under a name of its own. Its version
 # is X.Y.PPRR: upstream patch release PP, fork release RR.
 PACKAGE = 'xray-gotatun'
-FORK_RELEASE = 0
+FORK_RELEASE = 1
 REPOSITORY = 'https://github.com/aimalygin/xray-rust'
 DESCRIPTION = (
     'A fork of gotatun {upstream}, a userspace WireGuard implementation, with '

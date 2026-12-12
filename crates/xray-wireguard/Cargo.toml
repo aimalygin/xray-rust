@@ -10,7 +10,7 @@ description = "Bounded WireGuard client with a userspace TCP/UDP interface"
 
 [dependencies]
 bytes.workspace = true
-gotatun = { package = "xray-gotatun", path = "../../vendor/gotatun", version = "=0.9.100", default-features = false, features = ["ring", "device"] }
+gotatun = { package = "xray-gotatun", path = "../../vendor/gotatun", version = "=0.9.101", default-features = false, features = ["ring", "device"] }
 rand.workspace = true
 socket2 = "0.6.5"
 # A tunnel drops packets in bursts, and a TCP socket keeps this many
