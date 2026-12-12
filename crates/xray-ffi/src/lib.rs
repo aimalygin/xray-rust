@@ -14,7 +14,7 @@ use std::ptr;
 use std::slice;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tokio::runtime::{Builder, Runtime};
+use tokio::runtime::{Builder, Handle, Runtime};
 use xray_config::{
     parse_xray_json, parse_xray_json_with_exclusive_geodata_dirs, parse_xray_json_with_geodata_dirs,
 };
@@ -2523,25 +2523,32 @@ pub unsafe extern "C" fn xray_core_set_runtime_worker_threads(
                 set_error(error, XrayStatus::RuntimeError, message);
                 return XrayStatus::RuntimeError;
             }
-            handle.requested_runtime_worker_threads = requested;
             XrayStatus::Ok
         })
     }
 }
 
 impl XrayCoreHandle {
-    /// Replaces the runtime when `requested`, or else the default, is another
-    /// worker count. Only before config load: nothing runs on the runtime
-    /// yet, and the old one shuts down at once.
+    /// Applies the requested count or restores the default before config load.
     fn rebuild_runtime(&mut self, requested: Option<usize>) -> Result<(), String> {
         let worker_threads = requested.unwrap_or_else(runtime_worker_threads);
         if worker_threads == self.runtime_worker_threads {
+            self.requested_runtime_worker_threads = requested;
             return Ok(());
         }
         let runtime = build_runtime(worker_threads)
             .map_err(|err| format!("failed to create tokio runtime: {err}"))?;
-        drop(std::mem::replace(&mut self.runtime, runtime));
+        let previous = std::mem::replace(&mut self.runtime, runtime);
         self.runtime_worker_threads = worker_threads;
+        self.requested_runtime_worker_threads = requested;
+
+        // The old runtime has no application tasks before config load. Inside
+        // a Tokio context, let its workers exit without blocking the caller.
+        if Handle::try_current().is_ok() {
+            previous.shutdown_background();
+        } else {
+            drop(previous);
+        }
         Ok(())
     }
 }
@@ -4823,18 +4830,18 @@ mod tests {
             xray_core_set_tun_runtime_profile,
         };
 
-        let workers = |handle: *mut XrayCoreHandle| unsafe {
+        let worker_counts = |handle: *mut XrayCoreHandle| unsafe {
             let handle = &*handle;
             let built = handle.runtime.metrics().num_workers();
             assert_eq!(built, handle.runtime_worker_threads);
-            built
+            (built, handle.requested_runtime_worker_threads)
         };
         let default = runtime_worker_threads();
         unsafe {
             let mut error = ptr::null_mut();
             let handle = xray_core_new(&mut error);
             assert!(!handle.is_null());
-            assert_eq!(workers(handle), default);
+            assert_eq!(worker_counts(handle), (default, None));
 
             // No TUN runtime profile changes the count: mobile (1), desktop
             // (2), low memory (3), mobile plus (5).
@@ -4843,33 +4850,42 @@ mod tests {
                     xray_core_set_tun_runtime_profile(handle, profile, &mut error),
                     XrayStatus::Ok
                 );
-                assert_eq!(workers(handle), default);
+                assert_eq!(worker_counts(handle), (default, None));
             }
 
             assert_eq!(
-                xray_core_set_runtime_worker_threads(handle, 3, &mut error),
+                xray_core_set_runtime_worker_threads(handle, default as u32, &mut error),
                 XrayStatus::Ok
             );
-            assert_eq!(workers(handle), 3);
+            assert_eq!(worker_counts(handle), (default, Some(default)));
+            assert_eq!(
+                xray_core_set_runtime_worker_threads(handle, 1, &mut error),
+                XrayStatus::Ok
+            );
+            assert_eq!(worker_counts(handle), (1, Some(1)));
             assert_eq!(
                 xray_core_set_tun_runtime_profile(handle, 1, &mut error),
                 XrayStatus::Ok
             );
-            assert_eq!(workers(handle), 3, "a profile overrode the host's count");
+            assert_eq!(
+                worker_counts(handle),
+                (1, Some(1)),
+                "a profile overrode the host's count"
+            );
 
             for rejected in [65, u32::MAX] {
                 assert_eq!(
                     xray_core_set_runtime_worker_threads(handle, rejected, &mut error),
                     XrayStatus::InvalidArgument
                 );
-                assert_eq!(workers(handle), 3);
+                assert_eq!(worker_counts(handle), (1, Some(1)));
             }
             // Zero restores the default.
             assert_eq!(
                 xray_core_set_runtime_worker_threads(handle, 0, &mut error),
                 XrayStatus::Ok
             );
-            assert_eq!(workers(handle), default);
+            assert_eq!(worker_counts(handle), (default, None));
             assert_eq!(
                 xray_core_set_runtime_worker_threads(ptr::null_mut(), 2, &mut error),
                 XrayStatus::NullArgument
@@ -4888,9 +4904,35 @@ mod tests {
                 xray_core_set_runtime_worker_threads(handle, 4, &mut error),
                 XrayStatus::RuntimeError
             );
-            assert_eq!(workers(handle), 2);
+            assert_eq!(worker_counts(handle), (2, Some(2)));
             free_error(error);
             xray_core_free(handle);
+        }
+    }
+
+    #[test]
+    fn runtime_worker_threads_can_be_rebuilt_inside_tokio() {
+        use super::{runtime_worker_threads, xray_core_set_runtime_worker_threads};
+
+        let host_runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let mut error = ptr::null_mut();
+        let handle = unsafe { xray_core_new(&mut error) };
+        assert!(!handle.is_null());
+        let mut handle = unsafe { Box::from_raw(handle) };
+
+        for (requested, workers, override_count) in
+            [(1, 1, Some(1)), (0, runtime_worker_threads(), None)]
+        {
+            let status = host_runtime.block_on(async {
+                unsafe { xray_core_set_runtime_worker_threads(&mut *handle, requested, &mut error) }
+            });
+            assert_eq!(status, XrayStatus::Ok);
+            assert!(error.is_null());
+            assert_eq!(handle.runtime.metrics().num_workers(), workers);
+            assert_eq!(handle.runtime_worker_threads, workers);
+            assert_eq!(handle.requested_runtime_worker_threads, override_count);
         }
     }
 

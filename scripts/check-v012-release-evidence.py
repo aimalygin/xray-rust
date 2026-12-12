@@ -124,8 +124,23 @@ def validate_archive(path: Path, revision: str, tree: str) -> None:
     with zipfile.ZipFile(path) as archive:
         manifest = json.loads(archive.read("manifest.json"))
         paths = {item["kind"]: item["path"] for item in manifest["performance"]["artifacts"]}
-        validate_perf_gate(archive.read(paths["perf-gate"]), revision, tree,
-                           archive.read(paths["known-limitations"]))
+        limitations = archive.read(paths["known-limitations"])
+        validate_perf_gate(archive.read(paths["perf-gate"]), revision, tree, limitations)
+
+    # The device policy permits omitting network changes on Android. A
+    # transition measured on only one backend is still missing on the other.
+    skipped = {
+        transition
+        for device in manifest["devices"] if device["platform"] == "android"
+        for scenario in device["scenarios"]
+        for transition in POLICY.transitions(scenario["id"]) - set(scenario["transitions"])
+    }
+    if skipped:
+        words = set(re.findall(r"[a-z0-9_-]+", limitations.decode().lower()))
+        missing = (skipped | {"android"}) - words
+        if missing:
+            COMMON.fail("known-limitations must disclose skipped Android transitions: "
+                        + ", ".join(sorted(missing)))
 
 
 def main() -> int:

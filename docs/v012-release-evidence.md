@@ -5,6 +5,10 @@ A/A campaign ran on 2026-12-07 and set the first thresholds: six classes are
 in mode `gate`, and throughput, latency and peak footprint stay in mode
 `record` (below). **No release campaign has run yet.** The device part of the
 v0.12 profile is 0.11's until the 0.12 release page sets its own scenarios.
+If an Android scenario omits a network change allowed by the
+[device policy](v0110-release.md), the archive's `known-limitations` must
+name Android and each omitted transition (`wifi-cellular-wifi` or
+`xhttp-h3-network-change`). A run on one backend covers only that backend.
 
 0.12 replaces two parts of the 0.11 evidence: the release comparison against the
 previous release (`run-v011-release-comparison.py`), and the three measurements

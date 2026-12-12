@@ -15,6 +15,7 @@ SPEC.loader.exec_module(V012)
 
 PERF_GATE = "performance/perf-gate.json"
 LIMITATIONS = "performance/known-limitations.txt"
+ANDROID_GAPS = b"Android skipped wifi-cellular-wifi and xhttp-h3-network-change.\n"
 CONTRACT = json.loads(V012.CONTRACT.read_text())
 
 
@@ -60,6 +61,7 @@ class V012ReleaseEvidenceTests(unittest.TestCase):
         blobs[PERF_GATE] = data
         artifacts = manifest["performance"]["artifacts"]
         artifacts.append({"kind": "perf-gate", "path": PERF_GATE, "sha256": hashlib.sha256(data).hexdigest()})
+        v011_tests.put(manifest, blobs, LIMITATIONS, ANDROID_GAPS)
         return manifest, blobs
 
     def reject_perf_gate(self, change, message, limitations=None):
@@ -74,6 +76,29 @@ class V012ReleaseEvidenceTests(unittest.TestCase):
 
     def test_valid_exact_candidate(self):
         V012.validate_archive(self.write_zip(), legacy.REVISION, legacy.TREE)
+
+    def test_android_disclosure_tracks_omitted_transitions_on_each_backend(self):
+        for word in (b"Android", b"wifi-cellular-wifi", b"xhttp-h3-network-change"):
+            with self.subTest(word=word):
+                self.reject_perf_gate(lambda d: None, "skipped Android transitions",
+                                      ANDROID_GAPS.replace(word, b""))
+
+        def include_transitions(manifest, blobs):
+            android = next(d for d in manifest["devices"] if d["platform"] == "android")
+            for scenario in android["scenarios"]:
+                scenario["transitions"] = sorted(V012.POLICY.transitions(scenario["id"])) or ["start-stop"]
+            v011_tests.put(manifest, blobs, LIMITATIONS, b"Other limitations")
+            return android
+
+        V012.validate_archive(self.write_zip(include_transitions), legacy.REVISION, legacy.TREE)
+
+        def omit_one(manifest, blobs):
+            android = include_transitions(manifest, blobs)
+            scenario = next(s for s in android["scenarios"] if "wifi-cellular-wifi" in s["transitions"])
+            scenario["transitions"].remove("wifi-cellular-wifi")
+
+        with self.assertRaisesRegex(V012.COMMON.ValidationError, "wifi-cellular-wifi"):
+            V012.validate_archive(self.write_zip(omit_one), legacy.REVISION, legacy.TREE)
 
     def test_a_diagnostic_archive_is_never_release_evidence(self):
         self.reject_perf_gate(lambda d: d.update(scope="diagnostic"), "never release evidence")
@@ -134,7 +159,7 @@ class V012ReleaseEvidenceTests(unittest.TestCase):
         with self.assertRaisesRegex(V012.COMMON.ValidationError,
                                     "does not name rows behind Xray-core: vmess-dl-instructions"):
             V012.validate_archive(behind("vmess-dl-instructions", 90.0), legacy.REVISION, legacy.TREE)
-        V012.validate_archive(behind("vmess-dl-instructions", 90.0, b"vmess-dl-instructions: slower\n"),
+        V012.validate_archive(behind("vmess-dl-instructions", 90.0, ANDROID_GAPS + b"vmess-dl-instructions: slower\n"),
                               legacy.REVISION, legacy.TREE)
         # Throughput is still in mode record: such a row is only printed.
         self.assertEqual(CONTRACT["classes"]["throughput"]["mode"], "record")
