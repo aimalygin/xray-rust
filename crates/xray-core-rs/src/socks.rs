@@ -1794,6 +1794,7 @@ async fn bridge_socks_udp_flow(
     };
     let outbound = match outbound
         .into_flow(
+            &dial_target,
             context.dns_resolvers.bootstrap.as_ref(),
             &context.transport_dialer,
             // The flow's client, as the TCP path names its own.

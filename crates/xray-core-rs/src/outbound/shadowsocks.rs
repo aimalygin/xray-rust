@@ -69,8 +69,21 @@ impl Shadowsocks2022Outbound {
         !matches!(self.mux_pool(target), Ok(None))
     }
 
+    /// Before a SOCKS association supplies the target, only a Shadowsocks
+    /// outbound without Mux config is known to send native UDP.
+    pub(super) fn udp_is_native(&self, target: Option<&Target>) -> Result<bool, CoreError> {
+        match target {
+            Some(target) => Ok(self.mux_pool(target)?.is_none()),
+            None => Ok(self.0.mux.is_none()),
+        }
+    }
+
     pub fn server(&self) -> &Target {
         &self.0.carrier.server
+    }
+    pub(super) fn udp_server(&self) -> Target {
+        let server = self.server();
+        Target::new(server.addr.clone(), server.port, RoutingNetwork::Udp)
     }
     pub(super) fn carrier(&self) -> &super::carrier::StreamCarrier {
         &self.0.carrier
@@ -183,8 +196,7 @@ impl Shadowsocks2022Outbound {
         if let super::server_udp::ServerUdp::Hop(hop) = udp {
             // Under `dialerProxy` the hop carries the datagrams to the server,
             // whose name it looks up itself.
-            let server = &self.0.carrier.server;
-            let server = Target::new(server.addr.clone(), server.port, RoutingNetwork::Udp);
+            let server = self.udp_server();
             let hop = hop.open(&server, resolver, flow_id).await?;
             return Ok(UdpSession::Native(Box::new(NativeUdpSession {
                 path: DatagramPath::Hop(Box::new(hop)),
@@ -267,11 +279,10 @@ impl NativeUdpSession {
         let socket = match &self.path {
             DatagramPath::Socket(socket) => socket,
             DatagramPath::Hop(hop) => loop {
-                let datagram = hop.recv().await?;
-                if let Ok((source, payload)) = self.decode(&datagram) {
+                if let Some((source, payload)) = hop.recv(|raw| self.decode(raw).ok()).await? {
                     return Ok(datagram::Datagram { source, payload });
                 }
-                // Forged/replayed packets cannot tear down an authenticated association.
+                // Foreign, forged and replayed packets leave the association open.
                 tokio::task::yield_now().await;
             },
         };
@@ -337,8 +348,37 @@ impl UdpSession {
 
 #[cfg(test)]
 mod tests {
+    use super::super::server_udp::tests::{hop, ip, reply};
     use super::*;
     use bytes::Bytes;
+
+    #[tokio::test]
+    async fn shadowsocks_udp_failed_authentication_does_not_pin_a_named_server() {
+        let server = Target::new(
+            RoutingTargetAddr::Domain("server.test".into()),
+            8388,
+            RoutingNetwork::Udp,
+        );
+        let (hop, mut peer) = hop(server);
+        let method = Method::new("aes-128-gcm", "synthetic").unwrap();
+        let mut codec = wire::UdpSession::new(&method).unwrap();
+        let source = ip(20, 53);
+        let valid = codec.encode(&source, b"reply").unwrap();
+        let mut invalid = valid.clone();
+        *invalid.last_mut().unwrap() ^= 1;
+
+        let session = NativeUdpSession {
+            path: DatagramPath::Hop(Box::new(hop)),
+            codec: Mutex::new(codec),
+        };
+        reply(&mut peer, ip(66, 8388), &invalid).await;
+        reply(&mut peer, ip(10, 8388), &valid).await;
+        drop(peer);
+
+        let packet = session.recv().await.unwrap();
+        assert_eq!(packet.source, source);
+        assert_eq!(packet.payload, b"reply");
+    }
 
     #[tokio::test]
     async fn oversize_native_datagram_is_dropped_and_the_flow_keeps_relaying() {

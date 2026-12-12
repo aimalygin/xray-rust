@@ -1333,8 +1333,9 @@ chain, declares `0.0.0.0:0` in `UDP ASSOCIATE`, as Xray-core does, and reads a
 relay of `0.0.0.0` or `::` as the configured server. No socket of this side's
 own carries those datagrams. Replies are taken as a socket connected to the
 server takes them: only from the server's address and port when it is an IP,
-as a SOCKS relay usually is, and when it is a name the hop looks up, only from
-the address the first reply came from; a hop that reports no source (VLESS
+as a SOCKS relay usually is. When the hop looks up a name, the first valid
+SOCKS or authenticated Shadowsocks reply from the configured port fixes the
+server IP for the session. A hop that reports no source (VLESS
 with its length prefix, VMess) has nothing to check. A VLESS reverse session's
 UDP through such a hop fails closed ("outbound chaining does not support UDP
 of a reverse session through a hop"), since a freedom the hop's own chain ends
@@ -1344,11 +1345,14 @@ prefix) and Trojan, 8094 over VMess, what fits a Shadowsocks hop's own
 8192-byte packet with its framing, and a whole IP datagram over a SOCKS hop; Xray-core instead
 cuts every datagram at 8192 bytes on its way into the hop. A VLESS hop with
 Vision refuses a server on port 443 ("XTLS rejected UDP/443 traffic"), as its
-own UDP does. A freedom or HTTP hop cannot carry them, and the flow fails by
-name before any lookup or socket ("outbound chaining does not support UDP
-through a freedom hop", "… through an HTTP hop"); so does UDP through a
-freedom outbound's own `dialerProxy` ("outbound chaining does not support
-freedom UDP"). A `dns` outbound with its own `dialerProxy`, protocol-layer
+own UDP does. A freedom or HTTP hop cannot carry native datagrams. The core
+reports a known refusal before looking up or connecting to any hop
+("outbound chaining does not support UDP through a freedom hop" or
+"… through an HTTP hop"). When the next hop's Mux policy depends on the
+SOCKS relay port, the core checks it once UDP ASSOCIATE supplies the relay.
+UDP through a freedom outbound's own `dialerProxy` also fails by name
+("outbound chaining does not support freedom UDP").
+A `dns` outbound with its own `dialerProxy`, protocol-layer
 `transportLayer: false`, and XHTTP HTTP/3 inside a chain remain rejected
 rather than bypassing the configured edge. When a VLESS
 hop can carry the next domain target, the target stays unresolved until that
@@ -1694,8 +1698,9 @@ through them to the services the bridge's routing lets it reach:
   outbound that `dialerProxy` names, which this implementation folds into the
   outbound, unless that freedom's `finalRules` allow the server, for UDP flows
   as well; Xray-core refuses these only on the dials that carry them
-  ([difference](xray-core-differences.md#vless-reverse-proxy)). UDP does not
-  go through other `dialerProxy` chains here at all.
+  ([difference](xray-core-differences.md#vless-reverse-proxy)). Reverse
+  sessions refuse native Shadowsocks and SOCKS datagrams that need a separate
+  UDP hop. UDP carried inside a stream follows the stream's chain rules.
 - Other outbounds take what routing sends them: another proxy, `blackhole`,
   `dns`. Without a matching rule the first outbound does; when that is the
   bridge itself, its server refuses the request, as a user with `reverse` may
