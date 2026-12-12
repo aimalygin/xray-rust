@@ -128,15 +128,26 @@ impl<S> ClientStream<S> {
                 if header.take(key_len)? != self.request_salt.as_slice() {
                     return Err(invalid("Shadowsocks 2022 response salt mismatch"));
                 }
-                let length = header.u16()? as usize;
+                let initial_len = header.u16()? as usize;
                 self.request_salt.zeroize();
                 self.reader = Some(reader);
-                self.require_body(length + TAG_LENGTH, Phase::Payload);
+                // A zero initial length is the header alone. The peer reads no
+                // payload and does not spend a nonce; the next frame is a length.
+                if initial_len == 0 {
+                    self.require_body(2 + TAG_LENGTH, Phase::Length);
+                } else {
+                    self.require_body(initial_len + TAG_LENGTH, Phase::Payload);
+                }
             }
             Phase::Length => {
                 self.reader.as_mut().unwrap().open(self.body.frame())?;
                 let length =
                     u16::from_be_bytes(self.body.frame()[..2].try_into().unwrap()) as usize;
+                // Ordinary lengths are nonzero. Zero is not a clean close and
+                // not an empty payload: the peer rejects it before any tag.
+                if length == 0 {
+                    return Err(invalid("Shadowsocks 2022 empty record"));
+                }
                 self.require_body(length + TAG_LENGTH, Phase::Payload);
             }
             Phase::Payload => {
@@ -339,19 +350,31 @@ mod tests {
             assert_eq!(*stream.pending, unhex(case["nextRecord"].as_str().unwrap()));
         }
     }
-    fn response(method: &Method, request_salt: &[u8], payload: &[u8], timestamp: u64) -> Vec<u8> {
-        let salt = vec![0x72; method.cipher.key_len()];
-        let mut cipher = Records::new(method, &salt);
+    fn response_header(
+        method: &Method,
+        request_salt: &[u8],
+        length: usize,
+        timestamp: u64,
+    ) -> (Vec<u8>, Records) {
+        let mut wire = vec![0x72; method.cipher.key_len()];
+        let mut cipher = Records::new(method, &wire);
         let mut header = vec![1];
         header.extend_from_slice(&timestamp.to_be_bytes());
         header.extend_from_slice(request_salt);
-        header.extend_from_slice(&(payload.len() as u16).to_be_bytes());
+        header.extend_from_slice(&(length as u16).to_be_bytes());
         cipher.seal(&mut header).unwrap();
-        let mut body = payload.to_vec();
-        cipher.seal(&mut body).unwrap();
-        let mut wire = salt;
         wire.extend(header);
-        wire.extend(body);
+        (wire, cipher)
+    }
+
+    fn response(method: &Method, request_salt: &[u8], payload: &[u8], timestamp: u64) -> Vec<u8> {
+        let (mut wire, mut cipher) =
+            response_header(method, request_salt, payload.len(), timestamp);
+        if !payload.is_empty() {
+            let mut body = payload.to_vec();
+            cipher.seal(&mut body).unwrap();
+            wire.extend(body);
+        }
         wire
     }
     #[tokio::test]
@@ -484,5 +507,72 @@ mod tests {
         });
         write.unwrap();
         assert_eq!(bytes, expected);
+    }
+
+    #[tokio::test]
+    async fn ss2022_tcp_length_boundaries() {
+        for case in fixtures() {
+            let method = Arc::new(
+                Method::new(
+                    case["method"].as_str().unwrap(),
+                    case["password"].as_str().unwrap(),
+                )
+                .unwrap(),
+            );
+            let request_salt = vec![0x55; method.cipher.key_len()];
+            let target = Target::new(TargetAddr::Domain("example.test".into()), 443, Network::Tcp);
+            let time = now().unwrap();
+            for (initial, later, invalid_zero) in [
+                (b"".as_slice(), b"".as_slice(), false), // Header-only close.
+                (b"", b"ordinary", false),               // Nonce follows the header.
+                (b"header", b"record", true),            // Error after valid payload.
+            ] {
+                let (mut wire, mut records) =
+                    response_header(&method, &request_salt, initial.len(), time);
+                if !initial.is_empty() {
+                    let mut body = initial.to_vec();
+                    records.seal(&mut body).unwrap();
+                    wire.extend(body);
+                }
+                if !later.is_empty() {
+                    let mut length = (later.len() as u16).to_be_bytes().to_vec();
+                    records.seal(&mut length).unwrap();
+                    wire.extend(length);
+                    let mut body = later.to_vec();
+                    records.seal(&mut body).unwrap();
+                    wire.extend(body);
+                }
+                if invalid_zero {
+                    let mut length = vec![0, 0];
+                    records.seal(&mut length).unwrap();
+                    wire.extend(length);
+                }
+
+                let (client, mut peer) = tokio::io::duplex(4096);
+                let mut stream = ClientStream::with_entropy(
+                    client,
+                    method.clone(),
+                    &target,
+                    &request_salt,
+                    time,
+                    1,
+                    &[],
+                )
+                .unwrap();
+                stream.flush().await.unwrap();
+                peer.write_all(&wire).await.unwrap();
+                peer.shutdown().await.unwrap();
+                let mut payload = vec![];
+                let result = stream.read_to_end(&mut payload).await;
+                assert_eq!(payload, [initial, later].concat());
+                if invalid_zero {
+                    assert_eq!(result.unwrap_err().kind(), io::ErrorKind::InvalidData);
+                    assert!(stream.read(&mut [0]).await.is_err());
+                } else {
+                    assert_eq!(result.unwrap(), payload.len());
+                    assert_eq!(stream.read(&mut [0]).await.unwrap(), 0);
+                }
+            }
+        }
     }
 }
