@@ -3437,7 +3437,7 @@ pub struct OutboundRouter {
     routing_policy: RwLock<Arc<RoutingPolicyState>>,
     routing_update_lock: Mutex<()>,
     default_is_dns: bool,
-    default_requires_selection: bool,
+    dns_prefilter_requires_selection: bool,
 }
 
 impl OutboundRouter {
@@ -3459,13 +3459,23 @@ impl OutboundRouter {
             .default_node()
             .and_then(|id| graph.node(id))
             .is_some_and(|node| node.kind() == OutboundNodeKind::Dns);
-        let default_requires_selection = graph.has_unresolved_default_tag();
+        // A loopback can change the inbound tag and reach a DNS rule the
+        // original inbound does not match.
+        let dns_prefilter_requires_selection = graph.has_unresolved_default_tag()
+            || (graph
+                .nodes()
+                .iter()
+                .any(|node| node.kind() == OutboundNodeKind::Loopback)
+                && graph
+                    .nodes()
+                    .iter()
+                    .any(|node| node.kind() == OutboundNodeKind::Dns));
         Self {
             factory,
             routing_policy: RwLock::new(Arc::new(routing_policy)),
             routing_update_lock: Mutex::new(()),
             default_is_dns,
-            default_requires_selection,
+            dns_prefilter_requires_selection,
         }
     }
 
@@ -3720,6 +3730,14 @@ impl OutboundRouter {
         let node = self
             .select_session_node_with_resolver(route, target, dial_target, dns_resolver)
             .await?;
+        self.tcp_session_outbound_for_node(node, include_tag)
+    }
+
+    pub(crate) fn tcp_session_outbound_for_node(
+        &self,
+        node: OutboundNodeId,
+        include_tag: bool,
+    ) -> Result<SelectedTcpSessionOutbound, CoreError> {
         let tag = include_tag
             .then(|| self.graph().node(node).and_then(|node| node.tag.clone()))
             .flatten();
@@ -3870,8 +3888,11 @@ impl OutboundRouter {
         self.factory.cached_dns_outbound(node).map(Some)
     }
 
-    #[cfg(test)]
-    fn may_select_dns_outbound(&self, inbound_tag: Option<&str>, target: &Target) -> bool {
+    pub(crate) fn may_select_dns_outbound(
+        &self,
+        inbound_tag: Option<&str>,
+        target: &Target,
+    ) -> bool {
         let policy = self.routing_policy_state();
         self.may_select_dns_outbound_in_policy(&policy, inbound_tag, target)
     }
@@ -3883,7 +3904,7 @@ impl OutboundRouter {
         target: &Target,
     ) -> bool {
         self.default_is_dns
-            || self.default_requires_selection
+            || self.dns_prefilter_requires_selection
             || policy.dns_route_prefilter.may_match(
                 inbound_tag,
                 target_network(target),
@@ -3935,6 +3956,14 @@ impl OutboundRouter {
         let node = self
             .select_session_node_with_resolver(route, target, dial_target, dns_resolver)
             .await?;
+        self.udp_session_outbound_for_node(node, include_tag)
+    }
+
+    pub(crate) fn udp_session_outbound_for_node(
+        &self,
+        node: OutboundNodeId,
+        include_tag: bool,
+    ) -> Result<SelectedUdpSessionOutbound, CoreError> {
         let tag = include_tag
             .then(|| self.graph().node(node).and_then(|node| node.tag.clone()))
             .flatten();
@@ -4130,7 +4159,7 @@ impl OutboundRouter {
     /// is then that domain and `dial_target` the original destination, whose
     /// IP the rules see beside the domain, at the first route and at every
     /// loopback hop.
-    async fn select_session_node_with_resolver(
+    pub(crate) async fn select_session_node_with_resolver(
         &self,
         route: &RouteContext<'_>,
         target: &Target,
