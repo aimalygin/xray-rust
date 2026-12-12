@@ -1478,6 +1478,24 @@ Deliberate differences:
   `localhost` upstream fails them, so the next upstream answers; Xray-core's
   app DNS asks this client for addresses only.
 
+## `domain:` rules with a leading dot
+
+A `domain:` pattern that starts with a dot, such as `domain:.example.com`,
+matches the subdomains of the name after the dot (`www.example.com`) but not
+that name alone (`example.com`), in routing rules, DNS server `domains` and
+`dns.hosts`. This follows desktop Xray-core, whose matcher for custom rules
+keeps the dot in the pattern (`MphDomainMatcherFactory`,
+`common/geodata/strmatcher/matchergroup_mph.go`).
+
+Difference from Xray-core built for iOS or Android: there
+`newDomainMatcherFactory` (`common/geodata/domain_matcher.go:214-221`)
+picks `CompactMphDomainMatcherFactory`, which puts custom rules into the
+label trie of `DomainMatcherGroup`
+(`common/geodata/strmatcher/matchergroup_domain.go`). The trie drops the
+leading dot, so on those platforms `domain:.example.com` also matches
+`example.com`. This core gives every platform the desktop meaning, so a
+profile behaves the same on a phone and on a computer.
+
 ## Xray-core's FakeDNS
 
 A `fakedns` DNS server with root `fakeDns` pools runs as `dns.fakeIp` when
