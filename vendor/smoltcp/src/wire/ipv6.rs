@@ -371,6 +371,8 @@ mod field {
 
 /// Length of an IPv6 header.
 pub const HEADER_LEN: usize = field::DST_ADDR.end;
+/// Offset of the Next Header field in the IPv6 base header.
+pub(crate) const NEXT_HEADER_OFFSET: usize = field::NXT_HDR;
 
 impl<T: AsRef<[u8]>> Packet<T> {
     /// Create a raw octet buffer with an IPv6 packet structure.

@@ -2828,6 +2828,48 @@ async fn tun_replies_to_ipv6_icmp_echo_request() {
 }
 
 #[tokio::test]
+async fn tun_icmpv6_parameter_problem_points_to_the_quoted_next_header() {
+    let mut core = Core::new(runtime_tun_config_with_freedom_outbound()).unwrap();
+    core.start().await.unwrap();
+
+    let source = Ipv6Addr::new(0xfd00, 0, 0, 0, 0, 0, 0, 2);
+    let destination = Ipv6Addr::new(0xfd00, 0, 0, 0, 0, 0, 0, 1);
+    // An unsupported Fragment header, an experimental protocol directly
+    // after IPv6, and that same protocol after Hop-by-Hop with PadN.
+    for (next_header, payload, expected_offset) in [
+        (44, [17, 0, 0, 1, 0, 0, 0, 1, 0xc0, 0, 0, 7, 0, 16, 0, 1], 6),
+        (253, [0xab; 16], 6),
+        (0, [253, 0, 1, 4, 0, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8], 40),
+    ] {
+        let mut original = vec![0u8; 40];
+        original[0] = 0x60;
+        original[4..6].copy_from_slice(&(payload.len() as u16).to_be_bytes());
+        original[6] = next_header;
+        original[7] = 64;
+        original[8..24].copy_from_slice(&source.octets());
+        original[24..40].copy_from_slice(&destination.octets());
+        original.extend_from_slice(&payload);
+        let original = Bytes::from(original);
+        core.tun().push_inbound(original.clone()).await.unwrap();
+
+        let reply = poll_tun_outbound_until(core.tun(), |p| {
+            p.len() >= 48 && p[6] == ICMPV6_PROTOCOL && p[40] == 4
+        })
+        .await;
+        let icmp = &reply[40..];
+        assert_eq!(icmp[1], 1);
+        assert_eq!(
+            ipv6_transport_checksum(destination, source, ICMPV6_PROTOCOL, icmp),
+            0
+        );
+        let offset = u32::from_be_bytes(icmp[4..8].try_into().unwrap()) as usize;
+        assert_eq!(offset, expected_offset);
+        assert_eq!(&icmp[8..], original.as_ref());
+    }
+    core.stop().await.unwrap();
+}
+
+#[tokio::test]
 async fn tun_malformed_packet_storm_keeps_runtime_available() {
     timeout(
         Duration::from_secs(3),
