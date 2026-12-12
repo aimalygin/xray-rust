@@ -467,10 +467,12 @@ impl UdpOutbound {
     /// Anything else comes back as it is, with no dialer.
     pub(crate) async fn into_flow(
         self,
+        target: &Target,
         bootstrap: &dyn DnsResolver,
         dialer: &TransportDialer,
         source: Option<InboundSource>,
     ) -> Result<(Self, Option<TransportDialer>), CoreError> {
+        self.check_datagram_hops(Some(target))?;
         let Self::Chained {
             outbound,
             proxy,
@@ -489,6 +491,31 @@ impl UdpOutbound {
             None => chained,
         };
         Ok((*outbound, Some(chained)))
+    }
+
+    /// Reject known UDP errors before the TCP chain looks up any server.
+    /// SOCKS supplies the relay target only after UDP ASSOCIATE.
+    fn check_datagram_hops(&self, target: Option<&Target>) -> Result<(), CoreError> {
+        let Self::Chained {
+            outbound,
+            hop: Some(hop),
+            ..
+        } = self
+        else {
+            return Ok(());
+        };
+        let server = match outbound.as_ref() {
+            Self::Shadowsocks2022(shadowsocks) if shadowsocks.udp_is_native(target)? => {
+                Some(shadowsocks.udp_server())
+            }
+            Self::Socks(_) => None,
+            _ => return Ok(()),
+        };
+        let hop = hop
+            .0
+            .as_ref()
+            .map_err(|error| error.clone().into_core_error())?;
+        hop.check_datagram_hops(server.as_ref())
     }
 
     /// Whether a UDP flow to `target` may share one leg, a socket or a
@@ -13835,7 +13862,10 @@ mod chain_udp_tests {
                 .select_udp_outbound_for_session(None, &udp_target())
                 .unwrap_or_else(|error| panic!("{tag}: {error}"));
             assert!(matches!(outbound, UdpOutbound::Chained { .. }), "{tag}");
-            let (primary, chained) = outbound.into_flow(&IpOnly, &dialer, None).await.unwrap();
+            let (primary, chained) = outbound
+                .into_flow(&udp_target(), &IpOnly, &dialer, None)
+                .await
+                .unwrap();
             let chained = chained.expect("a chain opens with a dialer of its own");
             // SOCKS needs its server's answer first; see the interop tests.
             if tag == "ss" {
@@ -13858,7 +13888,12 @@ mod chain_udp_tests {
         let (plain, dialer) = router("hop", outbounds)
             .select_udp_outbound_for_session(None, &udp_target())
             .unwrap()
-            .into_flow(&IpOnly, &TransportDialer::system().unwrap(), None)
+            .into_flow(
+                &udp_target(),
+                &IpOnly,
+                &TransportDialer::system().unwrap(),
+                None,
+            )
             .await
             .unwrap();
         assert!(matches!(plain, UdpOutbound::Vless(_)) && dialer.is_none());
@@ -13884,7 +13919,7 @@ mod chain_udp_tests {
         let (primary, chained) = router
             .select_udp_outbound_for_session(None, &udp_target())
             .unwrap()
-            .into_flow(&IpOnly, &dialer, None)
+            .into_flow(&udp_target(), &IpOnly, &dialer, None)
             .await
             .unwrap();
         let UdpOutbound::Vless(entry) = primary else {
@@ -13955,7 +13990,10 @@ mod chain_udp_tests {
             let outbound = router.factory.cached_udp_outbound(node).unwrap();
             let dialer = dialer.clone();
             async move {
-                let (primary, chained) = outbound.into_flow(&IpOnly, &dialer, None).await.unwrap();
+                let (primary, chained) = outbound
+                    .into_flow(&udp_target(), &IpOnly, &dialer, None)
+                    .await
+                    .unwrap();
                 let dialer = chained.unwrap_or(dialer);
                 datagram::open(&primary, &udp_target(), &IpOnly, &IpOnly, &dialer, [1; 8])
                     .await
@@ -14176,7 +14214,7 @@ mod chain_udp_tests {
         let (primary, chained) = router
             .select_udp_outbound_for_session(None, &udp_target())
             .unwrap()
-            .into_flow(&IpOnly, &dialer, Some(client))
+            .into_flow(&udp_target(), &IpOnly, &dialer, Some(client))
             .await
             .unwrap();
         let UdpOutbound::Vless(entry) = primary else {
@@ -14261,7 +14299,7 @@ mod chain_udp_tests {
         let (primary, chained) = router
             .select_udp_outbound_for_session(None, &udp_target())
             .unwrap()
-            .into_flow(&BothFamilies, &dialer, None)
+            .into_flow(&udp_target(), &BothFamilies, &dialer, None)
             .await
             .unwrap();
         let UdpOutbound::Vless(entry) = primary else {
@@ -14297,44 +14335,129 @@ mod chain_udp_tests {
     /// or socket.
     #[tokio::test]
     async fn native_udp_through_a_freedom_or_http_hop_is_refused_by_name() {
+        let platform = Arc::new(Platform::default());
         let dialer = TransportDialer::system()
             .unwrap()
             .with_socket_protector(Arc::new(NoSocket))
-            .with_resolved_tcp_connector(Arc::new(Platform::default()));
+            .with_resolved_tcp_connector(platform.clone());
         for (hop, message) in [
             (
-                json!({"tag": "hop", "protocol": "freedom"}),
+                json!({"tag": "hop", "protocol": "freedom",
+                    "settings": {"redirect": "redirect.test:8080"}}),
                 "outbound chaining does not support UDP through a freedom hop",
             ),
             (
                 json!({"tag": "hop", "protocol": "http",
-                    "settings": {"address": "127.0.0.1", "port": 8080}}),
+                    "settings": {"address": "proxy.test", "port": 8080}}),
                 "outbound chaining does not support UDP through an HTTP hop",
             ),
         ] {
             for protocol in ["shadowsocks", "socks"] {
                 let router = router("entry", vec![native("entry", protocol, 443), hop.clone()]);
-                let (primary, chained) = router
+                let Err(error) = router
                     .select_udp_outbound_for_session(None, &udp_target())
                     .unwrap()
-                    .into_flow(&IpOnly, &dialer, None)
+                    .into_flow(&udp_target(), &IpOnly, &dialer, None)
                     .await
-                    .unwrap();
-                let Err(error) = datagram::open(
-                    &primary,
-                    &udp_target(),
-                    &IpOnly,
-                    &IpOnly,
-                    &chained.unwrap(),
-                    [0; 8],
-                )
-                .await
                 else {
                     panic!("{protocol}: datagrams opened through {hop}");
                 };
                 assert_eq!(error.to_string(), message, "{protocol} via {hop}");
             }
         }
+        assert!(platform.dials.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn native_udp_recurses_through_unsupported_native_hops_before_lookup() {
+        let platform = Arc::new(Platform::default());
+        let dialer = TransportDialer::system()
+            .unwrap()
+            .with_socket_protector(Arc::new(NoSocket))
+            .with_resolved_tcp_connector(platform.clone());
+        let last = json!({"tag": "last", "protocol": "http",
+            "settings": {"address": "proxy.test", "port": 8080}});
+        let mut middle_with_mux = through(native("hop", "shadowsocks", 8388), "last");
+        middle_with_mux["mux"] = json!({
+            "enabled": true, "concurrency": 4, "xudpConcurrency": 4, "xudpProxyUDP443": "skip"
+        });
+        for (entry, middle) in [
+            ("shadowsocks", middle_with_mux),
+            ("shadowsocks", through(native("hop", "socks", 1080), "last")),
+            ("socks", through(native("hop", "shadowsocks", 8388), "last")),
+            ("socks", through(native("hop", "socks", 1080), "last")),
+        ] {
+            let router = router(
+                "entry",
+                vec![native("entry", entry, 443), middle, last.clone()],
+            );
+            let Err(error) = router
+                .select_udp_outbound_for_session(None, &udp_target())
+                .unwrap()
+                .into_flow(&udp_target(), &IpOnly, &dialer, None)
+                .await
+            else {
+                panic!("{entry}: native datagrams opened through a nested HTTP hop");
+            };
+            assert_eq!(
+                error.to_string(),
+                "outbound chaining does not support UDP through an HTTP hop"
+            );
+        }
+        assert!(platform.dials.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn shadowsocks_mux_policy_is_preserved_in_udp_chain_preflight() {
+        let platform = Arc::new(Platform::default());
+        let dialer = TransportDialer::system()
+            .unwrap()
+            .with_socket_protector(Arc::new(NoSocket))
+            .with_resolved_tcp_connector(platform.clone());
+        for (port, policy) in [(53, "skip"), (443, "allow"), (443, "skip"), (443, "reject")] {
+            let address = match (port, policy) {
+                (443, "skip" | "reject") => "proxy.test",
+                _ => "127.0.0.1",
+            };
+            let hop = json!({"tag": "hop", "protocol": "http",
+                "settings": {"address": address, "port": 8080}});
+            let mut entry = native("entry", "shadowsocks", 8388);
+            entry["mux"] = json!({
+                "enabled": true, "concurrency": 4, "xudpConcurrency": 4, "xudpProxyUDP443": policy
+            });
+            let router = router("entry", vec![entry, hop]);
+            let mut target = udp_target();
+            target.port = port;
+            let flow = router
+                .select_udp_outbound_for_session(None, &target)
+                .unwrap()
+                .into_flow(&target, &IpOnly, &dialer, None)
+                .await;
+            match (port, policy) {
+                (443, "skip") => {
+                    let Err(error) = flow else {
+                        panic!("native Shadowsocks UDP/443 was allowed through an HTTP hop");
+                    };
+                    assert_eq!(
+                        error.to_string(),
+                        "outbound chaining does not support UDP through an HTTP hop"
+                    );
+                }
+                (443, "reject") => {
+                    let Err(CoreError::Io(error)) = flow else {
+                        panic!("expected the Mux policy to reject UDP/443");
+                    };
+                    assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+                    assert_eq!(error.to_string(), "Mux policy rejects UDP/443");
+                }
+                _ => {
+                    let (primary, chained) = flow.unwrap();
+                    assert!(matches!(primary, UdpOutbound::Shadowsocks2022(_)));
+                    assert!(chained.is_some());
+                }
+            }
+        }
+        assert!(platform.dials.lock().unwrap().is_empty());
     }
 
     /// Shadowsocks' datagrams to its server ride a VLESS hop's UDP: the hop's
@@ -14357,7 +14480,7 @@ mod chain_udp_tests {
         let (primary, chained) = router
             .select_udp_outbound_for_session(None, &udp_target())
             .unwrap()
-            .into_flow(&IpOnly, &dialer, None)
+            .into_flow(&udp_target(), &IpOnly, &dialer, None)
             .await
             .unwrap();
         let session = datagram::open(
@@ -14433,7 +14556,7 @@ mod chain_udp_tests {
             let (primary, chained) = router
                 .select_udp_outbound_for_session(None, &udp_target())
                 .unwrap()
-                .into_flow(&IpOnly, &dialer, None)
+                .into_flow(&udp_target(), &IpOnly, &dialer, None)
                 .await
                 .unwrap();
             let chained = chained.unwrap();
@@ -14477,7 +14600,7 @@ mod chain_udp_tests {
         let (primary, chained) = router
             .select_udp_outbound_for_session(None, &udp_target())
             .unwrap()
-            .into_flow(&IpOnly, &dialer, None)
+            .into_flow(&udp_target(), &IpOnly, &dialer, None)
             .await
             .unwrap();
         let session = datagram::open(
@@ -14509,14 +14632,13 @@ mod chain_udp_tests {
     /// nothing: no lookup, no socket, no dial.
     #[tokio::test]
     async fn a_reverse_native_udp_flow_through_a_hop_fails_closed() {
-        let mut hop = vless("hop", "127.0.0.1");
-        hop = through(hop, "link");
         let router = router(
             "entry",
             vec![
                 native("entry", "shadowsocks", 443),
-                hop,
-                json!({"tag": "link", "protocol": "freedom"}),
+                through(vless("hop", "127.0.0.1"), "link"),
+                json!({"tag": "link", "protocol": "freedom",
+                    "settings": {"redirect": "redirect.test:8080"}}),
             ],
         );
         let platform = Arc::new(Platform::default());
@@ -14524,22 +14646,12 @@ mod chain_udp_tests {
             .unwrap()
             .with_socket_protector(Arc::new(NoSocket))
             .with_resolved_tcp_connector(platform.clone());
-        let (primary, chained) = router
+        let Err(error) = router
             .select_udp_outbound_for_session(None, &udp_target())
             .unwrap()
             .for_reverse(&udp_target())
-            .into_flow(&IpOnly, &dialer, None)
+            .into_flow(&udp_target(), &IpOnly, &dialer, None)
             .await
-            .unwrap();
-        let Err(error) = datagram::open(
-            &primary,
-            &udp_target(),
-            &IpOnly,
-            &IpOnly,
-            &chained.unwrap(),
-            [0; 8],
-        )
-        .await
         else {
             panic!("a reverse session's datagrams opened through the hop");
         };
