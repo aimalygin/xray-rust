@@ -1,6 +1,67 @@
 use super::*;
+#[cfg(target_os = "linux")]
+use std::os::{fd::OwnedFd, unix::net::UnixDatagram};
 
 const ID: [u8; 8] = *b"clientid";
+
+#[cfg(target_os = "linux")]
+impl XicmpClient {
+    /// Two Linux Unix datagram pairs model writable ICMP sockets without
+    /// privileges. Neither pair is used for IP address queries.
+    pub(in super::super) async fn with_full_test_sockets() -> (Self, Vec<UnixDatagram>) {
+        let addresses = vec!["127.0.0.1".parse().unwrap(), "127.0.0.2".parse().unwrap()];
+        let (sockets, peers): (Vec<_>, Vec<_>) = addresses
+            .iter()
+            .map(|&address| {
+                let (local, peer) = UnixDatagram::pair().unwrap();
+                local.set_nonblocking(true).unwrap();
+                peer.set_nonblocking(true).unwrap();
+                socket2::SockRef::from(&local)
+                    .set_send_buffer_size(4096)
+                    .unwrap();
+                let socket = std::net::UdpSocket::from(OwnedFd::from(local));
+                let io = UdpSocket::from_std(socket.try_clone().unwrap()).unwrap();
+                (
+                    Socket {
+                        address,
+                        socket,
+                        io,
+                        connected: true,
+                        scope: scope::Scope::KEPT,
+                    },
+                    peer,
+                )
+            })
+            .unzip();
+        for socket in &sockets {
+            // Prime Tokio's readiness, then fill the kernel buffer without
+            // clearing that readiness. The next tracked send must clear it.
+            socket.io.writable().await.unwrap();
+            let blocked = (0..256).any(|_| match socket.socket.send(&[0; 1024]) {
+                Ok(_) => false,
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => true,
+                Err(error) => panic!("filling test socket failed: {error}"),
+            });
+            assert!(blocked, "test socket did not fill");
+        }
+        let (inject, received) = mpsc::channel(RECEIVE_QUEUE);
+        let client = Self {
+            shared: Arc::new(Shared {
+                addresses,
+                sockets,
+                protector: None,
+                client_id: ID,
+                id: 7,
+                seq: Mutex::new(1),
+                dgram: true,
+            }),
+            received: Mutex::new(received),
+            tasks: Vec::new(),
+            inject,
+        };
+        (client, peers)
+    }
+}
 
 #[test]
 fn readers_keep_echo_replies_that_are_not_the_systems_own() {
