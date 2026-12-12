@@ -108,9 +108,29 @@ impl DnsProxyUpstream {
             self.transport(),
             xray_config::DnsServerTransport::TcpLocal
                 | xray_config::DnsServerTransport::HttpsLocal
+                | xray_config::DnsServerTransport::H2cLocal
                 | xray_config::DnsServerTransport::QuicLocal
                 | xray_config::DnsServerTransport::System
         )
+    }
+
+    /// Only a raw routed stream needs a route when the bridge opens.
+    /// Managed HTTP/2 selects its route for each query, so selecting one
+    /// here too would advance a stateful balancer twice.
+    pub(super) fn skip_bridge_routing(&self) -> bool {
+        self.is_local() || self.managed_query_kind().is_some()
+    }
+
+    pub(super) fn managed_query_kind(&self) -> Option<xray_transport::DnsQueryTransportKind> {
+        use xray_config::DnsServerTransport as Config;
+        use xray_transport::DnsQueryTransportKind as Kind;
+        match self.transport() {
+            Config::HttpsRouted | Config::HttpsLocal => Some(Kind::Https),
+            Config::H2cRouted | Config::H2cLocal => Some(Kind::H2c),
+            Config::QuicLocal => Some(Kind::Quic),
+            Config::System => Some(Kind::System),
+            Config::Classic | Config::TcpRouted | Config::TcpLocal | Config::TlsRouted => None,
+        }
     }
 
     pub(super) fn https_path(&self) -> Option<&str> {
@@ -134,39 +154,27 @@ pub(super) fn open_managed_dns_tcp_bridge(
     upstream: &DnsProxyUpstream,
     context: &TunRuntimeContext,
 ) -> Result<BoxedTransportStream, crate::CoreError> {
-    debug_assert!(matches!(
-        upstream.transport(),
-        xray_config::DnsServerTransport::HttpsRouted
-            | xray_config::DnsServerTransport::HttpsLocal
-            | xray_config::DnsServerTransport::QuicLocal
-            | xray_config::DnsServerTransport::System
-    ));
-    let query_transport = context.dns_query_transport.clone().ok_or_else(|| {
-        std::io::Error::other("managed DNS query transport is unavailable for DNS-over-HTTPS")
-    })?;
-    let (query_kind, https_path) = match upstream.transport() {
-        xray_config::DnsServerTransport::HttpsRouted
-        | xray_config::DnsServerTransport::HttpsLocal => (
-            xray_transport::DnsQueryTransportKind::Https,
-            Some(
-                upstream
-                    .https_path()
-                    .ok_or_else(|| {
-                        std::io::Error::new(
-                            std::io::ErrorKind::InvalidInput,
-                            "DNS-over-HTTPS upstream is missing its request path",
-                        )
-                    })?
-                    .to_owned(),
-            ),
+    let query_transport = context
+        .dns_query_transport
+        .clone()
+        .ok_or_else(|| std::io::Error::other("managed DNS query transport is unavailable"))?;
+    let query_kind = upstream
+        .managed_query_kind()
+        .ok_or_else(|| std::io::Error::other("DNS upstream does not use a managed TCP bridge"))?;
+    let https_path = match query_kind {
+        xray_transport::DnsQueryTransportKind::Https
+        | xray_transport::DnsQueryTransportKind::H2c => Some(
+            upstream
+                .https_path()
+                .ok_or_else(|| {
+                    std::io::Error::new(
+                        std::io::ErrorKind::InvalidInput,
+                        "HTTP/2 DNS upstream is missing its request path",
+                    )
+                })?
+                .to_owned(),
         ),
-        xray_config::DnsServerTransport::QuicLocal => {
-            (xray_transport::DnsQueryTransportKind::Quic, None)
-        }
-        xray_config::DnsServerTransport::System => {
-            (xray_transport::DnsQueryTransportKind::System, None)
-        }
-        _ => unreachable!("managed DNS bridge only handles DoH, DoQ and the system resolver"),
+        _ => None,
     };
     let name_server = upstream.name_server();
     let inbound_tag = upstream.inbound_tag().to_owned();
@@ -3262,7 +3270,7 @@ async fn open_raw_dns_tcp_candidate(
     let routing_inbound_tag = upstream.inbound_tag();
     let collect_tcp_timings = context.tun_runtime_options.collect_tcp_timings;
     let open_started = collect_tcp_timings.then(StdInstant::now);
-    let selection = if upstream.is_local() {
+    let selection = if upstream.skip_bridge_routing() {
         Ok((TcpOutbound::Freedom(FreedomOutbound::default()), None))
     } else {
         context
@@ -3622,7 +3630,12 @@ async fn proxy_udp_payload(
                 (target, outbound_label, attempt)
             }
             xray_config::DnsServerTransport::HttpsRouted
-            | xray_config::DnsServerTransport::HttpsLocal => {
+            | xray_config::DnsServerTransport::HttpsLocal
+            | xray_config::DnsServerTransport::H2cRouted
+            | xray_config::DnsServerTransport::H2cLocal => {
+                let kind = upstream
+                    .managed_query_kind()
+                    .expect("HTTP/2 DNS uses a managed transport");
                 let target = upstream.target(RoutingNetwork::Tcp);
                 let Some(query_transport) = context.dns_query_transport.as_ref() else {
                     record_dns_udp_failure(context, DnsUdpFailurePhase::Open);
@@ -3643,12 +3656,7 @@ async fn proxy_udp_payload(
                     candidate_deadline.saturating_duration_since(TokioInstant::now()),
                     async {
                         let response = query_transport
-                            .exchange(
-                                &name_server,
-                                xray_transport::DnsQueryTransportKind::Https,
-                                metadata,
-                                &packet.payload,
-                            )
+                            .exchange(&name_server, kind, metadata, &packet.payload)
                             .await?;
                         context.tun.record_udp_remote_open(false);
                         context.tun.record_udp_remote_written(packet.payload.len());
@@ -3657,7 +3665,12 @@ async fn proxy_udp_payload(
                     },
                 )
                 .await;
-                (target, "managed-doh", attempt)
+                let label = if kind == xray_transport::DnsQueryTransportKind::H2c {
+                    "managed-h2c"
+                } else {
+                    "managed-doh"
+                };
+                (target, label, attempt)
             }
             xray_config::DnsServerTransport::QuicLocal => {
                 let target = upstream.target(RoutingNetwork::Udp);
@@ -6643,6 +6656,8 @@ mod tests {
               "https://192.0.2.53/dns-query",
               "https+local://192.0.2.53:8443/custom?profile=mobile",
               "quic+local://192.0.2.53:8853",
+              "h2c://192.0.2.53/dns-query",
+              "h2c+local://192.0.2.53:8443/custom?profile=mobile",
               "tcp://192.0.2.53"
             ]
           },
@@ -6653,7 +6668,7 @@ mod tests {
             .config;
         let plan = DnsProxyPlan::from_config(&config).unwrap();
 
-        assert_eq!(plan.upstreams().len(), 6);
+        assert_eq!(plan.upstreams().len(), 8);
         assert_eq!(
             plan.upstreams()
                 .iter()
@@ -6666,6 +6681,8 @@ mod tests {
                 xray_config::DnsServerTransport::HttpsRouted,
                 xray_config::DnsServerTransport::HttpsLocal,
                 xray_config::DnsServerTransport::QuicLocal,
+                xray_config::DnsServerTransport::H2cRouted,
+                xray_config::DnsServerTransport::H2cLocal,
             ]
         );
         assert_eq!(plan.upstreams()[3].https_path(), Some("/dns-query"));
@@ -6674,6 +6691,19 @@ mod tests {
             Some("/custom?profile=mobile")
         );
         assert_eq!(plan.upstreams()[5].https_path(), None);
+        for (index, local) in [(6, false), (7, true)] {
+            let upstream = &plan.upstreams()[index];
+            assert_eq!(upstream.is_local(), local);
+            assert!(upstream.skip_bridge_routing());
+            assert_eq!(
+                upstream.managed_query_kind(),
+                Some(xray_transport::DnsQueryTransportKind::H2c)
+            );
+            assert_eq!(
+                upstream.https_path(),
+                plan.upstreams()[index - 3].https_path()
+            );
+        }
     }
 
     #[test]

@@ -214,9 +214,10 @@ domain-valued `dns.servers` with Android's system resolver. SOCKS and HTTP
 preparation supports both flat settings and the legacy single-entry `servers`
 form; it resolves only the proxy endpoint, leaving destination-domain
 resolution to the proxy. DNS upstream preparation includes
-`tcp://`, `tcp+local://`, `tls://`, `https://`, `https+local://`, and
-`quic+local://` endpoints;
-an IP-literal URL needs no
+`tcp://`, `tcp+local://`, `tls://`, `https://`, `https+local://`, `h2c://`,
+`h2c+local://` and `quic+local://` endpoints. Both h2c schemes use HTTP/2
+without TLS, defaulting to port 443 and path `/`. The `+local` form connects
+directly. An IP-literal URL needs no
 bootstrap lookup, and neither do Xray-core's `localhost` and `fakedns`
 servers, which the core answers from its own bootstrap resolver or maps onto
 fake-IP. Inside the VPN that resolver answers from `dns.hosts` alone, since

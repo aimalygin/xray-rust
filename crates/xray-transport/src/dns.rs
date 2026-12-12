@@ -868,12 +868,34 @@ pub enum DnsQueryTransportKind {
     Tls,
     /// DNS over HTTPS with RFC 8484 POST messages.
     Https,
+    /// Xray's DNS POST over explicit cleartext HTTP/2.
+    H2c,
     /// DNS over QUIC with one RFC 9250 stream per query.
     Quic,
     /// No wire at all: the query is answered from the platform resolver, as
     /// Xray-core's `localhost` name server answers. See
     /// [`exchange_system_dns_query`].
     System,
+}
+
+impl DnsQueryTransportKind {
+    /// Only an explicit h2c query can skip TLS. Failure to construct a TLS
+    /// connector must never downgrade an HTTPS request to cleartext.
+    pub fn http2_tls_connector(
+        self,
+        connector: &Result<Arc<TlsConnector>, String>,
+    ) -> io::Result<Option<&TlsConnector>> {
+        match self {
+            Self::H2c => Ok(None),
+            Self::Https => connector.as_deref().map(Some).map_err(|message| {
+                io::Error::other(format!("DNS TLS connector unavailable: {message}"))
+            }),
+            _ => Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "expected an HTTP/2 DNS transport",
+            )),
+        }
+    }
 }
 
 /// Determines whether a DNS exchange enters the routing layer.
@@ -895,7 +917,7 @@ pub enum DnsQueryDispatch {
 pub struct DnsQueryMetadata<'a> {
     pub inbound_tag: Option<&'a str>,
     pub dispatch: DnsQueryDispatch,
-    /// HTTP path and optional query for an HTTPS exchange.
+    /// HTTP path and optional query for an HTTP/2 DNS exchange.
     pub https_path: Option<&'a str>,
 }
 
@@ -918,7 +940,7 @@ impl<'a> DnsQueryMetadata<'a> {
         }
     }
 
-    /// Attaches the request path used by a DNS-over-HTTPS exchange.
+    /// Attaches the request path used by an HTTP/2 DNS exchange.
     pub const fn with_https_path(mut self, https_path: &'a str) -> Self {
         self.https_path = Some(https_path);
         self
@@ -942,6 +964,10 @@ pub enum NameServerTransport {
     HttpsRouted,
     /// Start immediately with local DNS over HTTPS.
     HttpsLocal,
+    /// Routed DNS over cleartext HTTP/2.
+    H2cRouted,
+    /// Local DNS over cleartext HTTP/2.
+    H2cLocal,
     /// Start immediately with local DNS over QUIC.
     QuicLocal,
     /// Xray-core's `localhost`: ask the platform resolver the core
@@ -1053,17 +1079,15 @@ impl DnsQueryTransport for DirectDnsQueryTransport {
                 )
                 .await
             }
-            DnsQueryTransportKind::Https => {
+            DnsQueryTransportKind::Https | DnsQueryTransportKind::H2c => {
                 let https_path = metadata.https_path.ok_or_else(|| {
                     io::Error::new(
                         io::ErrorKind::InvalidInput,
-                        "DNS-over-HTTPS exchange is missing its request path",
+                        "HTTP/2 DNS exchange is missing its request path",
                     )
                 })?;
-                let connector = self.tls_connector.as_deref().map_err(|message| {
-                    io::Error::other(format!("DNS TLS connector unavailable: {message}"))
-                })?;
-                exchange_direct_https_candidates(
+                let connector = transport.http2_tls_connector(&self.tls_connector)?;
+                exchange_direct_http2_candidates(
                     &self.connections,
                     server,
                     &server_addrs,
@@ -1098,12 +1122,15 @@ impl DnsQueryTransport for DirectDnsQueryTransport {
     }
 }
 
-/// The DNS-over-HTTPS and DNS-over-QUIC connections one DNS transport keeps
+/// The HTTP/2 and QUIC connections one DNS transport keeps
 /// between queries: one per server and route, dropped when it fails a query,
 /// closes, sits idle or outlives an OS network change. Dropping the pools
 /// closes every connection no query is still using.
 pub struct DnsConnectionPools {
     https: DnsConnectionPool<H2Client>,
+    // The same server and route can appear under both schemes. Never let a
+    // request for authenticated DNS reuse a cleartext connection or vice versa.
+    h2c: DnsConnectionPool<H2Client>,
     quic: DnsConnectionPool<DoqConnection>,
 }
 
@@ -1125,6 +1152,11 @@ impl DnsConnectionPools {
     ) -> Self {
         Self {
             https: DnsConnectionPool::new(
+                network_changes.clone(),
+                https_idle_timeout,
+                MAX_POOLED_DNS_CONNECTIONS,
+            ),
+            h2c: DnsConnectionPool::new(
                 network_changes.clone(),
                 https_idle_timeout,
                 MAX_POOLED_DNS_CONNECTIONS,
@@ -1300,10 +1332,15 @@ async fn exchange_dns_quic_stream(
     Ok(response)
 }
 
-/// Opens the stream a DNS-over-HTTPS connection runs on: TCP to the server,
-/// direct or through a proxy, then TLS that offers `h2`.
+/// Opens the HTTP/2 stream to a DNS server over TCP. HTTPS requires TLS
+/// offering `h2`. Only an explicit h2c endpoint uses a plain stream.
 #[async_trait]
 pub trait DnsHttpsDialer: Send + Sync {
+    /// A cleartext dialer must opt into the separate h2c pool.
+    fn is_h2c(&self) -> bool {
+        false
+    }
+
     /// Dials the server, passing over the `failed` addresses. The address
     /// reached is `None` when the dialer cannot tell, as through a proxy;
     /// such a connection is not replaced by another candidate when its first
@@ -1359,7 +1396,12 @@ pub async fn exchange_dns_https_pooled(
         https_path,
         query,
     };
-    exchange_pooled(&pools.https, key, &exchange).await
+    let pool = if dialer.is_h2c() {
+        &pools.h2c
+    } else {
+        &pools.https
+    };
+    exchange_pooled(pool, key, &exchange).await
 }
 
 /// Exchanges one RFC 8484 POST over an already authenticated stream, on an
@@ -1391,6 +1433,8 @@ async fn exchange_dns_https_request(
         return Err(invalid("DNS-over-HTTPS query is too large"));
     }
     let authority = dns_https_authority(server);
+    // Xray-core's NewDoHNameServer sets the request scheme to https even
+    // for h2c. Only the dial and connection pool differ.
     let uri = format!("https://{authority}{https_path}")
         .parse::<http::Uri>()
         .map_err(|_| invalid("invalid DNS-over-HTTPS URI"))?;
@@ -1524,10 +1568,9 @@ const MAX_RECORD_SERVERS: usize = 8;
 
 impl CompiledNameServerPolicies {
     /// The servers in configured order, as SRV and TXT lookups ask them,
-    /// outside routing: the first eight that can be asked. A DNS-over-TLS
-    /// server, which the query transport reaches only through routing, a
-    /// DNS-over-HTTPS server without its request path and `localhost` are
-    /// left out.
+    /// outside routing. Skip routed-only TLS, routed h2c, HTTP/2 servers
+    /// without a request path and `localhost`. Take the first eight usable
+    /// servers.
     pub fn record_servers(&self) -> Vec<crate::RecordServer> {
         self.policies
             .iter()
@@ -1542,13 +1585,20 @@ impl CompiledNameServerPolicies {
                     {
                         DnsQueryTransportKind::Https
                     }
+                    // Bootstrap cannot enter routing. Only an explicit local
+                    // endpoint permits sending cleartext HTTP/2 directly.
+                    NameServerTransport::H2cLocal if policy.https_path.is_some() => {
+                        DnsQueryTransportKind::H2c
+                    }
                     NameServerTransport::QuicLocal => DnsQueryTransportKind::Quic,
                     // `localhost` asks the platform resolver, which answers
                     // addresses only.
                     NameServerTransport::System
                     | NameServerTransport::TlsRouted
                     | NameServerTransport::HttpsRouted
-                    | NameServerTransport::HttpsLocal => return None,
+                    | NameServerTransport::HttpsLocal
+                    | NameServerTransport::H2cRouted
+                    | NameServerTransport::H2cLocal => return None,
                 };
                 Some(crate::RecordServer {
                     server: policy.server.clone(),
@@ -1635,7 +1685,7 @@ impl CompiledNameServerPolicies {
         self.policies.get(index).map(|policy| policy.transport)
     }
 
-    /// Returns the HTTP path and optional query for a selected HTTPS policy.
+    /// Returns the HTTP path and optional query for a selected HTTP/2 DNS policy.
     pub fn https_path(&self, index: usize) -> Option<&str> {
         self.policies
             .get(index)
@@ -2175,28 +2225,35 @@ impl ConfiguredDnsResolver {
                 DnsQueryTransportKind::Tls,
                 DnsQueryMetadata::new(name_server.tag.as_deref()),
             ),
-            NameServerTransport::HttpsRouted => (
-                DnsQueryTransportKind::Https,
-                DnsQueryMetadata::new(name_server.tag.as_deref()).with_https_path(
-                    name_server.https_path.as_deref().ok_or_else(|| {
-                        io::Error::new(
-                            io::ErrorKind::InvalidInput,
-                            "DNS-over-HTTPS policy is missing its request path",
-                        )
-                    })?,
-                ),
-            ),
-            NameServerTransport::HttpsLocal => (
-                DnsQueryTransportKind::Https,
-                DnsQueryMetadata::local(name_server.tag.as_deref()).with_https_path(
-                    name_server.https_path.as_deref().ok_or_else(|| {
-                        io::Error::new(
-                            io::ErrorKind::InvalidInput,
-                            "DNS-over-HTTPS policy is missing its request path",
-                        )
-                    })?,
-                ),
-            ),
+            NameServerTransport::HttpsRouted
+            | NameServerTransport::HttpsLocal
+            | NameServerTransport::H2cRouted
+            | NameServerTransport::H2cLocal => {
+                let path = name_server.https_path.as_deref().ok_or_else(|| {
+                    io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        "HTTP/2 DNS policy is missing its request path",
+                    )
+                })?;
+                let tag = name_server.tag.as_deref();
+                let metadata = if matches!(
+                    name_server.transport,
+                    NameServerTransport::HttpsLocal | NameServerTransport::H2cLocal
+                ) {
+                    DnsQueryMetadata::local(tag)
+                } else {
+                    DnsQueryMetadata::new(tag)
+                };
+                let kind = if matches!(
+                    name_server.transport,
+                    NameServerTransport::H2cRouted | NameServerTransport::H2cLocal
+                ) {
+                    DnsQueryTransportKind::H2c
+                } else {
+                    DnsQueryTransportKind::Https
+                };
+                (kind, metadata.with_https_path(path))
+            }
             NameServerTransport::QuicLocal => (
                 DnsQueryTransportKind::Quic,
                 DnsQueryMetadata::local(name_server.tag.as_deref()),
@@ -2207,7 +2264,10 @@ impl ConfiguredDnsResolver {
             ),
         };
         // Xray-core draws DoH padding once per lookup, for both families.
-        let padding = if transport == DnsQueryTransportKind::Https {
+        let padding = if matches!(
+            transport,
+            DnsQueryTransportKind::Https | DnsQueryTransportKind::H2c
+        ) {
             rand::thread_rng().gen_range(DOH_PADDING_MIN..DOH_PADDING_END)
         } else {
             0
@@ -2287,7 +2347,14 @@ impl ConfiguredDnsResolver {
             metadata,
             edns,
         } = server_query;
-        let query = build_dns_query(domain, record_type, edns)?;
+        // Xray's h2c name server uses DoHNameServer.newReqID. The HTTP/2
+        // stream pairs each response with its query. Raw TUN messages keep
+        // the transaction ID chosen by the application.
+        let query = if initial_transport == DnsQueryTransportKind::H2c {
+            build_dns_query_with_id(domain, record_type, 0, edns)?
+        } else {
+            build_dns_query(domain, record_type, edns)?
+        };
         let response = time::timeout_at(
             deadline,
             self.query_transport
@@ -2933,16 +3000,16 @@ async fn exchange_direct_tls_candidates(
     }))
 }
 
-async fn exchange_direct_https_candidates(
+async fn exchange_direct_http2_candidates(
     pools: &DnsConnectionPools,
     server: &NameServer,
     server_addrs: &[SocketAddr],
     https_path: &str,
     query: &[u8],
     socket_protector: Option<&dyn SocketProtector>,
-    tls_connector: &TlsConnector,
+    tls_connector: Option<&TlsConnector>,
 ) -> io::Result<Vec<u8>> {
-    let dialer = DirectDnsHttpsDialer {
+    let dialer = DirectDnsHttp2Dialer {
         server,
         server_addrs,
         socket_protector,
@@ -2955,20 +3022,26 @@ async fn exchange_direct_https_candidates(
     exchange_dns_https_pooled(pools, &key, &dialer, https_path, query).await
 }
 
-struct DirectDnsHttpsDialer<'a> {
+struct DirectDnsHttp2Dialer<'a> {
     server: &'a NameServer,
     server_addrs: &'a [SocketAddr],
     socket_protector: Option<&'a dyn SocketProtector>,
-    tls_connector: &'a TlsConnector,
+    tls_connector: Option<&'a TlsConnector>,
 }
 
 #[async_trait]
-impl DnsHttpsDialer for DirectDnsHttpsDialer<'_> {
+impl DnsHttpsDialer for DirectDnsHttp2Dialer<'_> {
+    fn is_h2c(&self) -> bool {
+        self.tls_connector.is_none()
+    }
+
     async fn dial(
         &self,
         failed: &[SocketAddr],
     ) -> io::Result<(BoxedTransportStream, Option<SocketAddr>)> {
-        let tls = dns_https_tls_client_config(self.server);
+        let tls = self
+            .tls_connector
+            .map(|c| (c, dns_https_tls_client_config(self.server)));
         let mut remaining: Vec<SocketAddr> = self
             .server_addrs
             .iter()
@@ -2987,7 +3060,10 @@ impl DnsHttpsDialer for DirectDnsHttpsDialer<'_> {
                     }
                 };
             remaining.retain(|candidate| canonicalize_socket_addr(*candidate) != peer_addr);
-            match self.tls_connector.connect_stream(stream, &tls).await {
+            let Some((connector, config)) = &tls else {
+                return Ok((stream, Some(peer_addr)));
+            };
+            match connector.connect_stream(stream, config).await {
                 Ok(stream) => return Ok((stream, Some(peer_addr))),
                 Err(error) => last_error = Some(io::Error::other(error)),
             }
@@ -2995,7 +3071,7 @@ impl DnsHttpsDialer for DirectDnsHttpsDialer<'_> {
         Err(last_error.unwrap_or_else(|| {
             io::Error::new(
                 io::ErrorKind::NotFound,
-                "DNS-over-HTTPS server has no usable address",
+                "HTTP/2 DNS server has no usable address",
             )
         }))
     }
@@ -3752,7 +3828,7 @@ mod tests {
     };
 
     use super::{
-        build_dns_query_with_id, edns_opt_record, exchange_direct_https_candidates,
+        build_dns_query_with_id, edns_opt_record, exchange_direct_http2_candidates,
         exchange_direct_tls_candidates, exchange_dns_https_h2, exchange_dns_quic_candidates,
         parse_dns_response, query_udp_dns_server, select_name_server_indices, CachingDnsResolver,
         CompiledNameServerPolicies, ConfiguredDnsAddresses, ConfiguredDnsAnswer,
@@ -4265,7 +4341,7 @@ mod tests {
             dns_response.clone(),
         ));
 
-        let actual = exchange_direct_https_candidates(
+        let actual = exchange_direct_http2_candidates(
             &DnsConnectionPools::new(NetworkChanges::default()),
             &NameServer::Domain {
                 domain: server_name.to_owned(),
@@ -4275,7 +4351,7 @@ mod tests {
             "/dns-query",
             &query,
             None,
-            &connector,
+            Some(&connector),
         )
         .await
         .expect("DNS-over-HTTPS should advance to the healthy bootstrap candidate");
@@ -4374,14 +4450,14 @@ mod tests {
         async fn exchange(&self, pools: &DnsConnectionPools) {
             let actual = tokio::time::timeout(
                 POOL_TEST_TIMEOUT,
-                exchange_direct_https_candidates(
+                exchange_direct_http2_candidates(
                     pools,
                     &self.server,
                     &[self.address],
                     "/dns-query",
                     &self.query,
                     None,
-                    &self.connector,
+                    Some(&self.connector),
                 ),
             )
             .await
@@ -4393,6 +4469,76 @@ mod tests {
         fn accepted(&self) -> usize {
             self.accepted.load(Ordering::Relaxed)
         }
+    }
+
+    #[tokio::test]
+    async fn direct_h2c_posts_without_tls_and_cannot_supply_an_https_connection() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let server = NameServer::Socket(listener.local_addr().unwrap());
+        let query = build_dns_query_with_id("clear.example", DnsRecordType::A, 42, None).unwrap();
+        let response = build_test_a_response(&query, Ipv4Addr::new(192, 0, 2, 7));
+        let expected_query = query.clone();
+        let answer = Bytes::from(response.clone());
+        let task = tokio::spawn(async move {
+            let (socket, _) = listener.accept().await.unwrap();
+            let mut connection = h2::server::handshake(socket).await.unwrap();
+            let (req, mut respond) = connection.accept().await.unwrap().unwrap();
+            let driver = tokio::spawn(async move { while connection.accept().await.is_some() {} });
+            assert_eq!(req.method(), Method::POST);
+            assert_eq!(req.uri().scheme_str(), Some("https"));
+            assert_eq!(
+                req.uri().path_and_query().unwrap().as_str(),
+                "/dns-query?x=3"
+            );
+            assert_eq!(
+                req.headers()[header::CONTENT_TYPE],
+                "application/dns-message"
+            );
+            let mut body = req.into_body();
+            let mut received = Vec::new();
+            while let Some(chunk) = body.data().await {
+                received.extend_from_slice(&chunk.unwrap());
+            }
+            assert_eq!(received, expected_query);
+            let headers = Response::builder()
+                .header(header::CONTENT_TYPE, "application/dns-message")
+                .body(())
+                .unwrap();
+            respond
+                .send_response(headers, false)
+                .unwrap()
+                .send_data(answer, true)
+                .unwrap();
+            // The HTTPS request to this very address must open its own TCP
+            // socket and start TLS, even though the plain connection is live.
+            let (mut second, _) = listener.accept().await.unwrap();
+            assert_eq!(second.read_u8().await.unwrap(), 0x16);
+            driver.abort();
+        });
+        tokio::time::timeout(POOL_TEST_TIMEOUT, async {
+            let mut direct = super::DirectDnsQueryTransport::new(Arc::new(RejectingResolver), None);
+            let metadata = DnsQueryMetadata::local(None).with_https_path("/dns-query?x=3");
+            let received = direct
+                .exchange(&server, DnsQueryTransportKind::H2c, metadata, &query)
+                .await
+                .unwrap();
+            assert_eq!(received, response);
+            assert_eq!(direct.connections.https_connections(), 0);
+            assert_eq!(direct.connections.h2c.len(), 1);
+            assert!(direct
+                .exchange(&server, DnsQueryTransportKind::Https, metadata, &query)
+                .await
+                .is_err());
+            task.await.unwrap();
+            direct.tls_connector = Err("test connector unavailable".into());
+            let err = direct
+                .exchange(&server, DnsQueryTransportKind::Https, metadata, &query)
+                .await
+                .unwrap_err();
+            assert!(err.to_string().contains("test connector unavailable"));
+        })
+        .await
+        .unwrap();
     }
 
     #[tokio::test]
@@ -4751,6 +4897,7 @@ mod tests {
                 }
                 DnsQueryTransportKind::Udp
                 | DnsQueryTransportKind::Tcp
+                | DnsQueryTransportKind::H2c
                 | DnsQueryTransportKind::System => {
                     panic!("encrypted DNS fault matrix must not downgrade to plaintext")
                 }
@@ -5543,8 +5690,13 @@ mod tests {
             let mut policy =
                 NameServerPolicy::new(NameServer::Socket(SocketAddr::from((address, 53))));
             policy.transport = transport;
-            policy.https_path =
-                (transport == NameServerTransport::HttpsLocal).then(|| "/dns-query".to_owned());
+            policy.https_path = matches!(
+                transport,
+                NameServerTransport::HttpsLocal
+                    | NameServerTransport::H2cRouted
+                    | NameServerTransport::H2cLocal
+            )
+            .then(|| "/dns-query".to_owned());
             policy.client_ip = client_ip.map(|ip| ip.parse().unwrap());
             policy.skip_fallback = false;
             policy
@@ -5563,6 +5715,14 @@ mod tests {
                 None,
             ),
             (
+                policy([192, 0, 2, 5], NameServerTransport::H2cRouted, None),
+                None,
+            ),
+            (
+                policy([192, 0, 2, 6], NameServerTransport::H2cLocal, None),
+                None,
+            ),
+            (
                 policy([192, 0, 2, 3], NameServerTransport::HttpsLocal, None),
                 None,
             ),
@@ -5576,7 +5736,11 @@ mod tests {
             ),
         ] {
             transport.queries.lock().unwrap().clear();
-            let https = server.transport == NameServerTransport::HttpsLocal;
+            let http2 = server.https_path.is_some();
+            let cleartext = matches!(
+                server.transport,
+                NameServerTransport::H2cLocal | NameServerTransport::H2cRouted
+            );
             let resolver = ConfiguredDnsResolver::new(
                 DomainHostIndex::default(),
                 Vec::new(),
@@ -5588,11 +5752,17 @@ mod tests {
 
             let queries = transport.queries.lock().unwrap().clone();
             assert_eq!(queries.len(), 2, "one query per family");
+            if cleartext {
+                for (kind, query) in &queries {
+                    assert_eq!(*kind, DnsQueryTransportKind::H2c);
+                    assert_eq!(&query[..2], &[0, 0]);
+                }
+            }
             let records: Vec<_> = queries
                 .iter()
                 .map(|(_, query)| opt_record(query).map(<[u8]>::to_vec))
                 .collect();
-            let padding = if https {
+            let padding = if http2 {
                 // A and AAAA carry the same record, padding drawn once.
                 assert_eq!(records[0], records[1]);
                 let record = records[0].as_deref().expect("DoH always pads");
@@ -7408,6 +7578,7 @@ mod tests {
                 DnsQueryTransportKind::Tcp
                 | DnsQueryTransportKind::Tls
                 | DnsQueryTransportKind::Https
+                | DnsQueryTransportKind::H2c
                 | DnsQueryTransportKind::Quic
                 | DnsQueryTransportKind::System => {
                     Ok(build_test_a_response(query, Ipv4Addr::new(192, 0, 2, 25)))
@@ -8772,6 +8943,7 @@ mod tests {
                 DnsQueryTransportKind::Tcp
                 | DnsQueryTransportKind::Tls
                 | DnsQueryTransportKind::Https
+                | DnsQueryTransportKind::H2c
                 | DnsQueryTransportKind::Quic
                 | DnsQueryTransportKind::System => {
                     Ok(build_test_a_response(query, Ipv4Addr::new(192, 0, 2, 66)))

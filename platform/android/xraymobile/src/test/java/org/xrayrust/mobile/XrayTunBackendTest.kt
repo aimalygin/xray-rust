@@ -483,6 +483,17 @@ class XrayTunBackendTest {
             dnsServerBootstrapUpstreamDomain("QUIC+LOCAL://DoQ.Example."),
         )
         assertNull(dnsServerBootstrapUpstreamDomain("https://192.0.2.53/dns-query"))
+        assertEquals(
+            AndroidDnsBootstrapDomain("clear.example", 443, rejectsTunnelOwnedAddress = true),
+            dnsServerBootstrapUpstreamDomain("h2c://Clear.Example.?profile=mobile"),
+        )
+        assertEquals(
+            AndroidDnsBootstrapDomain("local.example", 8080, rejectsTunnelOwnedAddress = true),
+            dnsServerBootstrapUpstreamDomain(
+                mapOf("address" to "H2C+LOCAL://Local.Example.:8080/dns-query", "port" to 53),
+            ),
+        )
+        assertNull(dnsServerBootstrapUpstreamDomain("h2c://[2001:db8::53]/dns-query"))
     }
 
     @Test
@@ -517,6 +528,9 @@ class XrayTunBackendTest {
             "https://2001:db8::53/dns-query",
             "https://${XrayTunInterface.DNS_ANCHOR}/dns-query",
             "https+local://[fd00:7872::1]/dns-query",
+            "h2c://resolver.example/dns-query#fragment",
+            "h2c://${XrayTunInterface.DNS_ANCHOR}/dns-query",
+            "h2c+local://[fd00:7872::1]/dns-query",
             "quic://resolver.example",
             "quic+local://resolver.example/dns-query",
             "quic+local://${XrayTunInterface.DNS_ANCHOR}",

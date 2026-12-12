@@ -1895,6 +1895,8 @@ fn take_name_server_policy_set(config: &mut CoreConfig) -> Arc<CompiledNameServe
                 ConfigDnsServerTransport::TlsRouted => NameServerTransport::TlsRouted,
                 ConfigDnsServerTransport::HttpsRouted => NameServerTransport::HttpsRouted,
                 ConfigDnsServerTransport::HttpsLocal => NameServerTransport::HttpsLocal,
+                ConfigDnsServerTransport::H2cRouted => NameServerTransport::H2cRouted,
+                ConfigDnsServerTransport::H2cLocal => NameServerTransport::H2cLocal,
                 ConfigDnsServerTransport::QuicLocal => NameServerTransport::QuicLocal,
                 ConfigDnsServerTransport::System => NameServerTransport::System,
             };
@@ -2609,6 +2611,28 @@ mod tests {
         );
     }
 
+    #[test]
+    fn phone_record_lookup_only_sends_h2c_directly_with_local_opt_in() {
+        let raw = serde_json::json!({
+            "dns": {"servers": ["h2c://192.0.2.1/routed", "h2c+local://192.0.2.2:8080/local?q=1"]},
+            "inbounds": [],
+            "outbounds": [{"tag": "direct", "protocol": "freedom"}]
+        });
+        let mut config = parse_xray_json(&raw.to_string()).unwrap().config;
+        let rules = DnsRules::from_config(&mut config);
+        let asked = rules.name_servers.unwrap().record_servers();
+        assert_eq!(asked.len(), 1);
+        assert_eq!(
+            asked[0].transport,
+            xray_transport::DnsQueryTransportKind::H2c
+        );
+        assert_eq!(
+            asked[0].server,
+            xray_transport::NameServer::Socket("192.0.2.2:8080".parse().unwrap())
+        );
+        assert_eq!(asked[0].https_path.as_deref(), Some("/local?q=1"));
+    }
+
     /// A phone's SRV or TXT lookup asks its servers in turn before every
     /// dial, so of up to 32 `dns.servers` it takes the first eight it can
     /// ask: `localhost` and a DNS-over-TLS server are passed over, not counted.
@@ -3010,7 +3034,9 @@ mod tests {
                 "tls://secure-resolver.example",
                 "https://doh.example/dns-query",
                 "https+local://192.0.2.54:8443/custom?profile=mobile",
-                "quic+local://doq.example"
+                "quic+local://doq.example",
+                "h2c://doh.example/dns-query",
+                "h2c+local://192.0.2.54:8443/custom?profile=mobile"
               ]
             },
             "inbounds": [],
@@ -3033,11 +3059,15 @@ mod tests {
                 NameServerTransport::HttpsRouted,
                 NameServerTransport::HttpsLocal,
                 NameServerTransport::QuicLocal,
+                NameServerTransport::H2cRouted,
+                NameServerTransport::H2cLocal,
             ]
         );
         assert_eq!(policies.https_path(4), Some("/dns-query"));
         assert_eq!(policies.https_path(5), Some("/custom?profile=mobile"));
         assert_eq!(policies.https_path(6), None);
+        assert_eq!(policies.https_path(7), Some("/dns-query"));
+        assert_eq!(policies.https_path(8), Some("/custom?profile=mobile"));
     }
 
     #[test]

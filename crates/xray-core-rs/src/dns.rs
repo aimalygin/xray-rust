@@ -74,7 +74,7 @@ pub(crate) struct RoutedDnsQueryTransport {
     /// The places in the queue for `operation_permits`.
     waiter_permits: Semaphore,
     tls_connector: Result<Arc<TlsConnector>, String>,
-    /// The DoH and DoQ connections kept between queries. They follow the
+    /// The HTTP/2 and QUIC connections kept between queries. They follow the
     /// dialer's network changes and close with this transport.
     connections: DnsConnectionPools,
 }
@@ -105,16 +105,20 @@ impl DnsTcpRoute {
     }
 }
 
-/// Dials the stream of a routed or local DNS-over-HTTPS connection.
-struct RoutedDnsHttpsDialer<'a> {
+/// Dials a routed or local HTTP/2 DNS connection.
+struct RoutedDnsHttp2Dialer<'a> {
     transport: &'a RoutedDnsQueryTransport,
     server: &'a NameServer,
     route: &'a DnsTcpRoute,
-    tls_connector: &'a TlsConnector,
+    tls_connector: Option<&'a TlsConnector>,
 }
 
 #[async_trait]
-impl DnsHttpsDialer for RoutedDnsHttpsDialer<'_> {
+impl DnsHttpsDialer for RoutedDnsHttp2Dialer<'_> {
+    fn is_h2c(&self) -> bool {
+        self.tls_connector.is_none()
+    }
+
     async fn dial(
         &self,
         _failed: &[SocketAddr],
@@ -123,8 +127,10 @@ impl DnsHttpsDialer for RoutedDnsHttpsDialer<'_> {
             .transport
             .open_tcp_route(self.server, self.route)
             .await?;
-        let stream = self
-            .tls_connector
+        let Some(connector) = self.tls_connector else {
+            return Ok((stream, None));
+        };
+        let stream = connector
             .connect_stream(stream, &dns_https_tls_client_config(self.server))
             .await
             .map_err(io::Error::other)?;
@@ -437,27 +443,26 @@ impl RoutedDnsQueryTransport {
         exchange_dns_tcp_message(&mut stream, query).await
     }
 
-    async fn exchange_https(
+    async fn exchange_http2(
         &self,
         server: &NameServer,
+        transport: DnsQueryTransportKind,
         metadata: DnsQueryMetadata<'_>,
         query: &[u8],
     ) -> io::Result<Vec<u8>> {
         let https_path = metadata.https_path.ok_or_else(|| {
             io::Error::new(
                 io::ErrorKind::InvalidInput,
-                "DNS-over-HTTPS exchange is missing its request path",
+                "HTTP/2 DNS exchange is missing its request path",
             )
         })?;
-        let tls_connector = self.tls_connector.as_deref().map_err(|message| {
-            io::Error::other(format!("DNS TLS connector unavailable: {message}"))
-        })?;
+        let tls_connector = transport.http2_tls_connector(&self.tls_connector)?;
         let route = self.select_tcp_route(server, metadata)?;
         let key = DnsConnectionKey {
             server: server.clone(),
             route: route.connection_route(metadata.inbound_tag),
         };
-        let dialer = RoutedDnsHttpsDialer {
+        let dialer = RoutedDnsHttp2Dialer {
             transport: self,
             server,
             route: &route,
@@ -1070,7 +1075,10 @@ impl DnsQueryTransport for RoutedDnsQueryTransport {
             DnsQueryTransportKind::Udp => self.exchange_udp(server, metadata, query).await,
             DnsQueryTransportKind::Tcp => self.exchange_tcp(server, metadata, query).await,
             DnsQueryTransportKind::Tls => self.exchange_tls(server, metadata, query).await,
-            DnsQueryTransportKind::Https => self.exchange_https(server, metadata, query).await,
+            DnsQueryTransportKind::Https | DnsQueryTransportKind::H2c => {
+                self.exchange_http2(server, transport, metadata, query)
+                    .await
+            }
             DnsQueryTransportKind::Quic => self.exchange_quic(server, metadata, query).await,
         }
     }
@@ -3771,56 +3779,73 @@ mod tests {
         server.await.expect("join managed DNS-over-HTTPS server");
     }
 
-    /// Serves DNS over HTTPS on every connection it accepts and counts them.
-    async fn spawn_counting_dns_https_server(
+    /// Serves both HTTPS and h2c on one port. Check each socket's first
+    /// byte so pool reuse cannot hide a request on the wrong transport.
+    async fn spawn_counting_dns_http2_server(
         server_config: Arc<rustls::ServerConfig>,
-    ) -> (SocketAddr, Arc<AtomicUsize>) {
+    ) -> (SocketAddr, Arc<AtomicUsize>, Arc<AtomicUsize>) {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
             .await
             .expect("bind DNS HTTPS test server");
         let address = listener.local_addr().expect("read DNS HTTPS test address");
         let accepted = Arc::new(AtomicUsize::new(0));
+        let clear = Arc::new(AtomicUsize::new(0));
+        let clear_count = Arc::clone(&clear);
         let counter = Arc::clone(&accepted);
         tokio::spawn(async move {
             while let Ok((stream, _)) = listener.accept().await {
-                counter.fetch_add(1, Ordering::Relaxed);
+                let mut first = [0];
+                if stream.peek(&mut first).await.unwrap_or_default() != 1 {
+                    continue;
+                }
+                let h2c = first[0] == b'P';
+                if h2c {
+                    clear_count.fetch_add(1, Ordering::Relaxed);
+                } else {
+                    counter.fetch_add(1, Ordering::Relaxed);
+                }
                 let acceptor = TlsAcceptor::from(Arc::clone(&server_config));
                 tokio::spawn(async move {
-                    let Ok(stream) = acceptor.accept(stream).await else {
-                        return;
-                    };
-                    let Ok(mut connection) = h2::server::handshake(stream).await else {
-                        return;
-                    };
-                    while let Some(Ok((request, mut respond))) = connection.accept().await {
-                        tokio::spawn(async move {
-                            let mut body = request.into_body();
-                            let mut query = BytesMut::new();
-                            while let Some(Ok(chunk)) = body.data().await {
-                                query.extend_from_slice(&chunk);
-                                let _ = body.flow_control().release_capacity(chunk.len());
-                            }
-                            let headers = Response::builder()
-                                .status(200)
-                                .header(header::CONTENT_TYPE, "application/dns-message")
-                                .body(())
-                                .unwrap();
-                            if let Ok(mut send) = respond.send_response(headers, false) {
-                                let _ = send.send_data(Bytes::from(dns_response(&query)), true);
-                            }
-                        });
+                    if h2c {
+                        serve_dns_http2(stream).await;
+                    } else if let Ok(stream) = acceptor.accept(stream).await {
+                        serve_dns_http2(stream).await;
                     }
                 });
             }
         });
-        (address, accepted)
+        (address, accepted, clear)
+    }
+
+    async fn serve_dns_http2<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(stream: S) {
+        let Ok(mut connection) = h2::server::handshake(stream).await else {
+            return;
+        };
+        while let Some(Ok((request, mut respond))) = connection.accept().await {
+            tokio::spawn(async move {
+                let mut body = request.into_body();
+                let mut query = BytesMut::new();
+                while let Some(Ok(chunk)) = body.data().await {
+                    query.extend_from_slice(&chunk);
+                    let _ = body.flow_control().release_capacity(chunk.len());
+                }
+                let headers = Response::builder()
+                    .status(200)
+                    .header(header::CONTENT_TYPE, "application/dns-message")
+                    .body(())
+                    .unwrap();
+                if let Ok(mut send) = respond.send_response(headers, false) {
+                    let _ = send.send_data(Bytes::from(dns_response(&query)), true);
+                }
+            });
+        }
     }
 
     #[tokio::test]
     async fn managed_dns_over_https_reuses_one_connection_per_server_and_route() {
         let server_domain = "pooled-doh.test";
         let (client_config, server_config) = dns_https_tls_configs(server_domain);
-        let (server_addr, accepted) = spawn_counting_dns_https_server(server_config).await;
+        let (server_addr, accepted, clear) = spawn_counting_dns_http2_server(server_config).await;
         let bootstrap = Arc::new(CandidateBootstrapResolver {
             expected_domain: server_domain,
             expected_port: server_addr.port(),
@@ -3879,7 +3904,7 @@ mod tests {
             domain: server_domain.to_owned(),
             port: server_addr.port(),
         };
-        let exchange = |id: u16, metadata: DnsQueryMetadata<'static>| {
+        let request = |id: u16, metadata: DnsQueryMetadata<'static>, kind| {
             let (transport, server) = (&transport, &server);
             async move {
                 let query = dns_query(id, "answer-over-pooled-doh.test");
@@ -3887,7 +3912,7 @@ mod tests {
                     Duration::from_secs(5),
                     transport.exchange(
                         server,
-                        DnsQueryTransportKind::Https,
+                        kind,
                         metadata.with_https_path("/dns-query"),
                         &query,
                     ),
@@ -3899,6 +3924,8 @@ mod tests {
             }
         };
         let routed = DnsQueryMetadata::new(Some("managed-dns"));
+        let exchange = |id, meta| request(id, meta, DnsQueryTransportKind::Https);
+        let clear_exchange = |id, meta| request(id, meta, DnsQueryTransportKind::H2c);
 
         exchange(1, routed).await;
         exchange(2, routed).await;
@@ -3921,5 +3948,17 @@ mod tests {
         exchange(9, routed).await;
         assert_eq!(accepted.load(Ordering::Relaxed), 4);
         assert_eq!(protector.calls.load(Ordering::Relaxed), 4);
+
+        tokio::join!(clear_exchange(10, routed), clear_exchange(11, routed));
+        assert_eq!(clear.load(Ordering::Relaxed), 1);
+        clear_exchange(12, DnsQueryMetadata::local(Some("managed-dns"))).await;
+        clear_exchange(13, DnsQueryMetadata::new(Some("other-inbound"))).await;
+        assert_eq!(clear.load(Ordering::Relaxed), 3);
+        exchange(14, routed).await;
+        assert_eq!(accepted.load(Ordering::Relaxed), 4);
+        assert_eq!(dialer.network_changes().notify(), 0);
+        clear_exchange(15, routed).await;
+        assert_eq!(clear.load(Ordering::Relaxed), 4);
+        assert_eq!(protector.calls.load(Ordering::Relaxed), 8);
     }
 }

@@ -265,6 +265,10 @@ pub enum DnsServerTransport {
     HttpsRouted,
     /// DNS over HTTPS dialed directly through the local network stack.
     HttpsLocal,
+    /// DNS POST over cleartext HTTP/2 through Xray routing.
+    H2cRouted,
+    /// DNS POST over cleartext HTTP/2 through a local TCP socket.
+    H2cLocal,
     /// DNS over QUIC dialed directly through the local network stack.
     QuicLocal,
     /// Xray-core's `localhost`: the platform resolver the core bootstraps
@@ -298,7 +302,7 @@ pub enum DnsServerConfig {
 pub struct DnsNameServerConfig {
     pub endpoint: DnsServerEndpoint,
     pub transport: DnsServerTransport,
-    /// HTTP path and optional query for DoH transports.
+    /// HTTP path and optional query for HTTP/2 DNS transports.
     pub https_path: Option<String>,
     /// Compiled with [`compile_dns_domain_matchers`] semantics.
     pub domains: DomainMatcherSet,
@@ -347,7 +351,7 @@ impl DnsServerConfig {
         }
     }
 
-    /// Returns the HTTP path and optional query used by a DoH server.
+    /// Returns the HTTP path and optional query used by an HTTP/2 DNS server.
     pub fn https_path(&self) -> Option<&str> {
         match self {
             Self::Policy(server) => server.https_path.as_deref(),

@@ -316,7 +316,7 @@ pub struct RecordServer {
     pub transport: DnsQueryTransportKind,
     /// The inbound tag the query presents, as the server's own queries do.
     pub tag: Option<String>,
-    /// A DNS-over-HTTPS server's request path.
+    /// An HTTP/2 DNS server's request path.
     pub https_path: Option<String>,
 }
 
@@ -330,7 +330,7 @@ pub struct RecordServer {
 /// could send it into the very outbound being opened, whose dial would look
 /// the name up again. A UDP server is asked over a socket of its own behind
 /// the core's protector, as Go asks the nameservers of `/etc/resolv.conf`;
-/// TCP, HTTPS and QUIC servers through the query transport's local path,
+/// TCP, HTTPS, explicit local h2c and QUIC servers through the local path,
 /// as a `+local` server is.
 pub struct ConfiguredRecordResolver {
     servers: Vec<RecordServer>,
