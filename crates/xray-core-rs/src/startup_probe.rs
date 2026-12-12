@@ -409,14 +409,11 @@ async fn run_startup_probe_inner(
 
 /// The request Xray-core's observatory writes for a probe.
 ///
-/// Both observers build `http.NewRequest(GET, probeURL, nil)` and then call
-/// `utils.TryDefaultHeadersWith(req.Header, "nav")`
+/// Both observers call `utils.TryDefaultHeadersWith(req.Header, "nav")`
 /// (`app/observatory/observer.go:181-182`, `app/observatory/burst/ping.go`),
-/// so the probe carries the same Chrome navigation persona as Xray's other
-/// masqueraded requests rather than a header naming the client. `net/http`
-/// then writes `Host`, `User-Agent`, the sorted header map and finally the
-/// transport's own `Accept-Encoding: gzip` (`Transport.DisableCompression` is
-/// unset and the persona sets no `Accept-Encoding`).
+/// giving the probe Xray's Chrome navigation headers. `net/http` writes
+/// `Host`, `User-Agent`, and the sorted header map. It then appends the
+/// transport's `Accept-Encoding: gzip` for methods other than `HEAD`.
 fn probe_request(parsed: &ParsedProbeUrl, method: &str) -> Vec<u8> {
     let mut headers = HeaderMap::new();
     apply_masquerade(&mut headers, "nav");
@@ -426,10 +423,12 @@ fn probe_request(parsed: &ParsedProbeUrl, method: &str) -> Vec<u8> {
         &host_header_value(parsed),
         &headers,
     );
-    // `serialize_request` ends with the blank line; Go's extra transport
-    // headers go after the sorted map, so re-open the head to append them.
-    request.truncate(request.len() - 2);
-    request.extend_from_slice(b"Accept-Encoding: gzip\r\n\r\n");
+    if method != "HEAD" {
+        // Go's extra transport header goes after the sorted map and before
+        // the blank line that `serialize_request` adds.
+        request.truncate(request.len() - 2);
+        request.extend_from_slice(b"Accept-Encoding: gzip\r\n\r\n");
+    }
     request
 }
 
