@@ -73,6 +73,7 @@ pub(super) async fn bridge(
                 &traffic,
                 UDP_IDLE_TIMEOUT,
                 Some(&context.tun),
+                cone_node != 0,
                 |joined, payload: Bytes, max_payload| {
                     let context = &context;
                     let key = joined_flow_key(key, joined);
