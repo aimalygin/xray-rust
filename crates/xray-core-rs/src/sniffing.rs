@@ -38,11 +38,15 @@ const QUIC_HP_SAMPLE_LEN: usize = 16;
 /// The ordinary inspection budget. A TLS record may grow it once its length is known.
 pub(crate) const TCP_SNIFF_BUFFER_SIZE: usize = 8 * 1024;
 const TLS_PLAINTEXT_LIMIT: usize = 16 * 1024;
-pub(crate) const TLS_RECORD_LIMIT: usize = 5 + TLS_PLAINTEXT_LIMIT;
 
+/// How many of a TCP flow's first bytes the sniffers may hold: the ordinary
+/// budget, or a whole TLS record up to the plaintext limit once its header
+/// says so. The header test is Xray-core's (`IsValidTLSVersion` in
+/// `common/protocol/tls/sniff.go`): a handshake record with major version 3,
+/// any minor, as [`tls_record`] reads it.
 pub(crate) fn tcp_sniff_limit(prefix: &[u8]) -> usize {
     match prefix {
-        [0x16, 3, 1..=4, hi, lo, ..] => {
+        [0x16, 3, _, hi, lo, ..] => {
             let length = usize::from(u16::from_be_bytes([*hi, *lo]));
             if length <= TLS_PLAINTEXT_LIMIT {
                 return TCP_SNIFF_BUFFER_SIZE.max(5 + length);
@@ -51,6 +55,24 @@ pub(crate) fn tcp_sniff_limit(prefix: &[u8]) -> usize {
         }
         _ => TCP_SNIFF_BUFFER_SIZE,
     }
+}
+
+/// Appends what the sniffers may inspect of `segment` to `buffer` and says
+/// whether the buffer reached its budget. The TLS header that decides the
+/// budget is taken first, so a segment past the budget is never copied
+/// beyond it: a large first segment that is not a TLS record does not grow
+/// the buffer past the ordinary budget.
+pub(crate) fn append_tcp_sniff_segment(buffer: &mut bytes::BytesMut, segment: &[u8]) -> bool {
+    const TLS_HEADER_LEN: usize = 5;
+    let header = segment
+        .len()
+        .min(TLS_HEADER_LEN.saturating_sub(buffer.len()));
+    buffer.extend_from_slice(&segment[..header]);
+    let limit = tcp_sniff_limit(buffer);
+    let rest = &segment[header..];
+    let inspected = rest.len().min(limit.saturating_sub(buffer.len()));
+    buffer.extend_from_slice(&rest[..inspected]);
+    buffer.len() >= limit
 }
 
 /// How long the inbound and TUN readers wait for a TCP flow's first bytes
@@ -1579,6 +1601,48 @@ mod tests {
             TargetAddr::Domain("routed.example".to_owned())
         );
         assert_eq!(sniffed.protocol, SniffingDestination::Http);
+    }
+
+    #[test]
+    fn tls_sniff_budget_follows_xrays_major_version_check() {
+        // Xray-core sniffs any record whose major version is 3, so the
+        // budget grows for every minor, not just 3.1 to 3.4.
+        for minor in [0, 1, 4, 5, 0xff] {
+            assert_eq!(
+                tcp_sniff_limit(&[0x16, 3, minor, 0x30, 0x00]),
+                5 + 0x3000,
+                "3.{minor}"
+            );
+        }
+        assert_eq!(
+            tcp_sniff_limit(&[0x16, 2, 1, 0x30, 0x00]),
+            TCP_SNIFF_BUFFER_SIZE
+        );
+        assert_eq!(
+            tcp_sniff_limit(&[0x16, 3, 1, 0x50, 0x00]),
+            TCP_SNIFF_BUFFER_SIZE
+        );
+        assert_eq!(
+            tcp_sniff_limit(&[0x16, 3, 1, 0x00, 0x10]),
+            TCP_SNIFF_BUFFER_SIZE
+        );
+    }
+
+    #[test]
+    fn a_large_first_segment_is_copied_only_up_to_its_budget() {
+        let mut buffer = bytes::BytesMut::with_capacity(TCP_SNIFF_BUFFER_SIZE);
+        assert!(append_tcp_sniff_segment(&mut buffer, &[b'x'; 12 * 1024]));
+        assert_eq!(buffer.len(), TCP_SNIFF_BUFFER_SIZE);
+        assert_eq!(buffer.capacity(), TCP_SNIFF_BUFFER_SIZE, "buffer grew");
+
+        // A TLS header split over segments still sets the record's budget.
+        let mut record = vec![0x16, 3, 3, 0x30, 0x00];
+        record.resize(5 + 0x3000 + 100, 1);
+        let mut buffer = bytes::BytesMut::with_capacity(TCP_SNIFF_BUFFER_SIZE);
+        assert!(!append_tcp_sniff_segment(&mut buffer, &record[..3]));
+        assert!(!append_tcp_sniff_segment(&mut buffer, &record[3..9000]));
+        assert!(append_tcp_sniff_segment(&mut buffer, &record[9000..]));
+        assert_eq!(buffer.as_ref(), &record[..5 + 0x3000]);
     }
 
     #[tokio::test]
