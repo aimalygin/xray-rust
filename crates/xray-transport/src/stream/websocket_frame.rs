@@ -113,8 +113,15 @@ pub enum FrameEvent {
     Payload(Vec<u8>),
     /// A ping arrived; echo this payload back in a pong.
     Pong(Vec<u8>),
-    /// The peer closed. No further frames are read.
+    /// A graceful close: status 1000, or a body with no status. Any other
+    /// close fails [`FrameDecoder::next_event`] instead of appearing here.
     Close,
+}
+
+#[derive(Debug)]
+enum CloseEnd {
+    Graceful,
+    Rejected(String),
 }
 
 /// Accumulates bytes from the socket and yields one event per complete frame.
@@ -122,6 +129,26 @@ pub enum FrameEvent {
 pub struct FrameDecoder {
     buffer: Vec<u8>,
     consumed: usize,
+    /// Set by the first close frame. Later bytes are not events.
+    close_end: Option<CloseEnd>,
+}
+
+/// `Ok` only for the closes Xray's reader reports as EOF.
+fn permitted_close(payload: &[u8]) -> Result<(), String> {
+    if payload.is_empty() {
+        return Ok(());
+    }
+    if payload.len() < 2 {
+        return Err("close frame body is shorter than a status code".to_owned());
+    }
+    let status = u16::from_be_bytes([payload[0], payload[1]]);
+    if std::str::from_utf8(&payload[2..]).is_err() {
+        return Err("close frame reason is not UTF-8".to_owned());
+    }
+    if status == 1000 {
+        return Ok(());
+    }
+    Err(format!("close status {status}"))
 }
 
 impl FrameDecoder {
@@ -130,7 +157,9 @@ impl FrameDecoder {
     }
 
     pub fn extend(&mut self, bytes: &[u8]) {
-        self.buffer.extend_from_slice(bytes);
+        if self.close_end.is_none() {
+            self.buffer.extend_from_slice(bytes);
+        }
     }
 
     /// Decodes the next complete frame, or `None` when more bytes are needed.
@@ -138,6 +167,14 @@ impl FrameDecoder {
     /// Empty data messages are skipped rather than surfaced: an empty
     /// `Payload` would read as end-of-stream to a caller filling a `ReadBuf`.
     pub fn next_event(&mut self) -> Result<Option<FrameEvent>, TransportError> {
+        if let Some(end) = &self.close_end {
+            return match end {
+                CloseEnd::Graceful => Ok(None),
+                CloseEnd::Rejected(reason) => {
+                    Err(TransportError::WebSocketProtocol(reason.clone()))
+                }
+            };
+        }
         loop {
             let Some((frame, length)) = self.parse_frame()? else {
                 self.compact();
@@ -146,7 +183,21 @@ impl FrameDecoder {
             self.consumed += length;
 
             match frame.opcode {
-                OPCODE_CLOSE => return Ok(Some(FrameEvent::Close)),
+                // RFC 6455 §5.5.1: a close body is absent, or a 2-byte status
+                // plus an optional UTF-8 reason. Xray turns 1000 and a missing
+                // status into EOF. A one-byte body, any other status, or a
+                // reserved code on the wire (1005, 1006, 1015) is an error.
+                // Bytes framed ahead of this close are already returned.
+                OPCODE_CLOSE => {
+                    let outcome = permitted_close(&frame.payload);
+                    self.close_end = Some(match &outcome {
+                        Ok(()) => CloseEnd::Graceful,
+                        Err(reason) => CloseEnd::Rejected(reason.clone()),
+                    });
+                    return outcome
+                        .map(|()| Some(FrameEvent::Close))
+                        .map_err(TransportError::WebSocketProtocol);
+                }
                 OPCODE_PING => return Ok(Some(FrameEvent::Pong(frame.payload))),
                 OPCODE_PONG => continue,
                 OPCODE_TEXT | OPCODE_BINARY | OPCODE_CONTINUATION => {

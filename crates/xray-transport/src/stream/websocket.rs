@@ -34,7 +34,7 @@ use rand::{rngs::OsRng, RngCore};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
 use tokio::time::{interval_at, Instant, Interval, MissedTickBehavior};
 
-use super::http_headers::websocket_request_target;
+use super::http_headers::{websocket_request_target, write_upgrade_request};
 use super::websocket_frame::{
     encode_client_frames, encode_frame, FrameDecoder, FrameEvent, OPCODE_CLOSE, OPCODE_PING,
     OPCODE_PONG,
@@ -189,8 +189,7 @@ async fn exchange(
     let target = websocket_request_target(&config.path)
         .map_err(|error| TransportError::WebSocketProtocol(error.to_owned()))?;
     let request = serialize_request("GET", &target, &config.host, &headers);
-    stream
-        .write_all(&request)
+    write_upgrade_request(stream, &request)
         .await
         .map_err(TransportError::Tcp)?;
 
@@ -438,10 +437,13 @@ impl AsyncRead for WebSocketStream {
                 }
             };
             if filled == 0 {
-                // The socket ended without a close frame. Report EOF rather
-                // than an error: a half-closed relay is ordinary.
-                this.peer_closed = true;
-                return Poll::Ready(Ok(()));
+                // No close frame. Gorilla reports this socket end as close
+                // 1006, and Xray keeps the error. A close frame already taken
+                // stays a clean end above, including when that peer then drops.
+                return Poll::Ready(Err(io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
+                    "WebSocket connection closed without a close frame",
+                )));
             }
             let (chunk, decoder) = (&this.scratch[..filled], &mut this.decoder);
             decoder.extend(chunk);

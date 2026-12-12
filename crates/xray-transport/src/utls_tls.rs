@@ -88,21 +88,18 @@ impl UtlsClientHelloCustomizer {
     }
 }
 
-/// Implements the RAW transport's gate, not `WebsocketHandshakeContext`'s own
-/// rule. Which handshake Xray calls is transport-dependent, and only RAW is
-/// reachable today:
+/// Determines whether the transport replaces the fingerprint's ALPN list.
 ///
-/// - RAW (`tcp/dialer.go`) calls `WebsocketHandshakeContext` — which forces
-///   `http/1.1` — only when the configured list is exactly `["http/1.1"]`,
-///   and the plain `HandshakeContext` otherwise. So every other list keeps the
-///   profile's own ALPN, which is what this returns.
+/// - RAW (`tcp/dialer.go`) calls `WebsocketHandshakeContext` only when the
+///   configured list is exactly `["http/1.1"]`. Otherwise it calls the
+///   ordinary `HandshakeContext` and keeps the profile's ALPN.
 /// - ws (`websocket/dialer.go`) and httpupgrade (`httpupgrade/dialer.go`) call
-///   `WebsocketHandshakeContext` unconditionally, so there the inner rule
-///   governs: force `http/1.1` for every list *except* exactly
-///   `["h2", "http/1.1"]`.
+///   `WebsocketHandshakeContext` unconditionally. It sets ALPN to the exact
+///   configured pair `["h2", "http/1.1"]` when requested and to `["http/1.1"]`
+///   otherwise, even if the profile has no ALPN extension.
 /// - XHTTP/2 calls the ordinary `HandshakeContext`, so a shaped profile keeps
-///   its own ALPN rather than being rewritten to gRPC's `h2`-only offer.
-///
+///   its own ALPN.
+/// - gRPC offers `h2` only.
 fn alpn_override_for(alpn: &[String], policy: TlsAlpnPolicy) -> Option<Vec<Vec<u8>>> {
     match policy {
         TlsAlpnPolicy::Raw => match alpn {
@@ -111,7 +108,10 @@ fn alpn_override_for(alpn: &[String], policy: TlsAlpnPolicy) -> Option<Vec<Vec<u
         },
         TlsAlpnPolicy::HttpClient => None,
         TlsAlpnPolicy::Http1Upgrade => match alpn {
-            [h2, http11] if h2 == ALPN_H2 && http11 == ALPN_HTTP11 => None,
+            [h2, http11] if h2 == ALPN_H2 && http11 == ALPN_HTTP11 => Some(vec![
+                ALPN_H2.as_bytes().to_vec(),
+                ALPN_HTTP11.as_bytes().to_vec(),
+            ]),
             _ => Some(vec![ALPN_HTTP11.as_bytes().to_vec()]),
         },
         TlsAlpnPolicy::Http2 => Some(vec![ALPN_H2.as_bytes().to_vec()]),
@@ -216,8 +216,7 @@ mod tests {
         );
         assert_eq!(
             alpn_override_for(&pair, TlsAlpnPolicy::Http1Upgrade),
-            None,
-            "Xray preserves its exact h2/http1 compatibility exception"
+            Some(vec![b"h2".to_vec(), b"http/1.1".to_vec()])
         );
         assert_eq!(
             alpn_override_for(&empty, TlsAlpnPolicy::Http2),

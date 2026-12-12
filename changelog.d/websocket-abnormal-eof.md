@@ -1,0 +1,1 @@
+- Distinguish a normal WebSocket close from a truncated connection, an abnormal status or a malformed close frame, after delivering all preceding data.
