@@ -74,7 +74,8 @@ impl DatagramHop {
             .hop
             .clone()
             .map_err(CachedOutboundError::into_core_error)?;
-        let (hop, chained) = Box::pin(hop.into_flow(resolver, &self.dialer, self.source)).await?;
+        let (hop, chained) =
+            Box::pin(hop.into_flow(server, resolver, &self.dialer, self.source)).await?;
         let dialer = chained.as_ref().unwrap_or(&self.dialer);
         let session = match &hop {
             // VLESS native UDP has no datagram session of its own elsewhere:

@@ -4010,6 +4010,7 @@ async fn exchange_udp_candidate(
     // A chain's outbound opens through its hops.
     let (outbound, chained) = outbound
         .into_flow(
+            target,
             context.bootstrap_dns_resolver(),
             &context.transport_dialer,
             None,

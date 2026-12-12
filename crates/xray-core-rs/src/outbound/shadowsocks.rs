@@ -69,8 +69,21 @@ impl Shadowsocks2022Outbound {
         !matches!(self.mux_pool(target), Ok(None))
     }
 
+    /// Before a SOCKS association supplies the target, only a Shadowsocks
+    /// outbound without Mux config is known to send native UDP.
+    pub(super) fn udp_is_native(&self, target: Option<&Target>) -> Result<bool, CoreError> {
+        match target {
+            Some(target) => Ok(self.mux_pool(target)?.is_none()),
+            None => Ok(self.0.mux.is_none()),
+        }
+    }
+
     pub fn server(&self) -> &Target {
         &self.0.carrier.server
+    }
+    pub(super) fn udp_server(&self) -> Target {
+        let server = self.server();
+        Target::new(server.addr.clone(), server.port, RoutingNetwork::Udp)
     }
     pub(super) fn carrier(&self) -> &super::carrier::StreamCarrier {
         &self.0.carrier
@@ -183,8 +196,7 @@ impl Shadowsocks2022Outbound {
         if let super::server_udp::ServerUdp::Hop(hop) = udp {
             // Under `dialerProxy` the hop carries the datagrams to the server,
             // whose name it looks up itself.
-            let server = &self.0.carrier.server;
-            let server = Target::new(server.addr.clone(), server.port, RoutingNetwork::Udp);
+            let server = self.udp_server();
             let hop = hop.open(&server, resolver, flow_id).await?;
             return Ok(UdpSession::Native(Box::new(NativeUdpSession {
                 path: DatagramPath::Hop(Box::new(hop)),

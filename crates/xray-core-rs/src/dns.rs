@@ -312,6 +312,7 @@ impl RoutedDnsQueryTransport {
         // A chain's outbound opens through its hops.
         let (outbound, chained) = outbound
             .into_flow(
+                &target,
                 self.bootstrap_resolver.as_ref(),
                 self.transport_dialer.as_ref(),
                 None,

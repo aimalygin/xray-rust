@@ -5910,6 +5910,7 @@ async fn bridge_udp_flow(
     // A chain's outbound opens through its hops, with this flow's dialer.
     let outbound = match outbound
         .into_flow(
+            &dial_target,
             context.bootstrap_dns_resolver(),
             &context.transport_dialer,
             // The flow's client, as the TCP path names its own.
