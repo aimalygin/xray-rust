@@ -42,6 +42,8 @@ const REGEX_HEAP_ESTIMATE: usize = 16 * 1024;
 pub struct DomainPatternSet {
     full: PackedNameTable,
     suffix: PackedNameTable,
+    /// A `domain:` pattern starts with `.`, so a dot in the query can open it.
+    suffix_leading_dot: bool,
     keywords: PackedStrings,
     keyword_automaton: Option<AhoCorasick>,
     regex: Box<[Regex]>,
@@ -127,11 +129,18 @@ impl DomainPatternSet {
     }
 
     fn matches_suffix(&self, domain: &str) -> bool {
-        !self.suffix.is_empty()
-            && (self.suffix.contains(domain.as_bytes())
-                || domain
-                    .rmatch_indices('.')
-                    .any(|(index, _)| self.suffix.contains(&domain.as_bytes()[index + 1..])))
+        if self.suffix.is_empty() {
+            return false;
+        }
+        let bytes = domain.as_bytes();
+        if self.suffix.contains(bytes) {
+            return true;
+        }
+        let leading_dot = self.suffix_leading_dot;
+        domain.rmatch_indices('.').any(|(index, _)| {
+            self.suffix.contains(&bytes[index + 1..])
+                || (leading_dot && self.suffix.contains(&bytes[index..]))
+        })
     }
 
     #[cfg(test)]
@@ -185,6 +194,7 @@ impl fmt::Debug for DomainPatternSet {
 pub struct DomainPatternSetBuilder {
     full: NameList,
     suffix: NameList,
+    suffix_leading_dot: bool,
     keywords: NameList,
     regex: Vec<Regex>,
     source_count: usize,
@@ -231,7 +241,9 @@ impl DomainPatternSetBuilder {
     }
 
     pub fn insert_suffix(&mut self, name: &str, mode: DomainNameMode) {
-        self.suffix.push_lowercase(mode.pattern(name));
+        let name = mode.pattern(name);
+        self.suffix_leading_dot |= name.as_bytes().first() == Some(&b'.');
+        self.suffix.push_lowercase(name);
         self.source_count += 1;
     }
 
@@ -264,6 +276,7 @@ impl DomainPatternSetBuilder {
         Ok(DomainPatternSet {
             full: PackedNameTable::build(self.full)?,
             suffix: PackedNameTable::build(self.suffix)?,
+            suffix_leading_dot: self.suffix_leading_dot,
             keywords: PackedStrings::build(self.keywords)?,
             keyword_automaton,
             regex: self.regex.into_boxed_slice(),
@@ -642,7 +655,8 @@ mod tests {
         assert!(!set.matches("notexample.com"));
         assert!(set.matches("intranet.corp"));
         assert!(set.matches("x..lead.test"));
-        assert!(!set.matches("www.lead.test"));
+        assert!(set.matches("www.lead.test"));
+        assert!(!set.matches("lead.test"));
         assert!(set.matches("trailing.dot."));
         assert!(set.matches(""));
         assert!(set.matches("a-KW-x-b"));

@@ -15,8 +15,10 @@ const LINEAR_MATCHER_LIMIT: usize = 8;
 /// belonging to one rule.
 ///
 /// Names are matched per label and ASCII case-insensitively: `domain:a.test`
-/// matches `a.test` and `b.a.test` but not `ba.test`. Trailing dots are kept
-/// as-is on both sides, so DNS callers normalize names before matching.
+/// matches `a.test` and `b.a.test` but not `ba.test`. A `domain:` value that
+/// starts with `.` also matches subdomains of the remainder, and does not
+/// match that remainder. Trailing dots are kept as-is on both sides, so DNS
+/// callers normalize names before matching.
 ///
 /// A set holds the rule's own matchers, scanned linearly when there are at
 /// most a few of them and packed into a [`DomainPatternSet`] otherwise, plus
@@ -465,7 +467,8 @@ mod tests {
         assert!(!set.matches("corp.example"));
         assert!(set.matches(".lead.test"));
         assert!(set.matches("x..lead.test"));
-        assert!(!set.matches("www.lead.test"));
+        assert!(set.matches("www.lead.test"));
+        assert!(!set.matches("lead.test"));
         assert!(set.matches(""));
         assert!(set.matches("trailing.dot."));
         assert!(!set.matches("nodot"));
@@ -697,6 +700,81 @@ mod tests {
         let mut builder = DomainMatcherSet::builder();
         builder.insert_shared(&shared(&["A.TEST"], &["b.test"]));
         assert_eq!(builder.build().unwrap(), small);
+    }
+
+    #[test]
+    fn leading_dot_suffix_linear_packed_shared_and_hosts_agree() {
+        use crate::DomainHostIndex;
+
+        // pattern, query, routing match, DNS match (pattern trailing dots trimmed).
+        let rows = [
+            (".Example.COM", "www.example.com", true, true),
+            (".Example.COM", "WWW.Example.COM", true, true),
+            (".Example.COM", ".example.com", true, true),
+            (".Example.COM", "x..example.com", true, true),
+            (".Example.COM", "example.com", false, false),
+            (".Example.COM", "notexample.com", false, false),
+            (".Example.COM", "example.com.evil", false, false),
+            (".", ".", true, true),
+            (".", "a.", true, true),
+            (".", "a.b.", true, true),
+            (".", "", false, true),
+            (".", "a.b", false, false),
+            ("..", "..", true, true),
+            ("..", "x..", true, true),
+            ("..", "a...", true, true),
+            ("..", ".b", false, false),
+            ("..", "a.b", false, false),
+            (".lead.test.", "www.lead.test.", true, false),
+            (".lead.test.", "www.lead.test", false, true),
+            (".lead.test.", "lead.test.", false, false),
+            (".lead.test.", "lead.test", false, false),
+            ("..example", "a..example", true, true),
+            ("..example", ".example", false, false),
+            ("..example", "www.example", false, false),
+        ];
+        for (pattern, domain, routing, dns) in rows {
+            assert_eq!(
+                DomainMatcher::Suffix(pattern.to_owned()).matches(domain),
+                routing,
+                "linear {pattern} {domain}"
+            );
+            let mut packed = DomainPatternSet::builder();
+            packed.insert_suffix(pattern, DomainNameMode::Routing);
+            let packed = std::sync::Arc::new(packed.build().unwrap());
+            assert_eq!(packed.matches(domain), routing, "packed {pattern} {domain}");
+            let mut shared = DomainMatcherSet::builder();
+            shared.insert_shared(&packed);
+            assert_eq!(
+                shared.build().unwrap().matches(domain),
+                routing,
+                "shared {pattern} {domain}"
+            );
+            let dns_linear = DomainMatcherSet::compile(
+                &[DomainMatcher::Suffix(pattern.to_owned())],
+                DomainNameMode::Dns,
+            )
+            .unwrap();
+            assert_eq!(
+                dns_linear.matches(domain),
+                dns,
+                "dns linear {pattern} {domain}"
+            );
+            let mut dns_packed = DomainPatternSet::builder();
+            dns_packed.insert_suffix(pattern, DomainNameMode::Dns);
+            assert_eq!(
+                dns_packed.build().unwrap().matches(domain),
+                dns,
+                "dns packed {pattern} {domain}"
+            );
+            let mut hosts = DomainHostIndex::new();
+            hosts.insert(DomainMatcher::Suffix(pattern.to_owned()), ());
+            assert_eq!(
+                hosts.lookup(domain).is_some(),
+                dns,
+                "hosts {pattern} {domain}"
+            );
+        }
     }
 
     #[test]

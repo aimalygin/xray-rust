@@ -35,7 +35,7 @@ use super::h2::H2Connection;
 use crate::stream::http_headers::{serialize_request_with_framing, H1BodyFraming, HeaderMap};
 use crate::stream::masquerade::apply_masquerade;
 use crate::stream::xhttp::h1::PendingResponse;
-use crate::{BoxedTransportStream, TlsClientConfig, TransportDialer, TransportError};
+use crate::{BoxedTransportStream, DnsResolver, TlsClientConfig, TransportDialer, TransportError};
 
 /// Xray-core's `driveTimeout`: a request that makes no progress for this
 /// long ends, however long it runs while its bytes move.
@@ -196,6 +196,7 @@ fn transport_error(error: TransportError) -> ServiceError {
 #[derive(Clone)]
 pub(crate) struct ServiceDialer {
     pub dialer: TransportDialer,
+    pub resolver: Arc<dyn DnsResolver>,
     /// The stream's TLS, its server name empty to take each host's.
     pub tls: TlsClientConfig,
     /// The stream's `address` and `port`: where every connection goes, the
@@ -308,8 +309,7 @@ impl ServiceDialer {
             // A chain resolves the name at its far end.
             TargetAddr::Domain(_) if self.dialer.is_chained() => Ok(Vec::new()),
             TargetAddr::Domain(domain) => self
-                .dialer
-                .service_resolver()
+                .resolver
                 .resolve(domain, target.port)
                 .await
                 .map(|address| vec![address])
@@ -900,6 +900,7 @@ mod tests {
     fn connections_go_to_the_fronting_address_or_the_urls_host() {
         let dialer = |fronting| ServiceDialer {
             dialer: TransportDialer::system().unwrap(),
+            resolver: Arc::new(crate::SystemDnsResolver),
             tls: TlsClientConfig {
                 server_name: String::new(),
                 allow_insecure: false,
