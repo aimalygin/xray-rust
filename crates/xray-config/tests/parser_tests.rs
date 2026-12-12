@@ -3731,32 +3731,48 @@ fn classic_dns_shorthands_report_classic_transport() {
 }
 
 #[test]
-fn rejects_unsupported_dns_server_url_schemes_in_both_entry_forms() {
-    for (address, scheme) in [
-        ("udp://192.0.2.53:5353", "udp"),
-        ("other://resolver.example:5353", "other"),
+fn other_dns_server_url_schemes_keep_mains_classic_fallback() {
+    for address in ["udp://192.0.2.53:5353", "OTHER://resolver.example:5353"] {
+        // A string reads as a classic server, as in Xray-core, where it
+        // fails at run time: no load error that would refuse the profile.
+        let raw = raw_with_dns_servers(&format!(r#""{address}""#));
+        let parsed = parse_xray_json(&raw).unwrap_or_else(|error| panic!("{address}: {error:?}"));
+        let servers = &parsed.config.dns.servers;
+        assert_eq!(servers.len(), 1, "{address}");
+        assert_eq!(
+            servers[0].transport(),
+            DnsServerTransport::Classic,
+            "{address}"
+        );
+
+        // An object address keeps main's own error for any scheme.
+        let raw = raw_with_dns_servers(&format!(r#"{{ "address": "{address}", "port": 5353 }}"#));
+        let error = parse_xray_json(&raw).unwrap_err();
+        let diagnostic = error
+            .diagnostics
+            .iter()
+            .find(|diagnostic| diagnostic.severity == DiagnosticSeverity::Error)
+            .unwrap();
+        assert_eq!(diagnostic.path.as_deref(), Some("$.dns.servers[0].address"));
+        assert_eq!(
+            diagnostic.message,
+            "object dns server address must not include a port or unsupported URL scheme"
+        );
+    }
+    for (address, transport) in [
+        (
+            "h2c://resolver.example/dns-query",
+            DnsServerTransport::H2cRouted,
+        ),
+        ("H2C+LOCAL://192.0.2.53:8080", DnsServerTransport::H2cLocal),
     ] {
-        for (server, path) in [
-            (format!(r#""{address}""#), "$.dns.servers[0]"),
-            (
-                format!(r#"{{ "address": "{address}", "port": 5353 }}"#),
-                "$.dns.servers[0].address",
-            ),
-        ] {
-            let raw = raw_with_dns_servers(&server);
-            let error = parse_xray_json(&raw).unwrap_err();
-            let diagnostic = error
-                .diagnostics
-                .iter()
-                .find(|diagnostic| diagnostic.severity == DiagnosticSeverity::Error)
-                .unwrap();
-            assert_eq!(diagnostic.path.as_deref(), Some(path), "{server}");
-            assert_eq!(
-                diagnostic.message,
-                format!("unsupported dns server URL scheme `{scheme}`"),
-                "{server}"
-            );
-        }
+        let raw = raw_with_dns_servers(&format!(r#""{address}""#));
+        let parsed = parse_xray_json(&raw).unwrap();
+        assert_eq!(
+            parsed.config.dns.servers[0].transport(),
+            transport,
+            "{address}"
+        );
     }
 }
 

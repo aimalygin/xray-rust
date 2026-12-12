@@ -4585,9 +4585,10 @@ system has a route for, as Xray-core v26.10.31's `checkSystem` narrows them:
 no limit, and the bound only keeps a server list small. String shorthand
 accepts IP addresses, socket addresses, domain names with an optional nonzero
 port, `tcp://`, `tcp+local://`, `tls://`, `https://`, `https+local://`,
-`h2c://`, `h2c+local://` and `quic+local://`. Both strings and object
-addresses reject other URL schemes at load time. Use a bare address for
-classic UDP. Schemes are case-insensitive. TCP defaults to port `53`, TLS
+`h2c://`, `h2c+local://` and `quic+local://`. Another `scheme://host:port`
+string reads as a classic server name, as in Xray-core, where it fails when
+queried; an object `address` with any other scheme fails parsing. Use a bare
+address for classic UDP. Schemes are case-insensitive. TCP defaults to port `53`, TLS
 and DoQ to `853`, and both HTTPS and h2c to `443`. Bracketed IPv6 literals
 are supported. The chosen transport applies from the first query.
 `tcp://`, `tls://`, `https://` and `h2c://` enter normal outbound routing.
