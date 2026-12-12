@@ -52,7 +52,7 @@ Upstream's licenses are unchanged.
 
 ## Package
 
-The copy is the package `xray-smoltcp` 0.14.4: smoltcp 0.14.0, fork release 4
+The copy is the package `xray-smoltcp` 0.14.3: smoltcp 0.14.0, fork release 3
 (`docs/vendored-forks.md`). The library is still named `smoltcp`.
 `XRAY-PATCH.diff` carries that in three more files: the manifest, the root
 entry of `Cargo.lock`, and a notice above upstream's README. The manifest
