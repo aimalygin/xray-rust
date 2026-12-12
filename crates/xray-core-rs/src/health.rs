@@ -338,8 +338,8 @@ struct ScheduledPing {
 }
 
 /// One period of pings in firing order: `sampling` per subject, each at a
-/// uniformly random point of the period as in `healthping.go` `doCheck`,
-/// after the kick's one per subject.
+/// uniformly random point in the time left from its kick to the end of the
+/// period. Without a kick this is the whole period, as in `healthping.go`.
 fn burst_schedule(
     subjects: usize,
     sampling: u32,
@@ -351,23 +351,25 @@ fn burst_schedule(
     let per_subject = sampling as usize + usize::from(kick.is_some());
     let mut schedule = Vec::with_capacity(subjects.saturating_mul(per_subject));
     for subject in 0..subjects {
-        match kick {
-            Some(BurstKick::Start) => schedule.push(ScheduledPing {
-                offset: Duration::ZERO,
-                subject,
-            }),
+        let kick_offset = match kick {
+            Some(BurstKick::Start) => Some(Duration::ZERO),
             Some(BurstKick::NetworkChange) => {
                 let jitter = rng.gen_range(0..=BURST_NETWORK_REPROBE_JITTER.as_millis() as u64);
-                schedule.push(ScheduledPing {
-                    offset: BURST_NETWORK_SETTLE + Duration::from_millis(jitter),
-                    subject,
-                });
+                Some(BURST_NETWORK_SETTLE + Duration::from_millis(jitter))
             }
-            None => {}
-        }
+            None => None,
+        };
+        // A ping while the new network is settling can close the connectivity
+        // gate and suppress every subject's re-probe, including healthy ones.
+        let first = if let Some(offset) = kick_offset {
+            schedule.push(ScheduledPing { offset, subject });
+            (offset.as_nanos() as u64).min(period_nanos - 1)
+        } else {
+            0
+        };
         for _ in 0..sampling {
             schedule.push(ScheduledPing {
-                offset: Duration::from_nanos(rng.gen_range(0..period_nanos)),
+                offset: Duration::from_nanos(rng.gen_range(first..period_nanos)),
                 subject,
             });
         }
@@ -1253,6 +1255,24 @@ mod tests {
             (BURST_NETWORK_SETTLE..=BURST_NETWORK_SETTLE + BURST_NETWORK_REPROBE_JITTER)
                 .contains(&ping.offset)
         }));
+    }
+
+    #[test]
+    fn burst_schedule_keeps_regular_pings_behind_each_network_reprobe() {
+        use rand::{rngs::StdRng, SeedableRng};
+
+        let period = secs(10);
+        for seed in 0..64 {
+            let mut rng = StdRng::seed_from_u64(seed);
+            // With a single subject the same first draw gives its re-probe
+            // time, independently of the draws for regular pings.
+            let kick = Some(BurstKick::NetworkChange);
+            let reprobe = burst_schedule(1, 0, period, kick, &mut rng.clone())[0].offset;
+            let schedule = burst_schedule(1, 3, period, kick, &mut rng);
+            assert_eq!(schedule.len(), 4);
+            assert_eq!(schedule[0].offset, reprobe, "seed {seed}");
+            assert!(schedule.iter().all(|ping| ping.offset < period));
+        }
     }
 
     /// While the connectivity check fails only one ping per backoff leaves,

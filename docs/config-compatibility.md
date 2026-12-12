@@ -4477,9 +4477,10 @@ produces a sample again. A sample older than two periods no longer counts; an
 outbound whose samples have all expired is not alive until a ping succeeds.
 
 When the host reports a network change (`rebind_quic`), xray-rust starts a new
-period: every subject is pinged again 1 to 3 seconds later, and an outbound's
-first sample on the new network replaces its window. Until then the old
-samples keep driving selection.
+period. Each subject gets a re-probe scheduled 1 to 3 seconds later. Its
+regular pings are spread over the rest of the period, starting at that
+re-probe. An outbound's first sample on the new network replaces its window.
+Until then the old samples keep driving selection.
 
 With both `observatory` and `burstObservatory` present, `observatory` drives
 selection, as in Xray-core where strategies read the first registered
