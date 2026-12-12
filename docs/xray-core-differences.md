@@ -1413,10 +1413,15 @@ Deliberate differences:
   request the server did not process; Xray-core's DoQ client reports the
   error.
 - A query that a kept connection leaves unanswered for 2 seconds takes it
-  out of the pool and goes on a fresh connection as well; whichever answers
-  first is its answer. A kept connection can die without a word, as when a
-  phone slept through its server's idle timeout while the clocks that would
-  retire it stood still, and its first query would otherwise wait out its
+  out of the pool and goes on a fresh connection as well. A complete answer
+  from the old connection, including NXDOMAIN or NODATA, can still win.
+  A late server error, truncated reply or malformed response leaves the
+  fresh query running until it finishes or the caller's deadline expires.
+  A fresh reply, even an error, returns without waiting for the old connection.
+  If the fresh dial fails, the old connection can still answer.
+  A kept connection can die without a word, as when a phone slept through
+  its server's idle timeout while the clocks that would retire it stood
+  still, and its first query would otherwise wait out its
   deadline and fail. A query given up after 2 seconds without a response
   takes its connection out of the pool too, so the next one does not wait on
   it as well. Xray-core leaves both to the 45-second PING, and to the idle
