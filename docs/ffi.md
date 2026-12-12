@@ -163,7 +163,9 @@ error)` and capability bit 31, `RUNTIME_WORKER_THREADS`. Call it before config
 load with 1..=64 workers, or 0 to return to the default. A count that differs
 from the current one replaces the handle's still idle runtime; invalid values,
 a loaded handle and a runtime that cannot be built leave the previous runtime
-and settings in place. The CLI runs 2 workers. A host may choose fewer workers
+and settings in place. If the setter runs inside a Tokio context, the old
+idle runtime shuts down in the background. The setter returns with the new
+worker count in effect. The CLI runs 2 workers. A host may choose fewer workers
 to wake on a battery-bound device, but on Android the socket-protect callback
 runs inline on a runtime worker, so a burst of new outbound sockets can occupy
 every worker of a small runtime; measure throughput and CPU with protection in
