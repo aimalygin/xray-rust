@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use xray_config::{DnsFakeIpConfig, DnsQueryStrategy};
 pub(crate) use xray_transport::FakeIpv4Error;
-use xray_transport::{FakeDnsPolicy, RouteProbe};
+use xray_transport::{FakeDnsPolicy, FakeDnsSplit, RouteProbe};
 
 /// The addresses of a shared mapper, as a split `fakedns` hands them out.
 pub(crate) struct FakeIpAddresses(pub(crate) Arc<Mutex<FakeIpMapper>>);
@@ -37,6 +37,7 @@ impl xray_transport::FakeAddressSource for FakeIpAddresses {
 #[derive(Debug)]
 pub(crate) struct FakeIpMapper {
     query_strategy: DnsQueryStrategy,
+    conditional_ipv4: Option<Arc<ConditionalIpv4>>,
     /// Set for `queryStrategy: "UseSystem"`: a family without a route gets
     /// no answers, as Xray-core's `checkSystem` leaves it.
     route_probe: Option<Arc<dyn RouteProbe>>,
@@ -52,6 +53,14 @@ pub(crate) struct FakeIpMapper {
     lease_index: BTreeSet<(Instant, usize)>,
     by_domain: HashMap<Arc<str>, usize>,
     by_ipv4: HashMap<Ipv4Addr, usize>,
+}
+
+#[derive(Debug)]
+struct ConditionalIpv4 {
+    clients: Arc<FakeDnsSplit>,
+    disable_fallback: bool,
+    disable_fallback_if_match: bool,
+    route_probe: Arc<dyn RouteProbe>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -150,6 +159,7 @@ impl FakeIpMapper {
 
         Some(Self {
             query_strategy,
+            conditional_ipv4: None,
             route_probe: None,
             ttl: config.ttl,
             network_base,
@@ -174,6 +184,48 @@ impl FakeIpMapper {
     pub(crate) fn with_route_probe(mut self, probe: Arc<dyn RouteProbe>) -> Self {
         self.route_probe = Some(probe);
         self
+    }
+
+    pub(crate) fn with_conditional_ipv4(
+        mut self,
+        clients: Arc<FakeDnsSplit>,
+        disable_fallback: bool,
+        disable_fallback_if_match: bool,
+        route_probe: Arc<dyn RouteProbe>,
+    ) -> Self {
+        self.conditional_ipv4 = Some(Arc::new(ConditionalIpv4 {
+            clients,
+            disable_fallback,
+            disable_fallback_if_match,
+            route_probe,
+        }));
+        self
+    }
+
+    /// Applies higher-priority FakeDNS clients before advertising or
+    /// renewing a lease from an imported plain first client's pool.
+    pub(crate) fn answer_ipv4(&mut self, domain: &str) -> Result<Ipv4Addr, FakeIpv4Error> {
+        let Some(policy) = self.conditional_ipv4.clone() else {
+            return self.allocate_ipv4(domain).ok_or(FakeIpv4Error::Unavailable);
+        };
+        let mut clients = policy
+            .clients
+            .plain_first_ipv4_clients(
+                domain,
+                policy.disable_fallback,
+                policy.disable_fallback_if_match,
+            )
+            .filter(|client| {
+                client.query_strategy != xray_transport::DnsQueryStrategy::UseIpv6
+                    && (!client.check_system_routes || policy.route_probe.families().ipv4)
+            })
+            .peekable();
+        if clients.peek().is_none() {
+            return Err(FakeIpv4Error::NoData);
+        }
+        self.allocate_ipv4_matching(domain, Instant::now(), |ip| {
+            clients.any(|client| client.accepts_fake_ipv4(ip))
+        })
     }
 
     /// Whether an `A` query (or with `ipv6`, an `AAAA` query) may be

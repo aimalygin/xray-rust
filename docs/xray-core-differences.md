@@ -1504,11 +1504,11 @@ profile behaves the same on a phone and on a computer.
 
 ## Xray-core's FakeDNS
 
-A `fakedns` DNS server with root `fakeDns` pools runs as `dns.fakeIp` when
-Xray-core's plan (`sortClients` in `app/dns/dns.go`) reaches it first for
-every name, and otherwise as a server in its place that fakes the names
-whose plan reaches it ([details](config-compatibility.md#dns)),
-source-derived from `infra/conf/fakedns.go`, `app/dns/dns.go`,
+A plain first `fakedns` uses `dns.fakeIp` when no real server can take
+priority by domain. Matching `fakedns` entries can still restrict which
+names get IPv4 answers. Other configurations keep each `fakedns` in
+Xray-core's server order ([details](config-compatibility.md#dns)).
+The selection and filters follow `infra/conf/fakedns.go`, `app/dns/dns.go`,
 `app/dns/nameserver.go` and `app/dns/nameserver_fakedns.go`. Covered by
 parser tests, resolver unit tests of the plan and the answers, and TUN DNS
 tests over UDP and TCP; not by interop. Deliberate differences:
@@ -1520,7 +1520,10 @@ tests over UDP and TCP; not by interop. Deliberate differences:
 - The answer TTL is 60 seconds where Xray-core's is 1, so applications do not
   ask again for every connection; addresses stay stable across restarts as
   described below.
-- A `fakedns` that fakes some names only fails beside `enableParallelQuery`,
+- With a plain first `fakedns` and no real servers, the core still uses the
+  platform resolver for its own destination lookups, where Xray-core's
+  internal lookups skip the fake clients and find no server.
+- A split `fakedns` fails beside `enableParallelQuery`,
   where Xray-core races it against the servers of its group; beside an
   explicit `dns.fakeIp`; without another server; and without an IPv4 pool.
 - When the servers ahead of a `fakedns` entry all fail, the answer is the

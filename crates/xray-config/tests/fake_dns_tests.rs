@@ -316,12 +316,33 @@ fn todays_every_name_shape_still_maps_onto_dns_fake_ip() {
     ] {
         let parsed = parse(&profile(json!({"dns": {"servers": servers}})));
         assert_eq!(parsed.config.dns.fake_dns_split, None, "{servers}");
+        assert!(parsed.config.dns.fake_dns_overrides.is_empty(), "{servers}");
         assert_eq!(
             parsed.config.dns.fake_ip,
             Some(fake_ip("198.18.0.0", 15, 32_768)),
             "{servers}"
         );
     }
+}
+
+#[test]
+fn plain_fakedns_keeps_domain_overrides_out_of_destination_servers() {
+    let parsed = parse(&profile(json!({"dns": {"servers": [
+        "fakedns", "192.0.2.53",
+        {"address": "fakedns", "domains": ["domain:filtered.test"],
+            "unexpectedIPs": ["198.18.0.0/15"], "finalQuery": true}
+    ]}})));
+    let dns = parsed.config.dns;
+    assert_eq!(dns.fake_ip, Some(fake_ip("198.18.0.0", 15, 32_768)));
+    assert!(dns.fake_dns_split.is_none());
+    assert_eq!(dns.servers.len(), 1);
+    assert_eq!(dns.fake_dns_overrides.len(), 2);
+    assert_eq!(dns.fake_dns_overrides[0].position, 0);
+    let matched = &dns.fake_dns_overrides[1];
+    assert_eq!(matched.position, 2);
+    assert!(matched.domains.matches("a.filtered.test"));
+    assert!(matched.final_query);
+    assert!(!matched.unexpected_ips.is_empty());
 }
 
 #[test]

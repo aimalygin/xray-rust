@@ -388,15 +388,24 @@ struct RootFakeDnsPool {
 struct FakeDnsServer {
     /// The first entry's path.
     path: String,
-    /// The first entry would get every name in Xray-core: it comes first,
-    /// it has no `domains` nor anything else that leaves names out, and no
-    /// other server has domains to take names before it, a `localhost` one
-    /// included, which has Xray-core's local rules.
-    every_name: bool,
-    /// Every entry, kept in place when they fake some names only.
+    /// A plain first client supplies the default pool. No real server
+    /// takes priority by domain, including the local rules of `localhost`.
+    plain_first: bool,
+    /// All fake clients in configuration order.
     entries: Vec<DnsFakeServerConfig>,
     /// How many other servers there are.
     real_count: usize,
+}
+
+/// A domain match can narrow a plain first client's answers only when
+/// it excludes IPv4 or can reject a proposed address. A soft filter keeps
+/// the sole address.
+fn restricts_fake_ipv4(entry: &DnsFakeServerConfig) -> bool {
+    !entry.domains.is_empty()
+        && (entry.query_strategy == DnsQueryStrategy::UseIpv6
+            || entry.check_system_routes
+            || !entry.expected_ips.is_empty() && !entry.expected_ips.is_soft()
+            || !entry.unexpected_ips.is_empty() && !entry.unexpected_ips.is_soft())
 }
 
 /// Xray-core's automatic pool when `fakedns` is used without `fakeDns`,
@@ -459,7 +468,7 @@ impl Parser<'_> {
             .get("enableParallelQuery")
             .and_then(Value::as_bool)
             .unwrap_or(false);
-        let (fake_ip, fake_dns_split) = self.xray_fake_dns(
+        let (fake_ip, fake_dns_split, fake_dns_overrides) = self.xray_fake_dns(
             explicit_fake_ip,
             root_fake_dns,
             fake_dns_server,
@@ -469,6 +478,7 @@ impl Parser<'_> {
         DnsConfig {
             fake_ip,
             fake_dns_split,
+            fake_dns_overrides,
             servers,
             hosts: self.parse_dns_hosts(dns),
             tag: self
@@ -678,9 +688,9 @@ impl Parser<'_> {
     /// pools of root `fakeDns`: the first IPv4 pool, or Xray-core's automatic
     /// `198.18.0.0/15` without `fakeDns`.
     ///
-    /// An entry Xray-core sends every name to maps onto the core's
-    /// `dns.fakeIp`, which fakes every name. Otherwise the entries stay in
-    /// place as a split, faking the names whose plan reaches them.
+    /// A plain first client with no real domain matches maps onto
+    /// `dns.fakeIp`. Later fake domain matches can restrict its answers.
+    /// Otherwise the entries stay in place as a split.
     fn xray_fake_dns(
         &mut self,
         explicit: Option<DnsFakeIpConfig>,
@@ -688,15 +698,20 @@ impl Parser<'_> {
         server: Option<FakeDnsServer>,
         query_strategy: DnsQueryStrategy,
         parallel: bool,
-    ) -> (Option<DnsFakeIpConfig>, Option<DnsFakeSplitConfig>) {
+    ) -> (
+        Option<DnsFakeIpConfig>,
+        Option<DnsFakeSplitConfig>,
+        Vec<DnsFakeServerConfig>,
+    ) {
         let Some(server) = server else {
             self.warn_unused_root_fake_dns(root);
-            return (explicit, None);
+            return (explicit, None, Vec::new());
         };
-        if !server.every_name {
+        if !server.plain_first {
             return (
                 None,
                 self.xray_fake_dns_split(explicit, root, server, query_strategy, parallel),
+                Vec::new(),
             );
         }
         if explicit.is_some() {
@@ -704,12 +719,15 @@ impl Parser<'_> {
                 server.path,
                 "`fakedns` hands out the addresses of dns.fakeIp, which is set; root fakeDns pools are not used",
             );
-            return (explicit, None);
+            return (explicit, None, Vec::new());
         }
-        (
-            self.fake_dns_pool(root, &server.path, query_strategy, false),
-            None,
-        )
+        let pool = self.fake_dns_pool(root, &server.path, query_strategy, false);
+        let overrides = if pool.is_some() && server.entries.iter().any(restricts_fake_ipv4) {
+            server.entries
+        } else {
+            Vec::new()
+        };
+        (pool, None, overrides)
     }
 
     /// `fakedns` entries that fake some names only. Shapes whose outcome
@@ -974,7 +992,7 @@ impl Parser<'_> {
         let real_count = parsed.len();
         let fake_dns = fake_dns.map(|(path, index, plain)| FakeDnsServer {
             path,
-            every_name: index == 0 && plain && !others_have_domains,
+            plain_first: index == 0 && plain && !others_have_domains,
             entries: fake_entries,
             real_count,
         });

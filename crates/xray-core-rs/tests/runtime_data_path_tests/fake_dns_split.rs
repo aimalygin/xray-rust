@@ -74,6 +74,45 @@ async fn udp_answer(core: &Core, client_port: u16, query: &[u8]) -> Vec<u8> {
 }
 
 #[tokio::test]
+async fn tun_plain_fakedns_honors_conditional_clients_without_real_servers() {
+    let raw = serde_json::json!({
+        "inbounds": [{"tag": "tun-in", "protocol": "tun"}],
+        "outbounds": [{"tag": "direct", "protocol": "freedom"}],
+        "dns": {"servers": [
+            "fakedns",
+            {"address": "fakedns", "domains": ["domain:v6.test"],
+                "queryStrategy": "UseIPv6", "finalQuery": true},
+            {"address": "fakedns", "domains": ["domain:filtered.test"],
+                "unexpectedIPs": ["198.18.0.0/15"], "finalQuery": true},
+            {"address": "fakedns", "domains": ["domain:filtered.test"]},
+            {"address": "fakedns", "domains": ["domain:fallback.test"],
+                "expectIPs": ["192.0.2.0/24"]}
+        ]}
+    });
+    let mut core = Core::new(parse_xray_json(&raw.to_string()).unwrap().config)
+        .unwrap()
+        .with_fake_ip_store(own_fake_ip_store());
+    core.start().await.unwrap();
+
+    for (id, name, qtype, answers) in [
+        (0x5241, "a.v6.test", 1, 0),
+        (0x5242, "filtered.test", 1, 0),
+        (0x5243, "fallback.test", 1, 1),
+        (0x5244, "other.test", 1, 1),
+        (0x5245, "a.v6.test", 28, 0),
+    ] {
+        let response = udp_answer(&core, 53_240, &build_dns_query(id, name, qtype, 1)).await;
+        assert_eq!(response[3] & 0x0f, 0, "{name}");
+        assert_eq!(response[6..8], [0, answers], "{name}");
+        if answers > 0 {
+            assert_in_fake_ip_pool(dns_response_answer_ipv4(&response).unwrap());
+        }
+    }
+
+    core.stop().await.unwrap();
+}
+
+#[tokio::test]
 async fn tun_split_fakedns_rejected_address_leaves_only_pool_slot_available() {
     let raw = serde_json::json!({
         "inbounds": [{"tag": "tun-in", "protocol": "tun"}],
