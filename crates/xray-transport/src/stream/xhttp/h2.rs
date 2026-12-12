@@ -60,6 +60,23 @@ const MIN_STREAM_WINDOW_UPDATE: u32 = 4 * 1024;
 /// up grows it back to [`STREAM_WINDOW_SIZE`] within two round trips.
 const CONSTRAINED_STREAM_WINDOW_SIZE: u32 = 1024 * 1024;
 
+/// What the HTTP/2 connections of an XHTTP outbound on a constrained host
+/// may hold together of response DATA their readers have not taken: each
+/// connection's window is this split over the connections xmux keeps, so a
+/// phone's speed test with many flows cannot pin 16 MiB per connection.
+const CONSTRAINED_RECEIVE_BUDGET: u32 = 8 * 1024 * 1024;
+
+/// The connections the budget is split over when xmux does not bound them
+/// lower: xmux's default `maxConnections`. With `maxConcurrency` the
+/// connection count has no bound, and the budget holds per three connections;
+/// a slot whose connection reaches the server's stream limit (250 for Go)
+/// also opens another one.
+const CONSTRAINED_CONNECTIONS: u32 = 3;
+
+/// The largest stream window a constrained host grows to: one stream that
+/// stops reading leaves the rest of its connection's window to the others.
+const CONSTRAINED_STREAM_WINDOW_MAX: u32 = 2 * 1024 * 1024;
+
 /// Go's client never pings to grow a window, and a CDN sees every PING, so
 /// sampling also stops once three samples in a row leave the window alone.
 const BDP_IDLE_SAMPLES: u32 = 3;
@@ -69,35 +86,67 @@ const BDP_IDLE_SAMPLES: u32 = 3;
 pub enum H2ReceiveWindow {
     /// Fixed credit per stream: Go's 4 MiB, or the configured value.
     Fixed(u32),
-    /// Opens at `initial` and grows for a reader that keeps up, up to `max`.
-    Adaptive { initial: u32, max: u32 },
+    /// Opens at `initial` and grows for a reader that keeps up, up to `max`,
+    /// on a connection whose window is `connection` rather than 16 MiB.
+    Adaptive {
+        initial: u32,
+        max: u32,
+        connection: u32,
+    },
 }
 
 impl H2ReceiveWindow {
-    /// A configured window stays as configured. Otherwise a constrained host
-    /// opens at [`CONSTRAINED_STREAM_WINDOW_SIZE`] and grows to the default.
-    pub(crate) fn for_config(config: &XhttpConfig, class: MemoryClass) -> Self {
+    /// A configured window stays as configured, on a 16 MiB connection
+    /// window. Otherwise a constrained host opens at
+    /// [`CONSTRAINED_STREAM_WINDOW_SIZE`] and grows to at most
+    /// [`CONSTRAINED_STREAM_WINDOW_MAX`], on a connection window of
+    /// [`CONSTRAINED_RECEIVE_BUDGET`] split over `max_connections` (xmux's
+    /// upper bound, three or more; zero or less when xmux does not bound
+    /// them).
+    pub(crate) fn for_config(
+        config: &XhttpConfig,
+        class: MemoryClass,
+        max_connections: i32,
+    ) -> Self {
         match class {
             MemoryClass::Constrained if !config.h2_stream_receive_window_configured => {
-                Self::Adaptive {
-                    initial: CONSTRAINED_STREAM_WINDOW_SIZE.min(config.h2_stream_receive_window),
-                    max: config.h2_stream_receive_window,
-                }
+                Self::constrained(config.h2_stream_receive_window, max_connections)
             }
             _ => Self::Fixed(config.h2_stream_receive_window),
         }
     }
 
     /// The window of a connection no XHTTP config shapes, opened as XHTTP
-    /// opens one without a configured window: Go's 4 MiB, or a quarter of it
-    /// growing back to 4 MiB on a constrained host.
+    /// opens one without a configured window: Go's 4 MiB, or on a
+    /// constrained host the window [`Self::for_config`] gives a default
+    /// xmux.
     pub(crate) fn for_host(class: MemoryClass) -> Self {
         match class {
-            MemoryClass::Constrained => Self::Adaptive {
-                initial: CONSTRAINED_STREAM_WINDOW_SIZE,
-                max: STREAM_WINDOW_SIZE,
-            },
+            MemoryClass::Constrained => Self::constrained(STREAM_WINDOW_SIZE, 0),
             MemoryClass::Standard => Self::Fixed(STREAM_WINDOW_SIZE),
+        }
+    }
+
+    fn constrained(stream_window: u32, max_connections: i32) -> Self {
+        let connections = u32::try_from(max_connections)
+            .unwrap_or(0)
+            .max(CONSTRAINED_CONNECTIONS);
+        let connection = CONSTRAINED_RECEIVE_BUDGET / connections;
+        let max = stream_window
+            .min(CONSTRAINED_STREAM_WINDOW_MAX)
+            .min(connection);
+        Self::Adaptive {
+            initial: CONSTRAINED_STREAM_WINDOW_SIZE.min(max),
+            max,
+            connection,
+        }
+    }
+
+    /// The connection window a connection opens with and keeps.
+    fn connection(self) -> u32 {
+        match self {
+            Self::Fixed(_) => CONNECTION_WINDOW_SIZE,
+            Self::Adaptive { connection, .. } => connection,
         }
     }
 
@@ -358,7 +407,7 @@ pub async fn connect_h2_with_window(
         .max_frame_size(GO_MAX_READ_FRAME_SIZE)
         .max_header_list_size(GO_MAX_HEADER_LIST_SIZE)
         .initial_window_size(window.initial())
-        .initial_connection_window_size(CONNECTION_WINDOW_SIZE)
+        .initial_connection_window_size(window.connection())
         .stream_window_update_threshold(window.update_threshold())
         .initial_max_send_streams(INITIAL_MAX_SEND_STREAMS);
     let (send_request, mut connection) = builder
@@ -381,7 +430,7 @@ pub async fn connect_h2_with_window(
     );
     let bdp = match window {
         H2ReceiveWindow::Fixed(_) => None,
-        H2ReceiveWindow::Adaptive { initial, max } => ping_pong.map(|ping_pong| BdpPings {
+        H2ReceiveWindow::Adaptive { initial, max, .. } => ping_pong.map(|ping_pong| BdpPings {
             sampler: Arc::default(),
             ping_pong,
             estimator: BdpEstimator::new(initial, max),
@@ -1168,27 +1217,43 @@ mod tests {
     #[test]
     fn a_standard_host_keeps_gos_fixed_window() {
         assert_eq!(
-            H2ReceiveWindow::for_config(&config(None), MemoryClass::Standard),
+            H2ReceiveWindow::for_config(&config(None), MemoryClass::Standard, 3),
             H2ReceiveWindow::Fixed(4 << 20)
         );
     }
 
     #[test]
-    fn a_constrained_host_opens_smaller_and_grows_to_the_default() {
+    fn a_constrained_host_opens_smaller_and_splits_its_budget() {
+        let default = H2ReceiveWindow::Adaptive {
+            initial: 1 << 20,
+            max: 2 << 20,
+            connection: (8 << 20) / 3,
+        };
+        // xmux's default three connections, and maxConcurrency's unbounded.
+        for connections in [3, 0, -1, 1] {
+            assert_eq!(
+                H2ReceiveWindow::for_config(&config(None), MemoryClass::Constrained, connections),
+                default
+            );
+        }
+        assert_eq!(H2ReceiveWindow::for_host(MemoryClass::Constrained), default);
+        // More connections share the same budget; streams fit a connection.
         assert_eq!(
-            H2ReceiveWindow::for_config(&config(None), MemoryClass::Constrained),
+            H2ReceiveWindow::for_config(&config(None), MemoryClass::Constrained, 16),
             H2ReceiveWindow::Adaptive {
-                initial: 1 << 20,
-                max: 4 << 20
+                initial: 512 << 10,
+                max: 512 << 10,
+                connection: 512 << 10,
             }
         );
+        assert_eq!(H2ReceiveWindow::Fixed(4 << 20).connection(), 16 << 20);
     }
 
     #[test]
     fn a_configured_window_stays_fixed_on_every_host() {
         for class in [MemoryClass::Standard, MemoryClass::Constrained] {
             assert_eq!(
-                H2ReceiveWindow::for_config(&config(Some(8 << 20)), class),
+                H2ReceiveWindow::for_config(&config(Some(8 << 20)), class, 3),
                 H2ReceiveWindow::Fixed(8 << 20)
             );
         }

@@ -300,7 +300,11 @@ impl XhttpTransport {
             .clamp(PACKET_RESPONSE_CAP_FALLBACK, MAX_H1_IDLE_UPLOAD_STREAMS);
         let xmux = Arc::new(XmuxManager::new(
             xmux_policy,
-            H2ReceiveWindow::for_config(&config, crate::memory_class()),
+            H2ReceiveWindow::for_config(
+                &config,
+                crate::memory_class(),
+                xmux_policy.max_connections.to,
+            ),
             idle_limit,
             Arc::clone(&rng),
             clock,
