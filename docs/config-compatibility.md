@@ -4140,9 +4140,10 @@ The lookup goes where Go's resolver sends it for Xray-core, not to the
 platform's resolver: to the nameservers of `/etc/resolv.conf`, over UDP and
 then over TCP when an answer is truncated, with the file's search list and
 its `ndots`, `timeout`, `attempts`, `rotate`, `use-vc` and `trust-ad`
-options. Without the file, as on Android, it asks `127.0.0.1:53` and
-`[::1]:53`. Its sockets take the platform's socket protection, not the
-outbound's options.
+options. These lookup sockets use the platform's socket protection and the
+outbound's socket options. On Android, iOS and tvOS without that file, the
+core instead asks eligible `dns.servers` directly through its protected
+local DNS path, outside routing. Without a usable server it skips the lookup.
 
 - A failed lookup, or one without a usable record, dials the configured
   server. A server given as an IP address looks nothing up.
@@ -4586,9 +4587,13 @@ dropped when a query fails on it, when the server closes it, after 300 seconds
 without a query for DoH (with Xray-core's 45-second PING while nothing is
 read) and 30 seconds for DoQ, and when the host reports an OS network change
 with `rebind_quic`; the next query dials a new one. A query that a kept
-connection drops before answering goes once more on a fresh one, and one it
-leaves unanswered for 2 seconds goes on a fresh one as well, the first answer
-taken. A Core keeps at most 8 connections of each kind and closes the least
+connection drops before answering goes once more on a fresh one. After 2
+seconds without a reply, the query also runs on a fresh connection. For a
+standard lookup the first valid answer wins, including an empty answer or
+NXDOMAIN. A malformed reply or transport error leaves the other attempt
+running until the original deadline. A truncated reply or server error can
+still be returned if the other attempt fails.
+A Core keeps at most 8 connections of each kind and closes the least
 recently used to make room; first queries at the same time wait for one dial.
 The differences from Xray-core are listed in
 [xray-core-differences.md](xray-core-differences.md#dns-over-https-and-quic-connection-reuse).
@@ -5031,10 +5036,14 @@ response wire messages while applying network/address/port rewrite
 independently; UDP/TCP framing conversion is supported. The outbound's TCP
 `streamSettings` are honored, including TLS (with target-derived SNI when
 omitted), REALITY, and Happy Eyeballs socket policy. Security configured for a
-UDP rewrite fails closed instead of silently sending plaintext. A domain
-rewrite uses the non-recursive bootstrap resolver and all direct sockets retain
-platform protection. The direct exchange is capped at eight candidates and
-five seconds and rejects tunnel-local endpoints. UDP clients rewritten to
+UDP rewrite fails closed instead of silently sending plaintext.
+Direct applies the outbound's `sockopt` to both UDP and TCP sockets, retaining
+platform protection. On a new dial, `addressPortStrategy` can change the
+endpoint after the DNS rewrite. An implicit TLS server name still comes from
+the rewrite. Direct resolves the final endpoint through the non-recursive
+bootstrap resolver if needed and rejects runtime-local addresses. Reusing an
+open TCP session skips the SRV or TXT lookup. The direct exchange is capped
+at eight candidates and five seconds. UDP clients rewritten to
 TCP/TLS, managed `dns.servers` selected through the DNS outbound, and ordinary
 TCP clients share one Core-wide keyed session pool. Ordinary TCP clients check
 out and recycle an upstream session for each message, so idle client flows do

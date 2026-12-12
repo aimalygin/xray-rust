@@ -1178,6 +1178,10 @@ struct DnsQuicExchange<'a> {
 impl DnsPooledExchange for DnsQuicExchange<'_> {
     type Connection = DoqConnection;
 
+    fn query(&self) -> &[u8] {
+        self.query
+    }
+
     async fn dial(&self, failed: &[SocketAddr]) -> io::Result<(DoqConnection, Option<SocketAddr>)> {
         let mut last_error = None;
         for remote_addr in self.server_addrs.iter().copied() {
@@ -1324,6 +1328,10 @@ struct DnsHttpsExchange<'a> {
 #[async_trait]
 impl DnsPooledExchange for DnsHttpsExchange<'_> {
     type Connection = H2Client;
+
+    fn query(&self) -> &[u8] {
+        self.query
+    }
 
     async fn dial(&self, failed: &[SocketAddr]) -> io::Result<(H2Client, Option<SocketAddr>)> {
         let mut failed = failed.to_vec();
@@ -3294,6 +3302,12 @@ pub async fn exchange_system_dns_query(
 /// datagrams from the selected upstream without turning them into resolver
 /// fallback. Full answer and RCODE validation remains the resolver's job.
 pub fn dns_response_matches_query(query: &[u8], response: &[u8]) -> bool {
+    let mut offset = 12;
+    dns_response_header_matches(query, response)
+        && matching_dns_question(query, response, &mut offset).is_ok()
+}
+
+fn dns_response_header_matches(query: &[u8], response: &[u8]) -> bool {
     if query.len() < 12 || response.len() < 12 || query[0..2] != response[0..2] {
         return false;
     }
@@ -3303,21 +3317,84 @@ pub fn dns_response_matches_query(query: &[u8], response: &[u8]) -> bool {
     let Ok(response_flags) = read_u16(response, 2) else {
         return false;
     };
-    if query_flags & 0x8000 != 0
-        || response_flags & 0x8000 == 0
-        || query_flags & 0x7800 != response_flags & 0x7800
-    {
-        return false;
-    }
+    query_flags & 0x8000 == 0
+        && response_flags & 0x8000 != 0
+        && query_flags & 0x7800 == response_flags & 0x7800
+}
 
-    let Ok(expected_question) = parse_dns_question(query) else {
-        return false;
-    };
-    if read_u16(response, 4).ok() != Some(1) {
-        return false;
+fn matching_dns_question(
+    query: &[u8],
+    response: &[u8],
+    offset: &mut usize,
+) -> io::Result<(u16, u16)> {
+    let question = parse_dns_question(query)?;
+    if read_u16(response, 4)? != 1 || question != read_dns_question(response, offset)? {
+        return Err(invalid_dns_response("DNS response question does not match"));
+    }
+    Ok((question.1, question.2))
+}
+
+/// Whether this reply can end a race between two pooled DNS exchanges.
+/// A correlated server error or truncated reply can still be returned when
+/// neither exchange gives a complete answer.
+pub(crate) fn racing_dns_response_is_final(query: &[u8], response: &[u8]) -> io::Result<bool> {
+    if !dns_response_header_matches(query, response) {
+        return Err(invalid_dns_response(
+            "DNS response does not match its query",
+        ));
+    }
+    // Raw clients can send opcodes or question sections the configured
+    // lookup codecs do not interpret. Preserve those exchanges as opaque.
+    if read_u16(query, 2)? & 0x7800 != 0 || read_u16(query, 4)? != 1 {
+        return Ok(true);
     }
     let mut offset = 12;
-    read_dns_question(response, &mut offset).is_ok_and(|question| question == expected_question)
+    let (qtype, class) = matching_dns_question(query, response, &mut offset)?;
+    let flags = read_u16(response, 2)?;
+    let rcode = flags & 0x000f;
+    if flags & 0x0200 != 0 {
+        return Ok(false);
+    }
+    // Negative replies can carry SOA records. Even when the lookup codec
+    // needs no RDATA, the declared sections must fit the DNS message.
+    let mut has_aaaa_answer = false;
+    for count_offset in [6, 8, 10] {
+        for _ in 0..read_u16(response, count_offset)? {
+            read_dns_name(response, &mut offset)?;
+            if count_offset == 6 && qtype == 28 {
+                has_aaaa_answer |=
+                    read_u16(response, offset)? == 28 && read_u16(response, offset + 2)? == 1;
+            }
+            let length = usize::from(read_u16(response, offset + 8)?);
+            offset += 10 + length;
+            if offset > response.len() {
+                return Err(invalid_dns_response("truncated DNS record"));
+            }
+        }
+    }
+    if offset != response.len() {
+        return Err(invalid_dns_response("unexpected data after DNS records"));
+    }
+    if rcode != 0 {
+        return Ok(rcode == 3);
+    }
+    match (class, qtype) {
+        (1, 1) => {
+            parse_dns_response(query, response, DnsRecordType::A)?;
+        }
+        (1, 28) => {
+            // The address parser ignores IPv4-mapped AAAA records. A reply
+            // containing only those records must not beat a usable IPv6
+            // answer. A genuine NODATA reply still completes immediately.
+            let parsed = parse_dns_response(query, response, DnsRecordType::Aaaa)?;
+            if has_aaaa_answer && matches!(parsed, ParsedDnsResponse::NoData) {
+                return Ok(false);
+            }
+        }
+        (1, 16 | 33) => crate::system_records::validate_answer_records(response, qtype)?,
+        _ => {}
+    }
+    Ok(true)
 }
 
 fn parse_dns_response(
