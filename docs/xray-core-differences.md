@@ -1787,18 +1787,14 @@ the wait.
 
 ## Outbound URL probes
 
-Xray-core's observatory probes with Go's `net/http` client: a `GET` of the
-probe URL carrying `utils.TryDefaultHeadersWith(req.Header, "nav")`, the same
-Chrome navigation persona as its other masqueraded requests, and any response
-counts as alive, the status is never read (`app/observatory/observer.go`
-lines 177-200; `burstObservatory` does the same in
-`app/observatory/burst/ping.go`). xray-rust's observatory now does both: the
-request head is Xray's `nav` persona in `net/http` order (`Host`,
-`User-Agent`, the sorted map, then the transport's `Accept-Encoding: gzip`),
-and a `503` from the probe URL keeps the outbound healthy. The startup probe
-and the on-demand `probeOutboundUrl` send the same head, so no probe names the
-client, but they are xray-rust APIs with no Go counterpart and keep their
-documented 2xx/3xx rule and `HTTP_STATUS` failure.
+Both clients use `GET` for `observatory` and the configured method for
+`burstObservatory`, which defaults to `HEAD`. Both send the Chrome navigation
+headers in Go's `net/http` order (`Host`, `User-Agent`, then the sorted map).
+The transport appends `Accept-Encoding: gzip` except on `HEAD` requests.
+Any HTTP status, including 503, counts as alive for both observers
+(`app/observatory/observer.go` and `app/observatory/burst/ping.go`).
+The Rust startup probe and on-demand `probeOutboundUrl` keep their documented
+2xx/3xx rule and `HTTP_STATUS` failure.
 
 Differences: probes still speak HTTP/1.1 over a TLS handshake without ALPN,
 where Go's transport offers `h2, http/1.1` for an `https` probe URL, and they
