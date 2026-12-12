@@ -48,15 +48,17 @@ pub(super) async fn read_remote_batch<R: AsyncRead + Unpin>(
 
 #[derive(Debug)]
 pub(super) struct DownloadDelivery {
-    accepted: tokio::sync::oneshot::Sender<()>,
+    /// Carries how many bytes the producer may read next.
+    accepted: tokio::sync::oneshot::Sender<usize>,
     // Cancellation of the sending future must not unlock another DNS writer
     // while its previous chunk is still in the event or pending-data queue.
     _serial: Arc<tokio::sync::OwnedMutexGuard<()>>,
 }
 
 impl DownloadDelivery {
-    pub(super) fn complete(self) {
-        let _ = self.accepted.send(());
+    /// Lets the producer read again, at most `grant` bytes.
+    pub(super) fn complete(self, grant: usize) {
+        let _ = self.accepted.send(grant);
     }
 
     #[cfg(test)]
@@ -82,10 +84,25 @@ pub(super) async fn send_remote_data(
     serial: &Arc<tokio::sync::Mutex<()>>,
     handle: SocketHandle,
     generation: u64,
-    mut data: Bytes,
+    data: Bytes,
 ) -> Result<(), ()> {
+    send_remote_data_granted(stack_tx, serial, handle, generation, data)
+        .await
+        .map(|_| ())
+}
+
+/// [`send_remote_data`], returning how many bytes the stack lets the flow
+/// read next.
+pub(super) async fn send_remote_data_granted(
+    stack_tx: &mpsc::Sender<StackEvent>,
+    serial: &Arc<tokio::sync::Mutex<()>>,
+    handle: SocketHandle,
+    generation: u64,
+    mut data: Bytes,
+) -> Result<usize, ()> {
     let serial = Arc::new(serial.clone().lock_owned().await);
     let split_frame = data.len() > TCP_DOWNLOAD_CHUNK_SIZE;
+    let mut grant = TCP_DOWNLOAD_CHUNK_SIZE;
     while !data.is_empty() {
         let chunk = if !split_frame {
             std::mem::take(&mut data)
@@ -109,10 +126,10 @@ pub(super) async fn send_remote_data(
             })
             .await
             .map_err(|_| ())?;
-        delivered.await.map_err(|_| ())?;
+        grant = delivered.await.map_err(|_| ())?;
     }
-    Ok(())
+    Ok(grant)
 }
 
 pub(super) type PendingDownload<'a> =
-    std::pin::Pin<Box<dyn std::future::Future<Output = Option<Result<(), ()>>> + Send + 'a>>;
+    std::pin::Pin<Box<dyn std::future::Future<Output = Option<Result<usize, ()>>> + Send + 'a>>;

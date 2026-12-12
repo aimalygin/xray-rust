@@ -140,6 +140,9 @@ fn add_flow(
             upload_max_bytes: TCP_BRIDGE_FLOW_MAX_BYTES,
             pending_remote: VecDeque::new(),
             pending_remote_bytes: 0,
+            remote_granted_bytes: 0,
+            remote_read_limit: 0,
+            remote_read_full: false,
             has_deferred_remote_data: false,
             pending_remote_delivery: None,
             remote_closed: false,
@@ -277,7 +280,7 @@ async fn cancelled_delivery_keeps_one_deferred_chunk_per_flow() {
         panic!("data event")
     };
     assert_eq!(data.as_ref(), b"second");
-    delivery.complete();
+    delivery.complete(TCP_DOWNLOAD_CHUNK_SIZE);
     assert!(matches!(second.as_mut().poll(&mut cx), Poll::Ready(Ok(()))));
 }
 
@@ -316,7 +319,7 @@ async fn concurrent_dns_frames_keep_order_and_bound_each_chunk() {
         };
         assert_eq!(data.len(), length);
         received.extend_from_slice(&data);
-        delivery.complete();
+        delivery.complete(TCP_DOWNLOAD_CHUNK_SIZE);
     }
     assert_eq!(received, expected);
     assert!(matches!(first.as_mut().poll(&mut cx), Poll::Ready(Ok(()))));
@@ -325,7 +328,7 @@ async fn concurrent_dns_frames_keep_order_and_bound_each_chunk() {
         panic!("data event")
     };
     assert_eq!(data.as_ref(), b"next frame");
-    delivery.complete();
+    delivery.complete(TCP_DOWNLOAD_CHUNK_SIZE);
     assert!(matches!(second.as_mut().poll(&mut cx), Poll::Ready(Ok(()))));
 }
 
@@ -384,12 +387,15 @@ fn global_upload_pressure_defers_data_but_not_control_and_recovers() {
     assert!(!budget.pressure_active());
 }
 
+/// The per-flow prefetch of a profile without a download budget. (A frame
+/// split by `send_remote_data` does not follow read limits, so on a profile
+/// with one each chunk waits for the queue to empty.)
 #[tokio::test]
 async fn remote_prefetch_stops_at_256_kib_and_resumes_after_stack_progress() {
     let mut sockets = SocketSet::new(Vec::new());
     let mut flows = HashMap::new();
     let handle = add_flow(&mut sockets, &mut flows);
-    let mut budget = FlowBudgetState::new(MOBILE_FLOW_BUDGET_POLICY);
+    let mut budget = FlowBudgetState::new(DESKTOP_FLOW_BUDGET_POLICY);
     let serial = Arc::new(tokio::sync::Mutex::new(()));
     let (tx, mut rx) = mpsc::channel(8);
     let mut delayed = VecDeque::new();
@@ -427,7 +433,7 @@ async fn remote_prefetch_stops_at_256_kib_and_resumes_after_stack_progress() {
     let consumed = flow.pending_remote.pop_front().unwrap();
     budget.record_pending_remote_dequeue(flow.pending_remote_bytes, consumed.len());
     flow.pending_remote_bytes -= consumed.len();
-    acknowledge_remote_data(flow);
+    acknowledge_remote_data(flow, &mut budget);
     assert!(sender.as_mut().poll(&mut cx).is_pending());
     drain_stack_events(
         &mut rx,
@@ -980,6 +986,9 @@ fn tun_tcp_socket_buffers_grow_only_when_the_flow_carries_data() {
             upload_max_bytes: TCP_BRIDGE_FLOW_MAX_BYTES,
             pending_remote: VecDeque::new(),
             pending_remote_bytes: 0,
+            remote_granted_bytes: 0,
+            remote_read_limit: 0,
+            remote_read_full: false,
             has_deferred_remote_data: false,
             pending_remote_delivery: None,
             remote_closed: false,
