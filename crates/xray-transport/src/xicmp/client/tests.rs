@@ -125,7 +125,28 @@ fn elsewhere_a_socket_is_connected_to_its_address() {
         return;
     };
     assert!(connected);
-    assert_eq!(socket.peer_addr().unwrap().ip(), address);
+    match socket.peer_addr() {
+        // Linux may report ENOTCONN for a ping socket connected to port
+        // zero. Verify its actual peer with a destination-free send and a
+        // matching echo reply. Linux assigns the identifier itself.
+        #[cfg(target_os = "linux")]
+        Err(error) if error.kind() == io::ErrorKind::NotConnected => {
+            socket.set_nonblocking(false).unwrap();
+            socket
+                .set_read_timeout(Some(std::time::Duration::from_secs(2)))
+                .unwrap();
+            let request = message::echo(message::ECHO_REQUEST_V4, 7, 1, b"loopback");
+            assert_eq!(socket.send(&request).unwrap(), request.len());
+            let mut buffer = [0; 64];
+            let (len, from) = socket.recv_from(&mut buffer).unwrap();
+            assert_eq!(from.ip(), address);
+            let echo = message::parse_echo(&buffer[..len], false).unwrap();
+            assert_eq!(echo.kind, message::ECHO_REPLY_V4);
+            assert_eq!(echo.seq, 1);
+            assert_eq!(echo.data, b"loopback");
+        }
+        peer => assert_eq!(peer.unwrap().ip(), address),
+    }
 }
 
 /// An unconnected socket reads every echo reply the system gets. A reply
