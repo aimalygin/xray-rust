@@ -155,6 +155,7 @@ impl Netstack {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::client::PACKET_QUEUE;
     use smoltcp::phy::ChecksumCapabilities;
     use smoltcp::wire::{
         IpProtocol, Ipv4Address, Ipv4Packet, Ipv4Repr, Ipv6Address, Ipv6Packet, Ipv6Repr,
@@ -279,6 +280,108 @@ mod tests {
                 UdpPacket::new_checked(ip.payload()).unwrap().payload(),
                 b"ping"
             );
+            stack.shutdown().await;
+        })
+        .await
+        .unwrap();
+    }
+
+    async fn fill_udp_send_queues(session: &UdpSession) {
+        for id in 0..(IP_PACKET_QUEUE + PACKET_QUEUE) {
+            session.send(&[id as u8]).await.unwrap();
+        }
+    }
+
+    fn udp_v4_packet(packet: &Bytes) -> UdpPacket<&[u8]> {
+        let ip = Ipv4Packet::new_checked(packet.as_ref()).unwrap();
+        UdpPacket::new_checked(ip.payload()).unwrap()
+    }
+
+    #[tokio::test]
+    async fn udp_send_waits_for_space_in_order_without_blocking_other_flows() {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            let (stack, mut packets) =
+                Netstack::start(vec!["10.66.0.2".parse().unwrap()], 1280).unwrap();
+            let session = stack
+                .open_udp("192.0.2.10:5353".parse().unwrap())
+                .await
+                .unwrap();
+            fill_udp_send_queues(&session).await;
+
+            let mut first = Box::pin(session.send(b"x"));
+            let mut second = Box::pin(session.send(b"y"));
+            let other = async {
+                let session = stack
+                    .open_udp("192.0.2.20:5354".parse().unwrap())
+                    .await
+                    .unwrap();
+                session.send(b"other").await.unwrap();
+                session
+            };
+            // Opening and queuing on the other flow must work while the
+            // carrier and the first flow's own send queue are still full.
+            let _other = tokio::select! { biased;
+                result = &mut first => panic!("send completed at capacity: {result:?}"),
+                result = &mut second => panic!("later send completed at capacity: {result:?}"),
+                session = other => session,
+            };
+            let (first, second, ()) = tokio::join!(&mut first, &mut second, async {
+                let mut expected = (0..(IP_PACKET_QUEUE + PACKET_QUEUE))
+                    .map(|id| id as u8)
+                    .chain([b'x', b'y']);
+                let mut other_seen = false;
+                for _ in 0..IP_PACKET_QUEUE + PACKET_QUEUE + 3 {
+                    let packet = packets.outgoing.recv().await.unwrap();
+                    let udp = udp_v4_packet(&packet);
+                    match udp.dst_port() {
+                        5353 => assert_eq!(udp.payload(), &[expected.next().unwrap()]),
+                        5354 => {
+                            assert!(!other_seen);
+                            assert_eq!(udp.payload(), b"other");
+                            other_seen = true;
+                        }
+                        port => panic!("unexpected UDP destination {port}"),
+                    }
+                }
+                assert!(expected.next().is_none());
+                assert!(other_seen);
+            });
+            first.unwrap();
+            second.unwrap();
+            stack.shutdown().await;
+        })
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn udp_send_timeout_does_not_send_the_expired_datagram() {
+        let (stack, mut packets) =
+            Netstack::start(vec!["10.66.0.2".parse().unwrap()], 1280).unwrap();
+        let session = stack
+            .open_udp("192.0.2.10:5353".parse().unwrap())
+            .await
+            .unwrap();
+        fill_udp_send_queues(&session).await;
+        assert!(matches!(
+            session.send(&vec![0; session.max_payload() + 1]).await,
+            Err(Error::PacketTooLarge)
+        ));
+        assert!(matches!(
+            session.send(b"expired").await,
+            Err(Error::Timeout)
+        ));
+
+        tokio::time::timeout(Duration::from_secs(2), async {
+            let (send, ()) = tokio::join!(session.send(b"next"), async {
+                for id in 0..IP_PACKET_QUEUE + PACKET_QUEUE {
+                    let packet = packets.outgoing.recv().await.unwrap();
+                    assert_eq!(udp_v4_packet(&packet).payload(), &[id as u8]);
+                }
+                let packet = packets.outgoing.recv().await.unwrap();
+                assert_eq!(udp_v4_packet(&packet).payload(), b"next");
+            });
+            send.unwrap();
             stack.shutdown().await;
         })
         .await
