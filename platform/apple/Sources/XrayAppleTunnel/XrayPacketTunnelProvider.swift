@@ -1836,9 +1836,15 @@ open class XrayPacketTunnelProvider: NEPacketTunnelProvider {
         return scheme.caseInsensitiveCompare("tcp") == .orderedSame ||
             scheme.caseInsensitiveCompare("tcp+local") == .orderedSame ||
             scheme.caseInsensitiveCompare("tls") == .orderedSame ||
-            scheme.caseInsensitiveCompare("https") == .orderedSame ||
-            scheme.caseInsensitiveCompare("https+local") == .orderedSame ||
+            isDNSHTTP2Scheme(scheme) ||
             scheme.caseInsensitiveCompare("quic+local") == .orderedSame
+    }
+
+    private static func isDNSHTTP2Scheme(_ scheme: String) -> Bool {
+        scheme.caseInsensitiveCompare("https") == .orderedSame ||
+            scheme.caseInsensitiveCompare("https+local") == .orderedSame ||
+            scheme.caseInsensitiveCompare("h2c") == .orderedSame ||
+            scheme.caseInsensitiveCompare("h2c+local") == .orderedSame
     }
 
     private static func dnsTCPBootstrapUpstream(
@@ -1854,10 +1860,9 @@ open class XrayPacketTunnelProvider: NEPacketTunnelProvider {
             return nil
         }
         let scheme = String(server[..<schemeSeparator])
-        let isHTTPS = scheme.caseInsensitiveCompare("https") == .orderedSame ||
-            scheme.caseInsensitiveCompare("https+local") == .orderedSame
+        let isHTTP2 = isDNSHTTP2Scheme(scheme)
         let defaultPort: UInt16
-        if isHTTPS {
+        if isHTTP2 {
             defaultPort = 443
         } else if scheme.caseInsensitiveCompare("tls") == .orderedSame ||
                     scheme.caseInsensitiveCompare("quic+local") == .orderedSame {
@@ -1871,7 +1876,7 @@ open class XrayPacketTunnelProvider: NEPacketTunnelProvider {
         }
         let authorityStart = server.index(authorityPrefix, offsetBy: 2)
         let remainder = String(server[authorityStart...])
-        let authorityEnd = isHTTPS
+        let authorityEnd = isHTTP2
             ? (remainder.firstIndex(where: { "/?".contains($0) }) ?? remainder.endIndex)
             : remainder.endIndex
         let authority = String(remainder[..<authorityEnd])
@@ -1881,7 +1886,7 @@ open class XrayPacketTunnelProvider: NEPacketTunnelProvider {
         else {
             return nil
         }
-        if isHTTPS {
+        if isHTTP2 {
             guard !remainder.contains("#"),
                   pathAndQuery.isEmpty || pathAndQuery.hasPrefix("/") || pathAndQuery.hasPrefix("?"),
                   pathAndQuery.unicodeScalars.allSatisfy({ $0.value <= 0x7f }),

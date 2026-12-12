@@ -1,7 +1,7 @@
-//! Connections to encrypted DNS servers, kept between queries.
+//! Connections to HTTP/2 and QUIC DNS servers, kept between queries.
 //!
 //! One connection per server and route carries every query sent that way:
-//! parallel HTTP/2 streams for DNS over HTTPS, one bidirectional QUIC stream
+//! parallel HTTP/2 streams for HTTPS or h2c, one bidirectional QUIC stream
 //! per query for DNS over QUIC. The pool is a map behind one lock that is
 //! never held across an await; a per-key async lock lets one caller dial
 //! while the others wait for its connection.
@@ -17,7 +17,7 @@ use tokio::time::Instant;
 
 use crate::{NameServer, NetworkChanges};
 
-/// How long an unused DNS-over-HTTPS connection is kept: Xray-core's
+/// How long an unused HTTP/2 DNS connection is kept: Xray-core's
 /// `IdleConnTimeout` for its DoH client.
 pub(crate) const DNS_HTTPS_IDLE_TIMEOUT: Duration = Duration::from_secs(300);
 /// Xray-core's `ReadIdleTimeout` for its DoH client: a connection that read

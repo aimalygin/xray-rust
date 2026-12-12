@@ -210,13 +210,15 @@ fallback.
 and defaults to port 853. `https://host[:port][/path][?query]` adds
 certificate-verified HTTP/2 DoH over the routed carrier; `https+local://...`
 uses the provider-local protected socket instead. HTTPS defaults to port 443
-and path `/`.
+and path `/`. The equivalent `h2c://` and `h2c+local://` forms use the
+same defaults and routing rules, sending HTTP/2 without TLS. Use these only
+over a trusted path.
 `quic+local://host[:port]` uses a protected provider-local UDP socket with
 QUIC v1 and exact ALPN `doq`; it defaults to port 853 and is authority-only.
 
 Stream URL schemes are case-insensitive. TCP/TLS intentionally accept only an
 authority: IPv4, a domain, or bracketed IPv6, followed by an optional nonzero
-port. HTTPS additionally accepts an ASCII path/query but rejects userinfo,
+port. HTTPS and h2c also accept an ASCII path/query but reject userinfo,
 fragments, backslashes, unbracketed IPv6, whitespace/control characters, and
 malformed brackets before network settings are applied. In an
 object server, the URL's embedded/default port is authoritative. A sibling
