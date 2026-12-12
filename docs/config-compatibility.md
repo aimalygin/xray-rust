@@ -4664,7 +4664,9 @@ object's `address`, in any case) with the pools of root `fakeDns`:
   own, for routing and for dialing, never get a fake address: they skip the
   `fakedns` entries, which still shape their plan, so a name only a `fakedns`
   entry would answer finds nothing, as in Xray-core. Several entries are
-  each a server in their place, sharing one pool.
+  each a server in their place, sharing one pool. If a client's IP filters
+  reject the proposed address, the core tries the next client without
+  creating or renewing a mapping for the rejected answer.
 - With such entries, the TUN DNS anchor forwards as it does without fake
   addresses and fakes only what the plan fakes, over UDP and TCP; queries to
   another resolver's address on port 53 pass through as they do without

@@ -163,40 +163,6 @@ impl FakeDnsSplit {
         }
         selected
     }
-
-    /// A later domain match can narrow a plain first FakeDNS client's A
-    /// answers when the plan ends before falling back to that first client.
-    pub fn has_conditional_ipv4(&self) -> bool {
-        self.fakes.iter().any(|policy| {
-            !policy.domains.is_empty()
-                && (policy.query_strategy == DnsQueryStrategy::UseIpv6
-                    || policy.check_system_routes
-                    || !policy.expected_ips.is_empty() && !policy.expected_ips.is_soft()
-                    || !policy.unexpected_ips.is_empty() && !policy.unexpected_ips.is_soft())
-        })
-    }
-
-    /// For an imported plain first FakeDNS with no matching real clients,
-    /// real servers can only follow that first client in fallback. Only the
-    /// fake clients in this plan can supply an application's IPv4 address.
-    pub fn every_name_ipv4_clients(
-        &self,
-        domain: &str,
-        disable_fallback: bool,
-        disable_fallback_if_match: bool,
-    ) -> impl Iterator<Item = &FakeDnsPolicy> {
-        self.select(
-            &CompiledNameServerPolicies::default(),
-            domain,
-            disable_fallback,
-            disable_fallback_if_match,
-        )
-        .into_iter()
-        .filter_map(move |entry| match entry {
-            Entry::Fake(index) => self.fakes.get(index),
-            Entry::Real(_) => None,
-        })
-    }
 }
 
 /// A resolver over the configured servers that counts the `fakedns`
