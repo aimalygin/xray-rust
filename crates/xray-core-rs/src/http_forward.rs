@@ -24,8 +24,11 @@ use crate::dns::RuntimeDnsResolvers;
 use crate::outbound::{
     open_tcp_stream_with_resolvers_and_dialer, InboundSource, TcpSessionOutbound,
 };
-use crate::policy::EffectivePolicy;
+use crate::policy::{await_with_optional_timeout, EffectivePolicy};
 use crate::{ConnectionRegistry, OutboundRouter, RuntimeLogger};
+
+#[cfg(test)]
+mod response_error_tests;
 
 /// Xray's answer when a forwarded request gets no response, byte for byte.
 pub(crate) const HTTP_SERVICE_UNAVAILABLE: &[u8] =
@@ -121,7 +124,7 @@ pub(crate) async fn forward_plain_request(
                 .then(|| inbound.peer_addr().ok().map(InboundSource::tcp))
                 .flatten();
             let opened = tokio::select! {
-                result = tokio::time::timeout(
+                result = await_with_optional_timeout(
                     open_timeout,
                     open_tcp_stream_with_resolvers_and_dialer(
                         &outbound,
@@ -132,12 +135,12 @@ pub(crate) async fn forward_plain_request(
                         client.as_ref(),
                     ),
                 ) => match result {
-                    Ok(Ok(upstream)) => Some(upstream),
-                    Ok(Err(error)) => {
+                    Some(Ok(upstream)) => Some(upstream),
+                    Some(Err(error)) => {
                         context.router.report_open_error(selected.node, &error);
                         None
                     }
-                    Err(_) => {
+                    None => {
                         context.router.report_open_timeout(selected.node);
                         None
                     }
@@ -187,15 +190,17 @@ pub(crate) async fn forward_plain_request(
             }
             connection.mark_active();
             let reply = std::io::Cursor::new(blackhole.response_bytes().to_vec());
-            exchange(
-                inbound,
-                Discarding(reply),
-                request,
-                &forwarded,
-                context.policy.conn_idle,
-                &traffic,
-            )
-            .await
+            tokio::select! {
+                result = exchange(
+                    inbound,
+                    Discarding(reply),
+                    request,
+                    &forwarded,
+                    context.policy.conn_idle,
+                    &traffic,
+                ) => result,
+                () = wait_for_connection_close(&mut connection_close) => false,
+            }
         }
         TcpSessionOutbound::Dns(_) => {
             let _ = inbound.write_all(HTTP_SERVICE_UNAVAILABLE).await;
@@ -246,8 +251,8 @@ where
     };
     let download = async {
         let Ok(response) = read_http_response(&mut upstream_read, &request.method).await else {
-            let _ = client_write.write_all(HTTP_SERVICE_UNAVAILABLE).await;
-            return Err(std::io::ErrorKind::InvalidData.into());
+            client_write.write_all(HTTP_SERVICE_UNAVAILABLE).await?;
+            return Ok(false);
         };
         if let Some(informational) = &response.informational {
             client_write.write_all(informational).await?;
@@ -271,9 +276,13 @@ where
         client_write.flush().await?;
         std::io::Result::Ok(head.keeps_alive())
     };
-    let exchanged = async { tokio::join!(upload, download) };
+    let exchanged = async {
+        // A failed upload can still yield a response. A failed download ends
+        // the exchange, while a complete response still lets the upload finish.
+        tokio::try_join!(async { Ok(upload.await.is_ok()) }, download)
+    };
     tokio::select! {
-        (uploaded, downloaded) = exchanged => uploaded.is_ok() && downloaded.unwrap_or(false),
+        result = exchanged => matches!(result, Ok((true, true))),
         () = idle_timeout(&activity, idle) => false,
     }
 }
@@ -376,3 +385,6 @@ impl AsyncWrite for Discarding {
         Poll::Ready(Ok(()))
     }
 }
+
+#[cfg(test)]
+mod blackhole_close_tests;

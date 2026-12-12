@@ -224,6 +224,290 @@ async fn client_fin_bounds_an_idle_download_without_remote_eof() {
     .unwrap();
 }
 
+#[tokio::test]
+async fn remote_clean_fin_delivers_download_and_keeps_the_upload() {
+    timeout(Duration::from_secs(5), async {
+        let (mut core, mut client, mut peer) = blocked_upload().await;
+        // The server finishes its response while 8 KiB minus the first 32
+        // bytes is still uploading through the stalled duplex.
+        let server = tokio::spawn(async move {
+            peer.write_all(b"response after server FIN").await.unwrap();
+            peer.shutdown().await.unwrap();
+            let mut tail = Vec::new();
+            peer.read_to_end(&mut tail).await.unwrap();
+            tail
+        });
+        let mut received = Vec::new();
+        pump_tun_until_with_timeout(&mut client, core.tun(), Duration::from_secs(2), |client| {
+            received.extend(client.recv_available());
+            received.len() == b"response after server FIN".len()
+                && !client.may_recv()
+                && client.may_send()
+        })
+        .await;
+        assert_eq!(received, b"response after server FIN");
+        assert!(
+            client.may_send(),
+            "server FIN must leave the client able to upload"
+        );
+        let socket = client.sockets.get_mut::<smol_tcp::Socket>(client.tcp);
+        assert_eq!(socket.send_slice(b"after FIN").unwrap(), 9);
+        socket.close();
+        let tail = timeout(Duration::from_secs(3), async {
+            loop {
+                pump_tun_once(&mut client, core.tun()).await;
+                if server.is_finished() {
+                    break;
+                }
+            }
+            server.await.unwrap()
+        })
+        .await
+        .expect("upload must drain after the server FIN");
+        assert_eq!(tail.len(), 8192 - 32 + 9);
+        assert!(tail[..8192 - 32].iter().all(|&byte| byte == 0x51));
+        assert_eq!(&tail[8192 - 32..], b"after FIN");
+        timeout(Duration::from_secs(1), async {
+            while !core.connection_snapshot().connections.is_empty() {
+                pump_tun_once(&mut client, core.tun()).await;
+            }
+        })
+        .await
+        .expect("client FIN after the server FIN must remove the connection");
+        let stats = core.tun().stats().await;
+        assert!(stats.tcp_remote_closed_events >= 1);
+        assert_eq!(stats.tcp_remote_read_errors, 0);
+        assert_eq!(stats.tcp_pending_upload_bytes, 0);
+        core.stop().await.unwrap();
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn remote_clean_fin_ends_an_idle_upload_at_uplink_only() {
+    timeout(Duration::from_secs(5), async {
+        let (mut core, mut client, mut peer) = blocked_upload().await;
+        let server = tokio::spawn(async move {
+            peer.write_all(b"response after server FIN").await.unwrap();
+            peer.shutdown().await.unwrap();
+            // Leave the upload direction unread so the bridge stays blocked
+            // after the server FIN, the way an idle half-closed request does.
+            std::future::pending::<()>().await;
+            drop(peer);
+        });
+        let mut received = Vec::new();
+        pump_tun_until_with_timeout(&mut client, core.tun(), Duration::from_secs(2), |client| {
+            received.extend(client.recv_available());
+            received.len() == b"response after server FIN".len()
+                && !client.may_recv()
+                && client.may_send()
+        })
+        .await;
+        assert_eq!(received, b"response after server FIN");
+        timeout(Duration::from_secs(3), async {
+            while !core.connection_snapshot().connections.is_empty() {
+                pump_tun_once(&mut client, core.tun()).await;
+            }
+        })
+        .await
+        .expect("half-close must use uplinkOnly, not 300-second connIdle");
+        let stats = core.tun().stats().await;
+        assert!(stats.tcp_remote_closed_events >= 1);
+        assert_eq!(stats.tcp_remote_read_errors, 0);
+        server.abort();
+        core.stop().await.unwrap();
+    })
+    .await
+    .unwrap();
+}
+
+struct ReadFailSwitch {
+    failed: std::sync::atomic::AtomicBool,
+    waker: Mutex<Option<std::task::Waker>>,
+}
+
+impl ReadFailSwitch {
+    fn new() -> Self {
+        Self {
+            failed: std::sync::atomic::AtomicBool::new(false),
+            waker: Mutex::new(None),
+        }
+    }
+
+    fn trip(&self) {
+        self.failed.store(true, Ordering::Release);
+        if let Some(waker) = self.waker.lock().unwrap().take() {
+            waker.wake();
+        }
+    }
+
+    fn tripped(&self) -> bool {
+        self.failed.load(Ordering::Acquire)
+    }
+
+    fn register(&self, waker: &std::task::Waker) {
+        *self.waker.lock().unwrap() = Some(waker.clone());
+    }
+}
+
+struct FailingRemoteRead {
+    inner: tokio::io::DuplexStream,
+    fail: Arc<ReadFailSwitch>,
+}
+
+impl AsyncRead for FailingRemoteRead {
+    fn poll_read(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        let this = self.get_mut();
+        if this.fail.tripped() {
+            return Poll::Ready(Err(std::io::Error::new(
+                ErrorKind::ConnectionReset,
+                "remote read failed",
+            )));
+        }
+        this.fail.register(cx.waker());
+        if this.fail.tripped() {
+            return Poll::Ready(Err(std::io::Error::new(
+                ErrorKind::ConnectionReset,
+                "remote read failed",
+            )));
+        }
+        Pin::new(&mut this.inner).poll_read(cx, buf)
+    }
+}
+
+impl AsyncWrite for FailingRemoteRead {
+    fn poll_write(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<std::io::Result<usize>> {
+        Pin::new(&mut self.get_mut().inner).poll_write(cx, buf)
+    }
+
+    fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.get_mut().inner).poll_flush(cx)
+    }
+
+    fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.get_mut().inner).poll_shutdown(cx)
+    }
+}
+
+impl xray_transport::TransportStream for FailingRemoteRead {
+    fn poll_read_direct(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        output: &mut ReadBuf<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        AsyncRead::poll_read(self, cx, output)
+    }
+
+    fn poll_write_direct(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        input: &[u8],
+    ) -> Poll<std::io::Result<usize>> {
+        AsyncWrite::poll_write(self, cx, input)
+    }
+}
+
+struct FailingReadConnector(Mutex<Option<FailingRemoteRead>>);
+
+#[async_trait]
+impl xray_transport::ResolvedTcpConnector for FailingReadConnector {
+    async fn connect_resolved(
+        &self,
+        _: &Target,
+        _: &[SocketAddr],
+        _: Option<&xray_transport::HappyEyeballsConfig>,
+    ) -> Result<BoxedTransportStream, TransportError> {
+        Ok(Box::new(
+            self.0.lock().unwrap().take().expect("one test connection"),
+        ))
+    }
+}
+
+#[tokio::test]
+async fn remote_read_error_ends_the_flow_without_a_half_close() {
+    timeout(Duration::from_secs(5), async {
+        let fail = Arc::new(ReadFailSwitch::new());
+        let (stream, mut peer) = tokio::io::duplex(64 * 1024);
+        let dialer = TransportDialer::system()
+            .unwrap()
+            .with_resolved_tcp_connector(Arc::new(FailingReadConnector(Mutex::new(Some(
+                FailingRemoteRead {
+                    inner: stream,
+                    fail: Arc::clone(&fail),
+                },
+            )))));
+        let mut core = Core::with_transport_dialer_and_tun_options(
+            runtime_tun_config_with_freedom_outbound(),
+            Arc::new(dialer),
+            TunRuntimeOptions {
+                profile: TunRuntimeProfile::LowMemory,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        core.start().await.unwrap();
+        let mut client = TunTcpClient::new();
+        client.connect("198.51.100.7:443".parse().unwrap());
+        pump_tun_until(&mut client, core.tun(), TunTcpClient::may_send).await;
+        client.send_payload(b"hello-upload");
+        let mut hello = [0; 12];
+        let read = peer.read_exact(&mut hello);
+        tokio::pin!(read);
+        timeout(Duration::from_secs(1), async {
+            loop {
+                tokio::select! {
+                    result = &mut read => {
+                        result.unwrap();
+                        break;
+                    }
+                    _ = sleep(Duration::from_millis(5)) => {
+                        pump_tun_once(&mut client, core.tun()).await;
+                    }
+                }
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(&hello, b"hello-upload");
+        let closed_before = core.tun().stats().await.tcp_remote_closed_events;
+        // Keep draining successful uploads. A clean half-close would refresh
+        // uplinkOnly and leave the flow up; a read error must end it.
+        let drain = tokio::spawn(async move {
+            let mut buf = [0; 1024];
+            while peer.read(&mut buf).await.unwrap_or(0) != 0 {}
+        });
+        fail.trip();
+        timeout(Duration::from_millis(1500), async {
+            while !core.connection_snapshot().connections.is_empty() {
+                let _ = client
+                    .sockets
+                    .get_mut::<smol_tcp::Socket>(client.tcp)
+                    .send_slice(&[0x52; 64]);
+                pump_tun_once(&mut client, core.tun()).await;
+            }
+        })
+        .await
+        .expect("remote read error must end the flow without waiting for client FIN");
+        let stats = core.tun().stats().await;
+        assert_eq!(stats.tcp_remote_read_errors, 1);
+        assert_eq!(stats.tcp_remote_closed_events, closed_before);
+        assert_eq!(stats.tcp_pending_upload_bytes, 0);
+        drain.abort();
+        core.stop().await.unwrap();
+    })
+    .await
+    .unwrap();
+}
+
 const RAW_CLIENT: Ipv4Addr = Ipv4Addr::new(10, 10, 0, 3);
 const RAW_SERVER: Ipv4Addr = Ipv4Addr::new(198, 51, 100, 7);
 const RAW_CLIENT_PORT: u16 = 49_300;
