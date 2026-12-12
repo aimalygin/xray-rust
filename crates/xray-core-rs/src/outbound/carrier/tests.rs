@@ -623,6 +623,112 @@ async fn a_proxy_server_resolves_with_its_domain_strategy() {
     );
 }
 
+#[tokio::test]
+async fn xdrive_storage_resolves_its_fronting_address_with_domain_strategy() {
+    use tokio::io::{AsyncBufReadExt, BufReader};
+    use tokio::net::TcpListener;
+    use xray_transport::{DnsLookup, DnsQueryStrategy};
+
+    struct StorageNames {
+        address: SocketAddr,
+        queries: Mutex<Vec<DnsQueryStrategy>>,
+    }
+
+    #[async_trait]
+    impl DnsResolver for StorageNames {
+        async fn resolve(&self, domain: &str, port: u16) -> Result<SocketAddr, TransportError> {
+            panic!("unexpected unrestricted lookup of {domain}:{port}");
+        }
+
+        async fn resolve_all_with_strategy(
+            &self,
+            domain: &str,
+            port: u16,
+            strategy: DnsQueryStrategy,
+        ) -> Result<DnsLookup, TransportError> {
+            assert_eq!(domain, "front.example");
+            assert_eq!(port, self.address.port());
+            self.queries.lock().unwrap().push(strategy);
+            match strategy {
+                DnsQueryStrategy::UseIpv6 => Ok(DnsLookup::new([], None)),
+                DnsQueryStrategy::UseIpv4 => Ok(DnsLookup::single(self.address, None)),
+                DnsQueryStrategy::UseIp => panic!("unexpected dual-stack lookup"),
+            }
+        }
+    }
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let resolver = Arc::new(StorageNames {
+        address: listener.local_addr().unwrap(),
+        queries: Mutex::default(),
+    });
+    let config = json!({"outbounds": [{"protocol": "vless",
+        "settings": {"address": "outer.example", "port": 443,
+            "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+            "encryption": "mlkem768x25519plus.native.0rtt.XKbaq1BuzJKKKPxZbwgRpn-gYQbnhrYketgezASCL1I"},
+        "mux": {"enabled": true},
+        "streamSettings": {
+            "network": "xdrive",
+            "address": "front.example",
+            "port": resolver.address.port(),
+            "sockopt": {"domainStrategy": "ForceIPv6v4"},
+            "xdriveSettings": {"service": "s3", "remoteFolder": "folder",
+                "secrets": ["AKID", "secret"], "s3": {
+                    "endpoint": "http://storage.example", "bucket": "bucket", "pathStyle": true}}
+        }
+    }]});
+    let config = xray_config::parse_xray_json(&config.to_string())
+        .unwrap()
+        .config;
+    let outbound = super::super::build_vless_tcp_outbound(&config.outbounds[0]).unwrap();
+    let dialer = TransportDialer::system()
+        .unwrap()
+        .with_realm_resolver(resolver.clone());
+    let carrier = &outbound.payload.carrier;
+    let candidates = carrier
+        .resolve_server(resolver.as_ref(), &dialer)
+        .await
+        .unwrap();
+    assert!(candidates.is_empty());
+
+    let serve = async {
+        let (socket, _) = listener.accept().await.unwrap();
+        let mut socket = BufReader::new(socket);
+        let mut line = String::new();
+        socket.read_line(&mut line).await.unwrap();
+        assert!(line.starts_with("PUT /bucket/folder/"), "{line}");
+        let mut host = None;
+        loop {
+            line.clear();
+            assert_ne!(socket.read_line(&mut line).await.unwrap(), 0);
+            if line == "\r\n" {
+                break;
+            }
+            if let Some((name, value)) = line.split_once(':') {
+                if name.eq_ignore_ascii_case("host") {
+                    host = Some(value.trim().to_owned());
+                }
+            }
+        }
+        assert_eq!(host.as_deref(), Some("storage.example"));
+        socket
+            .get_mut()
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
+            .await
+            .unwrap();
+    };
+    let (stream, ()) = tokio::time::timeout(Duration::from_secs(5), async {
+        tokio::join!(carrier.open(&candidates, &[], &dialer), serve)
+    })
+    .await
+    .unwrap();
+    drop(stream.unwrap());
+    assert_eq!(
+        *resolver.queries.lock().unwrap(),
+        [DnsQueryStrategy::UseIpv6, DnsQueryStrategy::UseIpv4],
+    );
+}
+
 #[test]
 fn an_http_header_wraps_the_raw_carrier_and_keeps_vision_off_it() {
     let header = json!({"header": {"type": "http", "request": {"path": ["/v"]}}});

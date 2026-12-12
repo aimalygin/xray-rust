@@ -70,7 +70,7 @@ use stream::XdriveStream;
 use template::{StorageTemplate, TemplateShared, TemplateStorage};
 
 use crate::stream::XhttpXmuxPolicy;
-use crate::{BoxedTransportStream, TlsClientConfig, TransportDialer, TransportError};
+use crate::{BoxedTransportStream, DnsResolver, TlsClientConfig, TransportDialer, TransportError};
 
 /// How an XDRIVE outbound reaches an HTTP storage, as Xray-core's
 /// `newServiceClient` reads the stream.
@@ -249,9 +249,16 @@ pub fn keep_alive_for(h_keep_alive_period_secs: i64) -> Option<Duration> {
     }
 }
 
-fn service_dialer(dialer: &TransportDialer, http: &XdriveHttpConfig) -> ServiceDialer {
+fn service_dialer(
+    dialer: &TransportDialer,
+    http: &XdriveHttpConfig,
+    resolver: Option<&Arc<dyn DnsResolver>>,
+) -> ServiceDialer {
     ServiceDialer {
         dialer: dialer.clone(),
+        resolver: resolver
+            .cloned()
+            .unwrap_or_else(|| dialer.service_resolver()),
         tls: http.tls.clone(),
         fronting: http.fronting.clone(),
         keep_alive: http.keep_alive,
@@ -313,6 +320,25 @@ impl XdriveTransport {
         &self,
         dialer: &TransportDialer,
     ) -> Result<BoxedTransportStream, TransportError> {
+        self.open(dialer, None).await
+    }
+
+    /// Opens a session with a resolver for storage URLs and fronting
+    /// addresses. The first dial that builds the storage supplies its
+    /// resolver for later requests as well.
+    pub async fn open_stream_with_resolver(
+        &self,
+        dialer: &TransportDialer,
+        resolver: Arc<dyn DnsResolver>,
+    ) -> Result<BoxedTransportStream, TransportError> {
+        self.open(dialer, Some(resolver)).await
+    }
+
+    async fn open(
+        &self,
+        dialer: &TransportDialer,
+        resolver: Option<Arc<dyn DnsResolver>>,
+    ) -> Result<BoxedTransportStream, TransportError> {
         let spare = self.spares.as_ref().and_then(|spares| spares.take());
         let (storage, slots, session, ring) = match spare {
             Some(spare) => (
@@ -322,7 +348,8 @@ impl XdriveTransport {
                 Some(spare.ring),
             ),
             None => {
-                let (storage, slots) = open_storage(&self.backend, dialer).await?;
+                let (storage, slots) =
+                    open_storage(&self.backend, dialer, resolver.as_ref()).await?;
                 (storage, slots, names::new_session_id(), None)
             }
         };
@@ -345,8 +372,11 @@ impl XdriveTransport {
                 spares.warm(Arc::new(move || {
                     let backend = Arc::clone(&backend);
                     let dialer = dialer.clone();
+                    let resolver = resolver.clone();
                     Box::pin(async move {
-                        let (storage, slots) = open_storage(&backend, &dialer).await.ok()?;
+                        let (storage, slots) = open_storage(&backend, &dialer, resolver.as_ref())
+                            .await
+                            .ok()?;
                         Some((storage, slots?))
                     })
                 }));
@@ -413,6 +443,7 @@ async fn announce(
 async fn open_storage(
     backend: &Backend,
     dialer: &TransportDialer,
+    resolver: Option<&Arc<dyn DnsResolver>>,
 ) -> Result<(Arc<dyn Storage>, Option<Arc<dyn SlotStore>>), TransportError> {
     {
         let storage: Arc<dyn Storage> = match backend {
@@ -428,7 +459,7 @@ async fn open_storage(
                 let shared = built
                     .get_or_init(|| {
                         let connections = HttpShared::new(
-                            service_dialer(dialer, http),
+                            service_dialer(dialer, http, resolver),
                             http.xmux,
                             drive::MAX_INFLIGHT,
                         );
@@ -450,7 +481,7 @@ async fn open_storage(
                     .map_err(|error| TransportError::Xdrive(error.clone()))?;
                 let connections = built.get_or_init(|| {
                     Arc::new(HttpShared::new(
-                        service_dialer(dialer, http),
+                        service_dialer(dialer, http, resolver),
                         http.xmux,
                         s3::MAX_INFLIGHT,
                     ))
@@ -468,7 +499,7 @@ async fn open_storage(
                     .map_err(|error| TransportError::Xdrive(error.clone()))?;
                 let shared = built.get_or_init(|| {
                     let connections = HttpShared::new(
-                        service_dialer(dialer, http),
+                        service_dialer(dialer, http, resolver),
                         http.xmux,
                         template.concurrency,
                     );

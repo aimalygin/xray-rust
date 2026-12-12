@@ -264,10 +264,7 @@ async fn serve_udp(
                 let Ok(reply)=reply_socket(destination,mark) else {continue;};
                 let (sender,receiver)=mpsc::channel(UDP_FLOW_QUEUE);
                 if sender.try_send(Bytes::copy_from_slice(&buffer[..len])).is_err(){continue;}
-                let ctx=SocksUdpFlowContext {reply:UdpReply::Transparent(reply),client_addr:client,local_addr:None,user:None,
-                    inbound_tag:context.inbound_tag.clone(),config:context.config.clone(),outbound_router:context.router.clone(),
-                    dns_resolvers:context.dns.clone(),transport_dialer:context.dialer.clone(),sniffing:context.sniffing.clone(),
-                    runtime_logger:context.logger.clone(),connection_registry:context.registry.clone()};
+                let ctx=udp_flow_context(&context,addr,client,reply);
                 let close=shutdown.clone();let completed_key=key.clone();
                 let abort_handle=tasks.spawn(async move {
                     bridge_socks_udp_flow(target,ctx,receiver,close,permits.pending_open).await;
@@ -279,6 +276,28 @@ async fn serve_udp(
     }
     tasks.abort_all();
     while tasks.join_next().await.is_some() {}
+}
+
+fn udp_flow_context(
+    context: &Context,
+    listener_addr: SocketAddr,
+    client_addr: SocketAddr,
+    reply: Arc<UdpSocket>,
+) -> SocksUdpFlowContext {
+    SocksUdpFlowContext {
+        reply: UdpReply::Transparent(reply),
+        client_addr,
+        local_addr: Some(listener_addr),
+        user: None,
+        inbound_tag: context.inbound_tag.clone(),
+        config: Arc::clone(&context.config),
+        outbound_router: Arc::clone(&context.router),
+        dns_resolvers: context.dns.clone(),
+        transport_dialer: Arc::clone(&context.dialer),
+        sniffing: context.sniffing.clone(),
+        runtime_logger: context.logger.clone(),
+        connection_registry: Arc::clone(&context.registry),
+    }
 }
 
 async fn receive(
@@ -425,6 +444,72 @@ fn decode_address(address: *const libc::sockaddr, len: usize) -> io::Result<Sock
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn udp_routing_uses_bound_listener_address() {
+        for (bind, reply_bind, original_ip) in [
+            ("127.0.0.1:0", "127.0.0.1:0", "192.0.2.1"),
+            ("0.0.0.0:0", "127.0.0.1:0", "192.0.2.1"),
+            ("[::]:0", "[::1]:0", "2001:db8::1"),
+        ] {
+            // Use ordinary sockets to exercise flow routing without IP_TRANSPARENT.
+            let listener = UdpSocket::bind(bind).await.unwrap();
+            let local = listener.local_addr().unwrap();
+            let reply = Arc::new(UdpSocket::bind(reply_bind).await.unwrap());
+            let original_port = if local.port() == 53 { 54 } else { 53 };
+            let original = SocketAddr::new(original_ip.parse().unwrap(), original_port);
+            let config = serde_json::json!({
+                "outbounds": [
+                    {"tag": "fallback", "protocol": "blackhole"},
+                    {"tag": "original-as-local", "protocol": "blackhole"},
+                    {"tag": "listener", "protocol": "blackhole"}
+                ],
+                "routing": {"rules": [
+                    {"localIP": [original_ip], "outboundTag": "original-as-local"},
+                    {"localPort": original_port, "outboundTag": "original-as-local"},
+                    {"localIP": [local.ip().to_string()], "localPort": local.port(),
+                     "ip": [original_ip], "port": original_port, "outboundTag": "listener"}
+                ]}
+            });
+            let parsed = xray_config::parse_xray_json(&config.to_string()).unwrap();
+            let core = crate::Core::new(parsed.config).unwrap();
+            let context = Context {
+                inbound_tag: Some("transparent".into()),
+                config: Arc::clone(&core.config),
+                router: Arc::clone(&core.outbound_router),
+                dns: core.runtime_dns_resolvers(&core.config, &core.outbound_router, false),
+                dialer: Arc::clone(&core.transport_dialer),
+                sniffing: None,
+                policy: EffectivePolicy::default(),
+                logger: core.runtime_logger.clone(),
+                registry: Arc::clone(&core.connection_registry),
+            };
+            let client = SocketAddr::new(reply.local_addr().unwrap().ip(), 12345);
+            let flow = udp_flow_context(&context, local, client, reply);
+            let (sender, receiver) = mpsc::channel(1);
+            sender.try_send(Bytes::from_static(b"packet")).unwrap();
+            drop(sender);
+            let (_shutdown, shutdown) = watch::channel(false);
+            let permit = Arc::new(Semaphore::new(1)).try_acquire_owned().unwrap();
+            bridge_socks_udp_flow(
+                target(original, Network::Udp),
+                flow,
+                receiver,
+                shutdown,
+                permit,
+            )
+            .await;
+
+            let accounting = core.outbound_accounting_snapshot();
+            assert_eq!(accounting.outbounds.len(), 1, "listener {local}");
+            assert_eq!(
+                accounting.outbounds[0].outbound_tag.as_deref(),
+                Some("listener"),
+                "listener {local}"
+            );
+        }
+    }
+
     #[tokio::test]
     async fn original_destination_ancillary_data_and_truncation() {
         for bind in ["127.0.0.1:0", "[::1]:0"] {

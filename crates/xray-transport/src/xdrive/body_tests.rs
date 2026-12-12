@@ -239,6 +239,7 @@ async fn http1_stops_a_long_gzip_body_at_the_limit_and_drops_the_connection() {
     let server = long_http1(member(&noise()).await).await;
     let dialer = ServiceDialer {
         dialer: TransportDialer::system().unwrap(),
+        resolver: Arc::new(crate::SystemDnsResolver),
         tls: TlsClientConfig {
             server_name: String::new(),
             allow_insecure: false,
@@ -433,6 +434,7 @@ async fn http3_stops_a_long_gzip_body_at_the_limit_and_stops_the_stream() {
     let (addr, pin, server) = long_http3(member(&noise()).await).await;
     let dialer = ServiceDialer {
         dialer: TransportDialer::system().unwrap(),
+        resolver: Arc::new(crate::SystemDnsResolver),
         tls: TlsClientConfig {
             server_name: "storage.test".to_owned(),
             allow_insecure: false,
