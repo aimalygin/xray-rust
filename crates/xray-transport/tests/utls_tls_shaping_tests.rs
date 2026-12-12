@@ -5,16 +5,20 @@ mod utls_tls_shaping_tests {
     use std::collections::{BTreeMap, BTreeSet, HashSet};
     use std::net::{Ipv4Addr, SocketAddr};
     use std::sync::Arc;
+    use std::time::Duration;
 
     use rcgen::{generate_simple_self_signed, CertifiedKey};
     use rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
     use rustls::ProtocolVersion;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
+    use tokio::task::JoinHandle;
     use tokio_rustls::TlsAcceptor;
     use xray_routing::{Network, Target, TargetAddr};
+    use xray_transport::stream::{HttpUpgradeConfig, TransportLayer, WebSocketConfig};
     use xray_transport::{
-        plain_tls_client_hello_bytes, TlsClientConfig, TlsConnector, TransportError,
+        plain_tls_client_hello_bytes, ConnectorConfig, TlsClientConfig, TlsConnector,
+        TransportDialer, TransportError,
     };
 
     use crate::client_hello_draws::{self, shuffles};
@@ -1345,10 +1349,9 @@ mod utls_tls_shaping_tests {
         );
     }
 
-    /// Dials `connector` at a throwaway loopback listener and hands back the
-    /// first TLS record that listener saw. It never replies, so the handshake
-    /// dies right after -- by then the bytes under test are already on the wire.
-    async fn recorded_client_hello(connector: &TlsConnector, config: &TlsClientConfig) -> Vec<u8> {
+    /// Captures the first TLS record sent to a loopback listener and closes
+    /// the connection before the handshake completes.
+    async fn client_hello_recorder() -> (SocketAddr, JoinHandle<Vec<u8>>) {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
             .await
             .expect("loopback listener must bind");
@@ -1374,9 +1377,11 @@ mod utls_tls_shaping_tests {
                 .expect("the whole record must arrive");
             record
         });
+        (addr, recorded)
+    }
 
-        // The handshake cannot complete against a listener that never speaks;
-        // which error it dies with is not what this is about.
+    async fn recorded_client_hello(connector: &TlsConnector, config: &TlsClientConfig) -> Vec<u8> {
+        let (addr, recorded) = client_hello_recorder().await;
         let _ = connector
             .connect(
                 &Target::new(TargetAddr::Ip(addr.ip()), addr.port(), Network::Tcp),
@@ -1387,10 +1392,52 @@ mod utls_tls_shaping_tests {
         recorded.await.expect("the recording task must finish")
     }
 
-    /// Every other test in this file inspects a hello synthesized without a
-    /// socket. This one inspects the bytes a real dial puts on the wire, so a
-    /// change to the connect path cannot silently unshape live handshakes while
-    /// the synthesized tests stay green.
+    #[tokio::test]
+    async fn upgrade_dials_offer_the_explicit_alpn_pair() {
+        let pair = ["h2", "http/1.1"];
+        let raw_hello = plain_tls_client_hello_bytes(&config("android", &pair))
+            .expect("Android ClientHello must be produced");
+        assert_eq!(alpn_protocols(&raw_hello), None);
+
+        let dialer = TransportDialer::system().expect("TLS dialer must be available");
+        let transports = [
+            TransportLayer::WebSocket(WebSocketConfig {
+                path: "/".to_owned(),
+                host: "example.com".to_owned(),
+                headers: Vec::new(),
+                early_data_bytes: 0,
+                heartbeat_period_secs: 0,
+            }),
+            TransportLayer::HttpUpgrade(HttpUpgradeConfig {
+                path: "/".to_owned(),
+                host: "example.com".to_owned(),
+                headers: Vec::new(),
+            }),
+        ];
+        let cases: [(&[&str], &[&str]); 2] = [(&pair, &pair), (&[], &["http/1.1"])];
+        for transport in transports {
+            for (configured, expected) in cases {
+                let hello = tokio::time::timeout(Duration::from_secs(5), async {
+                    let (addr, recorded) = client_hello_recorder().await;
+                    let target = Target::new(TargetAddr::Ip(addr.ip()), addr.port(), Network::Tcp);
+                    let connector = ConnectorConfig::Tls(config("android", configured));
+                    let _ = dialer
+                        .connect_stream(&connector, &transport, &target, &[addr], None)
+                        .await;
+                    recorded.await.expect("the recording task must finish")
+                })
+                .await
+                .expect("the dial must send a ClientHello");
+                assert_eq!(
+                    alpn_protocols(&hello),
+                    alpn(expected),
+                    "{transport:?} with ALPN {configured:?}"
+                );
+            }
+        }
+    }
+
+    /// Checks the ClientHello shape on the wire through the TLS config cache.
     #[tokio::test]
     async fn dialed_connections_send_the_shaped_hello() {
         // `system()` plus `allow_insecure: true` is the only combination that
