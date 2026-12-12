@@ -4,6 +4,7 @@
 use std::io;
 use std::net::IpAddr;
 use std::sync::Mutex;
+use xray_wireguard::UdpSendOutcome;
 
 use tokio::net::UdpSocket;
 use xray_transport::TransportDialer;
@@ -124,7 +125,7 @@ impl HopDatagrams {
     /// A hop that rides a stream is called directly. A Shadowsocks or SOCKS
     /// hop may itself go through a hop, so its call is boxed: the futures
     /// would otherwise contain themselves.
-    pub(super) async fn send(&self, datagram: &[u8]) -> Result<(), CoreError> {
+    pub(super) async fn send(&self, datagram: &[u8]) -> Result<UdpSendOutcome, CoreError> {
         let server = &self.server;
         match &self.session {
             datagram::Session::VlessMux(hop) => hop.send(server, datagram).await,
@@ -132,8 +133,9 @@ impl HopDatagrams {
             datagram::Session::VlessUdp(hop) => hop.send(datagram).await,
             datagram::Session::Trojan(hop) => hop.send(server, datagram).await,
             datagram::Session::Vmess(hop) => hop.send(server, datagram).await,
-            hop => Box::pin(hop.send(server, datagram)).await,
-        }
+            hop => return Box::pin(hop.send(server, datagram)).await,
+        }?;
+        Ok(UdpSendOutcome::Accepted)
     }
 
     /// Decode one datagram if it could have come from the server. A domain's

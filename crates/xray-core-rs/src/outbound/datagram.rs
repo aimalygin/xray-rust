@@ -1,6 +1,7 @@
 //! Shared bounded datagram relay for connection-oriented UDP outbounds.
 use super::*;
 use xray_transport::hysteria::{HysteriaError, HysteriaUdpSession};
+use xray_wireguard::UdpSendOutcome;
 
 pub(crate) enum Session {
     /// Only a pooled XUDP child: VLESS native UDP keeps its own relay.
@@ -176,30 +177,35 @@ impl Session {
             }
         }
     }
-    pub(crate) async fn send(&self, target: &Target, payload: &[u8]) -> Result<(), CoreError> {
+    pub(crate) async fn send(
+        &self,
+        target: &Target,
+        payload: &[u8],
+    ) -> Result<UdpSendOutcome, CoreError> {
         match self {
             Self::VlessMux(session) => session.send(target, payload).await,
             Self::VlessXudp(session) => session.send(target, payload).await,
             Self::VlessUdp(session) => session.send(payload).await,
             Self::Trojan(session) => session.send(target, payload).await,
-            Self::Socks(session) => session.send(target, payload).await,
+            Self::Socks(session) => return session.send(target, payload).await,
             Self::Vmess(session) => session.send(target, payload).await,
-            Self::Shadowsocks2022(session) => session.send(target, payload).await,
+            Self::Shadowsocks2022(session) => return session.send(target, payload).await,
             Self::Hysteria(session) => Ok(session.send(target, payload).await?),
             Self::Wireguard { session, requested } => {
                 if target != requested {
                     return Err(xray_wireguard::Error::NoRoute.into());
                 }
-                Ok(session.send(payload).await?)
+                return Ok(session.send_with_outcome(payload).await?);
             }
             // A connected socket in the stack, as Xray's `tnet.Dial("udp")`.
             Self::Masque { session, requested } => {
                 if target != requested {
                     return Err(xray_wireguard::Error::NoRoute.into());
                 }
-                session.send(payload).await
+                return session.send(payload).await;
             }
-        }
+        }?;
+        Ok(UdpSendOutcome::Accepted)
     }
     pub(crate) async fn recv(&self) -> Result<Datagram, CoreError> {
         match self {
@@ -355,16 +361,23 @@ where
             oversize(joined, payload.clone(), max_payload).await;
             return Ok(());
         }
-        session.send(to, payload).await.inspect_err(|_| {
-            if let Some(tun) = tun {
-                tun.record_udp_remote_write_error();
+        let outcome = session.send(to, payload).await;
+        match &outcome {
+            Ok(UdpSendOutcome::Accepted) => {
+                if let Some(tun) = tun {
+                    tun.record_udp_remote_written(payload.len());
+                }
+                traffic.record_uplink(payload.len() as u64);
             }
-        })?;
-        if let Some(tun) = tun {
-            tun.record_udp_remote_written(payload.len());
+            Ok(UdpSendOutcome::DroppedFull) | Err(_) => {
+                if let Some(tun) = tun {
+                    tun.record_udp_remote_write_error();
+                }
+            }
         }
-        traffic.record_uplink(payload.len() as u64);
-        Ok(())
+        // A full tunnel queue costs one datagram. Only a transport
+        // failure ends the relay.
+        outcome.map(|_| ())
     };
     // A destination can already have joined before its first tagged packet
     // reaches this loop. An empty XUDP frame would close the entire session.
@@ -486,6 +499,75 @@ mod tests {
             ))),
             peer,
         )
+    }
+
+    #[tokio::test]
+    async fn tunnel_queue_drops_skip_udp_relay_upload_accounting() {
+        use std::sync::atomic::Ordering;
+        use xray_tun::{TunConfig, TunEndpoint};
+        use xray_wireguard::{Netstack, UdpSendOutcome};
+
+        tokio::time::timeout(Duration::from_secs(3), async {
+            let (stack, mut packets) =
+                Netstack::start(vec!["10.66.0.2".parse().unwrap()], 1280).unwrap();
+            let remote: SocketAddr = "192.0.2.10:5353".parse().unwrap();
+            let socket = stack.open_udp(remote).await.unwrap();
+            let mut queued = 0;
+            while socket.send_with_outcome(b"x").await.unwrap() == UdpSendOutcome::Accepted {
+                queued += 1;
+            }
+
+            let target = Target::new(TargetAddr::Ip(remote.ip()), remote.port(), Network::Udp);
+            let session = Session::Wireguard {
+                session: socket,
+                requested: target.clone(),
+            };
+            let tun = TunEndpoint::new(TunConfig {
+                mtu: 1500,
+                queue_depth: 8,
+            });
+            let traffic = ConnectionTraffic::default();
+            let relay = async |first: Bytes, input: UdpIngress, endpoint: Option<&TunEndpoint>| {
+                relay_udp(
+                    &session,
+                    &target,
+                    input,
+                    first,
+                    &traffic,
+                    Duration::from_secs(2),
+                    endpoint,
+                    false,
+                    |_, _, _| async {},
+                    |_, _, _| async { Ok(()) },
+                )
+                .await
+                .unwrap();
+            };
+
+            relay(
+                Bytes::from_static(b"first"),
+                ingress([Ingress::Own(Bytes::from_static(b"second"))]),
+                Some(&tun),
+            )
+            .await;
+            relay(Bytes::from_static(b"socks"), ingress([]), None).await;
+            let stats = tun.stats().await;
+            assert_eq!(stats.udp_remote_write_errors, 2);
+            assert_eq!(stats.udp_remote_written_bytes, 0);
+            assert_eq!(traffic.uplink_bytes.load(Ordering::Relaxed), 0);
+
+            for _ in 0..queued {
+                packets.outgoing.recv().await.unwrap();
+            }
+            relay(Bytes::from_static(b"ok"), ingress([]), Some(&tun)).await;
+            let stats = tun.stats().await;
+            assert_eq!(stats.udp_remote_write_errors, 2);
+            assert_eq!(stats.udp_remote_written_bytes, 2);
+            assert_eq!(traffic.uplink_bytes.load(Ordering::Relaxed), 2);
+            stack.shutdown().await;
+        })
+        .await
+        .unwrap();
     }
 
     #[tokio::test]

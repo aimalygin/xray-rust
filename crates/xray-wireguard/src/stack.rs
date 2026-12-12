@@ -1,5 +1,7 @@
 use crate::bridge::Bridge;
-use crate::client::{Command, Error, Flow, Stop, IP_PACKET_QUEUE, OPEN_TIMEOUT, PACKET_QUEUE};
+use crate::client::{
+    Command, Error, Flow, Stop, UdpSendOutcome, IP_PACKET_QUEUE, OPEN_TIMEOUT, PACKET_QUEUE,
+};
 use crate::ring::RingMemory;
 use bytes::{Bytes, BytesMut};
 use gotatun::packet::{Ip, Packet};
@@ -895,7 +897,8 @@ impl<P: IpPacket> Stack<P> {
                     Some(Entry::Udp(flow)) if !flow.flow.closed.load(Ordering::Acquire) => {
                         let socket = self.sockets.get_mut::<udp::Socket>(flow.handle);
                         match socket.send_slice(&payload, flow.remote) {
-                            Ok(()) | Err(udp::SendError::BufferFull) => Ok(()),
+                            Ok(()) => Ok(UdpSendOutcome::Accepted),
+                            Err(udp::SendError::BufferFull) => Ok(UdpSendOutcome::DroppedFull),
                             Err(_) => Err(Error::NoRoute),
                         }
                     }
