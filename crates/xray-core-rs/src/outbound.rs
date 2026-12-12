@@ -3148,10 +3148,9 @@ impl OutboundSelectionOverlay {
         } else {
             let mut count = 0usize;
             for baseline in &settings.baselines {
-                let baseline_ms = baseline.as_millis();
-                let threshold = baseline_ms
-                    .saturating_mul(baseline_ms)
-                    .saturating_mul(u128::from(COST_MILLIONTHS_ONE));
+                // One score unit is a millionth of a square millisecond (10^6 ns²).
+                // Round the threshold up so a score strictly below it stays eligible.
+                let threshold = baseline.as_nanos().saturating_pow(2).div_ceil(1_000_000);
                 while count < candidates.len() && candidates[count].0 < threshold {
                     count += 1;
                 }
@@ -8898,6 +8897,43 @@ mod tests {
             .select_tcp_outbound_for_session(None, &target)
             .unwrap();
         assert!(matches!(selected, TcpOutbound::Freedom(_)));
+    }
+
+    #[test]
+    fn least_load_fractional_baseline_compares_weighted_deviation_strictly() {
+        for (second_ms, cost_millionths, baseline_ns, expected_tag) in [
+            (12, 1_000_000, 1_000_000, "direct"),
+            (12, 1_000_000, 1_500_000, "proxy-a"),
+            (12, 2_250_000, 1_500_000, "direct"),
+            (12, 2_250_000, 1_500_001, "proxy-a"),
+            (10, 1_000_000, 1, "proxy-a"),
+        ] {
+            let settings = RoutingLeastLoadSettings {
+                baselines: vec![Duration::from_nanos(baseline_ns)],
+                costs: vec![xray_config::RoutingLeastLoadCost {
+                    tag_substring: "proxy-a".to_owned(),
+                    value_millionths: cost_millionths,
+                }],
+                ..Default::default()
+            };
+            let (router, proxy_a, _) = burst_selector_router(
+                RoutingBalancerStrategy::LeastLoad(settings),
+                2,
+                Duration::from_secs(60),
+            );
+            for delay_ms in [10, second_ms] {
+                router.selection().record_health_success(
+                    proxy_a,
+                    Duration::from_millis(delay_ms),
+                    1_000,
+                );
+            }
+            assert_eq!(
+                selected_tag(&router).as_deref(),
+                Some(expected_tag),
+                "second probe {second_ms} ms, cost {cost_millionths} millionths, baseline {baseline_ns} ns"
+            );
+        }
     }
 
     #[test]
