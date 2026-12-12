@@ -2,6 +2,8 @@
 //! Shadowsocks' native UDP and a SOCKS UDP association's relay. Unchained,
 //! a socket of its own; under `dialerProxy`, the hop's UDP to that server.
 use std::io;
+use std::net::IpAddr;
+use std::sync::Mutex;
 
 use tokio::net::UdpSocket;
 use xray_transport::TransportDialer;
@@ -72,7 +74,8 @@ impl DatagramHop {
             .hop
             .clone()
             .map_err(CachedOutboundError::into_core_error)?;
-        let (hop, chained) = Box::pin(hop.into_flow(resolver, &self.dialer, self.source)).await?;
+        let (hop, chained) =
+            Box::pin(hop.into_flow(server, resolver, &self.dialer, self.source)).await?;
         let dialer = chained.as_ref().unwrap_or(&self.dialer);
         let session = match &hop {
             // VLESS native UDP has no datagram session of its own elsewhere:
@@ -102,19 +105,19 @@ impl DatagramHop {
         Ok(HopDatagrams {
             session,
             server: server.clone(),
-            replies_from: std::sync::OnceLock::new(),
+            replies_from: Mutex::new(None),
         })
     }
 }
 
 /// The hop's UDP flow to the outer server. Replies are taken as a socket
-/// connected to that server takes them: from the server's address when it
-/// is an IP, else from the address the first reply came from, which the hop
-/// looked the name up to. A hop that reports no source reports the server.
+/// connected to that server takes them: from the server's port and IP when
+/// known, otherwise from the IP of the first decoded reply on that port.
+/// A hop that reports no source reports the server.
 pub(crate) struct HopDatagrams {
     session: datagram::Session,
     server: Target,
-    replies_from: std::sync::OnceLock<(std::net::IpAddr, u16)>,
+    replies_from: Mutex<Option<IpAddr>>,
 }
 
 impl HopDatagrams {
@@ -133,15 +136,46 @@ impl HopDatagrams {
         }
     }
 
-    /// The next datagram from the server, in the buffer the hop's session
-    /// hands out; replies from anyone else are dropped.
-    pub(super) async fn recv(&self) -> Result<Vec<u8>, CoreError> {
-        loop {
-            let datagram = self.recv_any().await?;
-            if self.is_the_servers(&datagram.source) {
-                return Ok(datagram.payload);
-            }
+    /// Decode one datagram if it could have come from the server. A domain's
+    /// IP is learned only when the protocol accepts the reply.
+    pub(super) async fn recv<T>(
+        &self,
+        decode: impl FnOnce(&[u8]) -> Option<T>,
+    ) -> Result<Option<T>, CoreError> {
+        let datagram = self.recv_any().await?;
+        let source = &datagram.source;
+        if source.port != self.server.port {
+            return Ok(None);
         }
+        let decode = || decode(&datagram.payload);
+        Ok(match (&self.server.addr, &source.addr) {
+            (RoutingTargetAddr::Ip(server), RoutingTargetAddr::Ip(source))
+                if server.to_canonical() == source.to_canonical() =>
+            {
+                decode()
+            }
+            // A hop that reports no source echoes the name it was given.
+            (RoutingTargetAddr::Domain(_), RoutingTargetAddr::Domain(_))
+                if source == &self.server =>
+            {
+                decode()
+            }
+            (RoutingTargetAddr::Domain(_), RoutingTargetAddr::Ip(source)) => {
+                let source = source.to_canonical();
+                // Keep source selection and decoding atomic so a competing
+                // reply cannot update the codec before its source is rejected.
+                let mut replies_from = self.replies_from.lock().unwrap_or_else(|p| p.into_inner());
+                if replies_from.is_some_and(|expected| expected != source) {
+                    return Ok(None);
+                }
+                let reply = decode();
+                if reply.is_some() {
+                    *replies_from = Some(source);
+                }
+                reply
+            }
+            _ => None,
+        })
     }
 
     async fn recv_any(&self) -> Result<datagram::Datagram, CoreError> {
@@ -153,24 +187,6 @@ impl HopDatagrams {
             datagram::Session::Vmess(hop) => hop.recv().await,
             hop => Box::pin(hop.recv()).await,
         }
-    }
-
-    /// Whether a reply from `source` is the server's.
-    fn is_the_servers(&self, source: &Target) -> bool {
-        let address = |target: &Target| match &target.addr {
-            RoutingTargetAddr::Ip(ip) => Some((ip.to_canonical(), target.port)),
-            RoutingTargetAddr::Domain(_) => None,
-        };
-        let expected = match address(&self.server) {
-            Some(server) => server,
-            // A hop that reports no source echoes the name it was given.
-            None if source == &self.server => return true,
-            None => match address(source) {
-                Some(first) => *self.replies_from.get_or_init(|| first),
-                None => return false,
-            },
-        };
-        address(source) == Some(expected)
     }
 
     /// The largest datagram the hop carries whole.
@@ -186,7 +202,7 @@ pub(crate) enum DatagramPath {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use tokio::io::AsyncWriteExt;
     use xray_routing::Network;
@@ -195,13 +211,13 @@ mod tests {
         Target::new(addr, port, Network::Udp)
     }
 
-    fn ip(last: u8, port: u16) -> Target {
+    pub(in super::super) fn ip(last: u8, port: u16) -> Target {
         target(RoutingTargetAddr::Ip([192, 0, 2, last].into()), port)
     }
 
     /// A Trojan hop's flow to `server`, and the far end that writes its
     /// replies, each with the source the hop server reports.
-    fn hop(server: Target) -> (HopDatagrams, tokio::io::DuplexStream) {
+    pub(in super::super) fn hop(server: Target) -> (HopDatagrams, tokio::io::DuplexStream) {
         let (near, far) = tokio::io::duplex(64 * 1024);
         let session = super::super::trojan::UdpSession::Native(
             super::super::trojan::NativeUdpSession::new(Box::new(near)),
@@ -210,13 +226,17 @@ mod tests {
             HopDatagrams {
                 session: datagram::Session::Trojan(session),
                 server,
-                replies_from: std::sync::OnceLock::new(),
+                replies_from: Mutex::new(None),
             },
             far,
         )
     }
 
-    async fn reply(far: &mut tokio::io::DuplexStream, source: Target, payload: &[u8]) {
+    pub(in super::super) async fn reply(
+        far: &mut tokio::io::DuplexStream,
+        source: Target,
+        payload: &[u8],
+    ) {
         let packet = xray_proxy::trojan::encode_udp_packet(&xray_proxy::trojan::UdpPacket {
             target: source,
             payload,
@@ -229,22 +249,34 @@ mod tests {
     #[tokio::test]
     async fn replies_to_an_ip_server_come_from_it_alone() {
         let (hop, mut far) = hop(ip(10, 1080));
+        let decode = |payload: &[u8]| Some(payload.to_vec());
         reply(&mut far, ip(66, 1080), b"injected").await;
         reply(&mut far, ip(10, 2000), b"other port").await;
         reply(&mut far, ip(10, 1080), b"relay").await;
-        assert_eq!(hop.recv().await.unwrap(), b"relay");
+        assert_eq!(hop.recv(decode).await.unwrap(), None);
+        assert_eq!(hop.recv(decode).await.unwrap(), None);
+        assert_eq!(hop.recv(decode).await.unwrap().unwrap(), b"relay");
     }
 
-    /// The server is a name the hop looks up: the first reply's address is
-    /// the server's from then on.
+    /// The first accepted IP reply on the server's port pins the address.
     #[tokio::test]
     async fn replies_to_a_named_server_are_pinned_to_the_first() {
         let named = target(RoutingTargetAddr::Domain("server.test".into()), 8388);
-        let (hop, mut far) = hop(named);
+        let (hop, mut far) = hop(named.clone());
+        let decode = |payload: &[u8]| Some(payload.to_vec());
+        reply(&mut far, ip(66, 2000), b"other port").await;
+        reply(&mut far, named, b"no reported IP").await;
         reply(&mut far, ip(10, 8388), b"first").await;
         reply(&mut far, ip(66, 8388), b"injected").await;
+        reply(&mut far, ip(10, 2000), b"other port").await;
         reply(&mut far, ip(10, 8388), b"second").await;
-        assert_eq!(hop.recv().await.unwrap(), b"first");
-        assert_eq!(hop.recv().await.unwrap(), b"second");
+        assert_eq!(hop.recv(decode).await.unwrap(), None);
+        assert!(hop.replies_from.lock().unwrap().is_none());
+        assert_eq!(hop.recv(decode).await.unwrap().unwrap(), b"no reported IP");
+        assert!(hop.replies_from.lock().unwrap().is_none());
+        assert_eq!(hop.recv(decode).await.unwrap().unwrap(), b"first");
+        assert_eq!(hop.recv(decode).await.unwrap(), None);
+        assert_eq!(hop.recv(decode).await.unwrap(), None);
+        assert_eq!(hop.recv(decode).await.unwrap().unwrap(), b"second");
     }
 }

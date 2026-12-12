@@ -205,6 +205,23 @@ pub fn encode_socks5_udp_request(
     Ok(datagram)
 }
 
+/// The length of the `RSV RSV FRAG | ATYP | DST.ADDR | DST.PORT` header
+/// [`encode_socks5_udp_request`] puts before the payload, and the same error
+/// for a target it refuses, without building the datagram: the length
+/// depends only on the kind of address (IPv4, IPv6 or a domain's length).
+pub fn socks5_udp_request_header_len(target: &Target) -> Result<usize, SocksClientError> {
+    if target.port == 0 {
+        return Err(SocksClientError::InvalidTargetPort);
+    }
+    let address = match &target.addr {
+        TargetAddr::Ip(ip) if ip.to_canonical().is_ipv4() => 1 + 4,
+        TargetAddr::Ip(_) => 1 + 16,
+        TargetAddr::Domain(domain) if valid_domain(domain) => 2 + domain.len(),
+        TargetAddr::Domain(_) => return Err(SocksClientError::InvalidTargetDomain),
+    };
+    Ok(3 + address + 2)
+}
+
 /// Parses one datagram received from `source`. Anything that is not a whole,
 /// unfragmented datagram from `relay` is reported as a [`SocksUdpDrop`] so the
 /// caller can discard it and keep the association.

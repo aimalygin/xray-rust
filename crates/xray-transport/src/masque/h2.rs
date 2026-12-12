@@ -13,7 +13,7 @@ use std::time::Duration;
 use bytes::Bytes;
 use http::{Method, Request};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
-use tokio::task::{AbortHandle, JoinHandle};
+use tokio::task::AbortHandle;
 use tokio::time::Instant;
 
 use super::capsule::IpPrefix;
@@ -88,7 +88,7 @@ where
     });
     let connection = driver.abort_handle();
     // Until the tunnel owns them, a dropped dial aborts the tasks too.
-    let mut tasks = Tasks(vec![driver]);
+    let mut tasks = super::DialTasks(vec![driver]);
     if let (Some(period), Some(ping_pong)) = (config.keep_alive, ping_pong) {
         tasks.0.push(tokio::spawn(keep_alive(
             ping_pong, last_frame, period, connection,
@@ -111,18 +111,6 @@ where
         },
     )
     .await
-}
-
-/// The connection's tasks while the dial runs: aborted when it fails or is
-/// dropped, as a Happy Eyeballs loser or a cancelled flow drops it.
-struct Tasks(Vec<JoinHandle<()>>);
-
-impl Drop for Tasks {
-    fn drop(&mut self) {
-        for task in &self.0 {
-            task.abort();
-        }
-    }
 }
 
 /// Xray's `HTTP2ClientConn.Dial` on its client: after the server's first
@@ -148,25 +136,17 @@ async fn open(
     let mut builder = Request::builder().method(Method::CONNECT);
     // Cloudflare's tunnel is a plain CONNECT to the authority with a port,
     // named by its header instead of `:protocol`, without Capsule-Protocol.
-    let fields = if warp {
+    if warp {
         builder = builder.uri(warp_authority(&authority));
-        h2_request_fields(
-            &config.request,
-            &[
-                ("Cf-Connect-Proto", "cf-connect-ip"),
-                ("Pq-Enabled", "false"),
-            ],
-        )
     } else {
         builder = builder
             .uri(format!("https://{authority}{}", config.request.path))
             .extension(h2::ext::Protocol::from_static(CONNECT_IP));
-        h2_request_fields(&config.request, &[("Capsule-Protocol", "?1")])
-    };
+    }
     // The value as bytes, not as a `String`: since `http` 1.6.0 the string
     // conversions take ASCII only, and Go's HTTP/2 client sends any byte
     // above 0x7f. See `resolve_user_agent` in `stream::grpc::config`.
-    for (name, value) in fields {
+    for (name, value) in h2_request_fields(&config.request, warp) {
         builder = builder.header(name, value.into_bytes());
     }
     let request = builder.body(()).map_err(|error| {

@@ -185,6 +185,12 @@ impl Resolver for UdpResolver {
     }
 }
 
+impl Drop for UdpResolver {
+    fn drop(&mut self) {
+        self.close();
+    }
+}
+
 /// `TCPResolver`: one connection at a time, messages framed by their
 /// length. A connection whose reading fails is dropped, and the next query
 /// opens another.

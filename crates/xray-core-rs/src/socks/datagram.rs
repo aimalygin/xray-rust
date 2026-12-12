@@ -44,6 +44,7 @@ pub(super) async fn bridge(
             &traffic,
             SOCKS_UDP_FLOW_IDLE_TIMEOUT,
             None,
+            false,
             |_, payload: bytes::Bytes, max_payload| {
                 crate::outbound::datagram::log_oversize_udp_datagram(
                     &context.runtime_logger,

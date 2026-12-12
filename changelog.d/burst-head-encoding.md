@@ -1,0 +1,1 @@
+- Burst observatory HEAD probes omit `Accept-Encoding`, matching Xray-core.

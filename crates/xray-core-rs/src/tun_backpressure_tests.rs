@@ -1,4 +1,5 @@
 use super::*;
+use std::cell::RefCell;
 use std::future::Future;
 use std::task::{Context, Poll, Waker};
 
@@ -580,6 +581,125 @@ fn test_udp_flow(
         cone_node: 0,
     };
     (key, flow, from_stack)
+}
+
+thread_local! {
+    // The test and its TUN tasks share a current-thread runtime. A oneshot
+    // lets the test hold the first send until another destination has joined.
+    static FREEDOM_UDP_FIRST_SEND_ERROR: RefCell<Option<oneshot::Receiver<std::io::Error>>> =
+        const { RefCell::new(None) };
+}
+
+pub(super) fn take_freedom_udp_first_send_error() -> Option<oneshot::Receiver<std::io::Error>> {
+    FREEDOM_UDP_FIRST_SEND_ERROR.with(|error| error.borrow_mut().take())
+}
+
+fn inject_freedom_udp_first_send_error() -> oneshot::Sender<std::io::Error> {
+    let (send, receive) = oneshot::channel();
+    FREEDOM_UDP_FIRST_SEND_ERROR.with(|error| {
+        assert!(error.replace(Some(receive)).is_none());
+    });
+    send
+}
+
+async fn start_freedom_tun() -> crate::Core {
+    let config = xray_config::parse_xray_json(
+        r#"{"inbounds":[{"protocol":"tun","tag":"tun-in"}],
+            "outbounds":[{"protocol":"freedom","tag":"direct"}]}"#,
+    )
+    .unwrap()
+    .config;
+    let mut core = crate::Core::new(config).unwrap();
+    core.start().await.unwrap();
+    core
+}
+
+async fn send_freedom_tun_packet(core: &crate::Core, port: u16, payload: &[u8]) {
+    let packet =
+        build_ipv4_udp_packet(TUN_CLIENT_IPV4, 49_152, Ipv4Addr::LOCALHOST, port, payload).unwrap();
+    core.tun().push_inbound(packet).await.unwrap();
+}
+
+#[tokio::test]
+async fn freedom_udp_first_enobufs_preserves_the_shared_socket() {
+    tokio::time::timeout(Duration::from_secs(3), async {
+        let mut core = start_freedom_tun().await;
+        let first = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let joined = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let first_port = first.local_addr().unwrap().port();
+        let joined_port = joined.local_addr().unwrap().port();
+        let send_error = inject_freedom_udp_first_send_error();
+
+        send_freedom_tun_packet(&core, first_port, b"dropped").await;
+        while core.tun().stats().await.udp_remote_open_events == 0 {
+            tokio::task::yield_now().await;
+        }
+        send_freedom_tun_packet(&core, joined_port, b"joined").await;
+        let connections = loop {
+            let connections = core.connection_snapshot().connections;
+            if connections.len() == 2
+                && connections
+                    .iter()
+                    .all(|info| info.state == crate::ConnectionState::Active)
+            {
+                break connections;
+            }
+            tokio::task::yield_now().await;
+        };
+        send_error
+            .send(std::io::Error::from_raw_os_error(libc::ENOBUFS))
+            .unwrap();
+
+        let mut buffer = [0; 32];
+        let (len, shared_addr) = joined.recv_from(&mut buffer).await.unwrap();
+        assert_eq!(&buffer[..len], b"joined");
+        send_freedom_tun_packet(&core, first_port, b"later").await;
+        let (len, addr) = first.recv_from(&mut buffer).await.unwrap();
+        assert_eq!(&buffer[..len], b"later");
+        assert_eq!(addr, shared_addr);
+
+        let stats = core.tun().stats().await;
+        let written = (b"joined".len() + b"later".len()) as u64;
+        assert_eq!(stats.udp_remote_open_events, 1);
+        assert_eq!(stats.udp_remote_write_errors, 1);
+        assert_eq!(stats.udp_remote_written_bytes, written);
+        assert_eq!(core.connection_snapshot().connections, connections);
+        let accounting = core.outbound_accounting_snapshot();
+        assert_eq!(accounting.outbounds[0].active_uplink_bytes, written);
+        core.stop().await.unwrap();
+    })
+    .await
+    .expect("the joined and original destinations receive datagrams on the shared socket");
+}
+
+#[tokio::test(start_paused = true)]
+async fn freedom_udp_first_send_error_keeps_only_enobufs_alive_until_idle() {
+    for (errno, active_flows) in [(libc::ENOBUFS, 1), (libc::EHOSTUNREACH, 0)] {
+        let mut core = start_freedom_tun().await;
+        inject_freedom_udp_first_send_error()
+            .send(std::io::Error::from_raw_os_error(errno))
+            .unwrap();
+        send_freedom_tun_packet(&core, 9_999, b"dropped").await;
+
+        let mut stats = core.tun().stats().await;
+        tokio::time::timeout(Duration::from_secs(3), async {
+            while stats.udp_remote_write_errors == 0 {
+                sleep(Duration::from_millis(1)).await;
+                stats = core.tun().stats().await;
+            }
+        })
+        .await
+        .unwrap();
+        sleep(UDP_IDLE_TIMEOUT - Duration::from_secs(1)).await;
+        let stats = core.tun().stats().await;
+        assert_eq!(stats.active_udp_flows, active_flows);
+        assert_eq!(stats.udp_remote_write_errors, 1);
+        assert_eq!(stats.udp_remote_written_bytes, 0);
+
+        sleep(Duration::from_secs(2)).await;
+        assert_eq!(core.tun().stats().await.active_udp_flows, 0);
+        core.stop().await.unwrap();
+    }
 }
 
 #[test]

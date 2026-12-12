@@ -8,6 +8,17 @@
 //! A Rust HTTP stack would lowercase or reorder these, which is why this is
 //! written by hand.
 
+use tokio::io::{AsyncWrite, AsyncWriteExt};
+
+/// Flush the complete upgrade request before waiting for a peer response.
+pub(super) async fn write_upgrade_request(
+    stream: &mut (impl AsyncWrite + Unpin),
+    request: &[u8],
+) -> std::io::Result<()> {
+    stream.write_all(request).await?;
+    stream.flush().await
+}
+
 /// Insertion-order-independent header storage that keeps literal key casing.
 ///
 /// Go's `http.Header` is a map, so two keys differing only in case are two
@@ -345,4 +356,18 @@ fn valid_percent_escapes(value: &str) -> bool {
         index += 3;
     }
     true
+}
+
+#[cfg(test)]
+mod upgrade_tests {
+    use super::*;
+    use tokio::io::BufWriter;
+
+    #[tokio::test]
+    async fn upgrade_request_reaches_buffered_carrier_before_read() {
+        let request = b"GET / HTTP/1.1\r\n\r\n";
+        let mut carrier = BufWriter::new(Vec::new());
+        write_upgrade_request(&mut carrier, request).await.unwrap();
+        assert_eq!(carrier.get_ref().as_slice(), request);
+    }
 }

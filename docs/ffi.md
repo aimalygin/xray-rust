@@ -163,7 +163,9 @@ error)` and capability bit 31, `RUNTIME_WORKER_THREADS`. Call it before config
 load with 1..=64 workers, or 0 to return to the default. A count that differs
 from the current one replaces the handle's still idle runtime; invalid values,
 a loaded handle and a runtime that cannot be built leave the previous runtime
-and settings in place. The CLI runs 2 workers. A host may choose fewer workers
+and settings in place. If the setter runs inside a Tokio context, the old
+idle runtime shuts down in the background. The setter returns with the new
+worker count in effect. The CLI runs 2 workers. A host may choose fewer workers
 to wake on a battery-bound device, but on Android the socket-protect callback
 runs inline on a runtime worker, so a burst of new outbound sockets can occupy
 every worker of a small runtime; measure throughput and CPU with protection in
@@ -426,25 +428,34 @@ What grows with the MTU:
   768 KiB more on the `Mobile` profile (256 flows) and 1.1 MiB on `MobilePlus`;
 - the DNS response cap (`MTU − 28` or `− 48`), still bounded by the client's
   EDNS size;
-- UDP datagrams the host may send. A connection-oriented UDP path carries less
-  than a jumbo MTU allows: VLESS UDP (length-prefixed or XUDP, since Xray
-  servers read a datagram into one 8 KiB buffer), Mux/XUDP and Trojan 8192
-  bytes, native VMess 8094, native Shadowsocks of either family 8192 bytes
-  including its framing (8153 for `aes-128-gcm` and 8142 for
-  `2022-blake3-aes-128-gcm` to an IPv4 address), and a WireGuard outbound its
-  own tunnel MTU less 28/48 (1392 at the default 1420, already below a
-  1500-byte TUN). A larger
-  datagram is dropped on its own, the flow stays up, `udp_oversize_datagrams`
-  counts it (Kotlin `XrayTunStats.udpOversizeDatagrams`, Swift
-  `udpOversizeDatagrams`), and the host gets an ICMP "fragmentation needed"
-  (IPv4) or "packet too big" (IPv6, path MTU >= 1280) carrying the path MTU.
-  Senders that set DF, such as QUIC stacks and sockets with PMTU discovery,
-  then shrink their datagrams. Others may fragment the next ones locally, and
-  the TUN stack does not reassemble IPv4 fragments, so those datagrams stay
-  lost, as before. SOCKS, Hysteria2 (which fragments) and freedom carry any
-  datagram of a 9000-byte TUN. Before ABI 1.16 such a
-  datagram ended the whole UDP flow, or, over length-prefixed VLESS, reached
-  the target split in two.
+- UDP datagrams the host may send. The outbound and any proxy hops may impose
+  smaller limits.
+
+Rust allows up to 8192 bytes of UDP payload for length-prefixed VLESS UDP,
+Mux/XUDP and Trojan, and 8094 bytes for native VMess. The 8192-byte limits for
+native Shadowsocks and SOCKS include their framing. For an IPv4 destination,
+that leaves 8153 bytes for `aes-128-gcm`, 8142 for
+`2022-blake3-aes-128-gcm` and 8182 for SOCKS. WireGuard and MASQUE subtract
+28 bytes for IPv4 or 48 for IPv6 from their tunnel MTU. WireGuard defaults to
+1420 bytes and MASQUE uses 1280. Direct freedom and native Hysteria2 add no
+smaller local payload limit within the TUN MTU. Hysteria2 fragments UDP over
+QUIC datagrams.
+
+Peer limits can differ by direction. In Go Xray v26.11.9, the native
+VLESS/VMess XUDP writer sends payloads up to 7526 bytes and the server's Mux
+reader accepts up to 8192 bytes. The Go Hysteria2 reader accepts up to 8192
+bytes after reassembly. Its writer drops messages exceeding 8192 bytes
+including the Hysteria2 header before fragmentation, which leaves up to 8169
+bytes of payload for `192.0.2.1:7777`.
+
+When a datagram exceeds the local UDP path limit, the core drops it, keeps
+the flow up and increments `udp_oversize_datagrams` (Kotlin
+`XrayTunStats.udpOversizeDatagrams`, Swift `udpOversizeDatagrams`). The host
+gets ICMP "fragmentation needed" (IPv4) or "packet too big" (IPv6, path MTU
+>= 1280) carrying the path MTU. Senders with PMTU discovery can shrink their
+datagrams. Others may fragment their next IPv4 datagrams locally, and the TUN
+stack drops those fragments. Before ABI 1.16, an oversize datagram could end
+the flow or reach the target split in two over length-prefixed VLESS UDP.
 
 The inbound and outbound packet queues do not grow: they keep their packet
 depth and also hold at most `depth × 1500` bytes (at least one MTU), so a jumbo

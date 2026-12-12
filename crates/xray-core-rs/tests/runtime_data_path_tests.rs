@@ -2828,6 +2828,48 @@ async fn tun_replies_to_ipv6_icmp_echo_request() {
 }
 
 #[tokio::test]
+async fn tun_icmpv6_parameter_problem_points_to_the_quoted_next_header() {
+    let mut core = Core::new(runtime_tun_config_with_freedom_outbound()).unwrap();
+    core.start().await.unwrap();
+
+    let source = Ipv6Addr::new(0xfd00, 0, 0, 0, 0, 0, 0, 2);
+    let destination = Ipv6Addr::new(0xfd00, 0, 0, 0, 0, 0, 0, 1);
+    // An unsupported Fragment header, an experimental protocol directly
+    // after IPv6, and that same protocol after Hop-by-Hop with PadN.
+    for (next_header, payload, expected_offset) in [
+        (44, [17, 0, 0, 1, 0, 0, 0, 1, 0xc0, 0, 0, 7, 0, 16, 0, 1], 6),
+        (253, [0xab; 16], 6),
+        (0, [253, 0, 1, 4, 0, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8], 40),
+    ] {
+        let mut original = vec![0u8; 40];
+        original[0] = 0x60;
+        original[4..6].copy_from_slice(&(payload.len() as u16).to_be_bytes());
+        original[6] = next_header;
+        original[7] = 64;
+        original[8..24].copy_from_slice(&source.octets());
+        original[24..40].copy_from_slice(&destination.octets());
+        original.extend_from_slice(&payload);
+        let original = Bytes::from(original);
+        core.tun().push_inbound(original.clone()).await.unwrap();
+
+        let reply = poll_tun_outbound_until(core.tun(), |p| {
+            p.len() >= 48 && p[6] == ICMPV6_PROTOCOL && p[40] == 4
+        })
+        .await;
+        let icmp = &reply[40..];
+        assert_eq!(icmp[1], 1);
+        assert_eq!(
+            ipv6_transport_checksum(destination, source, ICMPV6_PROTOCOL, icmp),
+            0
+        );
+        let offset = u32::from_be_bytes(icmp[4..8].try_into().unwrap()) as usize;
+        assert_eq!(offset, expected_offset);
+        assert_eq!(&icmp[8..], original.as_ref());
+    }
+    core.stop().await.unwrap();
+}
+
+#[tokio::test]
 async fn tun_malformed_packet_storm_keeps_runtime_available() {
     timeout(
         Duration::from_secs(3),
@@ -4042,8 +4084,10 @@ async fn tun_udp_client_reaches_echo_target_through_vless_udp_outbound() {
 
 #[tokio::test]
 async fn tun_vless_xudp_drops_an_oversize_first_datagram_and_opens_with_the_next() {
+    const PAYLOAD: &[u8] = &[0xa5; 8192];
+
     timeout(Duration::from_secs(2), async {
-        let (vless_addr, vless_handle) = spawn_fake_vless_xudp_server().await;
+        let (vless_addr, vless_handle) = spawn_fake_vless_xudp_server_for_payload(PAYLOAD).await;
         let echo_port = allocate_unused_loopback_port();
         let mut core = Core::with_tun_runtime_options(
             runtime_tun_config_with_vless_server(vless_addr),
@@ -4074,14 +4118,10 @@ async fn tun_vless_xudp_drops_an_oversize_first_datagram_and_opens_with_the_next
         assert_eq!((icmp[20], icmp[21]), (3, 4));
         assert_eq!(icmp[26..28], (8192u16 + 28).to_be_bytes());
 
-        core.tun()
-            .push_inbound(datagram(b"hello tun vless xudp"))
-            .await
-            .unwrap();
-        poll_tun_outbound_until(core.tun(), |packet| {
-            ipv4_udp_payload(packet).is_some_and(|payload| payload == b"hello tun vless xudp")
-        })
-        .await;
+        core.tun().push_inbound(datagram(PAYLOAD)).await.unwrap();
+        let reply =
+            poll_tun_outbound_until(core.tun(), |packet| ipv4_udp_payload(packet).is_some()).await;
+        assert_eq!(ipv4_udp_payload(&reply), Some(PAYLOAD));
         let stats = core.tun().stats().await;
         assert_eq!(stats.udp_oversize_datagrams, 1);
         assert_eq!(stats.udp_remote_write_errors, 0);
@@ -7661,6 +7701,108 @@ async fn run_tun_dns_proxy_udp_scenario() {
         .await
         .unwrap()
         .unwrap();
+}
+
+/// Both sides of the TUN DNS proxy must use the same HTTP/2 upstream. The
+/// default outbound refuses connections. Only the routed server's tag can
+/// reach freedom, while the local server must bypass the default entirely.
+#[tokio::test]
+async fn tun_dns_proxy_h2c_forwards_udp_and_tcp_on_one_connection() {
+    for (scheme, tag) in [("h2c", "via-route"), ("h2c+local", "local")] {
+        timeout(Duration::from_secs(8), run_tun_h2c_scenario(scheme, tag))
+            .await
+            .unwrap_or_else(|_| panic!("TUN DNS over {scheme} timed out"));
+    }
+}
+
+async fn run_tun_h2c_scenario(scheme: &str, tag: &str) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let config = serde_json::json!({
+        "inbounds": [{"protocol": "tun", "tag": "tun-in"}],
+        "outbounds": [
+            {"tag": "blocked", "protocol": "blackhole"},
+            {"tag": "direct", "protocol": "freedom"}
+        ],
+        "routing": {"rules": [{"type": "field", "inboundTag": ["via-route"], "outboundTag": "direct"}]},
+        "dns": {"servers": [{"address": format!("{scheme}://{addr}/dns-query?source=tun"), "tag": tag}]}
+    });
+    let config = parse_xray_json(&config.to_string()).unwrap().config;
+    let mut core = Core::new(config).unwrap();
+    let upstream = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let mut h2 = h2::server::handshake(stream).await.unwrap();
+        let mut requests = 0;
+        while let Some(Ok((request, mut respond))) = h2.accept().await {
+            assert_eq!(request.method(), http::Method::POST);
+            assert_eq!(
+                request.uri().path_and_query().unwrap().as_str(),
+                "/dns-query?source=tun"
+            );
+            assert_eq!(
+                request.uri().authority().unwrap().as_str(),
+                addr.to_string()
+            );
+            let mut body = request.into_body();
+            let mut query = Vec::new();
+            loop {
+                tokio::select! {
+                    next = body.data() => match next {
+                        None => break,
+                        Some(bytes) => query.extend_from_slice(&bytes.unwrap()),
+                    },
+                    _ = h2.accept() => panic!("DNS request ended before its body"),
+                }
+            }
+            requests += 1;
+            assert_eq!(query, build_dns_query(requests, "clear.example", 65, 1));
+            query[2..4].copy_from_slice(&0x8180_u16.to_be_bytes());
+            let response = http::Response::builder()
+                .header("content-type", "application/dns-message")
+                .body(())
+                .unwrap();
+            respond
+                .send_response(response, false)
+                .unwrap()
+                .send_data(Bytes::from(query), true)
+                .unwrap();
+        }
+        requests
+    });
+    core.start().await.unwrap();
+    let anchor = Ipv4Addr::new(198, 18, 0, 1);
+    let host = Ipv4Addr::new(10, 10, 0, 2);
+    let mut query = build_dns_query(1, "clear.example", 65, 1);
+    core.tun()
+        .push_inbound(Bytes::from(ipv4_udp_packet(
+            host, 53011, anchor, 53, &query,
+        )))
+        .await
+        .unwrap();
+    query[2..4].copy_from_slice(&0x8180_u16.to_be_bytes());
+    let reply = poll_tun_outbound_until(core.tun(), |packet| {
+        ipv4_udp_payload(packet) == Some(query.as_slice())
+    })
+    .await;
+    assert_ipv4_udp_packet(&reply, anchor, 53, host, 53011, &query);
+    let mut client = TunTcpClient::new();
+    client.connect(SocketAddr::from((anchor, 53)));
+    pump_tun_until(&mut client, core.tun(), TunTcpClient::may_send).await;
+    let query = build_dns_query(2, "clear.example", 65, 1);
+    let mut frame = (query.len() as u16).to_be_bytes().to_vec();
+    frame.extend_from_slice(&query);
+    client.send_payload(&frame);
+    let mut received = Vec::new();
+    pump_tun_until(&mut client, core.tun(), |client| {
+        received.extend_from_slice(&client.recv_available());
+        received.len() >= frame.len()
+    })
+    .await;
+    frame[4..6].copy_from_slice(&0x8180_u16.to_be_bytes());
+    assert_eq!(received, frame);
+    core.stop().await.unwrap();
+    drop(core);
+    assert_eq!(upstream.await.unwrap(), 2);
 }
 
 async fn run_tun_dns_proxy_udp_to_local_tcp_scenario() {

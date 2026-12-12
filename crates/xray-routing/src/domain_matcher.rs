@@ -116,20 +116,22 @@ fn contains_ignore_ascii_case(haystack: &str, needle: &str) -> bool {
 
 /// Label-boundary suffix test shared with [`DomainMatcher::Suffix`]:
 /// `suffix` matches `domain` itself or any `<label>.suffix`, ASCII
-/// case-insensitively.
+/// case-insensitively. A suffix that starts with `.` also matches when those
+/// bytes are a final suffix, so `.example.com` matches `www.example.com` and
+/// not `example.com`.
 pub fn domain_matches_suffix(domain: &str, suffix: &str) -> bool {
     if domain.eq_ignore_ascii_case(suffix) {
         return true;
     }
-
     if domain.len() <= suffix.len() {
         return false;
     }
-
-    let boundary_index = domain.len() - suffix.len() - 1;
     let domain_bytes = domain.as_bytes();
-    domain_bytes[boundary_index] == b'.'
-        && domain_bytes[boundary_index + 1..].eq_ignore_ascii_case(suffix.as_bytes())
+    let suffix_bytes = suffix.as_bytes();
+    let tail = &domain_bytes[domain.len() - suffix.len()..];
+    let at_boundary = domain_bytes[domain.len() - suffix.len() - 1] == b'.';
+    let leading_dot = suffix_bytes.first() == Some(&b'.');
+    (at_boundary || leading_dot) && tail.eq_ignore_ascii_case(suffix_bytes)
 }
 
 #[cfg(test)]

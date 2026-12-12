@@ -12,7 +12,7 @@ use tokio::sync::Mutex as AsyncMutex;
 use xray_proxy::inbound::SocksAccount;
 use xray_proxy::outbound::{
     decode_socks5_udp_reply, encode_socks5_udp_request, socks5_connect, socks5_udp_associate,
-    validate_connect_target,
+    socks5_udp_request_header_len, validate_connect_target, MAX_SOCKS_UDP_DATAGRAM_LENGTH,
 };
 
 /// Large enough for any UDP datagram, so a relay reply is never truncated.
@@ -228,7 +228,7 @@ impl SocksOutbound {
         let datagrams = hop.open(&relay_target, resolver, global_id).await?;
         Ok(UdpSession {
             path: DatagramPath::Hop(Box::new(datagrams)),
-            // Every datagram on the hop is the relay's.
+            // The hop checks the source before decoding the relay datagram.
             relay: SocketAddr::new(unspecified, 0),
             closed: AtomicBool::new(false),
             reader: AsyncMutex::new(Reader { control }),
@@ -295,14 +295,15 @@ fn control_closed() -> CoreError {
 }
 
 impl UdpSession {
-    /// What fits one IP datagram on a socket; through a hop, what the hop
-    /// carries whole after this datagram's header for `target`.
+    /// The smaller of the relay codec and carrier limits, including the target header.
     pub(super) fn max_payload(&self, target: &Target) -> usize {
-        match &self.path {
-            DatagramPath::Socket(_) => usize::MAX,
-            DatagramPath::Hop(hop) => encode_socks5_udp_request(target, &[])
-                .map_or(0, |header| hop.max_datagram().saturating_sub(header.len())),
-        }
+        let wire_limit = match &self.path {
+            DatagramPath::Socket(_) => MAX_SOCKS_UDP_DATAGRAM_LENGTH,
+            DatagramPath::Hop(hop) => MAX_SOCKS_UDP_DATAGRAM_LENGTH.min(hop.max_datagram()),
+        };
+        // Called for every datagram of a joined destination, so the header
+        // length is computed, not encoded.
+        socks5_udp_request_header_len(target).map_or(0, |header| wire_limit.saturating_sub(header))
     }
 
     pub(super) async fn send(&self, target: &Target, payload: &[u8]) -> Result<(), CoreError> {
@@ -356,7 +357,7 @@ impl UdpSession {
     /// The next datagram from the relay, or `None` for one dropped as
     /// malformed, fragmented or foreign. From the socket it lands in a
     /// buffer on the stack of one poll, left uninitialized, and is decoded
-    /// before the poll returns; the hop carries the relay's datagrams alone.
+    /// before the poll returns. The hop checks the reported relay source.
     async fn recv_relay(&self) -> Result<Option<datagram::Datagram>, CoreError> {
         let decode = |source, raw: &[u8]| {
             decode_socks5_udp_reply(self.relay, source, raw)
@@ -377,17 +378,49 @@ impl UdpSession {
                 })
                 .await
             }
-            DatagramPath::Hop(hop) => Ok(decode(self.relay, &hop.recv().await?)),
+            DatagramPath::Hop(hop) => hop.recv(|raw| decode(self.relay, raw)).await,
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::server_udp::tests::{hop, ip, reply};
     use super::*;
     use async_trait::async_trait;
     use serde_json::{json, Value};
     use xray_transport::{HappyEyeballsConfig, ResolvedTcpConnector};
+
+    #[tokio::test]
+    async fn socks_udp_malformed_reply_does_not_pin_a_named_relay() {
+        let relay = Target::new(
+            RoutingTargetAddr::Domain("relay.test".into()),
+            1080,
+            RoutingNetwork::Udp,
+        );
+        let (hop, mut peer) = hop(relay);
+        let (control, _control_peer) = tokio::io::duplex(128);
+        let session = UdpSession {
+            path: DatagramPath::Hop(Box::new(hop)),
+            relay: SocketAddr::from(([0, 0, 0, 0], 0)),
+            closed: AtomicBool::new(false),
+            reader: AsyncMutex::new(Reader {
+                control: Box::new(control),
+            }),
+        };
+        let source = ip(20, 53);
+        let valid = encode_socks5_udp_request(&source, b"reply").unwrap();
+        let mut fragmented = valid.clone();
+        fragmented[2] = 1;
+        reply(&mut peer, ip(66, 1080), &[0, 0, 0]).await;
+        reply(&mut peer, ip(66, 1080), &fragmented).await;
+        reply(&mut peer, ip(10, 1080), &valid).await;
+        drop(peer);
+
+        let packet = session.recv().await.unwrap();
+        assert_eq!(packet.source, source);
+        assert_eq!(packet.payload, b"reply");
+    }
 
     fn outbound(stream: Value) -> OutboundConfig {
         let raw = json!({"outbounds":[{"protocol":"socks",
@@ -397,6 +430,96 @@ mod tests {
             .config
             .outbounds
             .remove(0)
+    }
+
+    #[tokio::test]
+    async fn socks_udp_max_payload_subtracts_each_address_kind_header() {
+        let socket = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let relay = socket.local_addr().unwrap();
+        let (control, _peer) = tokio::io::duplex(128);
+        let session = UdpSession {
+            path: DatagramPath::Socket(socket),
+            relay,
+            closed: AtomicBool::new(false),
+            reader: AsyncMutex::new(Reader {
+                control: Box::new(control),
+            }),
+        };
+        let udp = |addr, port| Target::new(addr, port, RoutingNetwork::Udp);
+        let v6: std::net::IpAddr = "2001:db8::1".parse().unwrap();
+        for (target, header) in [
+            (udp(RoutingTargetAddr::Ip(relay.ip()), 53), 10),
+            (udp(RoutingTargetAddr::Ip(v6), 53), 22),
+            (udp(RoutingTargetAddr::Domain("dns.example".into()), 53), 18),
+            (udp(RoutingTargetAddr::Domain("d".repeat(255)), 53), 262),
+        ] {
+            assert_eq!(
+                session.max_payload(&target),
+                MAX_SOCKS_UDP_DATAGRAM_LENGTH - header
+            );
+            assert_eq!(
+                encode_socks5_udp_request(&target, &[]).unwrap().len(),
+                header
+            );
+        }
+        let refused = udp(RoutingTargetAddr::Domain(String::new()), 53);
+        assert_eq!(session.max_payload(&refused), 0);
+    }
+
+    #[tokio::test]
+    async fn socks_udp_oversize_keeps_the_association_open() {
+        use bytes::Bytes;
+        let server = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let relay = server.local_addr().unwrap();
+        let socket = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        socket.connect(relay).await.unwrap();
+        let (control, _peer) = tokio::io::duplex(128);
+        let session = datagram::Session::Socks(UdpSession {
+            path: DatagramPath::Socket(socket),
+            relay,
+            closed: AtomicBool::new(false),
+            reader: AsyncMutex::new(Reader {
+                control: Box::new(control),
+            }),
+        });
+        let target = Target::new(RoutingTargetAddr::Ip(relay.ip()), 53, RoutingNetwork::Udp);
+        let max = MAX_SOCKS_UDP_DATAGRAM_LENGTH - 10;
+        assert_eq!(session.max_payload(&target), max);
+        let (input, ingress) = tokio::sync::mpsc::channel(2);
+        input.send(Bytes::from(vec![1; max])).await.unwrap();
+        input.send(Bytes::from_static(b"after")).await.unwrap();
+        drop(input);
+        let mut rejected = Vec::new();
+        datagram::relay_udp(
+            &session,
+            &target,
+            ingress.into(),
+            Bytes::from(vec![0; max + 1]),
+            &crate::connection::ConnectionTraffic::default(),
+            std::time::Duration::from_secs(5),
+            None,
+            false,
+            |_, packet, limit| {
+                rejected.push((packet.len(), limit));
+                async {}
+            },
+            |_, _, _| async { Ok(()) },
+        )
+        .await
+        .unwrap();
+        assert_eq!(rejected, [(max + 1, max)]);
+        let mut buf = vec![0; MAX_SOCKS_UDP_DATAGRAM_LENGTH + 1];
+        for expected in [vec![1; max], b"after".to_vec()] {
+            let count =
+                tokio::time::timeout(std::time::Duration::from_secs(5), server.recv(&mut buf))
+                    .await
+                    .unwrap()
+                    .unwrap();
+            assert_eq!(
+                &buf[..count],
+                encode_socks5_udp_request(&target, &expected).unwrap()
+            );
+        }
     }
 
     #[test]

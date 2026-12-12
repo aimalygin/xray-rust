@@ -1380,6 +1380,11 @@ cached for 30 seconds, past the moment the routes are back.
 
 ## DNS over HTTPS and QUIC connection reuse
 
+Xray-core v26.11.9 handles `h2c://` and `h2c+local://` in its DoH client.
+Both projects use port 443 by default and send the HTTP/2 `:scheme` value
+`https` even for h2c. The socket carries cleartext for h2c. The Rust client
+keeps separate pools for HTTPS and h2c, with the same timers and retry rules.
+
 DoH and DoQ keep one connection per server between queries, as Xray-core
 does in `app/dns/nameserver_doh.go` and `nameserver_quic.go`
 ([details](config-compatibility.md#dns)). The timers are Xray-core's: a DoH connection goes after 300 seconds without a query
@@ -1395,13 +1400,13 @@ Deliberate differences:
   from Wi-Fi to mobile data is a DNS query waiting for a dead socket. The
   DNS connections are dropped, not moved to a new socket as the other QUIC
   carriers are: they cost one handshake, and a DoH connection cannot move.
-- Routed DoH keeps one connection per inbound tag and outbound that routing
+- Routed DoH and h2c keep one connection per inbound tag and outbound that routing
   picks, not one per server. A query never rides a connection that was
   dialed through another outbound, when a balancer or a rule sends it
   elsewhere.
-- A Core keeps at most 8 DoH and 8 DoQ connections and closes the least
-  recently used one for a ninth. Xray-core has no limit; its count is the
-  number of configured servers.
+- A Core keeps up to eight connections each for HTTPS, h2c and DoQ.
+  Each pool closes its least recently used connection to make room.
+  Xray-core has no limit beyond the number of configured servers.
 - A query that a kept connection drops before any response goes once more on
   a fresh connection, for DoQ as for DoH. Go's HTTP/2 client retries a
   request the server did not process; Xray-core's DoQ client reports the
@@ -1472,6 +1477,24 @@ Deliberate differences:
 - The TUN DNS proxy also forwards questions other than A and AAAA. A
   `localhost` upstream fails them, so the next upstream answers; Xray-core's
   app DNS asks this client for addresses only.
+
+## `domain:` rules with a leading dot
+
+A `domain:` pattern that starts with a dot, such as `domain:.example.com`,
+matches the subdomains of the name after the dot (`www.example.com`) but not
+that name alone (`example.com`), in routing rules, DNS server `domains` and
+`dns.hosts`. This follows desktop Xray-core, whose matcher for custom rules
+keeps the dot in the pattern (`MphDomainMatcherFactory`,
+`common/geodata/strmatcher/matchergroup_mph.go`).
+
+Difference from Xray-core built for iOS or Android: there
+`newDomainMatcherFactory` (`common/geodata/domain_matcher.go:214-221`)
+picks `CompactMphDomainMatcherFactory`, which puts custom rules into the
+label trie of `DomainMatcherGroup`
+(`common/geodata/strmatcher/matchergroup_domain.go`). The trie drops the
+leading dot, so on those platforms `domain:.example.com` also matches
+`example.com`. This core gives every platform the desktop meaning, so a
+profile behaves the same on a phone and on a computer.
 
 ## Xray-core's FakeDNS
 
@@ -1585,9 +1608,10 @@ differences:
   The lookup never goes through routing, like the bootstrap that resolves
   an outbound's server address, since routing could send it into the
   outbound being opened: a UDP server is asked directly over a protected
-  socket, TCP, DNS-over-HTTPS and DNS-over-QUIC servers as a `+local` server
-  is, and a DNS-over-TLS server, reachable only through routing, is not
-  asked. Go's resolver in Xray-core asks `127.0.0.1:53` and
+  socket. TCP, DNS-over-HTTPS, `h2c+local://` and DNS-over-QUIC use local
+  sockets. The lookup skips routed DNS-over-TLS and `h2c://`. Only an
+  explicit `h2c+local://` permits direct cleartext HTTP/2 for these records.
+  Go's resolver in Xray-core asks `127.0.0.1:53` and
   `[::1]:53` there, which no phone serves, so its lookup fails and it dials
   the configured server. Without a running managed DNS client or a server
   in `dns.servers`, the lookup is skipped, with one warning per process, and
@@ -1787,18 +1811,14 @@ the wait.
 
 ## Outbound URL probes
 
-Xray-core's observatory probes with Go's `net/http` client: a `GET` of the
-probe URL carrying `utils.TryDefaultHeadersWith(req.Header, "nav")`, the same
-Chrome navigation persona as its other masqueraded requests, and any response
-counts as alive, the status is never read (`app/observatory/observer.go`
-lines 177-200; `burstObservatory` does the same in
-`app/observatory/burst/ping.go`). xray-rust's observatory now does both: the
-request head is Xray's `nav` persona in `net/http` order (`Host`,
-`User-Agent`, the sorted map, then the transport's `Accept-Encoding: gzip`),
-and a `503` from the probe URL keeps the outbound healthy. The startup probe
-and the on-demand `probeOutboundUrl` send the same head, so no probe names the
-client, but they are xray-rust APIs with no Go counterpart and keep their
-documented 2xx/3xx rule and `HTTP_STATUS` failure.
+Both clients use `GET` for `observatory` and the configured method for
+`burstObservatory`, which defaults to `HEAD`. Both send the Chrome navigation
+headers in Go's `net/http` order (`Host`, `User-Agent`, then the sorted map).
+The transport appends `Accept-Encoding: gzip` except on `HEAD` requests.
+Any HTTP status, including 503, counts as alive for both observers
+(`app/observatory/observer.go` and `app/observatory/burst/ping.go`).
+The Rust startup probe and on-demand `probeOutboundUrl` keep their documented
+2xx/3xx rule and `HTTP_STATUS` failure.
 
 Differences: probes still speak HTTP/1.1 over a TLS handshake without ALPN,
 where Go's transport offers `h2, http/1.1` for an `https` probe URL, and they

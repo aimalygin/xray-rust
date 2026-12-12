@@ -198,6 +198,15 @@ impl StreamCarrier {
         let base = dialer;
         let dialer = self.dialer(base);
         let dialer = dialer.as_ref();
+        if let TransportLayer::Xdrive(xdrive) = &self.transport_layer {
+            if self.domain_strategy.has_strategy() {
+                let resolver = Arc::new(DomainStrategyResolver::new(
+                    dialer.realm_env().resolver,
+                    self.domain_strategy,
+                ));
+                return Ok(xdrive.open_stream_with_resolver(dialer, resolver).await?);
+            }
+        }
         if let Some(down) = &self.download {
             let TransportLayer::Xhttp(up) = &self.transport_layer else {
                 return Err(invalid_xhttp_configuration(

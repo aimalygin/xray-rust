@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpListener;
+use tokio::net::{TcpListener, TcpStream};
 use xray_config::{
     BurstObservatoryConfig, BurstPingConfig, CoreConfig, InboundConfig, InboundProtocol, Network,
     ObservatoryConfig, OutboundConfig, OutboundSettings, RoutingConfig, StreamSecurity,
@@ -61,6 +61,17 @@ fn observatory_config(probe_url: String) -> CoreConfig {
         dns: Default::default(),
         policy: Default::default(),
     }
+}
+
+async fn read_probe_request_head(stream: &mut TcpStream) -> String {
+    let mut request = Vec::new();
+    let mut chunk = [0u8; 1024];
+    while !request.ends_with(b"\r\n\r\n") {
+        let read = stream.read(&mut chunk).await.expect("read probe request");
+        assert_ne!(read, 0, "probe closed before the end of its head");
+        request.extend_from_slice(&chunk[..read]);
+    }
+    String::from_utf8(request).expect("ASCII request head")
 }
 
 #[tokio::test]
@@ -126,18 +137,11 @@ async fn observatory_counts_any_http_status_alive_and_sends_browser_headers() {
         let mut requests = Vec::new();
         for _ in 0..2 {
             let (mut stream, _) = listener.accept().await.expect("accept health probe");
-            let mut request = Vec::new();
-            let mut chunk = [0u8; 1024];
-            while !request.ends_with(b"\r\n\r\n") {
-                let read = stream.read(&mut chunk).await.expect("read health request");
-                assert_ne!(read, 0, "probe closed before the end of its head");
-                request.extend_from_slice(&chunk[..read]);
-            }
+            requests.push(read_probe_request_head(&mut stream).await);
             stream
                 .write_all(b"HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n")
                 .await
                 .expect("write health response");
-            requests.push(String::from_utf8(request).expect("ASCII request head"));
         }
         requests
     });
@@ -262,9 +266,7 @@ async fn burst_observatory_pings_subjects_at_start_with_the_configured_method() 
         let mut requests = Vec::new();
         for _ in 0..2 {
             let (mut stream, _) = listener.accept().await.expect("accept burst ping");
-            let mut request = [0u8; 2048];
-            let read = stream.read(&mut request).await.expect("read burst ping");
-            requests.push(String::from_utf8_lossy(&request[..read]).into_owned());
+            requests.push(read_probe_request_head(&mut stream).await);
             stream
                 .write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")
                 .await
@@ -289,6 +291,16 @@ async fn burst_observatory_pings_subjects_at_start_with_the_configured_method() 
         );
         assert!(
             request.contains("Sec-Fetch-Mode: navigate\r\n"),
+            "{request}"
+        );
+        assert!(
+            request.ends_with("\r\nUpgrade-Insecure-Requests: 1\r\n\r\n"),
+            "{request}"
+        );
+        assert!(
+            !request
+                .to_ascii_lowercase()
+                .contains("\r\naccept-encoding:"),
             "{request}"
         );
     }

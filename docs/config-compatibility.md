@@ -666,9 +666,11 @@ Xray's newer protocol name `tunnel` is accepted as an alias of `dokodemo-door`.
 Use separate IPv4/IPv6 inbounds; IPv6 listeners are v6-only. `network` accepts
 `tcp`, `udp`, comma-separated values or arrays; `allowedNetwork` is the alias
 and `network` takes precedence. Default is TCP. TCP uses the accepted socket's
-original local address; UDP uses kernel original-destination ancillary data,
-never the listener address as a substitute. Truncated/missing metadata is
-rejected. UDP flows include both source and original destination in their key,
+original local address. UDP destination rules use the original destination
+reported by the kernel. Truncated or missing metadata is rejected. UDP
+`localIP` and `localPort` rules match the bound listener address, including
+a wildcard IP and the actual port assigned by the kernel.
+UDP flows include both source and original destination in their key,
 and replies retain the original destination address/port even after DNS or
 sniffing rewrites. A connection directly to the local interception listener is
 rejected to avoid self-dial loops.
@@ -1333,8 +1335,9 @@ chain, declares `0.0.0.0:0` in `UDP ASSOCIATE`, as Xray-core does, and reads a
 relay of `0.0.0.0` or `::` as the configured server. No socket of this side's
 own carries those datagrams. Replies are taken as a socket connected to the
 server takes them: only from the server's address and port when it is an IP,
-as a SOCKS relay usually is, and when it is a name the hop looks up, only from
-the address the first reply came from; a hop that reports no source (VLESS
+as a SOCKS relay usually is. When the hop looks up a name, the first valid
+SOCKS or authenticated Shadowsocks reply from the configured port fixes the
+server IP for the session. A hop that reports no source (VLESS
 with its length prefix, VMess) has nothing to check. A VLESS reverse session's
 UDP through such a hop fails closed ("outbound chaining does not support UDP
 of a reverse session through a hop"), since a freedom the hop's own chain ends
@@ -1344,11 +1347,14 @@ prefix) and Trojan, 8094 over VMess, what fits a Shadowsocks hop's own
 8192-byte packet with its framing, and a whole IP datagram over a SOCKS hop; Xray-core instead
 cuts every datagram at 8192 bytes on its way into the hop. A VLESS hop with
 Vision refuses a server on port 443 ("XTLS rejected UDP/443 traffic"), as its
-own UDP does. A freedom or HTTP hop cannot carry them, and the flow fails by
-name before any lookup or socket ("outbound chaining does not support UDP
-through a freedom hop", "… through an HTTP hop"); so does UDP through a
-freedom outbound's own `dialerProxy` ("outbound chaining does not support
-freedom UDP"). A `dns` outbound with its own `dialerProxy`, protocol-layer
+own UDP does. A freedom or HTTP hop cannot carry native datagrams. The core
+reports a known refusal before looking up or connecting to any hop
+("outbound chaining does not support UDP through a freedom hop" or
+"… through an HTTP hop"). When the next hop's Mux policy depends on the
+SOCKS relay port, the core checks it once UDP ASSOCIATE supplies the relay.
+UDP through a freedom outbound's own `dialerProxy` also fails by name
+("outbound chaining does not support freedom UDP").
+A `dns` outbound with its own `dialerProxy`, protocol-layer
 `transportLayer: false`, and XHTTP HTTP/3 inside a chain remain rejected
 rather than bypassing the configured edge. When a VLESS
 hop can carry the next domain target, the target stays unresolved until that
@@ -1694,8 +1700,9 @@ through them to the services the bridge's routing lets it reach:
   outbound that `dialerProxy` names, which this implementation folds into the
   outbound, unless that freedom's `finalRules` allow the server, for UDP flows
   as well; Xray-core refuses these only on the dials that carry them
-  ([difference](xray-core-differences.md#vless-reverse-proxy)). UDP does not
-  go through other `dialerProxy` chains here at all.
+  ([difference](xray-core-differences.md#vless-reverse-proxy)). Reverse
+  sessions refuse native Shadowsocks and SOCKS datagrams that need a separate
+  UDP hop. UDP carried inside a stream follows the stream's chain rules.
 - Other outbounds take what routing sends them: another proxy, `blackhole`,
   `dns`. Without a matching rule the first outbound does; when that is the
   bridge itself, its server refuses the request, as a user with `reverse` may
@@ -2093,6 +2100,9 @@ The Xray server unescapes the transport path back, so both round-trip.
 `heartbeatPeriod` is in seconds and applies to WebSocket only. It sends an
 empty ping every period, the first one a full period after connect. Closing
 writes a close frame with code 1000 and no reason before the socket closes.
+On reads, code 1000 or an empty close frame ends the byte stream. Other codes
+and a carrier EOF without a close frame return errors. A malformed one-byte
+close body also returns an error. Gorilla treats that body as an absent status.
 
 HTTPUpgrade now sends a fresh 16-byte base64 `Sec-Websocket-Key` and
 `Sec-Websocket-Version: 13`, matching v26.10.21. Explicit canonical spellings
@@ -2354,7 +2364,10 @@ receive windows,
 `maxIdleTimeout`, `keepAlivePeriod`, `disablePathMTUDiscovery`,
 `maxIncomingStreams` and `disableGSO`. With no overrides it uses Xray's 2 MiB
 stream and 3 MiB connection initial windows, a 300-second idle timeout, and a
-ten-second H3 keepalive.
+ten-second H3 keepalive. When QUIC `keepAlivePeriod` is zero or absent, a
+positive `xmux.hKeepAlivePeriod` sets the interval in seconds and a negative
+value disables keepalive. As in quic-go, the interval is at most half the
+idle timeout, on every H3 dial (XHTTP, XDRIVE, MASQUE and Hysteria).
 
 XHTTP downloads grow their receive windows from the initial values toward the
 maxima, by default 6 MiB per stream and 15 MiB per connection, as quic-go does;
@@ -3221,6 +3234,9 @@ that makes no progress for 60 seconds fails. Each session takes its
 connections from XMUX until it ends, and the sessions of one outbound share
 them; a connection closes once XMUX drops it and its requests are done.
 Connections go through the outbound's `sockopt`, chain and TCP masks.
+For HTTP storage, including HTTP/3, `sockopt.domainStrategy` selects the
+address family for the storage host or its fronting address. A literal IP
+needs no lookup. The server address in the VLESS settings stays unused.
 
 `s3` signs every request with SigV4 (`X-Amz-Date`,
 `X-Amz-Content-Sha256`, `Content-Type` on a put, `X-Amz-Security-Token`
@@ -3744,13 +3760,15 @@ ECH and is accepted.
 
 `tlsSettings.alpn` is Xray-core's `StringList`: an array of strings, or one
 string split at commas (`"h2,http/1.1"`); a non-string entry is rejected with
-an indexed path. Where the configured list lands follows Xray rather than
-approximating it: uTLS takes ALPN from the fingerprint profile and overwrites
-the configured list, so on this transport the configured list reaches the
-ClientHello only when it is exactly `["http/1.1"]`, the one case Xray rebuilds
-the hello for. Every other list is ignored, leaving whatever ALPN the profile
-itself declares — for some profiles, none at all. With `fingerprint: "unsafe"`
-there is no profile, so a nonempty configured list is sent as-is.
+an indexed path. On RAW, a shaped ClientHello uses the profile's own ALPN
+unless the configured list is exactly `["http/1.1"]`. Some profiles have no
+ALPN extension. On RAW with `fingerprint: "unsafe"`, a nonempty configured
+list is sent as-is.
+
+WebSocket and HTTPUpgrade offer `["h2", "http/1.1"]` when configured with
+that exact pair in that order. Otherwise they offer only `http/1.1`. This
+also adds ALPN to a shaped profile that lacks the extension, such as Android.
+The upgrade request itself still uses HTTP/1.1.
 
 A shaped connection runs on the aws-lc-rs crypto backend rather than ring, and
 offers the post-quantum key share its profile plans — X25519MLKEM768 for
@@ -4020,7 +4038,7 @@ Differences from Xray-core:
   strategy, so a server lookup never waits on a DNS server reached through
   that same proxy.
 - Outbounds other than freedom accept only `AsIs` in `targetStrategy`, and
-  `blackhole`, `dns`, `loopback` and XDRIVE only `AsIs` in
+  `blackhole`, `dns` and `loopback` only `AsIs` in
   `sockopt.domainStrategy`, as no server address of theirs is resolved for
   dialing.
 - `dialerProxy` refuses a dedicated freedom fragment handler that has a
@@ -4140,9 +4158,10 @@ The lookup goes where Go's resolver sends it for Xray-core, not to the
 platform's resolver: to the nameservers of `/etc/resolv.conf`, over UDP and
 then over TCP when an answer is truncated, with the file's search list and
 its `ndots`, `timeout`, `attempts`, `rotate`, `use-vc` and `trust-ad`
-options. Without the file, as on Android, it asks `127.0.0.1:53` and
-`[::1]:53`. Its sockets take the platform's socket protection, not the
-outbound's options.
+options. These lookup sockets use the platform's socket protection and the
+outbound's socket options. On Android, iOS and tvOS without that file, the
+core instead asks eligible `dns.servers` directly through its protected
+local DNS path, outside routing. Without a usable server it skips the lookup.
 
 - A failed lookup, or one without a usable record, dials the configured
   server. A server given as an IP address looks nothing up.
@@ -4477,9 +4496,10 @@ produces a sample again. A sample older than two periods no longer counts; an
 outbound whose samples have all expired is not alive until a ping succeeds.
 
 When the host reports a network change (`rebind_quic`), xray-rust starts a new
-period: every subject is pinged again 1 to 3 seconds later, and an outbound's
-first sample on the new network replaces its window. Until then the old
-samples keep driving selection.
+period. Each subject gets a re-probe scheduled 1 to 3 seconds later. Its
+regular pings are spread over the rest of the period, starting at that
+re-probe. An outbound's first sample on the new network replaces its window.
+Until then the old samples keep driving selection.
 
 With both `observatory` and `burstObservatory` present, `observatory` drives
 selection, as in Xray-core where strategies read the first registered
@@ -4564,26 +4584,39 @@ system has a route for, as Xray-core v26.10.31's `checkSystem` narrows them:
 `dns.servers` accepts at most 32 string or object entries; Xray-core sets
 no limit, and the bound only keeps a server list small. String shorthand
 accepts IP addresses, socket addresses, domain names with an optional nonzero
-port, `tcp://host[:port]` / `tcp+local://host[:port]`, routed
-`tls://host[:port]`, and `https://host[:port][/path][?query]` /
-`https+local://host[:port][/path][?query]`, plus provider-local
-`quic+local://host[:port]`. Schemes are case-insensitive, TCP defaults to port
-`53`, TLS and DoQ to `853`, and HTTPS to `443`; bracketed IPv6
-literals are supported, and these transports are used from the first query
-rather than as a truncation retry. `tcp://`, `tls://`, and `https://` enter
-normal outbound routing; the `+local` forms bypass routing and open protected
-direct sockets. DoT and DoH wrap the selected carrier in certificate-verified
-TLS and derive SNI/verification identity from the configured domain or IP
-literal. DoH negotiates HTTP/2 and sends bounded RFC 8484 POST messages; an
-omitted path becomes `/`, while a query-only suffix is attached to that path.
+port, `tcp://`, `tcp+local://`, `tls://`, `https://`, `https+local://`,
+`h2c://`, `h2c+local://` and `quic+local://`. Another `scheme://host:port`
+string reads as a classic server name, as in Xray-core, where it fails when
+queried; an object `address` with any other scheme fails parsing. Use a bare
+address for classic UDP. Schemes are case-insensitive. TCP defaults to port `53`, TLS
+and DoQ to `853`, and both HTTPS and h2c to `443`. Bracketed IPv6 literals
+are supported. The chosen transport applies from the first query.
+`tcp://`, `tls://`, `https://` and `h2c://` enter normal outbound routing.
+The `+local` forms bypass routing and open protected direct sockets.
+
+DoT and DoH wrap the selected carrier in certificate-verified TLS and derive
+the verification identity from the configured domain or IP literal. DoH
+negotiates HTTP/2. For both HTTPS and h2c, the server URL accepts
+`host[:port][/path][?query]`. An omitted path becomes `/`, with any query
+string appended. The client sends bounded DNS POST messages.
+
+**Privacy.** `h2c://` and `h2c+local://` send HTTP/2 directly over the TCP
+stream without TLS or server authentication. Use them only when the server
+accepts cleartext HTTP/2 from the first byte and the path is trusted. Anyone
+on an unprotected path can read or alter DNS traffic. An HTTPS endpoint
+always requires TLS. Normal failover can still choose a separately configured
+h2c server. A phone's direct SRV/TXT bootstrap skips `h2c://` and can use
+`h2c+local://`.
+
 DoQ uses a protected provider-local UDP socket, QUIC v1, exact ALPN `doq`, and
 one RFC 9250 bidirectional stream per query. Routed DoQ is not implemented.
-DoH and DoQ keep their connection between queries. A DoH server has one
-HTTP/2 connection per route: one for `https+local://`, and for `https://` one
-per inbound tag and outbound that routing picks; queries at the same time are
-parallel streams of it. A DoQ server has one QUIC connection. A connection is
+HTTPS, h2c and DoQ keep connections between queries. HTTPS and h2c use
+separate pools even for the same host and port. Each pool keeps one HTTP/2
+connection per local server or per routed server, inbound tag and selected
+outbound. Concurrent queries use parallel streams. A DoQ server has one
+QUIC connection. A connection is
 dropped when a query fails on it, when the server closes it, after 300 seconds
-without a query for DoH (with Xray-core's 45-second PING while nothing is
+without a query for HTTP/2 (with Xray-core's 45-second PING while nothing is
 read) and 30 seconds for DoQ, and when the host reports an OS network change
 with `rebind_quic`; the next query dials a new one. A query that a kept
 connection drops before answering goes once more on a fresh one, and one it
@@ -4593,7 +4626,7 @@ recently used to make room; first queries at the same time wait for one dial.
 The differences from Xray-core are listed in
 [xray-core-differences.md](xray-core-differences.md#dns-over-https-and-quic-connection-reuse).
 TCP/TLS/DoQ URLs are authority-only.
-HTTPS permits an ASCII path/query but rejects
+HTTPS and h2c permit an ASCII path/query but reject
 userinfo, fragments, backslashes, whitespace/control characters, scoped or
 unbracketed IPv6, and zero ports. In an object entry, the port embedded in the
 stream URI is authoritative and the separate `port` field is ignored after validation,
@@ -4657,7 +4690,9 @@ object's `address`, in any case) with the pools of root `fakeDns`:
   own, for routing and for dialing, never get a fake address: they skip the
   `fakedns` entries, which still shape their plan, so a name only a `fakedns`
   entry would answer finds nothing, as in Xray-core. Several entries are
-  each a server in their place, sharing one pool.
+  each a server in their place, sharing one pool. If a client's IP filters
+  reject the proposed address, the core tries the next client without
+  creating or renewing a mapping for the rejected answer.
 - With such entries, the TUN DNS anchor forwards as it does without fake
   addresses and fakes only what the plan fakes, over UDP and TCP; queries to
   another resolver's address on port 53 pass through as they do without
@@ -4723,9 +4758,10 @@ configuration. The query then carries Xray-core's OPT record byte for byte: a
 1350-byte UDP payload size, the DNSSEC OK bit, an extended RCODE byte of
 `0xE0` (from Go packing `SetEDNS0(1350, 0xfe00, true)`), and the address cut to
 /24 for IPv4 or /96 for IPv6. With the DNSSEC OK bit, servers may add
-signature records; answers keep only the addresses. Every DoH query carries
-EDNS padding (RFC 7830) of 100 to 299 zero bytes, drawn once per lookup for both
-families, as Xray-core pads it, with or without a client subnet.
+signature records. Answers keep only the addresses. The built-in resolver
+pads HTTPS and h2c queries with 100 to 299 zero bytes of EDNS padding
+(RFC 7830), drawn once per lookup for both families, with or without a
+client subnet.
 
 Object servers support Xray's `expectedIPs`, legacy `expectIPs` alias, and
 `unexpectedIPs`. Each accepts an array, one comma-separated string, or `null`.
@@ -4874,11 +4910,12 @@ can use `198.18.0.1:53` as a local UDP/TCP DNS proxy. The proxy keeps
 server order and removes duplicates by endpoint, effective tag, and transport,
 and forwards to the first eight that remain: its five-second budget is shared
 among the servers it tries. Destination lookups use every server.
-Classic, `tcp://`, and `tls://` attempts enter the normal outbound router, so Freedom
-sockets retain platform socket protection and VLESS routes do not gain a
-hidden direct-DNS bypass. `tcp+local://` deliberately skips route selection and
-uses the same protected, non-recursive direct dialer as managed DNS. DNS
-sessions route on their original IP/domain metadata and the selected server's
+Classic, `tcp://`, `tls://`, `https://` and `h2c://` enter the normal outbound
+router. Freedom sockets retain platform socket protection. The `+local`
+forms use the same protected direct dialer as managed DNS. The proxy maps
+both UDP and TCP questions to HTTP/2 POST messages for HTTPS and h2c,
+preserving the application's DNS transaction ID. DNS sessions route on
+their original IP/domain metadata and the selected server's
 effective DNS tag. As in Xray's internal DNS context, upstream routing never
 runs the `IPIfNonMatch` DNS second pass; domain/tag rules apply to a domain
 upstream without recursively resolving the server needed to perform that
@@ -5031,10 +5068,14 @@ response wire messages while applying network/address/port rewrite
 independently; UDP/TCP framing conversion is supported. The outbound's TCP
 `streamSettings` are honored, including TLS (with target-derived SNI when
 omitted), REALITY, and Happy Eyeballs socket policy. Security configured for a
-UDP rewrite fails closed instead of silently sending plaintext. A domain
-rewrite uses the non-recursive bootstrap resolver and all direct sockets retain
-platform protection. The direct exchange is capped at eight candidates and
-five seconds and rejects tunnel-local endpoints. UDP clients rewritten to
+UDP rewrite fails closed instead of silently sending plaintext.
+Direct applies the outbound's `sockopt` to both UDP and TCP sockets, retaining
+platform protection. On a new dial, `addressPortStrategy` can change the
+endpoint after the DNS rewrite. An implicit TLS server name still comes from
+the rewrite. Direct resolves the final endpoint through the non-recursive
+bootstrap resolver if needed and rejects runtime-local addresses. Reusing an
+open TCP session skips the SRV or TXT lookup. The direct exchange is capped
+at eight candidates and five seconds. UDP clients rewritten to
 TCP/TLS, managed `dns.servers` selected through the DNS outbound, and ordinary
 TCP clients share one Core-wide keyed session pool. Ordinary TCP clients check
 out and recycle an upstream session for each message, so idle client flows do

@@ -39,8 +39,8 @@ use crate::{
     dns_outbound_runtime::{DnsOutboundRuntime, FakeIpTargetProvenance},
     open_vless_udp_stream_with_resolver_and_dialer,
     policy::{
-        accept_error_wants_backoff, effective_policy_for_level, AcceptBackoff, EffectivePolicy,
-        RelayTimeouts,
+        accept_error_wants_backoff, await_with_optional_timeout, effective_policy_for_level,
+        tcp_outbound_policy, AcceptBackoff, EffectivePolicy, RelayTimeouts,
     },
     runtime_log::{monotonic_millis, LogThrottle},
     udp_ingress::{sniff_udp_flow, UdpIngress},
@@ -917,7 +917,7 @@ pub(crate) async fn handle_socks_connect<const SOCKS_REPLY: bool>(
         .then(|| inbound.peer_addr().ok().map(InboundSource::tcp))
         .flatten();
     let opened = tokio::select! {
-        result = tokio::time::timeout(
+        result = await_with_optional_timeout(
             open_timeout,
             open_tcp_stream_with_resolvers_and_dialer(
                 &outbound,
@@ -933,8 +933,8 @@ pub(crate) async fn handle_socks_connect<const SOCKS_REPLY: bool>(
     let mut outbound_stream = match opened {
         None => return None,
         Some(result) => match result {
-            Ok(Ok(stream)) => stream,
-            Ok(Err(error)) => {
+            Some(Ok(stream)) => stream,
+            Some(Err(error)) => {
                 outbound_router.report_open_error(selected.node, &error);
                 if let Some(source) = source.as_deref() {
                     crate::debug_log::log_access_rejected(
@@ -949,7 +949,7 @@ pub(crate) async fn handle_socks_connect<const SOCKS_REPLY: bool>(
                 }
                 return None;
             }
-            Err(_) => {
+            None => {
                 outbound_router.report_open_timeout(selected.node);
                 if let Some(source) = source.as_deref() {
                     crate::debug_log::log_access_rejected(
@@ -979,10 +979,18 @@ pub(crate) async fn handle_socks_connect<const SOCKS_REPLY: bool>(
         return None;
     }
     if !initial_payload.is_empty() {
-        if outbound_stream.write_all(&initial_payload).await.is_err() {
+        // The relay's flush timer only tracks bytes it reads itself.
+        let sent = tokio::select! {
+            result = tokio::time::timeout(relay_timeouts.conn_idle, async {
+                outbound_stream.write_all(&initial_payload).await?;
+                connection_traffic.record_uplink(initial_payload.len() as u64);
+                outbound_stream.flush().await
+            }) => result,
+            () = wait_for_connection_close(&mut connection_close) => return None,
+        };
+        if !matches!(sent, Ok(Ok(()))) {
             return None;
         }
-        connection_traffic.record_uplink(initial_payload.len() as u64);
     }
     connection.mark_active();
 
@@ -1023,80 +1031,23 @@ pub(crate) fn tcp_relay_policy(
     config: &CoreConfig,
     policy: &EffectivePolicy,
     outbound: &TcpOutbound,
-) -> (Duration, RelayTimeouts, usize) {
+) -> (Option<Duration>, RelayTimeouts, usize) {
     match outbound.primary() {
         // Freedom's own timer runs at its level beside the inbound's, so the
         // shorter timeout wins in each phase, as in Xray-core.
         TcpOutbound::Freedom(freedom) => (
-            policy.handshake,
+            Some(policy.handshake),
             policy.relay_timeouts(effective_policy_for_level(config, Some(freedom.level()))),
             policy.relay_buffer_size(),
         ),
-        TcpOutbound::Vless(vless) => {
-            let outbound_policy = effective_policy_for_level(config, Some(vless.user().level));
+        outbound => {
+            let (open_timeout, outbound_policy) = tcp_outbound_policy(config, *policy, outbound);
             (
-                outbound_policy.handshake,
+                open_timeout,
                 policy.relay_timeouts(outbound_policy),
                 outbound_policy.relay_buffer_size(),
             )
         }
-        TcpOutbound::Trojan(outbound) => {
-            let outbound_policy = effective_policy_for_level(config, Some(outbound.level()));
-            (
-                outbound_policy.handshake,
-                policy.relay_timeouts(outbound_policy),
-                outbound_policy.relay_buffer_size(),
-            )
-        }
-        TcpOutbound::Socks(outbound) => {
-            let outbound_policy = effective_policy_for_level(config, Some(outbound.level()));
-            (
-                outbound_policy.handshake,
-                policy.relay_timeouts(outbound_policy),
-                outbound_policy.relay_buffer_size(),
-            )
-        }
-        TcpOutbound::Http(outbound) => {
-            let outbound_policy = effective_policy_for_level(config, Some(outbound.level()));
-            (
-                outbound_policy.handshake,
-                policy.relay_timeouts(outbound_policy),
-                outbound_policy.relay_buffer_size(),
-            )
-        }
-        TcpOutbound::Vmess(outbound) => {
-            let outbound_policy = effective_policy_for_level(config, Some(outbound.level()));
-            (
-                outbound_policy.handshake,
-                policy.relay_timeouts(outbound_policy),
-                outbound_policy.relay_buffer_size(),
-            )
-        }
-        TcpOutbound::Shadowsocks2022(outbound) => {
-            let outbound_policy = effective_policy_for_level(config, Some(outbound.level()));
-            (
-                outbound_policy.handshake,
-                policy.relay_timeouts(outbound_policy),
-                outbound_policy.relay_buffer_size(),
-            )
-        }
-        TcpOutbound::Hysteria(_) | TcpOutbound::Wireguard(_) => {
-            let outbound_policy = effective_policy_for_level(config, Some(0));
-            (
-                outbound_policy.handshake,
-                policy.relay_timeouts(outbound_policy),
-                outbound_policy.relay_buffer_size(),
-            )
-        }
-        TcpOutbound::Masque(_) => {
-            let outbound_policy = effective_policy_for_level(config, Some(0));
-            (
-                crate::outbound::masque::open_timeout(outbound_policy.handshake),
-                policy.relay_timeouts(outbound_policy),
-                outbound_policy.relay_buffer_size(),
-            )
-        }
-        TcpOutbound::Chained { .. } => unreachable!("primary outbound is never a chain wrapper"),
     }
 }
 
@@ -1114,13 +1065,17 @@ where
     let deadline = tokio::time::Instant::now() + crate::sniffing::TCP_SNIFF_WAIT;
     let mut buffer = Vec::with_capacity(crate::sniffing::TCP_SNIFF_BUFFER_SIZE);
 
-    while buffer.len() < crate::sniffing::TCP_SNIFF_BUFFER_SIZE {
+    loop {
+        let remaining = crate::sniffing::tcp_sniff_limit(&buffer) - buffer.len();
+        if remaining == 0 {
+            break;
+        }
         let now = tokio::time::Instant::now();
         if now >= deadline {
             break;
         }
 
-        let mut chunk = vec![0; crate::sniffing::TCP_SNIFF_BUFFER_SIZE - buffer.len()];
+        let mut chunk = vec![0; remaining];
         let read = tokio::time::timeout(deadline - now, inbound.read(&mut chunk)).await;
         let len = match read {
             Ok(Ok(len)) if len > 0 => len,
@@ -1794,6 +1749,7 @@ async fn bridge_socks_udp_flow(
     };
     let outbound = match outbound
         .into_flow(
+            &dial_target,
             context.dns_resolvers.bootstrap.as_ref(),
             &context.transport_dialer,
             // The flow's client, as the TCP path names its own.
@@ -2527,6 +2483,9 @@ fn socks_udp_flow_global_id(client_addr: SocketAddr, target: &Target) -> [u8; 8]
     }
     hash.to_be_bytes()
 }
+
+#[cfg(test)]
+mod preread_tests;
 
 #[cfg(test)]
 mod tests {

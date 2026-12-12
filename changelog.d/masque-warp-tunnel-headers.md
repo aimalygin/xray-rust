@@ -1,0 +1,1 @@
+- Send the required WARP HTTP/2 tunnel headers once when a MASQUE profile also supplies them.

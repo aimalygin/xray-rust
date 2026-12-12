@@ -144,6 +144,31 @@ mod stream_websocket_tests {
     }
 
     #[test]
+    fn websocket_close_reports_status_once_and_ignores_trailing_data() {
+        for body in [vec![], vec![3, 232], vec![3, 232, b'o', b'k']] {
+            let mut decoder = FrameDecoder::new();
+            decoder.extend(&server_frame(0x8, true, &body));
+            assert!(matches!(
+                decoder.next_event().unwrap(),
+                Some(FrameEvent::Close)
+            ));
+            decoder.extend(&server_frame(0x2, true, b"late"));
+            assert!(decoder.next_event().unwrap().is_none());
+        }
+        let mut invalid = vec![vec![0xff], vec![3, 232, 0xff]];
+        invalid.extend(
+            [1001u16, 1002, 1005, 1006, 1015, 3000].map(|code| code.to_be_bytes().to_vec()),
+        );
+        for body in invalid {
+            let mut decoder = FrameDecoder::new();
+            decoder.extend(&server_frame(0x8, true, &body));
+            assert!(decoder.next_event().is_err(), "{body:?}");
+            decoder.extend(&server_frame(0x2, true, b"late"));
+            assert!(decoder.next_event().is_err());
+        }
+    }
+
+    #[test]
     fn a_masked_frame_from_the_server_is_a_protocol_error() {
         // RFC 6455 forbids it, and accepting one would mean a server could
         // hand us payload our unmasking would silently corrupt.
@@ -589,5 +614,44 @@ mod stream_websocket_handshake_tests {
             1000u16.to_be_bytes(),
             "CloseNormalClosure, no reason"
         );
+    }
+
+    #[tokio::test]
+    async fn websocket_close_preserves_payload_and_distinguishes_eof() {
+        use std::io::ErrorKind;
+        for (ending, expected) in [
+            (&[][..], Some(ErrorKind::UnexpectedEof)),
+            (&[0x82, 5, b'h', b'i'], Some(ErrorKind::UnexpectedEof)),
+            (&[0x88, 2, 3, 234], Some(ErrorKind::Other)),
+            (&[0x88, 2, 3, 232], None),
+            (&[0x88, 0], None),
+        ] {
+            let (listener, addr) = loopback().await;
+            let server = tokio::spawn(async move {
+                let (mut stream, _) = accept_handshake(&listener).await;
+                stream.write_all(&[0x82, 2, b'o', b'k']).await.unwrap();
+                stream.write_all(ending).await.unwrap();
+                stream.shutdown().await.unwrap();
+            });
+            let stream = TcpStream::connect(addr).await.unwrap();
+            let mut ws = connect_websocket(Box::new(stream), &config("/chat"))
+                .await
+                .unwrap();
+            let mut payload = Vec::new();
+            let result = tokio::time::timeout(Duration::from_secs(3), ws.read_to_end(&mut payload))
+                .await
+                .unwrap();
+            assert_eq!(payload, b"ok");
+            assert_eq!(
+                result.err().map(|error| error.kind()),
+                expected,
+                "{ending:?}"
+            );
+            assert_eq!(
+                ws.read(&mut [0]).await.err().map(|error| error.kind()),
+                expected
+            );
+            server.await.unwrap();
+        }
     }
 }

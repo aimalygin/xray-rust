@@ -742,10 +742,15 @@ private fun hasDnsTcpUrlScheme(server: String): Boolean {
     return scheme.equals("tcp", ignoreCase = true) ||
         scheme.equals("tcp+local", ignoreCase = true) ||
         scheme.equals("tls", ignoreCase = true) ||
-        scheme.equals("https", ignoreCase = true) ||
-        scheme.equals("https+local", ignoreCase = true) ||
+        isDnsHttp2Scheme(scheme) ||
         scheme.equals("quic+local", ignoreCase = true)
 }
+
+private fun isDnsHttp2Scheme(scheme: String): Boolean =
+    scheme.equals("https", ignoreCase = true) ||
+        scheme.equals("https+local", ignoreCase = true) ||
+        scheme.equals("h2c", ignoreCase = true) ||
+        scheme.equals("h2c+local", ignoreCase = true)
 
 private fun dnsServerBootstrapDomainFromTcpUrl(server: String): AndroidDnsBootstrapDomain? {
     require(server.none(::isForbiddenDnsTcpUrlCharacter)) {
@@ -756,10 +761,9 @@ private fun dnsServerBootstrapDomainFromTcpUrl(server: String): AndroidDnsBootst
         "unsupported DNS TCP server URL scheme"
     }
     val scheme = server.substring(0, schemeSeparator)
-    val isHttps = scheme.equals("https", ignoreCase = true) ||
-        scheme.equals("https+local", ignoreCase = true)
+    val isHttp2 = isDnsHttp2Scheme(scheme)
     val defaultPort = when {
-        isHttps -> 443
+        isHttp2 -> 443
         scheme.equals("tls", ignoreCase = true) ||
             scheme.equals("quic+local", ignoreCase = true) -> 853
         else -> 53
@@ -768,7 +772,7 @@ private fun dnsServerBootstrapDomainFromTcpUrl(server: String): AndroidDnsBootst
         "DNS TCP server URL must use an authority"
     }
     val remainder = server.substring(schemeSeparator + 3)
-    val authorityEnd = if (isHttps) {
+    val authorityEnd = if (isHttp2) {
         listOf(remainder.indexOf('/'), remainder.indexOf('?'))
             .filter { it >= 0 }
             .minOrNull() ?: remainder.length
@@ -780,15 +784,15 @@ private fun dnsServerBootstrapDomainFromTcpUrl(server: String): AndroidDnsBootst
     require(authority.isNotEmpty() && authority.none { it in "@\\%" }) {
         "DNS stream server URL must contain an authority host and optional port"
     }
-    if (isHttps) {
-        require('#' !in remainder) { "DNS HTTPS server URL must not contain a fragment" }
+    if (isHttp2) {
+        require('#' !in remainder) { "DNS HTTP/2 server URL must not contain a fragment" }
         require(
             pathAndQuery.isEmpty() ||
                 pathAndQuery.startsWith('/') ||
                 pathAndQuery.startsWith('?'),
-        ) { "DNS HTTPS server URL contains an invalid path or query" }
+        ) { "DNS HTTP/2 server URL contains an invalid path or query" }
         require(pathAndQuery.all { it.code <= 0x7f } && '\\' !in pathAndQuery) {
-            "DNS HTTPS server URL contains an invalid path or query"
+            "DNS HTTP/2 server URL contains an invalid path or query"
         }
     } else {
         require(pathAndQuery.isEmpty() && authority.none { it in "/?#" }) {

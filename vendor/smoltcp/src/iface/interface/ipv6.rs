@@ -201,13 +201,14 @@ impl InterfaceInner {
             return None;
         }
 
+        let original_payload = ipv6_packet.payload();
         let (next_header, ip_payload) = if ipv6_repr.next_header == IpProtocol::HopByHop {
-            match self.process_hopbyhop(ipv6_repr, ipv6_packet.payload()) {
+            match self.process_hopbyhop(ipv6_repr, original_payload) {
                 HopByHopResponse::Discard(e) => return e,
                 HopByHopResponse::Continue(next) => next,
             }
         } else {
-            (ipv6_repr.next_header, ipv6_packet.payload())
+            (ipv6_repr.next_header, original_payload)
         };
 
         if !self.has_ip_addr(ipv6_repr.dst_addr)
@@ -254,9 +255,9 @@ impl InterfaceInner {
             sockets,
             meta,
             ipv6_repr,
-            next_header,
+            (next_header, ip_payload),
             handled_by_raw_socket,
-            ip_payload,
+            original_payload,
         )
     }
 
@@ -325,9 +326,9 @@ impl InterfaceInner {
         sockets: &mut SocketSet,
         meta: PacketMeta,
         ipv6_repr: Ipv6Repr,
-        nxt_hdr: IpProtocol,
+        (nxt_hdr, ip_payload): (IpProtocol, &'frame [u8]),
         handled_by_raw_socket: bool,
-        ip_payload: &'frame [u8],
+        original_payload: &'frame [u8],
     ) -> Option<Packet<'frame>> {
         match nxt_hdr {
             IpProtocol::Icmpv6 => self.process_icmpv6(sockets, ipv6_repr, ip_payload),
@@ -350,15 +351,24 @@ impl InterfaceInner {
             _ if handled_by_raw_socket => None,
 
             _ => {
-                // Send back as much of the original payload as we can.
-                let payload_len =
-                    icmp_reply_payload_len(ip_payload.len(), IPV6_MIN_MTU, ipv6_repr.buffer_len());
+                // RFC 8200 section 4 points to the field naming the unknown
+                // header. A Hop-by-Hop header carries it in its first byte,
+                // so the quote must include that header too.
+                let offset = if ipv6_repr.next_header == IpProtocol::HopByHop {
+                    ipv6_repr.buffer_len()
+                } else {
+                    crate::wire::ipv6::NEXT_HEADER_OFFSET
+                };
+                let payload_len = icmp_reply_payload_len(
+                    original_payload.len(),
+                    IPV6_MIN_MTU,
+                    ipv6_repr.buffer_len(),
+                );
                 let icmp_reply_repr = Icmpv6Repr::ParamProblem {
                     reason: Icmpv6ParamProblem::UnrecognizedNxtHdr,
-                    // The offending packet is after the IPv6 header.
-                    pointer: ipv6_repr.buffer_len() as u32,
+                    pointer: offset as u32,
                     header: ipv6_repr,
-                    data: &ip_payload[0..payload_len],
+                    data: &original_payload[..payload_len],
                 };
                 self.icmpv6_reply(ipv6_repr, icmp_reply_repr)
             }

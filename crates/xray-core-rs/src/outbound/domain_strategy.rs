@@ -2,6 +2,7 @@
 //! and `DialSystem` resolve it.
 
 use std::net::SocketAddr;
+use std::ops::Deref;
 
 use async_trait::async_trait;
 use xray_config::{AddressFamilies, DomainStrategy};
@@ -17,13 +18,17 @@ use xray_transport::{DnsLookup, DnsQueryStrategy, DnsResolver, TransportError};
 /// Xray-core resolves through its DNS client and falls back to the system
 /// resolver. Here both lookups go through the resolver the caller passes,
 /// which is the configured DNS client whenever the profile has one.
-pub(crate) struct DomainStrategyResolver<'a> {
-    inner: &'a dyn DnsResolver,
+pub(crate) struct DomainStrategyResolver<R> {
+    inner: R,
     strategy: DomainStrategy,
 }
 
-impl<'a> DomainStrategyResolver<'a> {
-    pub(crate) fn new(inner: &'a dyn DnsResolver, strategy: DomainStrategy) -> Self {
+impl<R> DomainStrategyResolver<R>
+where
+    R: Deref,
+    R::Target: DnsResolver,
+{
+    pub(crate) fn new(inner: R, strategy: DomainStrategy) -> Self {
         Self { inner, strategy }
     }
 
@@ -46,7 +51,11 @@ impl<'a> DomainStrategyResolver<'a> {
 }
 
 #[async_trait]
-impl DnsResolver for DomainStrategyResolver<'_> {
+impl<R> DnsResolver for DomainStrategyResolver<R>
+where
+    R: Deref + Send + Sync,
+    R::Target: DnsResolver,
+{
     async fn resolve(&self, domain: &str, port: u16) -> Result<SocketAddr, TransportError> {
         if !self.strategy.has_strategy() {
             return self.inner.resolve(domain, port).await;
