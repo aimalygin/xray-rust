@@ -279,13 +279,14 @@ impl XhttpTransport {
         xmux_policy: XhttpXmuxPolicy,
         mut h3_quic: H3QuicConfig,
     ) -> Result<Self, XhttpTransportError> {
-        if http_version == XhttpHttpVersion::Http3
-            && h3_quic.keep_alive_interval.is_none()
-            && xmux_policy.h_keep_alive_period_secs == 0
-        {
-            h3_quic.keep_alive_interval = Some(Duration::from_secs(10));
-        }
         if http_version == XhttpHttpVersion::Http3 {
+            if h3_quic.keep_alive_interval.is_none() {
+                h3_quic.keep_alive_interval = match xmux_policy.h_keep_alive_period_secs {
+                    0 => Some(Duration::from_secs(10)),
+                    period if period > 0 => Some(Duration::from_secs(period as u64)),
+                    _ => None,
+                };
+            }
             h3_quic.diagnostics()?;
             // Xray's XHTTP dialer has no case for it and panics on dial.
             if matches!(h3_quic.congestion, super::H3Congestion::Brutal { .. }) {

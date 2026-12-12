@@ -23,6 +23,18 @@ pub use warp::MasqueWarp;
 
 use std::time::Duration;
 
+/// The connection's tasks while the dial runs: aborted when it fails or is
+/// dropped, as a Happy Eyeballs loser or a cancelled flow drops it.
+struct DialTasks(Vec<tokio::task::JoinHandle<()>>);
+
+impl Drop for DialTasks {
+    fn drop(&mut self) {
+        for task in &self.0 {
+            task.abort();
+        }
+    }
+}
+
 /// Xray's `MinPacketSize`: the packets a tunnel must carry, and the MTU of
 /// the stack over it.
 pub const MIN_PACKET_SIZE: usize = 1280;

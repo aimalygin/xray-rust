@@ -657,13 +657,22 @@ impl fmt::Debug for H3Client {
     }
 }
 
+/// A carrier follower belongs to the pending dial and then to the live client.
+struct CarrierFollower(JoinHandle<()>);
+
+impl Drop for CarrierFollower {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
 struct H3ConnectionDriver {
     endpoint: Endpoint,
     connection: quinn::Connection,
     send_window: XhttpSendWindow,
     receive_window: XhttpReceiveWindow,
     task: JoinHandle<h3::error::ConnectionError>,
-    hop: Option<JoinHandle<()>>,
+    _hop: Option<CarrierFollower>,
 }
 
 impl H3ConnectionDriver {
@@ -1110,9 +1119,6 @@ impl Drop for H3ConnectionDriver {
         self.connection.close(code, b"XHTTP H3 client dropped");
         self.endpoint.close(code, b"XHTTP H3 client dropped");
         self.task.abort();
-        if let Some(hop) = &self.hop {
-            hop.abort();
-        }
     }
 }
 
@@ -1258,7 +1264,8 @@ pub async fn connect_h3(config: H3ConnectConfig) -> Result<H3Client, H3Error> {
         wire_peer,
         CarrierSocket::Streams,
         network_changes.as_ref(),
-    );
+    )
+    .map(CarrierFollower);
     // quic-go's http3 client, which Xray's XHTTP H3 dial uses, opens its
     // control stream with SETTINGS_MAX_FIELD_SECTION_SIZE = 10 MiB alone
     // (`http3/client.go`, `defaultMaxResponseHeaderBytes`); h3 used to
@@ -1278,7 +1285,7 @@ pub async fn connect_h3(config: H3ConnectConfig) -> Result<H3Client, H3Error> {
         send_window,
         receive_window,
         task,
-        hop,
+        _hop: hop,
     });
 
     Ok(H3Client {
