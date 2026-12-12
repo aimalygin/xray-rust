@@ -2366,7 +2366,8 @@ receive windows,
 stream and 3 MiB connection initial windows, a 300-second idle timeout, and a
 ten-second H3 keepalive. When QUIC `keepAlivePeriod` is zero or absent, a
 positive `xmux.hKeepAlivePeriod` sets the interval in seconds and a negative
-value disables keepalive.
+value disables keepalive. As in quic-go, the interval is at most half the
+idle timeout, on every H3 dial (XHTTP, XDRIVE, MASQUE and Hysteria).
 
 XHTTP downloads grow their receive windows from the initial values toward the
 maxima, by default 6 MiB per stream and 15 MiB per connection, as quic-go does;

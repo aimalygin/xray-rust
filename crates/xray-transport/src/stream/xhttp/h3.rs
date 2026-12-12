@@ -1793,7 +1793,7 @@ fn build_quinn_config(
     let mut transport = TransportConfig::default();
     transport
         .max_idle_timeout(Some(idle_timeout))
-        .keep_alive_interval(config.quic.keep_alive_interval)
+        .keep_alive_interval(quic_keep_alive_interval(&config.quic))
         .stream_receive_window(stream_window)
         .receive_window(connection_window)
         .max_concurrent_bidi_streams(max_incoming)
@@ -1869,6 +1869,18 @@ fn build_quinn_config(
         }));
     }
     Ok((endpoint, client))
+}
+
+/// The keepalive quinn gets: at most half the idle timeout, as quic-go
+/// sets `keepAliveInterval = min(KeepAlivePeriod, idleTimeout/2)`
+/// (`connection.go`, `applyTransportParameters`). quinn takes the interval
+/// as given and adds it to `Instant::now()`, so an unbounded value from
+/// `xmux.hKeepAlivePeriod` (any i64 in XHTTP and XDRIVE) would also overflow
+/// there. quic-go clamps against the idle timeout both peers agreed on; the
+/// local one is the bound known before the handshake.
+fn quic_keep_alive_interval(quic: &H3QuicConfig) -> Option<Duration> {
+    quic.keep_alive_interval
+        .map(|interval| interval.min(quic.max_idle_timeout / 2))
 }
 
 fn quinn_varint(name: &'static str, value: u64) -> Result<VarInt, H3Error> {
@@ -2897,5 +2909,65 @@ mod candidate_scheduler_tests {
             .expect("fallback candidate");
         assert_eq!(selected, second);
         assert_eq!(*lock_unpoisoned(&starts), vec![first, second]);
+    }
+}
+
+#[cfg(test)]
+mod keep_alive_tests {
+    use super::*;
+
+    fn transport_keep_alive(keep_alive: Option<Duration>, idle: Duration) -> String {
+        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let tls = rustls::ClientConfig::builder_with_provider(provider)
+            .with_protocol_versions(&[&rustls::version::TLS13])
+            .expect("ring supports TLS 1.3")
+            .with_root_certificates(rustls::RootCertStore::empty())
+            .with_no_client_auth();
+        let config = H3ConnectConfig {
+            remote_addr: SocketAddr::from((Ipv4Addr::LOCALHOST, 443)),
+            server_name: "example.test".to_owned(),
+            tls_config: Arc::new(tls),
+            socket_protector: None,
+            quic: H3QuicConfig {
+                keep_alive_interval: keep_alive,
+                max_idle_timeout: idle,
+                congestion: H3Congestion::Reno,
+                ..H3QuicConfig::default()
+            },
+            realm: None,
+            network_changes: None,
+        };
+        let (_, client) = build_quinn_config(&config, None, 0, None).expect("quinn config");
+        let debug = format!("{client:?}");
+        let start = debug
+            .find("keep_alive_interval: ")
+            .expect("keepalive in Debug");
+        debug[start..]
+            .split(',')
+            .next()
+            .expect("keepalive field")
+            .to_owned()
+    }
+
+    #[test]
+    fn keepalive_is_capped_at_half_the_idle_timeout_like_quic_go() {
+        let idle = Duration::from_secs(300);
+        assert_eq!(
+            transport_keep_alive(Some(Duration::from_secs(7)), idle),
+            "keep_alive_interval: Some(7s)"
+        );
+        assert_eq!(
+            transport_keep_alive(Some(Duration::from_secs(200)), idle),
+            "keep_alive_interval: Some(150s)"
+        );
+        // `hKeepAlivePeriod: 9223372036854775807` reaches the dial as this.
+        assert_eq!(
+            transport_keep_alive(Some(Duration::from_secs(i64::MAX as u64)), idle),
+            "keep_alive_interval: Some(150s)"
+        );
+        assert_eq!(
+            transport_keep_alive(None, idle),
+            "keep_alive_interval: None"
+        );
     }
 }
