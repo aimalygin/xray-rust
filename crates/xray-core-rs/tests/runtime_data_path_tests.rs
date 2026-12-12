@@ -4042,8 +4042,10 @@ async fn tun_udp_client_reaches_echo_target_through_vless_udp_outbound() {
 
 #[tokio::test]
 async fn tun_vless_xudp_drops_an_oversize_first_datagram_and_opens_with_the_next() {
+    const PAYLOAD: &[u8] = &[0xa5; 8192];
+
     timeout(Duration::from_secs(2), async {
-        let (vless_addr, vless_handle) = spawn_fake_vless_xudp_server().await;
+        let (vless_addr, vless_handle) = spawn_fake_vless_xudp_server_for_payload(PAYLOAD).await;
         let echo_port = allocate_unused_loopback_port();
         let mut core = Core::with_tun_runtime_options(
             runtime_tun_config_with_vless_server(vless_addr),
@@ -4074,14 +4076,10 @@ async fn tun_vless_xudp_drops_an_oversize_first_datagram_and_opens_with_the_next
         assert_eq!((icmp[20], icmp[21]), (3, 4));
         assert_eq!(icmp[26..28], (8192u16 + 28).to_be_bytes());
 
-        core.tun()
-            .push_inbound(datagram(b"hello tun vless xudp"))
-            .await
-            .unwrap();
-        poll_tun_outbound_until(core.tun(), |packet| {
-            ipv4_udp_payload(packet).is_some_and(|payload| payload == b"hello tun vless xudp")
-        })
-        .await;
+        core.tun().push_inbound(datagram(PAYLOAD)).await.unwrap();
+        let reply =
+            poll_tun_outbound_until(core.tun(), |packet| ipv4_udp_payload(packet).is_some()).await;
+        assert_eq!(ipv4_udp_payload(&reply), Some(PAYLOAD));
         let stats = core.tun().stats().await;
         assert_eq!(stats.udp_oversize_datagrams, 1);
         assert_eq!(stats.udp_remote_write_errors, 0);

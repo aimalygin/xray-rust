@@ -1,0 +1,1 @@
+- Drop empty VMess XUDP datagrams on a shared TUN session, including its initial datagram, so later traffic to each destination can continue.
