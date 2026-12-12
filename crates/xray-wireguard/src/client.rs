@@ -3,7 +3,9 @@ use crate::{io as transport, stack};
 use crate::{Config, FlowLimits};
 use bytes::Bytes;
 use std::{
-    fmt, io,
+    fmt,
+    future::Future,
+    io,
     net::{IpAddr, SocketAddr},
     pin::Pin,
     sync::{
@@ -140,6 +142,33 @@ struct RebindRequest {
     pending: AtomicBool,
     wake: Notify,
 }
+
+async fn run_client<F: Future<Output = io::Result<()>>>(
+    stack: stack::Stack,
+    device: impl Future<Output = ()>,
+    stop: &Stop,
+    requests: &RebindRequest,
+    rebind: impl Fn() -> F,
+) {
+    let mut stack_task = Box::pin(stack.run(stop.clone()));
+    tokio::pin!(device);
+    loop {
+        tokio::select! { biased;
+            _ = stop.cancelled() => break,
+            _ = &mut stack_task => break,
+            _ = &mut device => break,
+            // Opening a masked carrier can wait on the network. Keep polling
+            // the same stack and device until the replacement finishes.
+            result = async {
+                requests.wake.notified().await;
+                requests.pending.store(false, Ordering::Release);
+                rebind().await
+            } => if result.is_err() { break; },
+        }
+    }
+    stop.close();
+}
+
 impl Drop for Owner {
     fn drop(&mut self) {
         self.flows.stop.close();
@@ -280,24 +309,10 @@ impl Client {
         let rebind = Arc::new(RebindRequest::default());
         let rebind_request = rebind.clone();
         tokio::spawn(async move {
-            // Keep both the inner stack and engine alive while replacing sockets.
-            // Notify coalesces repeated path updates instead of queueing work.
-            let mut stack_task = Box::pin(stack.run(task_stop.clone()));
-            loop {
-                tokio::select! { biased;
-                    _ = task_stop.cancelled() => break,
-                    _ = &mut stack_task => break,
-                    _ = device.wait() => break,
-                    _ = rebind_request.wake.notified() => {
-                        rebind_request.pending.store(false, Ordering::Release);
-                        if task_stop.is_closed() || carrier.rebind().await.is_err() {
-                            break;
-                        }
-                    },
-                }
-            }
-            task_stop.close();
-            drop(stack_task);
+            run_client(stack, device.wait(), &task_stop, &rebind_request, || {
+                carrier.rebind()
+            })
+            .await;
             device.stop().await;
             finished.send_replace(true);
         });
@@ -574,6 +589,7 @@ impl Flows {
             flow,
             _guard: guard,
             commands: self.commands.clone(),
+            sending: Mutex::new(()),
             incoming: Mutex::new(packets),
             stop: self.stop.clone(),
             max_payload: usize::from(self.mtu) - if remote.is_ipv4() { 28 } else { 48 },
@@ -689,6 +705,7 @@ pub struct UdpSession {
     flow: Arc<Flow>,
     _guard: FlowGuard,
     commands: mpsc::Sender<Command>,
+    sending: Mutex<()>,
     incoming: Mutex<mpsc::Receiver<Bytes>>,
     stop: Stop,
     max_payload: usize,
@@ -702,6 +719,8 @@ impl UdpSession {
     pub fn max_payload(&self) -> usize {
         self.max_payload
     }
+    /// Queues a datagram for transmission, waiting for space in this flow's
+    /// send buffer within the operation timeout.
     pub async fn send(&self, payload: &[u8]) -> Result<(), Error> {
         if payload.len() > self.max_payload {
             return Err(Error::PacketTooLarge);
@@ -712,6 +731,7 @@ impl UdpSession {
         tokio::select! { biased;
             _ = self.stop.cancelled() => Err(Error::Closed),
             result = tokio::time::timeout(OPEN_TIMEOUT, async {
+                let _send = self.sending.lock().await;
                 let permit = self.commands.reserve().await.map_err(|_| Error::Closed)?;
                 let (reply, ready) = oneshot::channel();
                 permit.send(Command::Send { id: self.flow.id, payload: Bytes::copy_from_slice(payload), reply });

@@ -246,6 +246,41 @@ struct UdpFlow {
     port: u16,
     remote: IpEndpoint,
     incoming: mpsc::Sender<Bytes>,
+    pending: Option<UdpSend>,
+}
+struct UdpSend {
+    payload: Bytes,
+    reply: oneshot::Sender<Result<(), Error>>,
+}
+impl UdpFlow {
+    fn send_pending(&mut self, socket: &mut udp::Socket<'_>, cx: &mut Context<'_>) -> bool {
+        let Some(mut pending) = self.pending.take() else {
+            return false;
+        };
+        if pending.reply.is_closed() {
+            return false;
+        }
+        // smoltcp also reports BufferFull for a payload that can never fit.
+        let result = if pending.payload.len() > socket.payload_send_capacity() {
+            Err(Error::PacketTooLarge)
+        } else {
+            match socket.send_slice(&pending.payload, self.remote) {
+                Ok(()) => Ok(()),
+                Err(udp::SendError::BufferFull) => {
+                    // Retry on a subsequent turn. Egress or a carrier slot
+                    // already wakes the actor when the send buffer can drain.
+                    // Cancellation also wakes it, even with no carrier slot.
+                    if pending.reply.poll_closed(cx).is_pending() {
+                        self.pending = Some(pending);
+                    }
+                    return false;
+                }
+                Err(udp::SendError::Unaddressable) => Err(Error::NoRoute),
+            }
+        };
+        let _ = pending.reply.send(result);
+        true
+    }
 }
 enum Entry {
     Tcp(TcpFlow),
@@ -648,6 +683,7 @@ impl<P: IpPacket> Stack<P> {
                         continue;
                     }
                     let socket = self.sockets.get_mut::<udp::Socket>(flow.handle);
+                    progress |= flow.send_pending(socket, cx);
                     while let Ok((payload, meta)) = socket.recv() {
                         if meta.endpoint == flow.remote {
                             // Reserve before copying. A stalled application drops UDP,
@@ -801,22 +837,29 @@ impl<P: IpPacket> Stack<P> {
                         port,
                         remote: endpoint(remote),
                         incoming,
+                        pending: None,
                     }),
                 );
                 let _ = reply.send(Ok(()));
             }
             Command::Send { id, payload, reply } => {
-                let result = match self.flows.get(&id) {
+                if reply.is_closed() {
+                    return;
+                }
+                match self.flows.get_mut(&id) {
                     Some(Entry::Udp(flow)) if !flow.flow.closed.load(Ordering::Acquire) => {
-                        let socket = self.sockets.get_mut::<udp::Socket>(flow.handle);
-                        match socket.send_slice(&payload, flow.remote) {
-                            Ok(()) | Err(udp::SendError::BufferFull) => Ok(()),
-                            Err(_) => Err(Error::NoRoute),
-                        }
+                        // UdpSession serializes sends. Only a canceled send can
+                        // still be here when the next command for this flow arrives.
+                        debug_assert!(flow
+                            .pending
+                            .as_ref()
+                            .is_none_or(|pending| pending.reply.is_closed()));
+                        flow.pending = Some(UdpSend { payload, reply });
                     }
-                    _ => Err(Error::Closed),
-                };
-                let _ = reply.send(result);
+                    _ => {
+                        let _ = reply.send(Err(Error::Closed));
+                    }
+                }
             }
         }
     }
