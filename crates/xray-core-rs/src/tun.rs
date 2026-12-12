@@ -198,8 +198,8 @@ struct TcpRemoteBufferPolicy {
     /// bytes read from their remotes that the app has not taken into a
     /// socket yet, and bytes such a flow was allowed to read and has not
     /// delivered yet. A flow is downloading while its reads fill what they
-    /// may take (or, once it is, find at least [`TCP_DOWNLOAD_MIN_GRANT`]):
-    /// such flows share the budget, each up to `download_budget_bytes /
+    /// may take ([`read_filled_its_limit`]): such flows share the budget,
+    /// each up to `download_budget_bytes /
     /// flows`, at most [`TCP_REMOTE_PREFETCH_LIMIT`]. Every other flow (one
     /// that has just opened, waits on its remote or sits idle) reads
     /// [`TCP_DOWNLOAD_MIN_GRANT`] at a time once its queue is empty, outside
@@ -3404,8 +3404,7 @@ fn try_apply_stack_event(
             // does not follow the limit, does not.
             let grant = std::mem::take(&mut flow.remote_granted_bytes);
             flow_budget_state.tcp_remote.release_download_grant(grant);
-            flow.remote_read_full =
-                flow.remote_read_limit > 0 && data.len() == flow.remote_read_limit;
+            flow.remote_read_full = read_filled_its_limit(flow.remote_read_limit, data.len());
             let next_pending_bytes = pending_before.saturating_add(data.len());
             flow.pending_remote_bytes = next_pending_bytes;
             flow_budget_state.record_pending_remote_enqueue(pending_before, data.len());
@@ -3662,6 +3661,14 @@ fn acknowledge_remote_data(flow: &mut TcpFlow, flow_budget_state: &mut FlowBudge
     }
     flow.remote_read_limit = grant;
     delivery.complete(grant);
+}
+
+/// Whether a read that was allowed `limit` bytes and found `len` says its
+/// flow is downloading: it took all it was allowed, so the remote had more.
+/// A read that found less, however much, says the remote is the slower side,
+/// and a flow that then goes idle must not keep a share of the budget.
+fn read_filled_its_limit(limit: usize, len: usize) -> bool {
+    limit > 0 && len == limit
 }
 
 /// What a TCP flow's first read from its remote may take: on a profile with
@@ -9064,7 +9071,7 @@ mod tests {
             let before = self.pending + self.granted;
             let granted = std::mem::take(&mut self.granted);
             state.release_download_grant(granted);
-            self.full = len == self.limit || (granted > 0 && len >= TCP_DOWNLOAD_MIN_GRANT);
+            self.full = read_filled_its_limit(self.limit, len);
             if len > 0 {
                 state.record_pending_remote_enqueue(self.pending, len);
             }
