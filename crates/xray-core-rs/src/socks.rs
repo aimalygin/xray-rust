@@ -979,10 +979,18 @@ pub(crate) async fn handle_socks_connect<const SOCKS_REPLY: bool>(
         return None;
     }
     if !initial_payload.is_empty() {
-        if outbound_stream.write_all(&initial_payload).await.is_err() {
+        // The relay's flush timer only tracks bytes it reads itself.
+        let sent = tokio::select! {
+            result = tokio::time::timeout(relay_timeouts.conn_idle, async {
+                outbound_stream.write_all(&initial_payload).await?;
+                connection_traffic.record_uplink(initial_payload.len() as u64);
+                outbound_stream.flush().await
+            }) => result,
+            () = wait_for_connection_close(&mut connection_close) => return None,
+        };
+        if !matches!(sent, Ok(Ok(()))) {
             return None;
         }
-        connection_traffic.record_uplink(initial_payload.len() as u64);
     }
     connection.mark_active();
 
@@ -1114,13 +1122,17 @@ where
     let deadline = tokio::time::Instant::now() + crate::sniffing::TCP_SNIFF_WAIT;
     let mut buffer = Vec::with_capacity(crate::sniffing::TCP_SNIFF_BUFFER_SIZE);
 
-    while buffer.len() < crate::sniffing::TCP_SNIFF_BUFFER_SIZE {
+    loop {
+        let remaining = crate::sniffing::tcp_sniff_limit(&buffer) - buffer.len();
+        if remaining == 0 {
+            break;
+        }
         let now = tokio::time::Instant::now();
         if now >= deadline {
             break;
         }
 
-        let mut chunk = vec![0; crate::sniffing::TCP_SNIFF_BUFFER_SIZE - buffer.len()];
+        let mut chunk = vec![0; remaining];
         let read = tokio::time::timeout(deadline - now, inbound.read(&mut chunk)).await;
         let len = match read {
             Ok(Ok(len)) if len > 0 => len,
@@ -2527,6 +2539,9 @@ fn socks_udp_flow_global_id(client_addr: SocketAddr, target: &Target) -> [u8; 8]
     }
     hash.to_be_bytes()
 }
+
+#[cfg(test)]
+mod preread_tests;
 
 #[cfg(test)]
 mod tests {

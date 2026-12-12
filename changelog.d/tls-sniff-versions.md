@@ -1,0 +1,1 @@
+- Validate the TLS record and ClientHello versions before using the server name to route a TCP connection.
