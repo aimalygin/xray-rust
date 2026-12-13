@@ -15,7 +15,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::task::{ready, Context, Poll, Waker};
 
-use bytes::Bytes;
+use bytes::{Bytes, BytesMut};
 use futures_util::FutureExt;
 use h2::client::{self, ResponseFuture, SendRequest};
 use h2::{FlowControl, Ping, PingPong, Reason, RecvStream, SendStream};
@@ -960,13 +960,57 @@ pub struct H2ResponseBody {
     bdp: Option<Arc<BdpSampler>>,
 }
 
+/// How large the blocks are that DATA waiting for a reader is copied into.
+///
+/// A copy of its own for every waiting frame (several KiB each, freed in the
+/// order readers take them) left the allocator about half again as much
+/// dirty but unused memory as the frames held, interleaved with the TUN's
+/// short-lived packets: each MiB of receive window cost about 2.3 MiB of
+/// process footprint on a phone profile, as measured on macOS. Frames copied end to end into
+/// blocks of one size need fewer allocations, which the allocator reuses.
+const RECEIVED_BLOCK_SIZE: usize = 16 * 1024;
+
 /// DATA received for one response and not yet read, filled by
 /// [`drain_response`].
 #[derive(Debug, Default)]
 struct ReceivedBody {
     chunks: VecDeque<Bytes>,
+    /// The rest of the block the last waiting frame was copied into; empty
+    /// whenever nothing waits, so an idle response holds no block.
+    block: BytesMut,
     end: Option<ReceivedEnd>,
     reader: Option<Waker>,
+}
+
+impl ReceivedBody {
+    /// Queues a frame for the reader. One that has to wait behind others is
+    /// copied out of h2's read buffer, end to end into shared blocks.
+    fn push(&mut self, chunk: Bytes) {
+        if self.chunks.is_empty() {
+            self.chunks.push_back(chunk);
+            return;
+        }
+        let mut data = &chunk[..];
+        while !data.is_empty() {
+            if self.block.capacity() == self.block.len() {
+                self.block = BytesMut::with_capacity(RECEIVED_BLOCK_SIZE);
+            }
+            let take = (self.block.capacity() - self.block.len()).min(data.len());
+            self.block.extend_from_slice(&data[..take]);
+            data = &data[take..];
+            self.chunks.push_back(self.block.split().freeze());
+        }
+    }
+
+    /// The next frame for the reader. With nothing left waiting, the block
+    /// goes too: the frames still in it keep it only as long as they live.
+    fn pop(&mut self) -> Option<Bytes> {
+        let chunk = self.chunks.pop_front();
+        if self.chunks.is_empty() {
+            self.block = BytesMut::new();
+        }
+        chunk
+    }
 }
 
 #[derive(Debug)]
@@ -986,8 +1030,8 @@ fn lock_received(received: &Mutex<ReceivedBody>) -> MutexGuard<'_, ReceivedBody>
 /// h2 keeps every received frame as a slice of its shared read buffer, so
 /// frames queued behind a slow or paused reader pin roughly twice their size:
 /// eight stalled streams held about 60 MiB for 32 MiB of window. A frame that
-/// has to wait is therefore copied to an exact-size buffer; a frame the reader
-/// takes at once is passed through. Flow control is unchanged: credit returns
+/// has to wait is therefore copied (see [`ReceivedBody::push`]); a frame the
+/// reader takes at once is passed through. Flow control is unchanged: credit returns
 /// to the peer only as the reader consumes bytes.
 async fn drain_response(mut recv: RecvStream, received: Arc<Mutex<ReceivedBody>>) {
     let end = loop {
@@ -1005,14 +1049,7 @@ async fn drain_response(mut recv: RecvStream, received: Arc<Mutex<ReceivedBody>>
         while let Some(data) = next.take() {
             match data {
                 Ok(chunk) if chunk.is_empty() => {}
-                Ok(chunk) => {
-                    let chunk = if guard.chunks.is_empty() {
-                        chunk
-                    } else {
-                        Bytes::copy_from_slice(&chunk)
-                    };
-                    guard.chunks.push_back(chunk);
-                }
+                Ok(chunk) => guard.push(chunk),
                 Err(source) => {
                     failure = Some(format!("HTTP/2 response DATA failed: {source}"));
                     break;
@@ -1140,7 +1177,7 @@ impl AsyncRead for H2ResponseBody {
                 break;
             };
             let mut guard = lock_received(received);
-            if let Some(chunk) = guard.chunks.pop_front() {
+            if let Some(chunk) = guard.pop() {
                 drop(guard);
                 this.pending = chunk;
                 continue;
@@ -1205,6 +1242,36 @@ fn state_io_error() -> io::Error {
 mod tests {
     use super::*;
     use crate::stream::XhttpConfigInput;
+
+    #[test]
+    fn waiting_frames_share_blocks_and_an_idle_body_keeps_none() {
+        let mut body = ReceivedBody::default();
+        let frames: Vec<Vec<u8>> = (0..6u8).map(|i| vec![i; 7 * 1024]).collect();
+        for frame in &frames {
+            body.push(Bytes::copy_from_slice(frame));
+        }
+        // The first frame passes through; the next five (35 KiB) are copied
+        // end to end into three 16 KiB blocks, two of them split at a block's
+        // end.
+        let copied: Vec<Bytes> = body.chunks.iter().skip(1).cloned().collect();
+        assert_eq!(copied.len(), 7);
+        assert_eq!(
+            copied[1].as_ptr(),
+            copied[0].as_ptr().wrapping_add(7 * 1024),
+            "frames share a block"
+        );
+        let mut read = Vec::new();
+        while let Some(chunk) = body.pop() {
+            read.extend_from_slice(&chunk);
+        }
+        assert_eq!(read, frames.concat());
+        assert_eq!(body.block.capacity(), 0, "an idle body holds no block");
+        // A frame larger than a block is split over blocks.
+        body.push(Bytes::from_static(b"first"));
+        body.push(Bytes::from(vec![9u8; 40 * 1024]));
+        assert_eq!(body.chunks.len(), 1 + 3);
+        assert!(body.chunks.iter().all(|c| c.len() <= RECEIVED_BLOCK_SIZE));
+    }
 
     fn config(window: Option<u32>) -> XhttpConfig {
         XhttpConfig::normalize(XhttpConfigInput {
