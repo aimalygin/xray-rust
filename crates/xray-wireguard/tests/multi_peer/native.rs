@@ -2,7 +2,7 @@
 #[path = "../support/mod.rs"]
 mod reference;
 
-use super::{key, RawPeer};
+use super::{key, observe, RawPeer, Tap};
 use bytes::BytesMut;
 use gotatun::packet::{Ip, Packet};
 use tokio::{
@@ -33,8 +33,15 @@ pub(super) async fn start(seed: u8, ipv6: bool, prefixes: &[&str]) -> RawPeer {
     socket
         .connect(reference.directory.join("server.sock"))
         .unwrap();
+    // Room for a burst from the official peer: macOS keeps 4 KiB by default
+    // and fails the peer's write, which then drops the packet, when it is full.
+    socket2::SockRef::from(&socket)
+        .set_recv_buffer_size(1 << 20)
+        .unwrap();
     let (tx, received) = mpsc::channel(8);
     let (inject, mut rx) = mpsc::channel::<Packet<Ip>>(8);
+    let tap = Tap::default();
+    let seen = tap.clone();
     let (stop, mut stopped) = oneshot::channel();
     let done = tokio::spawn(async move {
         // The process guard outlives the packet loop, including cancellation.
@@ -48,7 +55,7 @@ pub(super) async fn start(seed: u8, ipv6: bool, prefixes: &[&str]) -> RawPeer {
                     let packet = packet.into_bytes();
                     tokio::select! {
                         _ = &mut stopped => break,
-                        sent = socket.send(&packet) => assert_eq!(sent.unwrap(), packet.len()),
+                        () = send(&socket, &packet) => {}
                     }
                 },
                 count = socket.recv(&mut bytes) => {
@@ -56,6 +63,7 @@ pub(super) async fn start(seed: u8, ipv6: bool, prefixes: &[&str]) -> RawPeer {
                     assert!(count <= 1420);
                     let packet = Packet::from_bytes(BytesMut::from(&bytes[..count]))
                         .try_into_ip().expect("official peer delivered a valid IP packet");
+                    observe(&seen, &bytes[..count]);
                     // Match the bounded/lossy IP boundary of the in-process peer.
                     let _ = tx.try_send(packet);
                 }
@@ -66,7 +74,22 @@ pub(super) async fn start(seed: u8, ipv6: bool, prefixes: &[&str]) -> RawPeer {
         config,
         received,
         inject,
+        tap,
         stop: Some(stop),
         done: Some(done),
+    }
+}
+
+/// Hands one packet to the official peer. Linux waits for room in the peer's
+/// queue; macOS reports a full one, and the packet is offered again.
+async fn send(socket: &UnixDatagram, packet: &[u8]) {
+    loop {
+        match socket.send(packet).await {
+            Ok(sent) => return assert_eq!(sent, packet.len()),
+            Err(error) if error.raw_os_error() == Some(libc::ENOBUFS) => {
+                tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+            }
+            Err(error) => panic!("packet bridge: {error}"),
+        }
     }
 }

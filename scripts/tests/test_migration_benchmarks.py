@@ -171,5 +171,20 @@ class PublicationTests(unittest.TestCase):
         self.assertIn('top_external', source['runs'][0]['ambient_cpu']['samples'][0])
 
 
+
+class WireguardKeys(unittest.TestCase):
+    def test_before_and_after_never_share_a_wireguard_key(self):
+        # The builds may stamp handshakes on different TAI64N bases, which a
+        # server refuses for 27 s after one another on one key.
+        with tempfile.TemporaryDirectory() as temp:
+            client, server = m.configs('wireguard', Path(temp))
+            m.wireguard_keys('wireguard', client, server, Path(temp))
+        keys = {version: m.c.role_config(client, version)['outbounds'][0]['settings']['secretKey']
+                for version in m.VERSIONS}
+        self.assertEqual(len(set(keys.values())), len(m.VERSIONS))
+        peers = next(i for i in server['inbounds'] if i['protocol'] == 'wireguard')['settings']['peers']
+        self.assertEqual(len({peer['publicKey'] for peer in peers}), len(peers))
+
+
 if __name__ == '__main__':
     unittest.main()

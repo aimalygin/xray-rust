@@ -174,6 +174,49 @@ def wireguard_keypair(pem):
     return raw(), raw("-pubout")
 
 
+# Where a profile gives each engine role its own WireGuard key: role -> outbounds.
+ROLE_OUTBOUNDS = "roleOutbounds"
+
+
+def wireguard_roles(client, server, roles, directory, first=10):
+    """Gives each of `roles` its own WireGuard key, server peer and interface
+    addresses, numbered from `first` (10.44.0.N and fd44::N), in the client
+    config under ROLE_OUTBOUNDS. A WireGuard server refuses an initiation
+    whose TAI64N timestamp is not newer than the last one from that peer.
+    xray-rust before the TAI64N fix stamps on boringtun's base, 2^62 + 37,
+    27 s ahead of wireguard-go's 2^62 + 10, which Xray-core and xray-rust
+    since that fix use: on one shared key, a build of the later base is
+    refused for 27 s after one of the earlier base, which a rotating order
+    hits. So no two roles share a key, whichever base each one has."""
+    inbound = next(i for i in server["inbounds"] if i["protocol"] == "wireguard")
+    index = next(n for n, o in enumerate(client["outbounds"]) if o["protocol"] == "wireguard")
+    peers = inbound["settings"]["peers"]
+    by_role = {}
+    for offset, role in enumerate(roles):
+        number = first + offset
+        addresses = [f"10.44.0.{number}/32", f"fd44::{number}/128"]
+        secret, public = wireguard_keypair(directory / f"wg-{role}.pem")
+        peers.append({**peers[0], "publicKey": public, "allowedIPs": addresses})
+        outbounds = copy.deepcopy(client["outbounds"])
+        outbounds[index]["settings"].update(secretKey=secret, address=addresses)
+        by_role[role] = outbounds
+    client[ROLE_OUTBOUNDS] = by_role
+
+
+def role_config(config, role):
+    """The config one engine role runs: its own outbounds where the profile
+    gives roles their own WireGuard key, the profile's otherwise. A role the
+    profile has no key for is an error, never a shared key."""
+    config = copy.deepcopy(config)
+    roles = config.pop(ROLE_OUTBOUNDS, None)
+    config.pop(REFERENCE_OUTBOUNDS, None)
+    if roles is not None:
+        if role not in roles:
+            raise KeyError(f"no WireGuard key for role {role!r}")
+        config["outbounds"] = roles[role]
+    return config
+
+
 def client_config(config, version):
     """The config one engine runs: the reference engines take their own
     outbounds when the profile names them; nobody sees the extra key."""
@@ -202,12 +245,8 @@ def full_set_configs(protocol, directory, port):
     if protocol == "wireguard":
         # The driver's origin and targets are this host's own addresses.
         outbound["settings"]["peers"][0]["allowedIPs"] = ["0.0.0.0/0", "::/0"]
-        # The reference client has its own key, peer and interface addresses.
-        # A WireGuard server refuses an initiation whose TAI64N timestamp is not
-        # newer than the last one from that peer, and the candidate's stack
-        # (boringtun's base, 2^62 + 37) stamps 27 s ahead of wireguard-go
-        # (2^62 + 10): with one shared key the reference could not handshake
-        # for 27 s after the candidate had, which a rotating order hits.
+        # The reference client has its own key, peer and interface addresses,
+        # as `wireguard_roles` explains; this suite runs one xray-rust build.
         secret, public = wireguard_keypair(directory / "reference-wg.pem")
         inbound = next(i for i in fixture_server["inbounds"] if i["protocol"] == "wireguard")
         peers = inbound["settings"]["peers"]
