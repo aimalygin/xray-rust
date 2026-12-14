@@ -63,6 +63,12 @@ impl RawPeer {
                 .await
                 .unwrap(),
         );
+        // What the peer has not read yet waits in this socket's buffer, and
+        // what does not fit there the kernel drops, resets among it. Linux
+        // gives at most twice its default for the asking.
+        socket2::SockRef::from(&*socket)
+            .set_recv_buffer_size(1 << 20)
+            .unwrap();
         let secret = StaticSecret::from([seed; 32]);
         let psk = [seed + 1; 32];
         let config = PeerConfig {

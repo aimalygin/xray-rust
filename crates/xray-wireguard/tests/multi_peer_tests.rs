@@ -307,10 +307,21 @@ mod tcp_peer {
                 .add_default_ipv4_route(address)
                 .unwrap();
             let mut sockets = SocketSet::new(vec![]);
+            // What a flow has in flight toward this server waits, while the
+            // server is busy, in the peer's UDP socket. 64 uploading flows
+            // with 4 KiB windows overfill Linux's buffer there; the kernel
+            // then drops datagrams, and a dropped reset is not sent again.
+            // A window of one small segment keeps every flow uploading and
+            // the whole burst inside that buffer.
+            let window = if matches!(mode, Mode::Sink) {
+                512
+            } else {
+                4096
+            };
             let handles: Vec<_> = (0..listeners)
                 .map(|_| {
                     let mut socket = tcp::Socket::new(
-                        tcp::SocketBuffer::new(vec![0; 4096]),
+                        tcp::SocketBuffer::new(vec![0; window]),
                         tcp::SocketBuffer::new(vec![0; 4096]),
                     );
                     socket.listen(80).unwrap();
