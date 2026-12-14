@@ -163,7 +163,7 @@ impl ReadGate {
 
     /// Whether a connection may read now. A closed gate wakes `cx` when it
     /// opens.
-    pub(crate) fn poll_open(&self, cx: &Context<'_>) -> bool {
+    pub(crate) fn poll_open(self: &Arc<Self>, cx: &Context<'_>) -> bool {
         if !self.closed.load(Ordering::SeqCst) {
             return true;
         }
@@ -185,6 +185,10 @@ impl ReadGate {
         if !waiting.iter().any(|waker| waker.will_wake(cx.waker())) {
             waiting.push(cx.waker().clone());
         }
+        drop(waiting);
+        // A connection that waits here is who the stall watch serves. If the
+        // watch went with another runtime, this one starts it again.
+        self.ensure_watch();
         false
     }
 
@@ -359,12 +363,18 @@ impl ReadGate {
 }
 
 /// Held by the stall watch: a runtime that stops drops the watch with it,
-/// and the next closure, on whatever runtime, starts another.
+/// and the next closure, on whatever runtime, starts another. Connections
+/// that already wait on a closed gate are woken, so that one of another
+/// runtime starts the watch there instead of waiting unwatched.
 struct Watching(Arc<ReadGate>);
 
 impl Drop for Watching {
     fn drop(&mut self) {
         self.0.watching.store(false, Ordering::SeqCst);
+        let waiting = std::mem::take(&mut *lock(&self.0.waiting));
+        for waker in waiting {
+            waker.wake();
+        }
     }
 }
 
@@ -690,6 +700,60 @@ mod tests {
             assert_eq!(gate.unread(), 0);
             drop(stream);
         });
+    }
+
+    /// The runtime that hosts the watch stops while a connection of another
+    /// runtime waits on the closed gate. That connection is woken, starts
+    /// the watch on its own runtime, and the stalled stream is reset there.
+    #[test]
+    fn the_stall_watch_moves_to_a_runtime_that_still_waits() {
+        let gate = ReadGate::new(64 * 1024);
+        let connection = ConnectionStreams::new(Arc::clone(&gate));
+        let paused = || {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_time()
+                .start_paused(true)
+                .build()
+                .unwrap()
+        };
+        // The stalled stream outlives the first runtime.
+        let stream = connection.register(1);
+        let reset = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&reset);
+        stream.on_reset(Box::new(move || flag.store(true, Ordering::SeqCst)));
+        let first = paused();
+        first.block_on(async {
+            connection.received(1, 64 * 1024);
+            assert!(gate.is_closed());
+            tokio::task::yield_now().await;
+        });
+        assert!(gate.watching.load(Ordering::SeqCst));
+
+        let second = paused();
+        let waiter = second.spawn({
+            let gate = Arc::clone(&gate);
+            std::future::poll_fn(move |cx| {
+                if gate.poll_open(cx) {
+                    std::task::Poll::Ready(())
+                } else {
+                    std::task::Poll::Pending
+                }
+            })
+        });
+        // The waiter parks on the closed gate; the watch is the first's.
+        second.block_on(tokio::task::yield_now());
+        assert!(!waiter.is_finished());
+        drop(first);
+        assert!(!gate.watching.load(Ordering::SeqCst));
+        second.block_on(async {
+            tokio::time::timeout(STALL_AFTER * 4, waiter)
+                .await
+                .expect("the gate opened on the second runtime")
+                .unwrap();
+        });
+        assert!(reset.load(Ordering::SeqCst), "the stalled stream was reset");
+        assert_eq!(gate.unread(), 0);
+        drop(stream);
     }
 
     #[test]
