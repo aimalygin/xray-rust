@@ -665,11 +665,13 @@ impl WarpServer {
     }
 }
 
-/// A device key: `privateKey` in base64 and its SubjectPublicKeyInfo.
+/// A device key: `privateKey` in base64 and its SubjectPublicKeyInfo. WARP
+/// takes an ECDSA P-256 key only, so the curve is named here: rcgen's own
+/// choice is P-384 since 0.14.12.
 fn warp_device_key() -> (String, Vec<u8>) {
     use base64::Engine as _;
     use rcgen::PublicKeyData as _;
-    let key = rcgen::KeyPair::generate().unwrap();
+    let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
     (
         base64::engine::general_purpose::STANDARD.encode(key.serialize_der()),
         key.subject_public_key_info(),
