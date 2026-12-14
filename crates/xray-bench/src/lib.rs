@@ -17,7 +17,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
 use bytes::{Bytes, BytesMut};
-use rcgen::{generate_simple_self_signed, CertifiedKey};
+use rcgen::{CertificateParams, CertifiedKey, KeyPair, PKCS_ECDSA_P256_SHA256};
 use rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
 use sha2::{Digest, Sha256};
 #[cfg(unix)]
@@ -6223,9 +6223,19 @@ struct FakeTlsServerConfig {
     cert_sha256: String,
 }
 
+/// A self-signed certificate on an ECDSA P-256 key, as rcgen's
+/// `generate_simple_self_signed` made it before 0.14.12 changed its key to
+/// P-384. The curve is named so that the fixtures every engine is measured
+/// against do not change with a dependency.
+fn self_signed_p256(names: Vec<String>) -> Result<CertifiedKey<KeyPair>, rcgen::Error> {
+    let signing_key = KeyPair::generate_for(&PKCS_ECDSA_P256_SHA256)?;
+    let cert = CertificateParams::new(names)?.self_signed(&signing_key)?;
+    Ok(CertifiedKey { cert, signing_key })
+}
+
 fn fake_tls_server_config() -> Result<FakeTlsServerConfig, BenchError> {
-    let CertifiedKey { cert, signing_key } =
-        generate_simple_self_signed(vec!["vless.test".to_owned()]).map_err(|error| {
+    let CertifiedKey { cert, signing_key } = self_signed_p256(vec!["vless.test".to_owned()])
+        .map_err(|error| {
             BenchError::InvalidArguments(format!("generating fake TLS certificate: {error}"))
         })?;
     let cert_der = cert.der().clone();

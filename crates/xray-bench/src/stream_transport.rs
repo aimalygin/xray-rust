@@ -5,7 +5,7 @@ use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::time::Instant;
 
-use rcgen::{generate_simple_self_signed, CertifiedKey};
+use rcgen::CertifiedKey;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
@@ -347,7 +347,7 @@ pub(super) async fn start_fixture(
     })?;
 
     let CertifiedKey { cert, signing_key } =
-        generate_simple_self_signed(vec![BENCH_SERVER_NAME.to_owned()]).map_err(|error| {
+        crate::self_signed_p256(vec![BENCH_SERVER_NAME.to_owned()]).map_err(|error| {
             BenchError::InvalidArguments(format!(
                 "generating stream-transport TLS certificate: {error}"
             ))

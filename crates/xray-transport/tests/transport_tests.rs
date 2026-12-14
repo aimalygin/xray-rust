@@ -247,11 +247,15 @@ mod transport_tests {
             KeyUsagePurpose::KeyCertSign,
             KeyUsagePurpose::CrlSign,
         ];
-        let ca_key = KeyPair::generate().expect("generate CA key");
+        // P-256 by name: the self-signed fixtures elsewhere take rcgen's
+        // default, P-384 since 0.14.12, so this chain keeps P-256 covered.
+        let ca_key =
+            KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).expect("generate CA key");
         let ca_cert = ca_params.self_signed(&ca_key).expect("self-sign CA");
         let ca_issuer = Issuer::new(ca_params, ca_key);
 
-        let leaf_key = KeyPair::generate().expect("generate leaf key");
+        let leaf_key =
+            KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).expect("generate leaf key");
         let mut leaf_params = CertificateParams::new(vec![
             "server.test".to_owned(),
             Ipv4Addr::LOCALHOST.to_string(),
