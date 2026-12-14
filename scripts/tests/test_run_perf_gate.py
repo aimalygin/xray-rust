@@ -2,6 +2,7 @@
 import importlib.util
 import json
 from pathlib import Path
+import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -238,6 +239,31 @@ class Retry(unittest.TestCase):
             self.retry(never).collect("socks-download-cand-1", self.attempt([(0, ANE), (0, [])]), self.finish)
         self.assertEqual(self.manifest["status"], "fail")
         self.assertEqual(self.samples, {})
+
+
+
+class WireguardKeys(unittest.TestCase):
+    """The anchors stamp WireGuard handshakes on boringtun's TAI64N base, the
+    candidate and Xray-core on wireguard-go's; on one key a server refuses
+    the later base for 27 s after the earlier one. Every engine has a key."""
+
+    def test_every_engine_gets_its_own_wireguard_key_and_peer(self):
+        self.assertEqual(RUN.collector.WIREGUARD_ROLES, RUN.ENGINES)
+        with tempfile.TemporaryDirectory() as temp:
+            server, configs = RUN.write_server(Path(temp))
+            RUN.collector.wireguard_keys(server, configs, Path(temp))
+        secrets = {}
+        for engine in RUN.ENGINES:
+            outbound = next(o for o in RUN.comparison.role_config(configs["wireguard"], engine)["outbounds"]
+                            if o["protocol"] == "wireguard")
+            secrets[engine] = outbound["settings"]["secretKey"]
+        self.assertEqual(len(set(secrets.values())), len(RUN.ENGINES))
+        inbound = next(i for i in server["inbounds"] if i["protocol"] == "wireguard")
+        public = [peer["publicKey"] for peer in inbound["settings"]["peers"]]
+        self.assertEqual(len(set(public)), len(public))
+        # Other protocols are the same for every engine.
+        self.assertEqual(RUN.comparison.role_config(configs["hysteria2"], "cand"),
+                         RUN.comparison.role_config(configs["hysteria2"], "anchor"))
 
 
 if __name__ == "__main__":

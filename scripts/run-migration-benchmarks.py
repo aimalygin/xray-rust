@@ -131,12 +131,20 @@ def configs(profile, directory, address=None):
     return client, server
 
 
+def wireguard_keys(profile, client, server, directory):
+    """The two builds may stamp WireGuard handshakes on different TAI64N
+    bases: each gets a key and peer of its own (comparison.wireguard_roles)."""
+    if profile == 'wireguard':
+        c.wireguard_roles(client, server, VERSIONS, directory)
+
+
 @contextlib.contextmanager
 def fixture(paths, directory, profile):
     directory.mkdir(parents=True, mode=0o700)
     with contextlib.ExitStack() as stack:
         address, origin_pid = stack.enter_context(origin(paths['origin'], directory)) if profile == 'reality-vision' else (None, None)
         client, server = configs(profile, directory, address)
+        wireguard_keys(profile, client, server, directory)
         if server is None:
             yield client, []
             return
@@ -320,7 +328,7 @@ def main():
                     for version in client_order:
                         name = f"{case['id']}-{version}-{repeat}"
                         request = {k: case[k] for k in ('path', 'traffic', 'connections', 'iterations', 'payload_size')}
-                        request.update(binary=str(paths[version]), config=copy.deepcopy(config), output=str(output / name),
+                        request.update(binary=str(paths[version]), config=c.role_config(config, version), output=str(output / name),
                             warmup=case['path'] == 'socks', client_preface=case['path'] == 'socks' and case['traffic'] in BULK)
                         b.save(output / (name + '.json'), request)
                         result = measured_execute([str(paths['harness']), 'protocol-run', str(output / (name + '.json'))], output / (name + '.log'))
