@@ -52,6 +52,9 @@ PROTOCOLS = policy.LEGACY_PROTOCOLS
 # Scripts that wrap this one, hashed with the other inputs.
 EXTRA_FILES = []
 VERSIONS = ("baseline", "candidate")
+# The engine roles the fixture's WireGuard peers are for; a collector that
+# reuses the fixture with other roles sets its own.
+WIREGUARD_ROLES = VERSIONS
 BUILDS = (*VERSIONS, "harness")
 # metric -> the workload that yields it; memory is read from both.
 WORKLOADS = {"throughput": "full-duplex", "latency": "tcp-latency"}
@@ -127,6 +130,13 @@ def write_server(directory):
     return server, client_configs(json.loads((directory / "v07-probe.json").read_text()))
 
 
+def wireguard_keys(server, configs, directory):
+    """Builds of two releases may stamp WireGuard handshakes on different
+    TAI64N bases: each of WIREGUARD_ROLES gets a key and peer of its own."""
+    if "wireguard" in configs:
+        comparison.wireguard_roles(configs["wireguard"], server, WIREGUARD_ROLES, directory)
+
+
 @contextlib.contextmanager
 def fixture(reference, directory):
     """A pinned Xray-core server carrying every compared protocol, with fresh keys."""
@@ -134,6 +144,7 @@ def fixture(reference, directory):
     server, configs = write_server(directory)
     if set(configs) != set(PROTOCOLS):
         raise RuntimeError(f"the fixture does not cover the comparison: {sorted(configs)}")
+    wireguard_keys(server, configs, directory)
     bench.save(directory / "server.json", server)
     with (directory / "server.log").open("w") as log:
         child = subprocess.Popen([str(reference), "run", "-config", str(directory / "server.json")],
@@ -252,7 +263,7 @@ def main():
                         raise RuntimeError("the reference server exited; results retained")
                     name = f"{case['id']}-{version}-{repeat}"
                     request = {k: case[k] for k in ("path", "traffic", "connections", "iterations", "payload_size")}
-                    request.update(binary=identities[version]["path"], config=copy.deepcopy(configs[case["protocol"]]),
+                    request.update(binary=identities[version]["path"], config=comparison.role_config(configs[case["protocol"]], version),
                                    output=str(out / name), warmup=True,
                                    client_preface=case["traffic"] != "tcp-latency")
                     bench.save(out / (name + ".json"), request)

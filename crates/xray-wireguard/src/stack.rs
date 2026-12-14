@@ -358,7 +358,9 @@ impl<P: IpPacket> Stack<P> {
             }
         }
     }
-    pub(crate) async fn run(mut self, stop: Stop) {
+    /// Serves the flows until `stop`, then hands the stack back for
+    /// [`Self::reset_flows`]; `None` if its channels closed first.
+    pub(crate) async fn run(mut self, stop: Stop) -> Option<Self> {
         let tx = self.device.tx.clone();
         // A flow that went quiet wakes nobody, and what it holds is given up
         // only when the stack looks: this timer brings the loop round for
@@ -401,13 +403,13 @@ impl<P: IpPacket> Stack<P> {
             }
             let wake = self.wake.clone();
             tokio::select! { biased;
-                _ = stop.cancelled() => return,
+                _ = stop.cancelled() => return Some(self),
                 // Ahead of `drive`, which could not use a slot this wait holds.
                 slot = tx.reserve(), if full => match slot {
                     Ok(slot) => drop(slot),
-                    Err(_) => return,
+                    Err(_) => return None,
                 },
-                result = poll_fn(|cx| self.drive(cx)) => if !result { return; },
+                result = poll_fn(|cx| self.drive(cx)) => if !result { return None; },
                 _ = wake.notified() => {},
                 // Due: the next turn looks, and sets or clears the time of
                 // the look after it.
@@ -686,6 +688,89 @@ impl<P: IpPacket> Stack<P> {
         } else {
             Poll::Pending
         }
+    }
+    /// Ends every flow of a stack that stops. A TCP flow that is
+    /// synchronized with a remote `live` accepts sends that remote one RST,
+    /// as an abort does, and waits for no answer; every other flow goes
+    /// without a segment. Waits for room in the transmit queue until
+    /// `deadline` at most, and returns the number of resets handed to it.
+    pub(crate) async fn reset_flows(
+        &mut self,
+        live: impl Fn(IpAddr) -> bool,
+        deadline: tokio::time::Instant,
+    ) -> usize {
+        // Nothing that arrives is answered any more.
+        self.device.rx = None;
+        let mut resetting = Vec::new();
+        for (_, entry) in self.flows.drain() {
+            match entry {
+                Entry::Tcp(flow) => {
+                    let socket = self.sockets.get_mut::<tcp::Socket>(flow.handle);
+                    // A SYN-SENT flow has nothing to reset (RFC 9293,
+                    // 3.10.7.2), and a closed one nobody to reset.
+                    let synchronized = !matches!(
+                        socket.state(),
+                        tcp::State::Closed
+                            | tcp::State::Listen
+                            | tcp::State::SynSent
+                            | tcp::State::TimeWait
+                    );
+                    if synchronized
+                        && socket
+                            .remote_endpoint()
+                            .is_some_and(|remote| live(remote.addr.into()))
+                    {
+                        socket.abort();
+                        resetting.push(flow);
+                    } else {
+                        // The socket goes first, as in `drive`.
+                        self.sockets.remove(flow.handle);
+                    }
+                }
+                Entry::Udp(flow) => {
+                    self.sockets.remove(flow.handle);
+                }
+            }
+        }
+        let total = resetting.len();
+        while !resetting.is_empty() {
+            let now = self.now();
+            self.interface
+                .poll(now, &mut self.device, &mut self.sockets);
+            // An aborted socket forgets its remote once its RST is out.
+            resetting.retain(|flow| {
+                let sent = self
+                    .sockets
+                    .get::<tcp::Socket>(flow.handle)
+                    .remote_endpoint()
+                    .is_none();
+                if sent {
+                    self.sockets.remove(flow.handle);
+                }
+                !sent
+            });
+            if resetting.is_empty() || tokio::time::Instant::now() >= deadline {
+                break;
+            }
+            // The queue is full: wait for a slot, then emit the rest.
+            match tokio::time::timeout_at(deadline, self.device.tx.reserve()).await {
+                Ok(Ok(slot)) => drop(slot),
+                Ok(Err(_)) | Err(_) => break,
+            }
+            tokio::task::yield_now().await;
+        }
+        let unsent = resetting.len();
+        for flow in resetting {
+            self.sockets.remove(flow.handle);
+        }
+        total - unsent
+    }
+    /// Gives the stack up but for its receiver of incoming packets, which
+    /// closes its channel to the device. The receiver is to be kept while the
+    /// device still runs: GotaTun ends its outgoing pump with its incoming one
+    /// when a packet finds nowhere to go.
+    pub(crate) fn into_incoming(self) -> mpsc::Receiver<P> {
+        self.incoming
     }
     /// The look at what the flows hold: each one's send ring and pipes give
     /// back what they no longer use, and the next look is set while any of

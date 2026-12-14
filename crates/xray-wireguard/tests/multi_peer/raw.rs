@@ -8,7 +8,11 @@ use gotatun::{
     udp::{UdpRecv, UdpSend, UdpTransportFactory, UdpTransportFactoryParams},
 };
 use smoltcp::wire::{Ipv4Packet, Ipv6Packet, UdpPacket};
-use std::{io, net::SocketAddr, sync::Arc};
+use std::{
+    io,
+    net::SocketAddr,
+    sync::{Arc, Mutex},
+};
 use tokio::{
     net::UdpSocket,
     sync::{mpsc, oneshot},
@@ -22,10 +26,24 @@ use xray_wireguard::PeerConfig;
 #[path = "native.rs"]
 mod native;
 
+/// Sees every inner packet the peer delivers, before the bounded queue that
+/// hands it to the test. That queue is lossy by design: TCP data lost there
+/// is sent again, but a reset is sent once, so a test that counts resets
+/// counts them here.
+pub type Tap = Arc<Mutex<Option<Box<dyn FnMut(&[u8]) + Send>>>>;
+fn observe(tap: &Tap, packet: &[u8]) {
+    if let Some(tap) = tap.lock().unwrap().as_mut() {
+        tap(packet);
+    }
+}
+
 pub struct RawPeer {
     pub config: PeerConfig,
     pub received: mpsc::Receiver<Packet<Ip>>,
     pub inject: mpsc::Sender<Packet<Ip>>,
+    // Every test that builds this file gets the tap; not every one counts.
+    #[allow(dead_code)]
+    pub tap: Tap,
     stop: Option<oneshot::Sender<()>>,
     done: Option<JoinHandle<()>>,
 }
@@ -45,6 +63,12 @@ impl RawPeer {
                 .await
                 .unwrap(),
         );
+        // What the peer has not read yet waits in this socket's buffer, and
+        // what does not fit there the kernel drops, resets among it. Linux
+        // gives at most twice its default for the asking.
+        socket2::SockRef::from(&*socket)
+            .set_recv_buffer_size(1 << 20)
+            .unwrap();
         let secret = StaticSecret::from([seed; 32]);
         let psk = [seed + 1; 32];
         let config = PeerConfig {
@@ -62,12 +86,18 @@ impl RawPeer {
         peer.preshared_key = Some(gotatun::PresharedKey::new(&psk));
         let (tx, received) = mpsc::channel(8);
         let (inject, rx) = mpsc::channel(8);
+        let tap = Tap::default();
+        // The client's own limits: with the mobile 64 reservations, the peer
+        // dropped packets itself once 64 flows were busy at once, among them
+        // the resets the stop tests count.
+        let mut limits = DeviceLimits::mobile();
+        limits.packet_reservations = 256;
         let mut device = DeviceBuilder::new()
-            .with_limits(DeviceLimits::mobile())
+            .with_limits(limits)
             .with_private_key(secret)
             .with_peer(peer)
             .with_udp(Udp(socket))
-            .with_ip_pair(IpTx(tx), IpRx(rx))
+            .with_ip_pair(IpTx(tx, tap.clone()), IpRx(rx))
             .build()
             .await
             .unwrap();
@@ -80,6 +110,7 @@ impl RawPeer {
             config,
             received,
             inject,
+            tap,
             stop: Some(stop),
             done: Some(done),
         }
@@ -117,10 +148,13 @@ impl UdpRecv for Udp {
         Ok((packet, source))
     }
 }
-struct IpTx(mpsc::Sender<Packet<Ip>>);
+struct IpTx(mpsc::Sender<Packet<Ip>>, Tap);
 struct IpRx(mpsc::Receiver<Packet<Ip>>);
 impl IpSend for IpTx {
     async fn send(&mut self, packet: Packet<Ip>) -> io::Result<()> {
+        let packet = packet.into_bytes();
+        observe(&self.1, &packet);
+        let packet = packet.try_into_ip().expect("the device delivered it as IP");
         self.0
             .send(packet)
             .await

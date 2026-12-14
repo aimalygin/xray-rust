@@ -76,7 +76,6 @@ MEMORY_EXTRA = ("vless-tls", "xhttp-h2-packet-up")
 BURSTS = {"freedom": (48, 256, "download"), "xhttp-h2-packet-up": (1, 256, "upload"),
           "hysteria2": (8, 64, "upload"), "wireguard": (8, 16, "upload")}
 HELD = ("freedom", "vless-tls")
-REFERENCE_WIREGUARD = ["10.44.0.3/32", "fd44::3/128"]
 # A run beside a compiler is repeated once the machine is clear: no compiler
 # for QUIET_SECONDS in a row, waited for at most QUIET_LIMIT_SECONDS.
 QUIET_SECONDS = 20
@@ -142,27 +141,23 @@ def extra_configs(protocol, directory, port):
 
 def write_server(directory):
     """The release comparison's server and clients, with the two transports
-    added, and a WireGuard peer of the Xray-core client's own (a WireGuard
-    server refuses an initiation whose TAI64N stamp is not newer than the
-    peer's last, and Xray-core stamps 27 s behind our stack)."""
+    added. The fixture gives every engine its own WireGuard key and peer
+    (`comparison.wireguard_roles`): the anchors stamp handshakes on
+    boringtun's TAI64N base, the candidate and Xray-core on wireguard-go's,
+    and a server refuses the later base for 27 s after the earlier one on
+    one key."""
     server, configs = v011.write_server(directory)
     for protocol in (*EXTRA, *MEMORY_EXTRA):
         client, inbound = extra_configs(protocol, directory / protocol, bench.port())
         server["inbounds"].append(inbound)
         configs[protocol] = client
-    wireguard = configs["wireguard"]
-    secret, public = comparison.wireguard_keypair(directory / "reference-wg.pem")
-    inbound = next(i for i in server["inbounds"] if i["protocol"] == "wireguard")
-    peers = inbound["settings"]["peers"]
-    peers.append({**peers[0], "publicKey": public, "allowedIPs": REFERENCE_WIREGUARD})
-    reference = copy.deepcopy(wireguard["outbounds"][0])
-    reference["settings"].update(secretKey=secret, address=REFERENCE_WIREGUARD)
-    wireguard[comparison.REFERENCE_OUTBOUNDS] = [reference]
     return server, configs
 
 
-# The release comparison's fixture context manager serves this fixture.
+# The release comparison's fixture context manager serves this fixture, with
+# a WireGuard key for each engine.
 collector.write_server = write_server
+collector.WIREGUARD_ROLES = ENGINES
 collector.PROTOCOLS = set(v011.policy.COMPARISON_CARRIERS) | set(EXTRA) | set(MEMORY_EXTRA)
 
 
@@ -254,13 +249,13 @@ def m_cases(rows, held_flows, smoke):
     return cases
 
 
-def m_run(case, binary, work, configs, address, kind="candidate"):
-    """One memory scenario on one engine: {row id: value}. kind is "reference"
-    for the Xray-core client, as in the T runs, so it gets the reference
-    outbounds where a profile has them (WireGuard's own peer)."""
+def m_run(case, binary, work, configs, address, engine):
+    """One memory scenario on one engine: {row id: value}. The engine runs
+    its own outbounds where a profile has them (WireGuard's key per engine),
+    as in the T runs."""
     outbounds = None
     if case.get("protocol") not in (None, "freedom"):
-        outbounds = comparison.client_config(configs[case["protocol"]], kind)["outbounds"]
+        outbounds = comparison.role_config(configs[case["protocol"]], engine)["outbounds"]
     if case["scenario"] == "idle":
         result = memory.idle(binary, work, env=case["env"])
         values = {case["rows"][0]: result["footprint_kib"]}
@@ -538,8 +533,7 @@ def main():
                                                         "payload_size")}
                         request.update(binary=str(paths[engine]), output=str(out / name), warmup=True,
                                        counters=True, client_preface=case["traffic"] not in ("tcp-latency", "udp"),
-                                       config=comparison.client_config(
-                                           configs[case["protocol"]], "reference" if engine == "xray" else "candidate"))
+                                       config=comparison.role_config(configs[case["protocol"]], engine))
                         bench.save(out / (name + ".json"), request)
                         run = comparison.measured_execute([str(harness), "protocol-run", str(out / (name + ".json"))],
                                                           out / (name + ".log"))
@@ -569,8 +563,7 @@ def main():
                         keep, failed, compiler = (lambda: None), False, []
                         try:
                             (values, run["result"]), compiler, errors = observed(
-                                m_run, case, paths[engine], out / name, configs, address,
-                                "reference" if engine == "xray" else "candidate")
+                                m_run, case, paths[engine], out / name, configs, address, engine)
                             run["metrics"] = values
                             run["compiler_load_detected"] = compiler
                             keep, failed = values_of(run, values)

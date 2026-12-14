@@ -24,7 +24,12 @@ The last column is the day of the upload and the commit of this repository it
 was made from: `06ad5e23e60da92c7c5e1b12a40baa71de5a05fa` for the first release
 of all seven, `36f6ebcd493e0297155f3f1b5fca76ff80792b52` for `xray-smoltcp`
 0.14.1 and `2ba55ef232aae02aa104a7c927f90ac65135986c` for `xray-smoltcp`
-0.14.2. Each archive records its commit in `.cargo_vcs_info.json`. The SHA-256
+0.14.2. Each archive records its commit in `.cargo_vcs_info.json`.
+
+`xray-gotatun` 0.9.101, not uploaded yet, differs from 0.9.100 in two patches:
+upstream's fix for RUSTSEC-2026-0663 (Windows only) and the TAI64N base of
+handshake timestamps, wireguard-go's 2^62 + 10 in place of boringtun's
+2^62 + 37 (`tools/wireguard-adapter-prototype/patches/README.md`). The SHA-256
 of each archive is in `scripts/check-vendored-published.sh`, which holds the
 copy in `vendor/` to it.
 
@@ -105,7 +110,7 @@ as upstream's:
 
 For the copies taken from crates.io these are hunks of `XRAY-PATCH.diff`,
 with the copy's `Cargo.lock` where it has one. For GotaTun, which is rebuilt
-from upstream's commit and four patches,
+from upstream's commit and six patches,
 `tools/wireguard-adapter-prototype/prepare_vendor.py` writes them.
 
 The manifests exclude `Cargo.toml.orig` and `.cargo_vcs_info.json` where the

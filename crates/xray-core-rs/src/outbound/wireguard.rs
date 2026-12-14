@@ -9,6 +9,10 @@ use xray_wireguard::{Client, Config, Error, FlowLimits, PeerConfig};
 /// an outbound used once would otherwise wake an idle phone four times a
 /// second. The next flow starts a new device, at the cost of a handshake.
 const IDLE_CLOSE: Duration = Duration::from_secs(300);
+/// How long a core's stop waits for a WireGuard device it closed: the TCP
+/// flows' resets take a quarter of a second at most, and the device's own
+/// stop needs no network.
+const STOP_WAIT: Duration = Duration::from_secs(1);
 
 #[derive(Clone, Debug)]
 pub struct WireguardOutbound(Arc<Owner>);
@@ -28,6 +32,8 @@ struct Owner {
     /// the same.
     socket_dialer: Mutex<Option<(TransportDialer, TransportDialer)>>,
     session: Mutex<Option<Cached>>,
+    /// The device [`WireguardOutbound::close`] closed, for `join`.
+    closed: Mutex<Option<Client>>,
     connecting: tokio::sync::Mutex<()>,
     shutdown: tokio::sync::watch::Sender<bool>,
     network_generation: std::sync::atomic::AtomicU64,
@@ -101,6 +107,7 @@ impl WireguardOutbound {
             flow_limits,
             socket_dialer: Mutex::new(None),
             session: Mutex::new(None),
+            closed: Mutex::new(None),
             connecting: tokio::sync::Mutex::new(()),
             shutdown: tokio::sync::watch::channel(false).0,
             network_generation: std::sync::atomic::AtomicU64::new(0),
@@ -135,11 +142,30 @@ impl WireguardOutbound {
     }
     pub(super) fn close(&self) {
         self.0.shutdown.send_replace(true);
-        self.0
+        let cached = self
+            .0
             .session
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .take();
+        if let Some(cached) = cached {
+            *self.0.closed.lock().unwrap_or_else(|e| e.into_inner()) = Some(cached.client.clone());
+        }
+    }
+    /// Waits for the device [`Self::close`] closed: its TCP flows' resets
+    /// are on the wire and it has stopped, or [`STOP_WAIT`] has passed. A
+    /// host that ends the process once the core has stopped would otherwise
+    /// end it before the resets.
+    pub(super) async fn join(&self) {
+        let client = self
+            .0
+            .closed
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+        if let Some(client) = client {
+            let _ = tokio::time::timeout(STOP_WAIT, client.shutdown()).await;
+        }
     }
     pub(super) fn rebind(&self) -> bool {
         let slot = self.0.session.lock().unwrap_or_else(|e| e.into_inner());

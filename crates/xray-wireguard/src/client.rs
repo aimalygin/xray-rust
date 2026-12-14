@@ -41,6 +41,18 @@ pub(crate) const OPEN_TIMEOUT: Duration = Duration::from_secs(10);
 /// places idle connections hold.
 pub(crate) const TCP_SLOT_WAIT: Duration = Duration::from_secs(3);
 const _: () = assert!(TCP_SLOT_WAIT.as_millis() < OPEN_TIMEOUT.as_millis());
+/// How long a stopping client gives its TCP flows' resets at most, from the
+/// stop to the last of them on the carrier, before the device stops. Reading
+/// the sessions and encrypting and sending one RST per flow takes well under
+/// a millisecond for 64 flows on a laptop; the rest is room for a slow phone
+/// and a busy runtime. It is short beside the seconds a mobile platform
+/// gives a tunnel to stop, and nothing in it waits for the network: a reset
+/// that is not out by then is dropped.
+pub(crate) const RESET_GRACE: Duration = Duration::from_millis(250);
+/// A session older than this may expire before its resets are encrypted, and
+/// a packet with no session starts a handshake: WireGuard's keys are good for
+/// 180 s (`REJECT_AFTER_TIME`), and ten seconds is the margin.
+const RESET_SESSION_AGE: Duration = Duration::from_secs(170);
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -143,30 +155,103 @@ struct RebindRequest {
     wake: Notify,
 }
 
+/// Runs the stack and the device until either fails or the client is
+/// stopped. A stop hands the stack back, to reset its flows while the device
+/// still runs.
 async fn run_client<F: Future<Output = io::Result<()>>>(
     stack: stack::Stack,
     device: impl Future<Output = ()>,
     stop: &Stop,
     requests: &RebindRequest,
     rebind: impl Fn() -> F,
-) {
+) -> Option<stack::Stack> {
     let mut stack_task = Box::pin(stack.run(stop.clone()));
     tokio::pin!(device);
-    loop {
+    // `None` until the stack ends; it hands itself back only on the stop,
+    // which it may see before this loop does.
+    let ended = loop {
         tokio::select! { biased;
-            _ = stop.cancelled() => break,
-            _ = &mut stack_task => break,
-            _ = &mut device => break,
+            _ = stop.cancelled() => break None,
+            stack = &mut stack_task => break Some(stack),
+            _ = &mut device => break Some(None),
             // Opening a masked carrier can wait on the network. Keep polling
             // the same stack and device until the replacement finishes.
             result = async {
                 requests.wake.notified().await;
                 requests.pending.store(false, Ordering::Release);
                 rebind().await
-            } => if result.is_err() { break; },
+            } => if result.is_err() { break Some(None); },
         }
-    }
+    };
     stop.close();
+    match ended {
+        Some(stack) => stack,
+        // The stack sees the stop at once.
+        None => stack_task.await,
+    }
+}
+
+/// The peers' allowed IPs, by public key: where cryptokey routing sends an
+/// inner packet.
+type PeerRoutes = Vec<([u8; 32], Vec<xray_proxy::wireguard::AllowedIp>)>;
+
+/// Whether the peer that cryptokey routing picks for `ip`, the one with the
+/// longest prefix that holds it, is among `live`.
+fn routed_to_live_peer(routes: &PeerRoutes, live: &[[u8; 32]], ip: IpAddr) -> bool {
+    routes
+        .iter()
+        .flat_map(|(key, allowed)| {
+            allowed
+                .iter()
+                .filter(move |prefix| prefix.contains(ip))
+                .map(move |prefix| (prefix.prefix_length(), key))
+        })
+        .max_by_key(|(length, _)| *length)
+        .is_some_and(|(_, key)| live.contains(key))
+}
+
+/// Resets the TCP flows of a stopping client through the device, which still
+/// runs: one RST each to a peer it has a session with, encrypted and sent
+/// within [`RESET_GRACE`] of the stop. A peer without a session gets none, as
+/// a packet to it would start a handshake. WireGuard has no close of its
+/// own, and without this the remote end of each flow learns nothing.
+///
+/// The resets queue behind what the stack and the device already hold, so
+/// the wait is for the device's whole outgoing path to be empty: the stack
+/// goes, which closes its channel, and the wait ends once every packet the
+/// device took has left as a datagram, or at the deadline.
+async fn reset_flows<T: gotatun::device::DeviceTransports>(
+    mut stack: stack::Stack,
+    device: &gotatun::device::Device<T>,
+    routes: &PeerRoutes,
+    outgoing: &transport::Outgoing,
+) {
+    let deadline = tokio::time::Instant::now() + RESET_GRACE;
+    let Ok(peers) =
+        tokio::time::timeout_at(deadline, device.read(async |device| device.peers().await)).await
+    else {
+        return;
+    };
+    let live: Vec<[u8; 32]> = peers
+        .iter()
+        .filter(|peer| {
+            peer.stats
+                .last_handshake
+                .is_some_and(|age| age < RESET_SESSION_AGE)
+        })
+        .map(|peer| *peer.peer.public_key.as_bytes())
+        .collect();
+    if live.is_empty() {
+        return;
+    }
+    let resets = stack
+        .reset_flows(|ip| routed_to_live_peer(routes, &live, ip), deadline)
+        .await;
+    // The stack holds the only sender of its channel to the device.
+    let _incoming = stack.into_incoming();
+    if resets != 0 {
+        let _ = tokio::time::timeout_at(deadline, outgoing.flushed()).await;
+    }
 }
 
 impl Drop for Owner {
@@ -217,9 +302,13 @@ impl Client {
                 return Err(Error::Configuration);
             }
         }
+        // `stop` ends the client's flows; `wire` its I/O, which outlives
+        // `stop` for as long as the flows' resets take.
         let stop = Stop::new();
+        let wire = Stop::new();
+        let outgoing = Arc::new(transport::Outgoing::default());
         // If creation is cancelled or fails, every injected I/O boundary is cancelled.
-        let mut guard = StartGuard(Some(stop.clone()));
+        let mut guard = StartGuard(Some(stop.clone()), Some(wire.clone()));
         let wake = Arc::new(Notify::new());
         let (to_engine, ip_rx) = mpsc::channel(IP_PACKET_QUEUE);
         let (ip_tx, from_engine) = mpsc::channel(IP_PACKET_QUEUE);
@@ -255,7 +344,7 @@ impl Client {
             ipv4: config.peers.iter().any(|p| p.endpoint.is_ipv4()),
             ipv6: config.peers.iter().any(|p| p.endpoint.is_ipv6()),
             protector,
-            stop: stop.clone(),
+            stop: wire.clone(),
             protection_failed: protection_failed.clone(),
             carrier: watch::channel(None).0,
             masks: masks.map(|config_masks| transport::Masks {
@@ -263,6 +352,7 @@ impl Client {
                 peer: config.peers[0].endpoint,
             }),
             reserved: config.reserved,
+            outgoing: outgoing.clone(),
         };
         let mut device_limits = gotatun::device::DeviceLimits::mobile();
         // Keep queue storage bounded while allowing larger batches to cross
@@ -285,14 +375,15 @@ impl Client {
             .with_ip_pair(
                 transport::IpTx {
                     tx: ip_tx,
-                    stop: stop.clone(),
+                    stop: wire.clone(),
                 },
                 transport::IpRx {
                     batch: Vec::with_capacity(IP_PACKET_QUEUE),
                     rx: ip_rx,
                     mtu: config.mtu,
-                    stop: stop.clone(),
+                    stop: wire.clone(),
                     wake: wake.clone(),
+                    outgoing: outgoing.clone(),
                 },
             )
             .build()
@@ -308,16 +399,26 @@ impl Client {
         let task_stop = stop.clone();
         let rebind = Arc::new(RebindRequest::default());
         let rebind_request = rebind.clone();
+        let peer_routes: PeerRoutes = config
+            .peers
+            .iter()
+            .map(|peer| (*peer.public_key.expose_bytes(), peer.allowed_ips.clone()))
+            .collect();
         tokio::spawn(async move {
-            run_client(stack, device.wait(), &task_stop, &rebind_request, || {
+            let stopped = run_client(stack, device.wait(), &task_stop, &rebind_request, || {
                 carrier.rebind()
             })
             .await;
+            if let Some(stack) = stopped {
+                reset_flows(stack, &device, &peer_routes, &outgoing).await;
+            }
+            wire.close();
             device.stop().await;
             finished.send_replace(true);
         });
         // Drop must no longer cancel after the owner has taken responsibility.
         guard.0 = None;
+        guard.1 = None;
         let routes = Routes::AllowedIps(
             config
                 .peers
@@ -355,9 +456,14 @@ impl Client {
         }
         true
     }
+    /// Stops the client: open flows fail and new ones are refused. Its TCP
+    /// flows send their resets, and its device stops, on its own task;
+    /// [`Self::shutdown`] waits for that.
     pub fn close(&self) {
         self.0.flows.stop.close();
     }
+    /// [`Self::close`], then waits until the flows' resets are out (within
+    /// a quarter of a second of the close) and the device has stopped.
     pub async fn shutdown(&self) {
         self.close();
         let mut done = self.0.finished.clone();
@@ -595,10 +701,10 @@ impl Flows {
         })
     }
 }
-struct StartGuard(Option<Stop>);
+struct StartGuard(Option<Stop>, Option<Stop>);
 impl Drop for StartGuard {
     fn drop(&mut self) {
-        if let Some(stop) = &self.0 {
+        for stop in [&self.0, &self.1].into_iter().flatten() {
             stop.close();
         }
     }
@@ -748,6 +854,28 @@ mod tests;
 #[cfg(test)]
 mod stop_tests {
     use super::*;
+    #[test]
+    fn resets_go_only_where_cryptokey_routing_finds_a_live_peer() {
+        let routes: PeerRoutes = vec![
+            ([1; 32], vec!["0.0.0.0/0".parse().unwrap()]),
+            ([2; 32], vec!["10.0.0.0/8".parse().unwrap()]),
+            ([3; 32], vec!["fd00::/8".parse().unwrap()]),
+        ];
+        let ip = |s: &str| s.parse::<IpAddr>().unwrap();
+        // The longest prefix decides, whether or not a broader peer is live.
+        assert!(!routed_to_live_peer(&routes, &[[1; 32]], ip("10.1.2.3")));
+        assert!(routed_to_live_peer(&routes, &[[1; 32]], ip("192.0.2.1")));
+        assert!(routed_to_live_peer(&routes, &[[2; 32]], ip("10.1.2.3")));
+        assert!(!routed_to_live_peer(&routes, &[[2; 32]], ip("192.0.2.1")));
+        // No peer holds the address, or none is live.
+        assert!(!routed_to_live_peer(
+            &routes,
+            &[[1; 32], [2; 32]],
+            ip("2001:db8::1")
+        ));
+        assert!(!routed_to_live_peer(&routes, &[], ip("fd00::1")));
+        assert!(routed_to_live_peer(&routes, &[[3; 32]], ip("fd00::1")));
+    }
     #[tokio::test]
     async fn close_wakes_all_live_waiters_and_is_sticky_for_late_waiters() {
         tokio::time::timeout(Duration::from_secs(2), async {
