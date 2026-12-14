@@ -1116,8 +1116,11 @@ async fn drain_response(mut recv: RecvStream, received: Arc<Mutex<ReceivedBody>>
         while let Some(data) = next.take() {
             match data {
                 Ok(chunk) if chunk.is_empty() => {}
-                // A response its gate reset keeps nothing more.
-                Ok(_) if guard.end.is_some() => {}
+                // A response its gate reset keeps nothing more, and gives
+                // the connection back the credit of what it drops.
+                Ok(chunk) if guard.end.is_some() => {
+                    let _ = recv.flow_control().release_capacity(chunk.len());
+                }
                 Ok(chunk) => guard.push(chunk),
                 Err(source) => {
                     failure = Some(format!("HTTP/2 response DATA failed: {source}"));

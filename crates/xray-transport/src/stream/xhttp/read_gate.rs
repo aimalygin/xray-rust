@@ -271,7 +271,10 @@ impl ReadGate {
         }
         match tokio::runtime::Handle::try_current() {
             Ok(runtime) => {
-                runtime.spawn(Arc::clone(self).watch());
+                // Moved into the task, so that it goes with the task even if
+                // the runtime stops before the task first runs.
+                let watching = Watching(Arc::clone(self));
+                runtime.spawn(Arc::clone(self).watch(watching));
             }
             Err(_) => self.watching.store(false, Ordering::SeqCst),
         }
@@ -281,7 +284,7 @@ impl ReadGate {
     /// others out when it closes, and again [`STALL_AFTER`] later if it
     /// stayed closed all along. While it is open it waits for the next
     /// closure, with no timer.
-    async fn watch(self: Arc<Self>) {
+    async fn watch(self: Arc<Self>, _watching: Watching) {
         loop {
             let closed = self.on_close.notified();
             tokio::pin!(closed);
@@ -340,6 +343,7 @@ impl ReadGate {
         for (connection, id, stream, _) in stalled {
             let (left, handle) = {
                 let mut state = lock(&stream);
+                state.was_reset = true;
                 (std::mem::take(&mut state.unread), state.reset.take())
             };
             lock(&connection.streams).remove(&id);
@@ -354,6 +358,16 @@ impl ReadGate {
     }
 }
 
+/// Held by the stall watch: a runtime that stops drops the watch with it,
+/// and the next closure, on whatever runtime, starts another.
+struct Watching(Arc<ReadGate>);
+
+impl Drop for Watching {
+    fn drop(&mut self) {
+        self.0.watching.store(false, Ordering::SeqCst);
+    }
+}
+
 struct StreamState {
     /// DATA received and not yet taken by the reader.
     unread: usize,
@@ -361,6 +375,8 @@ struct StreamState {
     last_progress: Instant,
     /// Ends the stream when its reader stalled; `None` once used.
     reset: Option<ResetStream>,
+    /// The gate reset the stream: DATA still arriving counts nothing.
+    was_reset: bool,
 }
 
 /// The streams of one connection whose DATA counts against its gate.
@@ -398,6 +414,7 @@ impl ConnectionStreams {
             unread: 0,
             last_progress: Instant::now(),
             reset: None,
+            was_reset: false,
         }));
         lock(&self.streams).insert(id, Arc::clone(&state));
         StreamUnread {
@@ -413,7 +430,13 @@ impl ConnectionStreams {
         let Some(stream) = lock(&self.streams).get(&id).cloned() else {
             return;
         };
-        lock(&stream).unread += bytes;
+        {
+            let mut state = lock(&stream);
+            if state.was_reset {
+                return;
+            }
+            state.unread += bytes;
+        }
         self.gate.add(bytes);
         if self.gate.is_closed() {
             self.gate.ensure_watch();
@@ -624,6 +647,49 @@ mod tests {
                 "round {round}: closed with nothing counted"
             );
         }
+    }
+
+    /// The watch runs on the runtime of the connection that first closed
+    /// the gate. Once that runtime is gone, the next closure on another
+    /// starts a new one, and stalled streams are reset there.
+    #[test]
+    fn the_stall_watch_starts_again_on_a_later_runtime() {
+        let gate = ReadGate::new(64 * 1024);
+        let connection = ConnectionStreams::new(Arc::clone(&gate));
+        let paused = || {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_time()
+                .start_paused(true)
+                .build()
+                .unwrap()
+        };
+        {
+            let first = paused();
+            first.block_on(async {
+                let stream = connection.register(1);
+                connection.received(1, 64 * 1024);
+                assert!(gate.is_closed());
+                drop(stream);
+                assert!(!gate.is_closed());
+            });
+        }
+        let second = paused();
+        let reset = Arc::new(AtomicBool::new(false));
+        second.block_on(async {
+            let stream = connection.register(3);
+            let flag = Arc::clone(&reset);
+            stream.on_reset(Box::new(move || flag.store(true, Ordering::SeqCst)));
+            connection.received(3, 64 * 1024);
+            assert!(gate.is_closed());
+            tokio::time::sleep(STALL_AFTER * 3).await;
+            assert!(reset.load(Ordering::SeqCst), "the stalled stream was reset");
+            assert!(!gate.is_closed());
+            assert_eq!(gate.unread(), 0);
+            // DATA still arriving for it counts nothing.
+            connection.received(3, 1024);
+            assert_eq!(gate.unread(), 0);
+            drop(stream);
+        });
     }
 
     #[test]

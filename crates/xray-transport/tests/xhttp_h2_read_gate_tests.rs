@@ -580,6 +580,56 @@ async fn many_small_stalled_downloads_are_cleared_at_once() {
 /// `many_small_stalled_downloads_are_cleared_at_once` waits for one check.
 const CHECK_TIME: Duration = Duration::from_secs(2);
 
+/// Six downloads on one connection grow their windows to 4 MiB, stall and
+/// are reset, their bodies kept (a stalled reader does not poll). Each
+/// reset gives the connection back the credit of what it dropped: a
+/// download on the same connection afterwards is as fast as on a fresh one.
+#[tokio::test(start_paused = true)]
+async fn resets_give_the_connection_its_credit_back() {
+    within(async {
+        let rtt = Duration::from_millis(50);
+        let gate = ReadGate::new(4 * MIB as usize);
+        let mut pool = connections(WINDOWS, Some(Arc::clone(&gate)), rtt, 1).await;
+        let (client, accepted) = &mut pool[0];
+        let mut kept = Vec::new();
+        for round in 0..6 {
+            let (body, send) = timeout(Duration::from_secs(30), open(client, accepted))
+                .await
+                .unwrap();
+            tokio::spawn(send_all(send, 1 << 30));
+            let body = timeout(
+                Duration::from_secs(60),
+                read_then_stop(body, 64 * MIB as usize),
+            )
+            .await
+            .unwrap();
+            // The stalled download fills the gate; it is reset once the gate
+            // has stayed closed for the stall time.
+            sleep(Duration::from_secs(12)).await;
+            assert_eq!(gate.resets(), round + 1);
+            kept.push(body);
+        }
+        let (body, send) = timeout(Duration::from_secs(30), open(client, accepted))
+            .await
+            .unwrap();
+        tokio::spawn(send_all(send, 32 * MIB as usize));
+        let started = Instant::now();
+        assert_eq!(
+            timeout(Duration::from_secs(120), read_all(body))
+                .await
+                .unwrap(),
+            32 * MIB as usize
+        );
+        let after = 32.0 / started.elapsed().as_secs_f64();
+        let mut fresh = connections(WINDOWS, Some(ReadGate::new(4 * MIB as usize)), rtt, 1).await;
+        let alone = downloads_over(&mut fresh, 1, 32 * MIB as usize).await;
+        eprintln!("after six resets {after:.1} MiB/s, on a fresh connection {alone:.1} MiB/s");
+        assert!(after >= alone * 0.9, "{after} against {alone}");
+        drop(kept);
+    })
+    .await;
+}
+
 /// Readers that take something every 6 s, with the gate never closed,
 /// are never reset; neither is a stalled download alone.
 #[tokio::test(start_paused = true)]
