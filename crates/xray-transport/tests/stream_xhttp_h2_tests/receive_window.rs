@@ -356,9 +356,12 @@ async fn single_download_pipelines_across_a_113ms_path() {
     }
 }
 
+/// The adaptive stream window on the 16 MiB connection window of a
+/// standard host: what these tests have always measured.
 const ADAPTIVE: H2ReceiveWindow = H2ReceiveWindow::Adaptive {
     initial: 1024 * 1024,
     max: 4 * 1024 * 1024,
+    connection: 16 * 1024 * 1024,
 };
 
 async fn pair_over(

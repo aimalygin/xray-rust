@@ -107,6 +107,11 @@ const BRIDGE_READ_BUFFER_SIZE: usize = 16 * 1024;
 // unread application to fill a multi-megabyte queue for every TCP flow.
 const TCP_DOWNLOAD_CHUNK_SIZE: usize = 64 * 1024;
 const TCP_REMOTE_PREFETCH_LIMIT: usize = 4 * TCP_DOWNLOAD_CHUNK_SIZE;
+/// The least a TCP flow may read from its remote at once on a profile with a
+/// download budget ([`TcpRemoteBufferPolicy::download_budget_bytes`]), and
+/// what its first read takes there: every flow may hold this much whatever
+/// the others hold, so none waits on the rest.
+const TCP_DOWNLOAD_MIN_GRANT: usize = 16 * 1024;
 const TCP_BRIDGE_WRITE_BATCH_MAX_MESSAGES: usize = TCP_BRIDGE_CHANNEL_DEPTH + 1;
 const MOBILE_TCP_BRIDGE_WRITE_BATCH_MAX_MESSAGES: usize = MOBILE_TCP_BRIDGE_CHANNEL_DEPTH + 1;
 const LOW_MEMORY_TCP_BRIDGE_WRITE_BATCH_MAX_MESSAGES: usize =
@@ -179,7 +184,8 @@ mod idle_tests;
 #[path = "tun_download.rs"]
 mod download;
 use download::{
-    read_remote_batch, send_remote_data, DownloadDelivery, PendingDownload, RemoteReadEnd,
+    read_remote_batch, send_remote_data, send_remote_data_granted, DownloadDelivery,
+    PendingDownload, RemoteReadEnd,
 };
 
 #[path = "tun_dns.rs"]
@@ -188,6 +194,20 @@ use dns_proxy::{DnsTcpAction, DnsUdpAction, TunDnsMode};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct TcpRemoteBufferPolicy {
+    /// What the flows that are downloading may hold together in the TUN:
+    /// bytes read from their remotes that the app has not taken into a
+    /// socket yet, and bytes such a flow was allowed to read and has not
+    /// delivered yet. A flow is downloading while its reads fill what they
+    /// may take ([`read_filled_its_limit`]): such flows share the budget,
+    /// each up to `download_budget_bytes /
+    /// flows`, at most [`TCP_REMOTE_PREFETCH_LIMIT`]. Every other flow (one
+    /// that has just opened, waits on its remote or sits idle) reads
+    /// [`TCP_DOWNLOAD_MIN_GRANT`] at a time once its queue is empty, outside
+    /// the budget, so idle flows take none of it and the downloads of `n`
+    /// flows hold at most `download_budget_bytes + n *
+    /// TCP_DOWNLOAD_MIN_GRANT`. `None` leaves each flow its own
+    /// [`TCP_REMOTE_PREFETCH_LIMIT`].
+    download_budget_bytes: Option<usize>,
     normal_per_flow_bytes: usize,
     pressure_per_flow_bytes: usize,
     pressure_start_total_bytes: usize,
@@ -196,6 +216,9 @@ struct TcpRemoteBufferPolicy {
 }
 
 const MOBILE_TCP_REMOTE_BUFFER_POLICY: TcpRemoteBufferPolicy = TcpRemoteBufferPolicy {
+    // An iOS packet tunnel is killed at about 50 MB for everything it holds.
+    // Up to 16 flows keep their whole prefetch; 256 hold at most 4 + 4 MiB.
+    download_budget_bytes: Some(4 * 1024 * 1024),
     // Per-flow ceiling matches desktop so a single bulk stream (speedtest) is
     // not capped early; totals stay inside NetworkExtension memory limits.
     normal_per_flow_bytes: 4 * 1024 * 1024,
@@ -206,6 +229,7 @@ const MOBILE_TCP_REMOTE_BUFFER_POLICY: TcpRemoteBufferPolicy = TcpRemoteBufferPo
 };
 
 const DESKTOP_TCP_REMOTE_BUFFER_POLICY: TcpRemoteBufferPolicy = TcpRemoteBufferPolicy {
+    download_budget_bytes: None,
     normal_per_flow_bytes: 4 * 1024 * 1024,
     pressure_per_flow_bytes: 2 * 1024 * 1024,
     pressure_start_total_bytes: 96 * 1024 * 1024,
@@ -214,6 +238,7 @@ const DESKTOP_TCP_REMOTE_BUFFER_POLICY: TcpRemoteBufferPolicy = TcpRemoteBufferP
 };
 
 const MOBILE_PLUS_TCP_REMOTE_BUFFER_POLICY: TcpRemoteBufferPolicy = TcpRemoteBufferPolicy {
+    download_budget_bytes: Some(8 * 1024 * 1024),
     normal_per_flow_bytes: MOBILE_TCP_REMOTE_BUFFER_POLICY.normal_per_flow_bytes,
     pressure_per_flow_bytes: MOBILE_TCP_REMOTE_BUFFER_POLICY.pressure_per_flow_bytes,
     pressure_start_total_bytes: 30 * 1024 * 1024,
@@ -306,6 +331,7 @@ const DESKTOP_FLOW_BUDGET_POLICY: FlowBudgetPolicy = FlowBudgetPolicy {
 
 const LOW_MEMORY_FLOW_BUDGET_POLICY: FlowBudgetPolicy = FlowBudgetPolicy {
     tcp_remote: TcpRemoteBufferPolicy {
+        download_budget_bytes: Some(2 * 1024 * 1024),
         normal_per_flow_bytes: 1024 * 1024,
         pressure_per_flow_bytes: 512 * 1024,
         pressure_start_total_bytes: 12 * 1024 * 1024,
@@ -424,6 +450,11 @@ struct TcpRemoteBufferState {
     pending_total_bytes: usize,
     pending_flow_count: usize,
     pressure_active: bool,
+    /// Bytes flows were allowed to read from their remotes and have not
+    /// delivered yet, on a profile with a download budget.
+    granted_total_bytes: usize,
+    /// Flows that hold download bytes: pending or granted.
+    download_flow_count: usize,
 }
 
 impl TcpRemoteBufferState {
@@ -433,6 +464,80 @@ impl TcpRemoteBufferState {
             pending_total_bytes: 0,
             pending_flow_count: 0,
             pressure_active: false,
+            granted_total_bytes: 0,
+            download_flow_count: 0,
+        }
+    }
+
+    /// What the downloads hold toward the budget.
+    fn download_held_bytes(&self) -> usize {
+        self.pending_total_bytes
+            .saturating_add(self.granted_total_bytes)
+    }
+
+    /// How many bytes a flow may read from its remote next, and whether the
+    /// grant counts against the download budget, or `None` while it is to
+    /// wait. `pending`: the bytes in its queue; `granted`: its counted grant
+    /// not yet delivered; `downloading`: what its last read says, as
+    /// [`TcpRemoteBufferPolicy::download_budget_bytes`] defines it.
+    ///
+    /// Without a download budget, a full chunk once the queue has room for
+    /// one under [`TCP_REMOTE_PREFETCH_LIMIT`]. With one, a downloading flow
+    /// reads its share of the budget in whole grants; any other reads
+    /// [`TCP_DOWNLOAD_MIN_GRANT`] once its queue is empty, outside the
+    /// budget.
+    fn download_grant(
+        &self,
+        pending: usize,
+        granted: usize,
+        downloading: bool,
+    ) -> Option<(usize, bool)> {
+        let Some(budget) = self.policy.download_budget_bytes else {
+            return (pending <= TCP_REMOTE_PREFETCH_LIMIT - TCP_DOWNLOAD_CHUNK_SIZE)
+                .then_some((TCP_DOWNLOAD_CHUNK_SIZE, false));
+        };
+        let held = pending.saturating_add(granted);
+        if downloading {
+            let flows = self.download_flow_count + usize::from(held == 0);
+            let share =
+                (budget / flows.max(1)).clamp(TCP_DOWNLOAD_MIN_GRANT, TCP_REMOTE_PREFETCH_LIMIT);
+            // Two reads in flight per share keep a flow's queue from running
+            // dry while its next read is on the way.
+            let mut grant = (share / 2).clamp(TCP_DOWNLOAD_MIN_GRANT, TCP_DOWNLOAD_CHUNK_SIZE);
+            // After the first read, the next one tops the queue up to a whole
+            // grant, so the reads after it fill the share exactly.
+            if held < grant && grant - held >= TCP_DOWNLOAD_MIN_GRANT {
+                grant -= held;
+            }
+            // A grant waits for room for all of it: smaller reads would cost
+            // more per byte.
+            let room = share
+                .saturating_sub(held)
+                .min(budget.saturating_sub(self.download_held_bytes()));
+            if grant <= room {
+                return Some((grant, true));
+            }
+        }
+        (held == 0).then_some((TCP_DOWNLOAD_MIN_GRANT, false))
+    }
+
+    fn record_download_grant(&mut self, held_before: usize, grant: usize) {
+        self.granted_total_bytes = self.granted_total_bytes.saturating_add(grant);
+        self.record_download_held(held_before, held_before.saturating_add(grant));
+    }
+
+    /// `bytes` of a flow's grant were delivered, or will not be.
+    fn release_download_grant(&mut self, bytes: usize) {
+        self.granted_total_bytes = self.granted_total_bytes.saturating_sub(bytes);
+    }
+
+    /// Counts the flows that hold download bytes as one goes from holding
+    /// `before` to `after`.
+    fn record_download_held(&mut self, before: usize, after: usize) {
+        match (before > 0, after > 0) {
+            (false, true) => self.download_flow_count = self.download_flow_count.saturating_add(1),
+            (true, false) => self.download_flow_count = self.download_flow_count.saturating_sub(1),
+            _ => {}
         }
     }
 
@@ -1969,6 +2074,15 @@ struct TcpFlow {
     upload_max_bytes: usize,
     pending_remote: VecDeque<Bytes>,
     pending_remote_bytes: usize,
+    /// Bytes this flow was allowed to read from its remote and has not
+    /// delivered yet and that count against the download budget: only a
+    /// flow whose last read filled its limit gets such a grant.
+    remote_granted_bytes: usize,
+    /// The most the flow's outstanding read may take.
+    remote_read_limit: usize,
+    /// The flow is downloading, by what its last read found (see
+    /// [`TcpRemoteBufferPolicy::download_budget_bytes`]).
+    remote_read_full: bool,
     has_deferred_remote_data: bool,
     pending_remote_delivery: Option<DownloadDelivery>,
     remote_closed: bool,
@@ -2865,6 +2979,9 @@ fn open_ready_tcp_flows(
                 upload_max_bytes: context.runtime_policy.tcp_upload.max_flow_bytes,
                 pending_remote: VecDeque::new(),
                 pending_remote_bytes: 0,
+                remote_granted_bytes: 0,
+                remote_read_limit: first_download_read(context.runtime_policy.flows.tcp_remote),
+                remote_read_full: false,
                 has_deferred_remote_data: false,
                 pending_remote_delivery: None,
                 remote_closed: false,
@@ -3048,6 +3165,9 @@ fn insert_aborted_tcp_flow(
             upload_max_bytes: TCP_BRIDGE_FLOW_MAX_BYTES,
             pending_remote: VecDeque::new(),
             pending_remote_bytes: 0,
+            remote_granted_bytes: 0,
+            remote_read_limit: 0,
+            remote_read_full: false,
             has_deferred_remote_data: false,
             pending_remote_delivery: None,
             remote_closed: false,
@@ -3277,13 +3397,25 @@ fn try_apply_stack_event(
             }
             flow.has_deferred_remote_data = false;
             let pending_before = flow.pending_remote_bytes;
+            let held_before = pending_before.saturating_add(flow.remote_granted_bytes);
+            // A grant is for one read, however much the read found: what it
+            // did not use goes back to the budget. A read that took all its
+            // limit allowed says the remote had more; a DNS frame, which
+            // does not follow the limit, does not.
+            let grant = std::mem::take(&mut flow.remote_granted_bytes);
+            flow_budget_state.tcp_remote.release_download_grant(grant);
+            flow.remote_read_full = read_filled_its_limit(flow.remote_read_limit, data.len());
             let next_pending_bytes = pending_before.saturating_add(data.len());
             flow.pending_remote_bytes = next_pending_bytes;
             flow_budget_state.record_pending_remote_enqueue(pending_before, data.len());
+            flow_budget_state.tcp_remote.record_download_held(
+                held_before,
+                next_pending_bytes.saturating_add(flow.remote_granted_bytes),
+            );
             flow.pending_remote.push_back(data);
             debug_assert!(flow.pending_remote_delivery.is_none());
             flow.pending_remote_delivery = Some(delivery);
-            acknowledge_remote_data(flow);
+            acknowledge_remote_data(flow, flow_budget_state);
         }
         StackEvent::RemoteClosed { handle, generation } => {
             if let Some(flow) = tcp_flows
@@ -3291,6 +3423,7 @@ fn try_apply_stack_event(
                 .filter(|flow| flow.generation == generation)
             {
                 flow.remote_closed = true;
+                release_remote_grant(flow, flow_budget_state);
             }
         }
         StackEvent::RemoteAborted { handle, generation } => {
@@ -3299,6 +3432,7 @@ fn try_apply_stack_event(
                 .filter(|flow| flow.generation == generation)
             {
                 flow.remote_aborted = true;
+                release_remote_grant(flow, flow_budget_state);
             }
         }
         StackEvent::UdpDatagram {
@@ -3466,7 +3600,8 @@ fn write_remote_data_to_sockets(
             }
             written_bytes = written_bytes.saturating_add(written);
             let pending_before = flow.pending_remote_bytes;
-            if written == front.len() {
+            let whole = written == front.len();
+            if whole {
                 flow.pending_remote_bytes = flow.pending_remote_bytes.saturating_sub(front.len());
                 flow_budget_state.record_pending_remote_dequeue(pending_before, front.len());
                 flow.pending_remote.pop_front();
@@ -3474,10 +3609,17 @@ fn write_remote_data_to_sockets(
                 *front = front.slice(written..);
                 flow.pending_remote_bytes = flow.pending_remote_bytes.saturating_sub(written);
                 flow_budget_state.record_pending_remote_dequeue(pending_before, written);
+            }
+            flow_budget_state.tcp_remote.record_download_held(
+                pending_before.saturating_add(flow.remote_granted_bytes),
+                flow.pending_remote_bytes
+                    .saturating_add(flow.remote_granted_bytes),
+            );
+            if !whole {
                 break;
             }
         }
-        acknowledge_remote_data(flow);
+        acknowledge_remote_data(flow, flow_budget_state);
         if flow.remote_closed && flow.pending_remote.is_empty() && !flow.has_deferred_remote_data {
             if socket.may_send() {
                 socket.close();
@@ -3491,14 +3633,65 @@ fn write_remote_data_to_sockets(
     written_bytes
 }
 
-fn acknowledge_remote_data(flow: &mut TcpFlow) {
-    // Reserve room for the next maximum-size chunk before letting its producer
-    // read again. A deferred chunk and admitted data share this per-flow bound.
-    if flow.pending_remote_bytes <= TCP_REMOTE_PREFETCH_LIMIT - TCP_DOWNLOAD_CHUNK_SIZE {
-        if let Some(delivery) = flow.pending_remote_delivery.take() {
-            delivery.complete();
-        }
+fn acknowledge_remote_data(flow: &mut TcpFlow, flow_budget_state: &mut FlowBudgetState) {
+    // Reserve room for the next read before letting its producer read again:
+    // a full chunk under the flow's own prefetch limit, or on a profile with
+    // a download budget what the flow's share of it leaves.
+    if flow.pending_remote_delivery.is_none() {
+        return;
     }
+    let Some((grant, counted)) = flow_budget_state.tcp_remote.download_grant(
+        flow.pending_remote_bytes,
+        flow.remote_granted_bytes,
+        flow.remote_read_full,
+    ) else {
+        return;
+    };
+    let Some(delivery) = flow.pending_remote_delivery.take() else {
+        return;
+    };
+    if counted {
+        let held_before = flow
+            .pending_remote_bytes
+            .saturating_add(flow.remote_granted_bytes);
+        flow.remote_granted_bytes = flow.remote_granted_bytes.saturating_add(grant);
+        flow_budget_state
+            .tcp_remote
+            .record_download_grant(held_before, grant);
+    }
+    flow.remote_read_limit = grant;
+    delivery.complete(grant);
+}
+
+/// Whether a read that was allowed `limit` bytes and found `len` says its
+/// flow is downloading: it took all it was allowed, so the remote had more.
+/// A read that found less, however much, says the remote is the slower side,
+/// and a flow that then goes idle must not keep a share of the budget.
+fn read_filled_its_limit(limit: usize, len: usize) -> bool {
+    limit > 0 && len == limit
+}
+
+/// What a TCP flow's first read from its remote may take: on a profile with
+/// a download budget only what every flow may hold whatever the others do.
+fn first_download_read(policy: TcpRemoteBufferPolicy) -> usize {
+    if policy.download_budget_bytes.is_some() {
+        TCP_DOWNLOAD_MIN_GRANT
+    } else {
+        TCP_DOWNLOAD_CHUNK_SIZE
+    }
+}
+
+/// Gives back what a flow whose remote has ended was allowed to read.
+fn release_remote_grant(flow: &mut TcpFlow, flow_budget_state: &mut FlowBudgetState) {
+    let granted = std::mem::take(&mut flow.remote_granted_bytes);
+    if granted == 0 {
+        return;
+    }
+    flow_budget_state.tcp_remote.release_download_grant(granted);
+    flow_budget_state.tcp_remote.record_download_held(
+        flow.pending_remote_bytes.saturating_add(granted),
+        flow.pending_remote_bytes,
+    );
 }
 
 fn read_socket_data_to_remote(
@@ -3629,7 +3822,11 @@ fn cleanup_closed_tcp_flows(
         .collect::<Vec<_>>();
 
     for handle in closed {
-        if let Some(flow) = flows.remove(&handle) {
+        if let Some(mut flow) = flows.remove(&handle) {
+            release_remote_grant(&mut flow, flow_budget_state);
+            flow_budget_state
+                .tcp_remote
+                .record_download_held(flow.pending_remote_bytes, 0);
             flow_budget_state.record_pending_remote_remove_flow(flow.pending_remote_bytes);
         }
         sockets.remove(handle);
@@ -4235,6 +4432,9 @@ struct TcpBridgeRuntime {
     stack_tx: mpsc::Sender<StackEvent>,
     download_serial: Arc<tokio::sync::Mutex<()>>,
     upload_policy: TcpUploadBridgePolicy,
+    /// What the flow's first read from its remote may take; the stack sets
+    /// each later one.
+    first_download_read: usize,
     /// The inbound's bound on a flow whose client has finished sending.
     downlink_only: Duration,
 }
@@ -4790,11 +4990,13 @@ async fn open_tcp_bridge(
             .max_batch_bytes
             .min(PACKET_TRANSPORT_UPLOAD_BATCH_BYTES);
     }
+    let first_download_read = first_download_read(context.runtime_policy.flows.tcp_remote);
     let runtime = TcpBridgeRuntime {
         tun: context.tun,
         stack_tx: context.stack_tx,
         download_serial: context.tcp_download_serial,
         upload_policy,
+        first_download_read,
         downlink_only: context.inbound_policy.downlink_only,
     };
     let timing = match (tcp_timing_start, tcp_open_duration_ms) {
@@ -4906,6 +5108,7 @@ where
     T: TcpFirstByteTiming,
 {
     let mut pending_download: Option<PendingDownload<'_>> = None;
+    let mut download_read_limit = runtime.first_download_read;
     let mut remote_read_end = None;
     let mut upload_open = true;
     let mut active_idle_timeout = idle_timeout;
@@ -4999,12 +5202,13 @@ where
                 }
                 delivered = async { pending_download.as_mut().expect("pending download").await }, if pending_download.is_some() => {
                     pending_download = None;
-                    if !matches!(delivered, Some(Ok(()))) {
+                    let Some(Ok(grant)) = delivered else {
                         break 'bridge TcpBridgeTermination::Graceful;
-                    }
+                    };
+                    download_read_limit = grant.clamp(1, TCP_DOWNLOAD_CHUNK_SIZE);
                     idle_sleep.as_mut().reset(TokioInstant::now() + active_idle_timeout);
                 }
-                (data, end) = read_remote_batch(remote_reader, TCP_DOWNLOAD_CHUNK_SIZE), if pending_download.is_none() => {
+                (data, end) = read_remote_batch(remote_reader, download_read_limit), if pending_download.is_none() => {
                     remote_read_end = end;
                     let read = data.len();
                     if read == 0 {
@@ -5016,7 +5220,7 @@ where
                     timing.record_remote_read(runtime.tun.as_ref(), target, read);
                     pending_download = Some(Box::pin(await_with_optional_timeout(
                         operation_timeout,
-                        send_remote_data(
+                        send_remote_data_granted(
                             &runtime.stack_tx,
                             &runtime.download_serial,
                             handle,
@@ -8839,6 +9043,209 @@ mod tests {
         );
     }
 
+    /// One flow as the stack sees it: its queue, its counted grant, the limit
+    /// of its outstanding read, and whether its last read filled its limit.
+    #[derive(Debug, Clone, Copy, Default)]
+    struct SimFlow {
+        pending: usize,
+        granted: usize,
+        limit: usize,
+        full: bool,
+        reading: bool,
+    }
+
+    impl SimFlow {
+        fn new(policy: TcpRemoteBufferPolicy) -> Self {
+            Self {
+                limit: first_download_read(policy),
+                reading: true,
+                ..Self::default()
+            }
+        }
+
+        /// The flow's outstanding read delivers `available` bytes or its
+        /// limit, whichever is less, as `try_apply_stack_event` takes it.
+        fn deliver(&mut self, state: &mut TcpRemoteBufferState, available: usize) {
+            assert!(self.reading);
+            let len = available.min(self.limit);
+            let before = self.pending + self.granted;
+            let granted = std::mem::take(&mut self.granted);
+            state.release_download_grant(granted);
+            self.full = read_filled_its_limit(self.limit, len);
+            if len > 0 {
+                state.record_pending_remote_enqueue(self.pending, len);
+            }
+            self.pending += len;
+            state.record_download_held(before, self.pending);
+            self.reading = false;
+        }
+
+        /// The app takes `bytes` of the queue.
+        fn drain(&mut self, state: &mut TcpRemoteBufferState, bytes: usize) {
+            let bytes = bytes.min(self.pending);
+            if bytes == 0 {
+                return;
+            }
+            let before = self.pending + self.granted;
+            state.record_pending_remote_dequeue(self.pending, bytes);
+            self.pending -= bytes;
+            state.record_download_held(before, self.pending + self.granted);
+        }
+
+        /// `acknowledge_remote_data`: true when the flow may read again.
+        fn acknowledge(&mut self, state: &mut TcpRemoteBufferState) -> bool {
+            if self.reading {
+                return false;
+            }
+            let Some((grant, counted)) =
+                state.download_grant(self.pending, self.granted, self.full)
+            else {
+                return false;
+            };
+            if counted {
+                state.record_download_grant(self.pending + self.granted, grant);
+                self.granted += grant;
+            }
+            self.limit = grant;
+            self.reading = true;
+            true
+        }
+    }
+
+    /// Bulk flows whose remotes always have more and whose app takes
+    /// nothing, until no flow may read: what the downloads then hold.
+    fn fill(state: &mut TcpRemoteBufferState, flows: &mut [SimFlow]) {
+        loop {
+            let mut progressed = false;
+            for flow in flows.iter_mut() {
+                if flow.reading {
+                    flow.deliver(state, usize::MAX);
+                    progressed = true;
+                }
+                progressed |= flow.acknowledge(state);
+            }
+            if !progressed {
+                break;
+            }
+        }
+    }
+
+    const MOBILE_BUDGETS: [TcpRemoteBufferPolicy; 3] = [
+        MOBILE_TCP_REMOTE_BUFFER_POLICY,
+        MOBILE_PLUS_TCP_REMOTE_BUFFER_POLICY,
+        LOW_MEMORY_FLOW_BUDGET_POLICY.tcp_remote,
+    ];
+
+    #[test]
+    fn download_budget_bounds_what_any_number_of_flows_hold() {
+        for policy in MOBILE_BUDGETS {
+            let budget = policy.download_budget_bytes.expect("a mobile budget");
+            for flows in [1, 8, 16, 32, 64, 110, 128, 256, 384, 1024] {
+                let mut state = TcpRemoteBufferState::new(policy);
+                let mut sim = vec![SimFlow::new(policy); flows];
+                fill(&mut state, &mut sim);
+                let held = state.download_held_bytes();
+                assert!(
+                    held <= budget + flows * TCP_DOWNLOAD_MIN_GRANT,
+                    "{flows} flows hold {held} of {budget}"
+                );
+                assert!(sim.iter().all(|f| f.pending >= TCP_DOWNLOAD_MIN_GRANT));
+                assert!(sim.iter().all(|f| f.pending <= TCP_REMOTE_PREFETCH_LIMIT));
+                if flows * TCP_REMOTE_PREFETCH_LIMIT <= budget {
+                    // Few flows keep the whole prefetch they had without a budget.
+                    assert!(sim.iter().all(|f| f.pending == TCP_REMOTE_PREFETCH_LIMIT));
+                }
+            }
+        }
+    }
+
+    /// Flows that each fetched one short response and went idle take none of
+    /// the budget: one bulk flow beside 200 of them still reads 64 KiB at a
+    /// time up to its whole 256 KiB queue.
+    #[test]
+    fn idle_flows_leave_a_bulk_flow_its_whole_prefetch() {
+        let policy = MOBILE_TCP_REMOTE_BUFFER_POLICY;
+        let mut state = TcpRemoteBufferState::new(policy);
+        let mut idle = vec![SimFlow::new(policy); 200];
+        for flow in &mut idle {
+            flow.deliver(&mut state, 1024);
+            flow.drain(&mut state, 1024);
+            assert!(flow.acknowledge(&mut state));
+            // Its next read waits on a remote that has nothing.
+        }
+        assert_eq!(state.download_held_bytes(), 0);
+        assert_eq!(state.download_flow_count, 0);
+        let mut bulk = [SimFlow::new(policy)];
+        fill(&mut state, &mut bulk);
+        assert_eq!(bulk[0].pending, TCP_REMOTE_PREFETCH_LIMIT);
+        // The app takes one chunk: the flow reads a full chunk again.
+        bulk[0].drain(&mut state, TCP_DOWNLOAD_CHUNK_SIZE);
+        assert!(bulk[0].acknowledge(&mut state));
+        assert_eq!(bulk[0].limit, TCP_DOWNLOAD_CHUNK_SIZE);
+    }
+
+    /// Idle flows that all wake at once with remotes that have more stay
+    /// within the bound.
+    #[test]
+    fn idle_flows_waking_at_once_stay_within_the_bound() {
+        for policy in MOBILE_BUDGETS {
+            let budget = policy.download_budget_bytes.expect("a mobile budget");
+            let mut state = TcpRemoteBufferState::new(policy);
+            let mut flows = vec![SimFlow::new(policy); 300];
+            for flow in &mut flows {
+                flow.deliver(&mut state, 512);
+                flow.drain(&mut state, 512);
+                assert!(flow.acknowledge(&mut state));
+            }
+            fill(&mut state, &mut flows);
+            assert!(state.download_held_bytes() <= budget + 300 * TCP_DOWNLOAD_MIN_GRANT);
+        }
+    }
+
+    /// A flow whose remote delivers at least the floor per turn, but never
+    /// enough to fill a larger read, keeps reading: it is never starved.
+    #[test]
+    fn a_remote_limited_flow_keeps_reading() {
+        let policy = MOBILE_TCP_REMOTE_BUFFER_POLICY;
+        let mut state = TcpRemoteBufferState::new(policy);
+        // The rest of the budget is held by stalled bulk flows.
+        let mut stalled = vec![SimFlow::new(policy); 64];
+        fill(&mut state, &mut stalled);
+        let mut flow = SimFlow::new(policy);
+        let mut read = 0;
+        for _ in 0..100 {
+            let before = flow.pending;
+            flow.deliver(&mut state, 20 * 1024);
+            read += flow.pending - before;
+            flow.drain(&mut state, usize::MAX);
+            assert!(flow.acknowledge(&mut state), "the flow may read again");
+        }
+        assert!(read >= 100 * TCP_DOWNLOAD_MIN_GRANT, "{read}");
+    }
+
+    #[test]
+    fn profiles_without_a_download_budget_keep_the_per_flow_prefetch() {
+        for policy in [
+            DESKTOP_TCP_REMOTE_BUFFER_POLICY,
+            THROUGHPUT_FLOW_BUDGET_POLICY.tcp_remote,
+        ] {
+            assert_eq!(policy.download_budget_bytes, None);
+            assert_eq!(first_download_read(policy), TCP_DOWNLOAD_CHUNK_SIZE);
+            let state = TcpRemoteBufferState::new(policy);
+            for full in [false, true] {
+                assert_eq!(
+                    state.download_grant(192 * 1024, 0, full),
+                    Some((TCP_DOWNLOAD_CHUNK_SIZE, false))
+                );
+                assert_eq!(state.download_grant(192 * 1024 + 1, 0, full), None);
+            }
+        }
+        assert_eq!(
+            first_download_read(MOBILE_TCP_REMOTE_BUFFER_POLICY),
+            TCP_DOWNLOAD_MIN_GRANT
+        );
+    }
+
     #[test]
     fn mobile_remote_buffer_policy_uses_4mib_normal_with_memory_pressure_budgets() {
         assert_eq!(
@@ -10578,6 +10985,9 @@ mod tests {
                 upload_max_bytes: 400,
                 pending_remote: VecDeque::new(),
                 pending_remote_bytes: 0,
+                remote_granted_bytes: 0,
+                remote_read_limit: 0,
+                remote_read_full: false,
                 has_deferred_remote_data: false,
                 pending_remote_delivery: None,
                 remote_closed: false,
@@ -10690,6 +11100,9 @@ mod tests {
                 upload_max_bytes: TCP_BRIDGE_FLOW_MAX_BYTES,
                 pending_remote: VecDeque::new(),
                 pending_remote_bytes: 0,
+                remote_granted_bytes: 0,
+                remote_read_limit: 0,
+                remote_read_full: false,
                 has_deferred_remote_data: false,
                 pending_remote_delivery: None,
                 remote_closed: false,
@@ -10742,6 +11155,9 @@ mod tests {
                 upload_max_bytes: TCP_BRIDGE_FLOW_MAX_BYTES,
                 pending_remote: VecDeque::new(),
                 pending_remote_bytes: NORMAL_TCP_REMOTE_PENDING_LIMIT,
+                remote_granted_bytes: 0,
+                remote_read_limit: 0,
+                remote_read_full: false,
                 has_deferred_remote_data: false,
                 pending_remote_delivery: None,
                 remote_closed: false,
@@ -10799,6 +11215,9 @@ mod tests {
                 upload_max_bytes: TCP_BRIDGE_FLOW_MAX_BYTES,
                 pending_remote: VecDeque::new(),
                 pending_remote_bytes: 0,
+                remote_granted_bytes: 0,
+                remote_read_limit: 0,
+                remote_read_full: false,
                 has_deferred_remote_data: false,
                 pending_remote_delivery: None,
                 remote_closed: false,
@@ -10886,6 +11305,9 @@ mod tests {
                 upload_max_bytes: TCP_BRIDGE_FLOW_MAX_BYTES,
                 pending_remote: VecDeque::new(),
                 pending_remote_bytes: 0,
+                remote_granted_bytes: 0,
+                remote_read_limit: 0,
+                remote_read_full: false,
                 has_deferred_remote_data: false,
                 pending_remote_delivery: None,
                 remote_closed: false,
@@ -10939,6 +11361,9 @@ mod tests {
                 upload_max_bytes: TCP_BRIDGE_FLOW_MAX_BYTES,
                 pending_remote: VecDeque::new(),
                 pending_remote_bytes: 0,
+                remote_granted_bytes: 0,
+                remote_read_limit: 0,
+                remote_read_full: false,
                 has_deferred_remote_data: false,
                 pending_remote_delivery: None,
                 remote_closed: false,
@@ -11010,6 +11435,9 @@ mod tests {
             upload_max_bytes: TCP_BRIDGE_FLOW_MAX_BYTES,
             pending_remote: VecDeque::new(),
             pending_remote_bytes: 0,
+            remote_granted_bytes: 0,
+            remote_read_limit: 0,
+            remote_read_full: false,
             has_deferred_remote_data: false,
             pending_remote_delivery: None,
             remote_closed: false,
@@ -11068,6 +11496,9 @@ mod tests {
                 upload_max_bytes: TCP_BRIDGE_FLOW_MAX_BYTES,
                 pending_remote,
                 pending_remote_bytes: 1024 * 1024,
+                remote_granted_bytes: 0,
+                remote_read_limit: 0,
+                remote_read_full: false,
                 has_deferred_remote_data: false,
                 pending_remote_delivery: None,
                 remote_closed: false,
@@ -11128,6 +11559,9 @@ mod tests {
                 upload_max_bytes: TCP_BRIDGE_FLOW_MAX_BYTES,
                 pending_remote: VecDeque::new(),
                 pending_remote_bytes: 0,
+                remote_granted_bytes: 0,
+                remote_read_limit: 0,
+                remote_read_full: false,
                 has_deferred_remote_data: false,
                 pending_remote_delivery: None,
                 remote_closed: false,
@@ -11192,6 +11626,9 @@ mod tests {
                 upload_max_bytes: TCP_BRIDGE_FLOW_MAX_BYTES,
                 pending_remote,
                 pending_remote_bytes: PRESSURE_TCP_REMOTE_PENDING_LIMIT,
+                remote_granted_bytes: 0,
+                remote_read_limit: 0,
+                remote_read_full: false,
                 has_deferred_remote_data: false,
                 pending_remote_delivery: None,
                 remote_closed: false,
@@ -11292,6 +11729,9 @@ mod tests {
                 upload_max_bytes: TCP_BRIDGE_FLOW_MAX_BYTES,
                 pending_remote,
                 pending_remote_bytes: TCP_BUFFER_SIZE,
+                remote_granted_bytes: 0,
+                remote_read_limit: 0,
+                remote_read_full: false,
                 has_deferred_remote_data: false,
                 pending_remote_delivery: None,
                 remote_closed: false,
@@ -11393,6 +11833,9 @@ mod tests {
                 upload_max_bytes: TCP_BRIDGE_FLOW_MAX_BYTES,
                 pending_remote: VecDeque::new(),
                 pending_remote_bytes: 0,
+                remote_granted_bytes: 0,
+                remote_read_limit: 0,
+                remote_read_full: false,
                 has_deferred_remote_data: false,
                 pending_remote_delivery: None,
                 remote_closed: true,
@@ -11490,6 +11933,9 @@ mod tests {
                     upload_max_bytes: TCP_BRIDGE_FLOW_MAX_BYTES,
                     pending_remote: VecDeque::new(),
                     pending_remote_bytes: 0,
+                    remote_granted_bytes: 0,
+                    remote_read_limit: 0,
+                    remote_read_full: false,
                     has_deferred_remote_data: false,
                     pending_remote_delivery: None,
                     remote_closed: false,

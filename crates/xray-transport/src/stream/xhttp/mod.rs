@@ -4,6 +4,7 @@ mod config;
 pub(crate) mod h1;
 mod h2;
 mod h3;
+mod read_gate;
 // XDRIVE's storages over HTTP/3 take XHTTP's connections and send their own
 // requests on them.
 pub(crate) use h3::{connect_h3_candidates, H3Client};
@@ -45,9 +46,10 @@ pub mod test_only {
 #[doc(hidden)]
 pub mod h2_test_only {
     pub use super::h2::{
-        connect_h2, connect_h2_with_keepalive, connect_h2_with_receive_window,
-        connect_h2_with_window, H2Client, H2Error, H2ReceiveWindow,
+        connect_h2, connect_h2_with_gate, connect_h2_with_keepalive,
+        connect_h2_with_receive_window, connect_h2_with_window, H2Client, H2Error, H2ReceiveWindow,
     };
+    pub use super::read_gate::ReadGate;
 }
 
 /// HTTP/3 engine test surface. Production orchestration imports concrete

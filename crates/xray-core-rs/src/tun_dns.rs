@@ -5394,7 +5394,7 @@ mod tests {
             data.len() - 2
         );
         assert_eq!(&data[2..4], &0x400a_u16.to_be_bytes());
-        delivery.complete();
+        delivery.complete(TCP_DOWNLOAD_CHUNK_SIZE);
         assert_eq!(upload_state.pending_bytes(), frame.len());
 
         let completion = lookups.tasks.join_next().await.unwrap().unwrap();
