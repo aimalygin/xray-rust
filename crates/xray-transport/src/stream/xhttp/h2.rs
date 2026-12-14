@@ -431,12 +431,7 @@ pub async fn connect_h2_with_gate(
     let sampler = bdp.as_ref().map(|bdp| Arc::clone(&bdp.sampler));
 
     let driver = Arc::new(H2ConnectionDriver {
-        task: tokio::spawn(drive_connection(
-            connection,
-            keepalive,
-            bdp,
-            streams.as_ref().map(|streams| Arc::clone(streams.gate())),
-        )),
+        task: tokio::spawn(drive_connection(connection, keepalive, bdp)),
     });
     Ok(H2Client {
         send_request,
@@ -450,7 +445,6 @@ async fn drive_connection(
     mut connection: client::Connection<WatchedIo, Bytes>,
     keepalive: Option<H2Keepalive>,
     bdp: Option<BdpPings>,
-    stall_watch: Option<Arc<ReadGate>>,
 ) -> Result<(), h2::Error> {
     let sampler = bdp.as_ref().map(|bdp| Arc::clone(&bdp.sampler));
     let connection = poll_fn(move |cx| {
@@ -478,18 +472,10 @@ async fn drive_connection(
         }
     };
 
-    let stall_watch = async move {
-        match stall_watch {
-            Some(gate) => gate.watch_stalls().await,
-            None => std::future::pending().await,
-        }
-    };
-
     tokio::select! {
         outcome = connection => outcome,
         () = keepalive => Ok(()),
         () = bdp => Ok(()),
-        () = stall_watch => Ok(()),
     }
 }
 
@@ -572,12 +558,12 @@ impl AsyncRead for WatchedIo {
         let before = output.filled().len();
         let polled = match frame_left {
             Some(left) if left < output.remaining() => {
-                let mut limited = output.take(left);
+                // A read buffer over the next `left` bytes of `output`,
+                // initialized first so that no `unsafe` is needed; this runs
+                // only while the gate is closed.
+                let mut limited = ReadBuf::new(output.initialize_unfilled_to(left));
                 let polled = Pin::new(&mut this.io).poll_read(cx, &mut limited);
                 let read = limited.filled().len();
-                // SAFETY: `limited` is the start of `output`'s unfilled part,
-                // and the read initialized its first `read` bytes.
-                unsafe { output.assume_init(read) };
                 output.advance(read);
                 polled
             }
@@ -977,6 +963,36 @@ impl H2PendingResponse {
             self.bdp.take(),
         );
         body.unread = self.unread.take();
+        if let (Some(unread), Some(received)) = (&body.unread, &body.received) {
+            // A gate that resets this stream, because its reader took nothing
+            // while others waited, drops what it holds unread and fails the
+            // reader.
+            let received = Arc::clone(received);
+            let shared = Arc::clone(&body.shared);
+            let mut flow = body.flow.clone();
+            unread.on_reset(Box::new(move || {
+                {
+                    let mut guard = lock_received(&received);
+                    // The connection gets back the credit of what is dropped
+                    // here: the reader that would have returned it may never
+                    // read again.
+                    let dropped: usize = guard.chunks.iter().map(Bytes::len).sum();
+                    if let Some(flow) = flow.as_mut() {
+                        let _ = flow.release_capacity(dropped);
+                    }
+                    guard.chunks.clear();
+                    guard.block = BytesMut::new();
+                    guard.end = Some(ReceivedEnd::Failed(
+                        "HTTP/2 response reset: its reader took nothing while the read gate was closed"
+                            .to_owned(),
+                    ));
+                    if let Some(reader) = guard.reader.take() {
+                        reader.wake();
+                    }
+                }
+                shared.cancel();
+            }));
+        }
         Ok(body)
     }
 }
@@ -1100,6 +1116,8 @@ async fn drain_response(mut recv: RecvStream, received: Arc<Mutex<ReceivedBody>>
         while let Some(data) = next.take() {
             match data {
                 Ok(chunk) if chunk.is_empty() => {}
+                // A response its gate reset keeps nothing more.
+                Ok(_) if guard.end.is_some() => {}
                 Ok(chunk) => guard.push(chunk),
                 Err(source) => {
                     failure = Some(format!("HTTP/2 response DATA failed: {source}"));
