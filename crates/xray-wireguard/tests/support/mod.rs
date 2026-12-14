@@ -9,6 +9,14 @@ use std::{
 use tokio::time::{sleep, timeout};
 use x25519_dalek::{PublicKey, StaticSecret};
 const WAIT: Duration = Duration::from_secs(5);
+/// Starts of a reference whose port another socket took, each on a fresh
+/// port. The harness picks a port by binding it and lets go for the
+/// reference to bind; a parallel test's socket can take it in between
+/// ("address already in use").
+const PORT_ATTEMPTS: usize = 5;
+/// Restarts on the same port, which a client knows, 100 ms apart: about two
+/// seconds for another socket to let go of it.
+const RESTART_ATTEMPTS: usize = 20;
 pub struct Reference {
     child: Child,
     command: Command,
@@ -90,6 +98,33 @@ impl Reference {
         redirect_port: u16,
         raw: bool,
     ) -> Self {
+        for _ in 0..PORT_ATTEMPTS {
+            let started = Self::start_once(
+                server_secret,
+                client_public,
+                preshared_key,
+                listen,
+                redirect_port,
+                raw,
+            )
+            .await;
+            if let Some(reference) = started {
+                return reference;
+            }
+        }
+        panic!("each port picked for the reference was taken before it bound");
+    }
+
+    /// One start on a port of its own: `None` when another socket took the
+    /// port before the reference bound it.
+    async fn start_once(
+        server_secret: &StaticSecret,
+        client_public: &PublicKey,
+        preshared_key: Option<&[u8; 32]>,
+        listen: IpAddr,
+        redirect_port: u16,
+        raw: bool,
+    ) -> Option<Self> {
         let (binary, native) = match (
             std::env::var_os("XRAY_WIREGUARD_BINARY"),
             std::env::var_os("NATIVE_WIREGUARD_BINARY"),
@@ -178,8 +213,7 @@ impl Reference {
             directory,
             address,
         };
-        reference.wait_ready().await;
-        reference
+        reference.wait_ready().await.then_some(reference)
     }
 
     pub fn crash(&mut self) {
@@ -218,30 +252,46 @@ impl Reference {
     /// Reuse the exact config and UDP endpoint, but discard all server sessions.
     pub async fn restart(&mut self) {
         assert!(self.child.try_wait().unwrap().is_some(), "crash first");
-        let log = std::fs::File::create(self.directory.join("log")).unwrap();
-        self.child = self
-            .command
-            .stdout(log.try_clone().unwrap())
-            .stderr(log)
-            .spawn()
-            .unwrap();
-        self.wait_ready().await;
+        for attempt in 1..=RESTART_ATTEMPTS {
+            let log = std::fs::File::create(self.directory.join("log")).unwrap();
+            self.child = self
+                .command
+                .stdout(log.try_clone().unwrap())
+                .stderr(log)
+                .spawn()
+                .unwrap();
+            if self.wait_ready().await {
+                return;
+            }
+            assert!(
+                attempt < RESTART_ATTEMPTS,
+                "the reference's port stayed taken"
+            );
+            sleep(Duration::from_millis(100)).await;
+        }
     }
 
-    async fn wait_ready(&mut self) {
+    /// Waits until the reference reports its start: `false` when it exited
+    /// because another socket held its port, a panic when it exited for
+    /// anything else.
+    async fn wait_ready(&mut self) -> bool {
         timeout(WAIT, async {
             loop {
-                assert!(self.child.try_wait().unwrap().is_none(), "reference exited");
-                if std::fs::read_to_string(self.directory.join("log"))
-                    .unwrap()
-                    .contains(self.startup)
-                {
-                    break;
+                // Read after the exit is seen: the reference's last line is
+                // the reason it gave.
+                let exited = self.child.try_wait().unwrap().is_some();
+                let log = std::fs::read_to_string(self.directory.join("log")).unwrap();
+                if exited {
+                    assert!(log.contains("address already in use"), "reference exited");
+                    return false;
+                }
+                if log.contains(self.startup) {
+                    return true;
                 }
                 sleep(Duration::from_millis(10)).await;
             }
         })
         .await
-        .unwrap();
+        .unwrap()
     }
 }
