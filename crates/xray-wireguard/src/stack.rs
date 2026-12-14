@@ -765,9 +765,12 @@ impl<P: IpPacket> Stack<P> {
         }
         total - unsent
     }
-    /// Packets the stack handed over that the reader has not taken yet.
-    pub(crate) fn queued_packets(&self) -> usize {
-        self.device.tx.max_capacity() - self.device.tx.capacity()
+    /// Gives the stack up but for its receiver of incoming packets, which
+    /// closes its channel to the device. The receiver is to be kept while the
+    /// device still runs: GotaTun ends its outgoing pump with its incoming one
+    /// when a packet finds nowhere to go.
+    pub(crate) fn into_incoming(self) -> mpsc::Receiver<P> {
+        self.incoming
     }
     /// The look at what the flows hold: each one's send ring and pipes give
     /// back what they no longer use, and the next look is set while any of

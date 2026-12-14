@@ -62,8 +62,13 @@ impl RawPeer {
         peer.preshared_key = Some(gotatun::PresharedKey::new(&psk));
         let (tx, received) = mpsc::channel(8);
         let (inject, rx) = mpsc::channel(8);
+        // The client's own limits: with the mobile 64 reservations, the peer
+        // dropped packets itself once 64 flows were busy at once, among them
+        // the resets the stop tests count.
+        let mut limits = DeviceLimits::mobile();
+        limits.packet_reservations = 256;
         let mut device = DeviceBuilder::new()
-            .with_limits(DeviceLimits::mobile())
+            .with_limits(limits)
             .with_private_key(secret)
             .with_peer(peer)
             .with_udp(Udp(socket))

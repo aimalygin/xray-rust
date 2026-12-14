@@ -260,23 +260,35 @@ mod tcp_peer {
 
     pub type Resets = Arc<Mutex<BTreeSet<u16>>>;
 
+    /// What the server does once a flow's first 16 bytes are echoed.
+    #[derive(Clone, Copy, Debug)]
+    pub enum Mode {
+        /// Echoes everything.
+        Echo,
+        /// Reads and discards: the client uploads.
+        Sink,
+        /// Sends without end: the client receives.
+        Source,
+    }
+
     fn reset_port(packet: &[u8]) -> Option<u16> {
         let ip = Ipv4Packet::new_checked(packet).ok()?;
         let tcp = TcpPacket::new_checked(ip.payload()).ok()?;
         tcp.rst().then(|| tcp.src_port())
     }
 
-    pub fn serve(peer: &mut RawPeer, listeners: usize) -> (Resets, tokio::task::JoinHandle<()>) {
+    pub fn serve(
+        peer: &mut RawPeer,
+        listeners: usize,
+        mode: Mode,
+    ) -> (Resets, tokio::task::JoinHandle<()>) {
         let resets = Resets::default();
         let seen = resets.clone();
-        let (mut received, inject) = {
-            let (tx, rx) = tokio::sync::mpsc::channel(8);
-            (
-                std::mem::replace(&mut peer.received, rx),
-                (peer.inject.clone(), tx),
-            )
-        };
-        let (inject, _keep) = inject;
+        // The server takes the peer's packets; the peer keeps a receiver
+        // nobody sends to.
+        let (_unused, idle) = tokio::sync::mpsc::channel(1);
+        let mut received = std::mem::replace(&mut peer.received, idle);
+        let inject = peer.inject.clone();
         let task = tokio::spawn(async move {
             let address = Ipv4Address::new(10, 44, 0, 1);
             let mut wire = Wire::default();
@@ -298,15 +310,44 @@ mod tcp_peer {
                     sockets.add(socket)
                 })
                 .collect();
+            let mut echoed = vec![0usize; handles.len()];
             let start = std::time::Instant::now();
             loop {
                 let now = Instant::from_millis(start.elapsed().as_millis() as i64);
                 interface.poll(now, &mut wire, &mut sockets);
-                for &handle in &handles {
+                for (index, &handle) in handles.iter().enumerate() {
                     let socket = sockets.get_mut::<tcp::Socket>(handle);
-                    while socket.can_recv() && socket.can_send() {
-                        let data = socket.recv(|bytes| (bytes.len(), bytes.to_vec())).unwrap();
-                        socket.send_slice(&data).unwrap();
+                    // Each flow's first 16 bytes come back, whatever the mode.
+                    let first = 16 - echoed[index].min(16);
+                    while socket.can_recv() {
+                        let room = socket.send_capacity() - socket.send_queue();
+                        let echo = match mode {
+                            Mode::Echo => room,
+                            Mode::Sink | Mode::Source => room.min(first),
+                        };
+                        if matches!(mode, Mode::Echo) && echo == 0 {
+                            break;
+                        }
+                        let data = socket
+                            .recv(|bytes| {
+                                let n = if echo == 0 {
+                                    bytes.len()
+                                } else {
+                                    bytes.len().min(echo)
+                                };
+                                (n, bytes[..n].to_vec())
+                            })
+                            .unwrap();
+                        if echo != 0 {
+                            echoed[index] += data.len();
+                            socket.send_slice(&data).unwrap();
+                        }
+                        if data.is_empty() {
+                            break;
+                        }
+                    }
+                    if matches!(mode, Mode::Source) && echoed[index] >= 16 && socket.may_send() {
+                        let _ = socket.send_slice(&[0x5a; 4096]);
                     }
                 }
                 interface.poll(now, &mut wire, &mut sockets);
@@ -379,7 +420,7 @@ async fn a_stopping_client_resets_every_open_tcp_flow_through_the_tunnel() {
     timeout(Duration::from_secs(60), async {
         for count in [0, 1, 64] {
             let mut peer = RawPeer::start(0x53, false, &["10.44.0.0/24"]).await;
-            let (resets, server) = tcp_peer::serve(&mut peer, count.max(1));
+            let (resets, server) = tcp_peer::serve(&mut peer, count.max(1), tcp_peer::Mode::Echo);
             let client = tcp_client(&peer).await;
             let streams = open_echoed(&client, count).await;
             let start = std::time::Instant::now();
@@ -413,7 +454,7 @@ async fn a_stopping_client_resets_every_open_tcp_flow_through_the_tunnel() {
 async fn a_client_whose_peer_vanished_still_stops_at_once() {
     timeout(Duration::from_secs(30), async {
         let mut peer = RawPeer::start(0x53, false, &["10.44.0.0/24"]).await;
-        let (_resets, server) = tcp_peer::serve(&mut peer, 8);
+        let (_resets, server) = tcp_peer::serve(&mut peer, 8, tcp_peer::Mode::Echo);
         let client = tcp_client(&peer).await;
         let streams = open_echoed(&client, 8).await;
         server.abort();
@@ -478,6 +519,90 @@ async fn a_client_without_a_session_stops_without_a_handshake() {
             "a stop without a session sends nothing"
         );
     })
+    .await
+    .unwrap();
+}
+
+/// How many stops each busy-flow test makes per flow count: 10, or
+/// `XRAY_WG_STOP_RUNS`.
+fn stop_runs() -> usize {
+    std::env::var("XRAY_WG_STOP_RUNS")
+        .ok()
+        .and_then(|runs| runs.parse().ok())
+        .unwrap_or(10)
+}
+
+/// Stops a client while each of its flows uploads, or receives, without
+/// pause, so that the stack and the device hold data segments and ACKs at
+/// the stop, ahead of the resets. Every flow's RST still reaches the peer.
+async fn resets_reach_the_peer_from_busy_flows(mode: tcp_peer::Mode) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let runs = stop_runs();
+    let mut lost = Vec::new();
+    for count in [1, 4, 64] {
+        let mut missing = 0;
+        let mut slowest = Duration::ZERO;
+        for run in 0..runs {
+            let mut peer = RawPeer::start(0x53, false, &["10.44.0.0/24"]).await;
+            let (resets, server) = tcp_peer::serve(&mut peer, count, mode);
+            let client = tcp_client(&peer).await;
+            let mut workers = tokio::task::JoinSet::new();
+            for mut stream in open_echoed(&client, count).await {
+                workers.spawn(async move {
+                    let mut buffer = vec![0x33; 16 * 1024];
+                    loop {
+                        let result = match mode {
+                            tcp_peer::Mode::Sink => stream.write_all(&buffer).await.map(|()| 1),
+                            _ => stream.read(&mut buffer).await,
+                        };
+                        if !matches!(result, Ok(n) if n != 0) {
+                            return;
+                        }
+                    }
+                });
+            }
+            // Traffic is under way on every flow.
+            tokio::time::sleep(Duration::from_millis(20 + (run % 4) as u64 * 10)).await;
+            let start = std::time::Instant::now();
+            client.shutdown().await;
+            slowest = slowest.max(start.elapsed());
+            let deadline = std::time::Instant::now() + Duration::from_secs(1);
+            while resets.lock().unwrap().len() < count && std::time::Instant::now() < deadline {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            missing += count - resets.lock().unwrap().len();
+            workers.abort_all();
+            server.abort();
+            peer.shutdown().await;
+        }
+        eprintln!(
+            "{mode:?}, {count} flows: {missing} of {} resets lost in {runs} stops, slowest stop {slowest:?}",
+            count * runs
+        );
+        lost.push((count, missing));
+    }
+    assert!(
+        lost.iter().all(|&(_, missing)| missing == 0),
+        "{mode:?}: {lost:?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn resets_reach_the_peer_from_uploading_flows() {
+    timeout(
+        Duration::from_secs(600),
+        resets_reach_the_peer_from_busy_flows(tcp_peer::Mode::Sink),
+    )
+    .await
+    .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn resets_reach_the_peer_from_receiving_flows() {
+    timeout(
+        Duration::from_secs(600),
+        resets_reach_the_peer_from_busy_flows(tcp_peer::Mode::Source),
+    )
     .await
     .unwrap();
 }

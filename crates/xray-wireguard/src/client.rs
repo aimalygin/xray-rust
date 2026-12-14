@@ -215,11 +215,16 @@ fn routed_to_live_peer(routes: &PeerRoutes, live: &[[u8; 32]], ip: IpAddr) -> bo
 /// within [`RESET_GRACE`] of the stop. A peer without a session gets none, as
 /// a packet to it would start a handshake. WireGuard has no close of its
 /// own, and without this the remote end of each flow learns nothing.
+///
+/// The resets queue behind what the stack and the device already hold, so
+/// the wait is for the device's whole outgoing path to be empty: the stack
+/// goes, which closes its channel, and the wait ends once every packet the
+/// device took has left as a datagram, or at the deadline.
 async fn reset_flows<T: gotatun::device::DeviceTransports>(
-    stack: &mut stack::Stack,
+    mut stack: stack::Stack,
     device: &gotatun::device::Device<T>,
     routes: &PeerRoutes,
-    sent: &transport::Sent,
+    outgoing: &transport::Outgoing,
 ) {
     let deadline = tokio::time::Instant::now() + RESET_GRACE;
     let Ok(peers) =
@@ -239,13 +244,13 @@ async fn reset_flows<T: gotatun::device::DeviceTransports>(
     if live.is_empty() {
         return;
     }
-    // What the stack queued before the resets leaves ahead of them.
-    let target = sent.count() + stack.queued_packets() as u64;
     let resets = stack
         .reset_flows(|ip| routed_to_live_peer(routes, &live, ip), deadline)
         .await;
+    // The stack holds the only sender of its channel to the device.
+    let _incoming = stack.into_incoming();
     if resets != 0 {
-        let _ = tokio::time::timeout_at(deadline, sent.reached(target + resets as u64)).await;
+        let _ = tokio::time::timeout_at(deadline, outgoing.flushed()).await;
     }
 }
 
@@ -301,7 +306,7 @@ impl Client {
         // `stop` for as long as the flows' resets take.
         let stop = Stop::new();
         let wire = Stop::new();
-        let sent = Arc::new(transport::Sent::default());
+        let outgoing = Arc::new(transport::Outgoing::default());
         // If creation is cancelled or fails, every injected I/O boundary is cancelled.
         let mut guard = StartGuard(Some(stop.clone()), Some(wire.clone()));
         let wake = Arc::new(Notify::new());
@@ -347,7 +352,7 @@ impl Client {
                 peer: config.peers[0].endpoint,
             }),
             reserved: config.reserved,
-            sent: sent.clone(),
+            outgoing: outgoing.clone(),
         };
         let mut device_limits = gotatun::device::DeviceLimits::mobile();
         // Keep queue storage bounded while allowing larger batches to cross
@@ -378,6 +383,7 @@ impl Client {
                     mtu: config.mtu,
                     stop: wire.clone(),
                     wake: wake.clone(),
+                    outgoing: outgoing.clone(),
                 },
             )
             .build()
@@ -403,8 +409,8 @@ impl Client {
                 carrier.rebind()
             })
             .await;
-            if let Some(mut stack) = stopped {
-                reset_flows(&mut stack, &device, &peer_routes, &sent).await;
+            if let Some(stack) = stopped {
+                reset_flows(stack, &device, &peer_routes, &outgoing).await;
             }
             wire.close();
             device.stop().await;

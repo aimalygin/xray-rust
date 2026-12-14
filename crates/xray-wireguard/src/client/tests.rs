@@ -163,7 +163,7 @@ async fn idle_carrier_receive_follows_rebind_and_releases_old_sockets() {
                 carrier: watch::channel(None).0,
                 masks: None,
                 reserved: None,
-                sent: Arc::default(),
+                outgoing: Arc::default(),
             };
             let (send, mut receive) = factory
                 .bind(&UdpTransportFactoryParams {
