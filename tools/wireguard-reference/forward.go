@@ -57,7 +57,11 @@ func attachForwarder(t *packetTun, redirect, dnsRedirect uint16) (func(), error)
 		NetworkProtocols:   []stack.NetworkProtocolFactory{ipv4.NewProtocol, ipv6.NewProtocol},
 		TransportProtocols: []stack.TransportProtocolFactory{tcp.NewProtocol, udp.NewProtocol},
 	})
-	ep := channel.New(8, mtu, "")
+	// The stack drops an outgoing packet that finds this queue full. Eight
+	// places are fewer than TCP sends at once when its window opens, so every
+	// flow kept losing its own segments and waiting out retransmission
+	// timers. wireguard-go's own netstack adapter gives the queue 1024.
+	ep := channel.New(1024, mtu, "")
 	ctx, cancel := context.WithCancel(context.Background())
 	cleanup := func() { cancel(); ep.Close(); s.Close() }
 	if err := s.CreateNIC(1, ep); err != nil {
