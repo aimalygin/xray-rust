@@ -284,6 +284,13 @@ mod tcp_peer {
     ) -> (Resets, tokio::task::JoinHandle<()>) {
         let resets = Resets::default();
         let seen = resets.clone();
+        // Counted where the peer delivers them: the queue from the peer to
+        // this server is bounded and drops what a burst overfills.
+        *peer.tap.lock().unwrap() = Some(Box::new(move |packet: &[u8]| {
+            if let Some(port) = reset_port(packet) {
+                seen.lock().unwrap().insert(port);
+            }
+        }));
         // The server takes the peer's packets; the peer keeps a receiver
         // nobody sends to.
         let (_unused, idle) = tokio::sync::mpsc::channel(1);
@@ -362,11 +369,7 @@ mod tcp_peer {
                 tokio::select! {
                     packet = received.recv() => match packet {
                         Some(packet) => {
-                            let bytes = packet.into_bytes().to_vec();
-                            if let Some(port) = reset_port(&bytes) {
-                                seen.lock().unwrap().insert(port);
-                            }
-                            wire.rx.push_back(bytes);
+                            wire.rx.push_back(packet.into_bytes().to_vec());
                         }
                         None => return,
                     },
