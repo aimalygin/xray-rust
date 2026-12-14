@@ -198,13 +198,24 @@ impl TimeStamper {
 
     /// Take time reading and generate a 12 byte timestamp
     pub fn stamp(&self) -> [u8; 12] {
-        const TAI64_BASE: u64 = (1u64 << 62) + 37;
-        let mut ext_stamp = [0u8; 12];
         let stamp = Instant::now().duration_since(self.instant_at_start) + self.duration_at_start;
-        ext_stamp[0..8].copy_from_slice(&(stamp.as_secs() + TAI64_BASE).to_be_bytes());
-        ext_stamp[8..12].copy_from_slice(&stamp.subsec_nanos().to_be_bytes());
-        ext_stamp
+        tai64n_stamp(stamp)
     }
+}
+
+/// The TAI64 label of the Unix epoch that wireguard-go (`tai64n.base`,
+/// `0x400000000000000a`) and the Linux kernel module stamp with: 2^62 + 10.
+/// A responder accepts an initiation only with a timestamp after the peer's
+/// last one, so a client that shares a key with wireguard-go must use the
+/// same base: boringtun's 2^62 + 37 ran 27 seconds ahead of it.
+const TAI64_BASE: u64 = (1u64 << 62) + 10;
+
+/// The 12 byte TAI64N timestamp of `since_epoch`, the time since the Unix epoch.
+fn tai64n_stamp(since_epoch: Duration) -> [u8; 12] {
+    let mut ext_stamp = [0u8; 12];
+    ext_stamp[0..8].copy_from_slice(&(since_epoch.as_secs() + TAI64_BASE).to_be_bytes());
+    ext_stamp[8..12].copy_from_slice(&since_epoch.subsec_nanos().to_be_bytes());
+    ext_stamp
 }
 
 impl Tai64N {
@@ -990,6 +1001,41 @@ mod tests {
 
         aead_chacha20_open(&mut [], &key, counter, &encrypted_nothing, &aad)
             .expect("Should open what we just sealed");
+    }
+}
+
+#[cfg(test)]
+mod tai64n_tests {
+    use super::*;
+
+    /// wireguard-go's `tai64n.stamp`: seconds on the base `0x400000000000000a`,
+    /// nanoseconds with their low 24 bits cleared ("whitening").
+    fn wireguard_go_stamp(unix_secs: u64, nanos: u32) -> [u8; 12] {
+        const BASE: u64 = 0x400000000000000a;
+        const WHITENER_MASK: u32 = 0x1000000 - 1;
+        let mut stamp = [0u8; 12];
+        stamp[0..8].copy_from_slice(&(BASE + unix_secs).to_be_bytes());
+        stamp[8..12].copy_from_slice(&(nanos & !WHITENER_MASK).to_be_bytes());
+        stamp
+    }
+
+    #[test]
+    fn stamp_uses_wireguard_go_base() {
+        let time = Duration::new(1_765_700_000, 987_654_321);
+        let stamp = tai64n_stamp(time);
+        assert_eq!(
+            stamp,
+            [
+                0x40, 0x00, 0x00, 0x00, 0x69, 0x3e, 0x71, 0xaa, 0x3a, 0xde, 0x68, 0xb1
+            ]
+        );
+        let reference = wireguard_go_stamp(1_765_700_000, 987_654_321);
+        // The seconds are wireguard-go's; the nanoseconds are not whitened,
+        // so the stamp is never before wireguard-go's for the same instant.
+        assert_eq!(stamp[0..8], reference[0..8]);
+        assert!(stamp >= reference);
+        // A stamp taken one second later by wireguard-go is after ours.
+        assert!(wireguard_go_stamp(1_765_700_001, 0) > stamp);
     }
 }
 
