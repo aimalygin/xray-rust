@@ -4554,6 +4554,9 @@ impl OutboundFactory {
             if let Some(Ok(outbound)) = entry.vmess.get() {
                 outbound.join().await;
             }
+            if let Some(Ok(outbound)) = entry.wireguard.get() {
+                outbound.join().await;
+            }
         }
         // Inbound owners have stopped admitting work. Their cancelled relay
         // children retain their lease until they stop polling owned I/O.

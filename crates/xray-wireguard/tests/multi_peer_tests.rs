@@ -203,3 +203,281 @@ async fn unavailable_specific_peer_never_falls_back_to_broader_peer_and_budgets_
         .unwrap();
     }
 }
+
+/// A TCP server behind a raw peer: `listeners` echo sockets on port 80 of
+/// 10.44.0.1, fed from what the peer decrypts. Every segment that reaches it
+/// with RST set adds its source port to `resets`.
+mod tcp_peer {
+    use super::RawPeer;
+    use bytes::BytesMut;
+    use gotatun::packet::Packet;
+    use smoltcp::iface::{Config, Interface, SocketSet};
+    use smoltcp::phy::{Device, DeviceCapabilities, Medium, RxToken, TxToken};
+    use smoltcp::socket::tcp;
+    use smoltcp::time::Instant;
+    use smoltcp::wire::{HardwareAddress, IpCidr, Ipv4Address, Ipv4Packet, TcpPacket};
+    use std::collections::{BTreeSet, VecDeque};
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    #[derive(Default)]
+    struct Wire {
+        rx: VecDeque<Vec<u8>>,
+        tx: Vec<Vec<u8>>,
+    }
+    struct Rx(Vec<u8>);
+    struct Tx<'a>(&'a mut Vec<Vec<u8>>);
+    impl Device for Wire {
+        type RxToken<'a> = Rx;
+        type TxToken<'a> = Tx<'a>;
+        fn receive(&mut self, _: Instant) -> Option<(Rx, Tx<'_>)> {
+            let packet = self.rx.pop_front()?;
+            Some((Rx(packet), Tx(&mut self.tx)))
+        }
+        fn transmit(&mut self, _: Instant) -> Option<Tx<'_>> {
+            Some(Tx(&mut self.tx))
+        }
+        fn capabilities(&self) -> DeviceCapabilities {
+            let mut caps = DeviceCapabilities::default();
+            caps.medium = Medium::Ip;
+            caps.max_transmission_unit = 1420;
+            caps
+        }
+    }
+    impl RxToken for Rx {
+        fn consume<R, F: FnOnce(&[u8]) -> R>(self, f: F) -> R {
+            f(&self.0)
+        }
+    }
+    impl TxToken for Tx<'_> {
+        fn consume<R, F: FnOnce(&mut [u8]) -> R>(self, len: usize, f: F) -> R {
+            let mut bytes = vec![0; len];
+            let result = f(&mut bytes);
+            self.0.push(bytes);
+            result
+        }
+    }
+
+    pub type Resets = Arc<Mutex<BTreeSet<u16>>>;
+
+    fn reset_port(packet: &[u8]) -> Option<u16> {
+        let ip = Ipv4Packet::new_checked(packet).ok()?;
+        let tcp = TcpPacket::new_checked(ip.payload()).ok()?;
+        tcp.rst().then(|| tcp.src_port())
+    }
+
+    pub fn serve(peer: &mut RawPeer, listeners: usize) -> (Resets, tokio::task::JoinHandle<()>) {
+        let resets = Resets::default();
+        let seen = resets.clone();
+        let (mut received, inject) = {
+            let (tx, rx) = tokio::sync::mpsc::channel(8);
+            (
+                std::mem::replace(&mut peer.received, rx),
+                (peer.inject.clone(), tx),
+            )
+        };
+        let (inject, _keep) = inject;
+        let task = tokio::spawn(async move {
+            let address = Ipv4Address::new(10, 44, 0, 1);
+            let mut wire = Wire::default();
+            let mut interface =
+                Interface::new(Config::new(HardwareAddress::Ip), &mut wire, Instant::ZERO);
+            interface.update_ip_addrs(|ips| ips.push(IpCidr::new(address.into(), 32)).unwrap());
+            interface
+                .routes_mut()
+                .add_default_ipv4_route(address)
+                .unwrap();
+            let mut sockets = SocketSet::new(vec![]);
+            let handles: Vec<_> = (0..listeners)
+                .map(|_| {
+                    let mut socket = tcp::Socket::new(
+                        tcp::SocketBuffer::new(vec![0; 4096]),
+                        tcp::SocketBuffer::new(vec![0; 4096]),
+                    );
+                    socket.listen(80).unwrap();
+                    sockets.add(socket)
+                })
+                .collect();
+            let start = std::time::Instant::now();
+            loop {
+                let now = Instant::from_millis(start.elapsed().as_millis() as i64);
+                interface.poll(now, &mut wire, &mut sockets);
+                for &handle in &handles {
+                    let socket = sockets.get_mut::<tcp::Socket>(handle);
+                    while socket.can_recv() && socket.can_send() {
+                        let data = socket.recv(|bytes| (bytes.len(), bytes.to_vec())).unwrap();
+                        socket.send_slice(&data).unwrap();
+                    }
+                }
+                interface.poll(now, &mut wire, &mut sockets);
+                for packet in wire.tx.drain(..) {
+                    let packet = Packet::from_bytes(BytesMut::from(&packet[..]))
+                        .try_into_ip()
+                        .unwrap();
+                    if inject.send(packet).await.is_err() {
+                        return;
+                    }
+                }
+                tokio::select! {
+                    packet = received.recv() => match packet {
+                        Some(packet) => {
+                            let bytes = packet.into_bytes().to_vec();
+                            if let Some(port) = reset_port(&bytes) {
+                                seen.lock().unwrap().insert(port);
+                            }
+                            wire.rx.push_back(bytes);
+                        }
+                        None => return,
+                    },
+                    () = tokio::time::sleep(Duration::from_millis(5)) => {}
+                }
+            }
+        });
+        (resets, task)
+    }
+}
+
+async fn tcp_client(peer: &RawPeer) -> Client {
+    Client::start(
+        Config {
+            secret_key: key(&[0x42; 32]),
+            peers: vec![peer.config.clone()],
+            addresses: vec!["10.44.0.2".parse().unwrap()],
+            mtu: 1420,
+            reserved: None,
+        },
+        None,
+    )
+    .await
+    .unwrap()
+}
+
+/// Opens `count` flows to the raw peer's server, each passing an echo.
+async fn open_echoed(client: &Client, count: usize) -> Vec<xray_wireguard::TcpStream> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut streams = Vec::new();
+    for index in 0..count {
+        let mut stream = client
+            .connect("10.44.0.1:80".parse().unwrap())
+            .await
+            .unwrap();
+        stream.write_all(&[index as u8; 16]).await.unwrap();
+        let mut echoed = [0; 16];
+        stream.read_exact(&mut echoed).await.unwrap();
+        assert_eq!(echoed, [index as u8; 16]);
+        streams.push(stream);
+    }
+    streams
+}
+
+/// WireGuard has no close: when a client stops, the remote end of each TCP
+/// flow it carried learns of it only from a reset the client sends before
+/// its device goes. With 0, 1 and 64 flows open, every flow's RST reaches
+/// the peer, and the stop takes a fraction of a second.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stopping_client_resets_every_open_tcp_flow_through_the_tunnel() {
+    timeout(Duration::from_secs(60), async {
+        for count in [0, 1, 64] {
+            let mut peer = RawPeer::start(0x53, false, &["10.44.0.0/24"]).await;
+            let (resets, server) = tcp_peer::serve(&mut peer, count.max(1));
+            let client = tcp_client(&peer).await;
+            let streams = open_echoed(&client, count).await;
+            let start = std::time::Instant::now();
+            client.shutdown().await;
+            let elapsed = start.elapsed();
+            eprintln!("stop with {count} open flows took {elapsed:?}");
+            // What the client sent before its device stopped is decrypted
+            // by the peer in its own time.
+            let deadline = std::time::Instant::now() + Duration::from_secs(3);
+            while resets.lock().unwrap().len() < count && std::time::Instant::now() < deadline {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            assert_eq!(
+                resets.lock().unwrap().len(),
+                count,
+                "one RST per open flow reaches the peer"
+            );
+            assert!(elapsed < Duration::from_millis(500), "{elapsed:?}");
+            drop(streams);
+            server.abort();
+            peer.shutdown().await;
+        }
+    })
+    .await
+    .unwrap();
+}
+
+/// A peer that is gone answers nothing, and the stop does not wait for it:
+/// it ends within the reset grace whether or not the resets got anywhere.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_client_whose_peer_vanished_still_stops_at_once() {
+    timeout(Duration::from_secs(30), async {
+        let mut peer = RawPeer::start(0x53, false, &["10.44.0.0/24"]).await;
+        let (_resets, server) = tcp_peer::serve(&mut peer, 8);
+        let client = tcp_client(&peer).await;
+        let streams = open_echoed(&client, 8).await;
+        server.abort();
+        peer.shutdown().await;
+        drop(peer);
+        let start = std::time::Instant::now();
+        client.shutdown().await;
+        let elapsed = start.elapsed();
+        eprintln!("stop with the peer gone took {elapsed:?}");
+        assert!(elapsed < Duration::from_millis(500), "{elapsed:?}");
+        drop(streams);
+    })
+    .await
+    .unwrap();
+}
+
+/// No session, no resets: a client whose handshake was never answered stops
+/// at once and sends nothing more, no handshake to deliver resets with.
+#[tokio::test]
+async fn a_client_without_a_session_stops_without_a_handshake() {
+    timeout(Duration::from_secs(20), async {
+        let silent = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let mut config = RawPeer::start(0x53, false, &["10.44.0.0/24"])
+            .await
+            .config
+            .clone();
+        config.endpoint = silent.local_addr().unwrap();
+        let client = Client::start(
+            Config {
+                secret_key: key(&[0x42; 32]),
+                peers: vec![config],
+                addresses: vec!["10.44.0.2".parse().unwrap()],
+                mtu: 1420,
+                reserved: None,
+            },
+            None,
+        )
+        .await
+        .unwrap();
+        let connect = timeout(
+            Duration::from_millis(500),
+            client.connect("10.44.0.1:80".parse().unwrap()),
+        );
+        assert!(connect.await.is_err(), "nobody answers the handshake");
+        let mut datagram = [0; 256];
+        let mut before = 0;
+        while let Ok(Ok(_)) =
+            timeout(Duration::from_millis(50), silent.recv_from(&mut datagram)).await
+        {
+            before += 1;
+        }
+        assert!(before > 0, "the open sent an initiation");
+        let start = std::time::Instant::now();
+        client.shutdown().await;
+        let elapsed = start.elapsed();
+        assert!(elapsed < Duration::from_millis(100), "{elapsed:?}");
+        // WireGuard retries an initiation after 5 s; the stop sends nothing.
+        assert!(
+            timeout(Duration::from_secs(1), silent.recv_from(&mut datagram))
+                .await
+                .is_err(),
+            "a stop without a session sends nothing"
+        );
+    })
+    .await
+    .unwrap();
+}

@@ -8,7 +8,7 @@ use std::{
     io,
     net::{Ipv4Addr, Ipv6Addr, SocketAddr},
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         Arc,
     },
 };
@@ -19,6 +19,36 @@ use tokio::{
 use xray_transport::SocketProtector;
 fn closed() -> io::Error {
     io::Error::new(io::ErrorKind::BrokenPipe, "WireGuard closed")
+}
+
+/// The data datagrams a carrier has sent: a stopping client counts its
+/// resets out with it.
+#[derive(Default)]
+pub(crate) struct Sent {
+    count: AtomicU64,
+    wake: Notify,
+}
+impl Sent {
+    pub(crate) fn count(&self) -> u64 {
+        self.count.load(Ordering::Acquire)
+    }
+    fn add(&self) {
+        self.count.fetch_add(1, Ordering::AcqRel);
+        self.wake.notify_waiters();
+    }
+    /// Waits until [`Self::count`] is `target` at least.
+    pub(crate) async fn reached(&self, target: u64) {
+        loop {
+            let notified = self.wake.notified();
+            tokio::pin!(notified);
+            // Registered before the check, as in `Stop::cancelled`.
+            notified.as_mut().enable();
+            if self.count() >= target {
+                return;
+            }
+            notified.await;
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -33,6 +63,7 @@ pub(crate) struct Factory {
     pub(crate) masks: Option<Masks>,
     /// Xray-core's `reserved`: bytes 1..3 of every datagram sent.
     pub(crate) reserved: Option<[u8; 3]>,
+    pub(crate) sent: Arc<Sent>,
 }
 /// A published carrier: a socket per enabled family, or one socket under
 /// `finalmask.udp` to the one peer.
@@ -56,6 +87,7 @@ pub(crate) struct Udp {
     previous: Option<(Arc<Sockets>, tokio::time::Instant)>,
     stop: Stop,
     reserved: Option<[u8; 3]>,
+    sent: Arc<Sent>,
 }
 impl Factory {
     /// Publish a complete, protected socket set in one step. The engine and its
@@ -154,6 +186,7 @@ impl UdpTransportFactory for Factory {
             previous: None,
             stop: self.stop.clone(),
             reserved: self.reserved,
+            sent: self.sent.clone(),
         };
         Ok((udp.clone(), udp))
     }
@@ -166,7 +199,18 @@ impl UdpSend for Udp {
     fn max_number_of_packets_to_send(&self) -> usize {
         16
     }
-    async fn send_to(&self, mut packet: Packet, destination: SocketAddr) -> io::Result<()> {
+    async fn send_to(&self, packet: Packet, destination: SocketAddr) -> io::Result<()> {
+        // A transport data message: what an inner IP packet becomes.
+        let data = packet.first() == Some(&4);
+        let result = self.send_datagram(packet, destination).await;
+        if data && result.is_ok() {
+            self.sent.add();
+        }
+        result
+    }
+}
+impl Udp {
+    async fn send_datagram(&self, mut packet: Packet, destination: SocketAddr) -> io::Result<()> {
         // Xray-core's `bind.Send` writes `reserved` over bytes 1..3 of every
         // datagram longer than three bytes, inside any mask, after the engine
         // computed mac1 over the zeros.
@@ -449,6 +493,7 @@ mod udp_ready_send_tests {
             previous: None,
             stop: Stop::new(),
             reserved: None,
+            sent: Arc::default(),
         };
         (carrier, udp, local)
     }
