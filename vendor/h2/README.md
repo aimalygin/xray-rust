@@ -8,11 +8,11 @@ or endorsed by the h2 project: please report its bugs
 The library is still named `h2`:
 
 ```toml
-h2 = { package = "xray-h2", version = "0.4.2000" }
+h2 = { package = "xray-h2", version = "0.4.2001" }
 ```
 
 The patch number of a version is h2's patch release times 100 plus the
-fork's release: `0.4.2000` is h2 0.4.20, fork release 0.
+fork's release: `0.4.2001` is h2 0.4.20, fork release 1.
 `XRAY-PATCH.md` in this package describes every change, and `XRAY-PATCH.diff`
 is the whole difference from the crates.io archive of h2 0.4.20.
 

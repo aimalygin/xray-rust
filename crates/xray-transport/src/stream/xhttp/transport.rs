@@ -750,7 +750,9 @@ impl XhttpTransport {
                 let monitor_client = Arc::clone(&client);
                 let checkout = client.h2_client(dial.stream()?).await?;
                 let request = h2_request(&prepared.request, &self.endpoint, None)?;
-                let (upload, pending) = checkout.client.start_streaming(request).await?;
+                // The response is a status only, and Xray-core's server may
+                // send it only once the upload ends.
+                let (upload, pending) = checkout.client.start_streaming_upload(request).await?;
                 let monitor_failure = Arc::clone(&failure);
                 let monitor = tokio::spawn(async move {
                     let _activity = checkout.activity;
@@ -1178,16 +1180,17 @@ impl XhttpTransport {
                 let request = h2_request(&prepared.request, &self.endpoint, Some(body.len()))?;
                 // Go's HTTP/2 client ends a bodyless request on its HEADERS
                 // frame; header/cookie data placement has no body at all.
+                // An uploaded packet's response is a status only.
                 let started = if body.is_empty() {
                     checkout
                         .client
-                        .start_fixed(request, Bytes::new())
+                        .start_fixed_upload(request, Bytes::new())
                         .await
                         .map(|pending| (None, pending))
                 } else {
                     checkout
                         .client
-                        .start_streaming(request)
+                        .start_streaming_upload(request)
                         .await
                         .map(|(upload, pending)| (Some(upload), pending))
                 };

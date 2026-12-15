@@ -505,6 +505,47 @@ impl Recv {
         Ok(())
     }
 
+    /// Raises the stream's receive window by `capacity` beyond what it has
+    /// received, as a WINDOW_UPDATE may at any time (RFC 9113 6.9): the
+    /// update is queued as `release_capacity` queues one, and the connection
+    /// window is left alone.
+    pub fn grant_capacity(
+        &mut self,
+        capacity: WindowSize,
+        stream: &mut store::Ptr,
+        task: &mut Option<Waker>,
+    ) -> Result<(), UserError> {
+        tracing::trace!("grant_capacity; size={}", capacity);
+
+        // The window the peer would see once the update is sent.
+        let granted = stream
+            .recv_flow
+            .available()
+            .add(capacity)
+            .map_err(|_| UserError::ReleaseCapacityTooBig)?;
+        if granted.as_size() > MAX_WINDOW_SIZE {
+            return Err(UserError::ReleaseCapacityTooBig);
+        }
+        stream
+            .recv_flow
+            .assign_capacity(capacity)
+            .map_err(|_| UserError::ReleaseCapacityTooBig)?;
+
+        if stream
+            .recv_flow
+            .unclaimed_capacity_at(self.stream_window_update_threshold)
+            .is_some()
+        {
+            self.pending_window_updates.push(stream);
+
+            if let Some(task) = task.take() {
+                task.wake();
+            }
+        }
+
+        Ok(())
+    }
+
     /// Release any unclaimed capacity for a closed stream.
     pub fn release_closed_capacity(
         &mut self,
@@ -1329,6 +1370,129 @@ mod tests {
         assert!(stream.pending_recv.is_empty());
         assert_eq!(stream.in_flight_recv_data, 0);
         assert_eq!(recv.in_flight_data, 0);
+    }
+
+    use crate::proto::streams::store::Resolve;
+
+    fn config() -> Config {
+        Config {
+            initial_max_send_streams: 0,
+            local_max_buffer_size: 0,
+            local_next_stream_id: 1.into(),
+            local_push_enabled: false,
+            extended_connect_protocol_enabled: false,
+            local_reset_duration: Duration::ZERO,
+            local_reset_max: 0,
+            remote_reset_max: 0,
+            remote_init_window_sz: DEFAULT_INITIAL_WINDOW_SIZE,
+            remote_max_initiated: None,
+            local_max_error_reset_streams: None,
+            data_frame_budget: DataFrameBudget::Configured(DEFAULT_DATA_FRAME_BUDGET),
+            local_stream_window_update_threshold: Some(4096),
+        }
+    }
+
+    /// A client stream whose response HEADERS arrived, on a connection whose
+    /// window is large enough for anything the tests send.
+    fn open_stream(recv: &mut Recv, store: &mut Store) -> store::Key {
+        let id = StreamId::from(1);
+        let mut stream = store.insert(id, Stream::new(id, 0, DEFAULT_INITIAL_WINDOW_SIZE));
+        stream.state.send_open(true).unwrap();
+        let headers = frame::Headers::new(
+            id,
+            frame::Pseudo::response(http::StatusCode::OK),
+            HeaderMap::new(),
+        );
+        stream.state.recv_open(&headers).unwrap();
+        recv.flow.inc_window(1 << 30).unwrap();
+        recv.flow.assign_capacity(1 << 30).unwrap();
+        stream.key()
+    }
+
+    /// What `send_stream_window_updates` does for one stream: the update the
+    /// stream has due, applied to the window the peer sees.
+    fn send_update(recv: &mut Recv, stream: &mut store::Ptr) -> Option<WindowSize> {
+        let _ = recv;
+        let incr = stream.recv_flow.unclaimed_capacity_at(Some(4096))?;
+        stream.recv_flow.inc_window(incr).unwrap();
+        Some(incr)
+    }
+
+    fn data(len: usize) -> frame::Data {
+        frame::Data::new(StreamId::from(1), Bytes::from(vec![0; len]))
+    }
+
+    #[test]
+    fn a_granted_window_is_announced_and_bounds_what_is_accepted() {
+        let mut recv = Recv::new(peer::Dyn::Client, &config());
+        let mut store = Store::new();
+        let key = open_stream(&mut recv, &mut store);
+        let mut stream = store.resolve(key);
+        let init = DEFAULT_INITIAL_WINDOW_SIZE as usize;
+
+        recv.grant_capacity(1 << 20, &mut stream, &mut None).unwrap();
+        assert!(stream.is_pending_window_update, "the update is queued");
+        assert_eq!(send_update(&mut recv, &mut stream), Some(1 << 20));
+
+        // Up to the raised window is accepted; one byte more is not.
+        let window = init + (1 << 20);
+        recv.recv_data(data(window - 1), &mut stream).unwrap();
+        recv.recv_data(data(1), &mut stream).unwrap();
+        let error = recv.recv_data(data(1), &mut stream).unwrap_err();
+        assert!(matches!(
+            error,
+            Error::Reset(_, Reason::FLOW_CONTROL_ERROR, _)
+        ));
+
+        // Releasing what was received still works, and is announced again.
+        recv.release_capacity(window as WindowSize, &mut stream, &mut None)
+            .unwrap();
+        assert_eq!(stream.in_flight_recv_data, 0);
+        assert_eq!(send_update(&mut recv, &mut stream), Some(window as WindowSize));
+    }
+
+    #[test]
+    fn a_grant_past_the_largest_window_is_refused() {
+        let mut recv = Recv::new(peer::Dyn::Client, &config());
+        let mut store = Store::new();
+        let key = open_stream(&mut recv, &mut store);
+        let mut stream = store.resolve(key);
+
+        let room = MAX_WINDOW_SIZE - DEFAULT_INITIAL_WINDOW_SIZE;
+        assert!(recv.grant_capacity(room + 1, &mut stream, &mut None).is_err());
+        recv.grant_capacity(room, &mut stream, &mut None).unwrap();
+        assert!(recv.grant_capacity(1, &mut stream, &mut None).is_err());
+    }
+
+    #[test]
+    fn a_grant_leaves_the_connection_window_alone() {
+        let mut recv = Recv::new(peer::Dyn::Client, &config());
+        let mut store = Store::new();
+        let key = open_stream(&mut recv, &mut store);
+        let mut stream = store.resolve(key);
+        let (window, available) = (recv.flow.window_size(), recv.flow.available());
+
+        recv.grant_capacity(1 << 20, &mut stream, &mut None).unwrap();
+        assert_eq!(recv.flow.window_size(), window);
+        assert_eq!(recv.flow.available(), available);
+    }
+
+    #[test]
+    fn a_closed_stream_sends_no_update_for_a_grant() {
+        let mut recv = Recv::new(peer::Dyn::Client, &config());
+        let mut store = Store::new();
+        let key = open_stream(&mut recv, &mut store);
+        let mut stream = store.resolve(key);
+        let end = data(0);
+        let mut end = end;
+        end.set_end_stream(true);
+        recv.recv_data(end, &mut stream).unwrap();
+        assert!(!stream.state.is_recv_streaming());
+
+        // Granting is harmless; `send_stream_window_updates` skips streams
+        // that no longer receive, so no update goes out.
+        recv.grant_capacity(1 << 20, &mut stream, &mut None).unwrap();
+        assert_eq!(stream.in_flight_recv_data, 0);
     }
 }
 
