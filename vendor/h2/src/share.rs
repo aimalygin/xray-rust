@@ -513,6 +513,28 @@ impl FlowControl {
         self.inner.used_recv_capacity() as usize
     }
 
+    /// Raise the stream's receive window by `sz`, beyond what has been
+    /// received.
+    ///
+    /// A WINDOW_UPDATE frame may raise a window at any time (RFC 9113
+    /// section 6.9): this lets a stream open with a small window and be given
+    /// more as its reader shows it uses it, rather than every stream getting
+    /// the same initial window. Only the stream's window changes; the
+    /// connection window is left alone.
+    ///
+    /// # Errors
+    ///
+    /// This function errors if the window the peer would see grew past
+    /// 2^31 - 1.
+    pub fn grant_capacity(&mut self, sz: usize) -> Result<(), crate::Error> {
+        if sz > proto::MAX_WINDOW_SIZE as usize {
+            return Err(UserError::ReleaseCapacityTooBig.into());
+        }
+        self.inner
+            .grant_capacity(sz as proto::WindowSize)
+            .map_err(Into::into)
+    }
+
     /// Release window capacity back to remote stream.
     ///
     /// This releases capacity back to the stream level and the connection level

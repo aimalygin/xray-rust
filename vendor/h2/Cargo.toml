@@ -13,7 +13,7 @@
 edition = "2021"
 rust-version = "1.63"
 name = "xray-h2"
-version = "0.4.2000"
+version = "0.4.2001"
 authors = [
     "Carl Lerche <me@carllerche.com>",
     "Sean McArthur <sean@seanmonstar.com>",
@@ -30,7 +30,7 @@ autobins = false
 autoexamples = false
 autotests = false
 autobenches = false
-description = "A fork of h2 0.4.20 with client options for Go's stream WINDOW_UPDATE policy and request header block, and a wait for the server's SETTINGS."
+description = "A fork of h2 0.4.20 with client options for Go's stream WINDOW_UPDATE policy and request header block, a wait for the server's SETTINGS, and a receive window grant for one stream."
 documentation = "https://docs.rs/xray-h2"
 readme = "README.md"
 keywords = [

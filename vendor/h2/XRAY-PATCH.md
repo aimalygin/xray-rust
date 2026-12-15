@@ -1,4 +1,4 @@
-# h2 0.4.20: Go's stream WINDOW_UPDATE policy, Xray's MASQUE client and Go's request headers
+# h2 0.4.20: Go's stream WINDOW_UPDATE policy, Xray's MASQUE client, Go's request headers and stream window grants
 
 Source: the complete unchanged-version crates.io `h2` **0.4.20** archive,
 SHA256 `7d29020232d6aa3fb1daca64c1127cf662cf97f254ae16c18c05b8ab635fc118`.
@@ -10,8 +10,8 @@ and the library tests from an isolated copy.
 
 ## Package
 
-The copy is the package `xray-h2` 0.4.2000: h2 0.4.20, fork
-release 0 (`docs/vendored-forks.md`). The library is still named `h2`.
+The copy is the package `xray-h2` 0.4.2001: h2 0.4.20, fork
+release 1 (`docs/vendored-forks.md`). The library is still named `h2`.
 `XRAY-PATCH.diff` carries that in three more files: the manifest, the root
 entry of `Cargo.lock`, and a notice above upstream's README. The manifest
 changes the name, version, description, `documentation` and `repository`, and
@@ -76,6 +76,25 @@ of the table. With both, the block is the one Go's encoder writes; with a table
 of size zero, as the MASQUE client sets, nothing is indexed either way. Callers
 that leave them unset keep upstream behavior; unit tests in `frame/headers.rs`
 and `hpack/encoder.rs` cover them.
+
+## Stream receive window grants
+
+`FlowControl::grant_capacity(size)` raises one stream's receive window by
+`size` beyond what the stream has received, without touching the connection
+window. A WINDOW_UPDATE may raise a window at any time (RFC 9113 section
+6.9); upstream offers only `release_capacity`, which returns what a reader
+took and releases it at both levels, so every stream keeps the window it
+opened with. With the grant a stream can open with a small window and be
+given more as its reader shows it uses it. The XHTTP H2 client on
+memory-constrained hosts opens streams at the protocol's 65,535 bytes and
+grows each one this way.
+
+The update is queued as `release_capacity` queues one, under the stream
+window update threshold above; a grant that would take the window the peer
+sees past 2^31 - 1 is refused, and a stream that no longer receives sends no
+update. Callers that never call it keep upstream behavior. Unit tests in
+`proto/streams/recv.rs` cover the announced window and what it admits, the
+refusal, the untouched connection window and a closed stream.
 
 ## Fuzzing build
 
