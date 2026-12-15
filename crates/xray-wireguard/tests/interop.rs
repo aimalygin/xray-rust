@@ -6,7 +6,7 @@ use std::{
         atomic::{AtomicUsize, Ordering},
         Arc,
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -51,6 +51,10 @@ async fn pinned_reference_psk_tcp_udp_ipv4_ipv6_and_half_close() {
     roundtrip(Some([0x64; 32])).await;
 }
 async fn roundtrip(psk: Option<[u8; 32]>) {
+    // The deadline alone says only that some step never finished. This
+    // names the step and how long it had been running.
+    let step = std::cell::RefCell::new(("start the reference".to_owned(), Instant::now()));
+    let at = |name: String| *step.borrow_mut() = (name, Instant::now());
     timeout(Duration::from_secs(40), async {
         let server = StaticSecret::from([0x53; 32]);
         let public = PublicKey::from(&StaticSecret::from([0x42; 32]));
@@ -83,14 +87,17 @@ async fn roundtrip(psk: Option<[u8; 32]>) {
         let mut client_config = config(reference.address, &PublicKey::from(&server));
         client_config.peers[0].preshared_key =
             psk.map(|key| KeyMaterial::parse(&STANDARD.encode(key)).unwrap());
+        at("start the client".to_owned());
         let client = Client::start(client_config, Some(protector.clone()))
             .await
             .unwrap();
         for ip in ["198.51.100.7", "2001:db8::7"] {
+            at(format!("{ip}: open a TCP flow"));
             let stream = client
                 .connect(SocketAddr::new(ip.parse().unwrap(), tcp_port))
                 .await
                 .unwrap();
+            at(format!("{ip}: echo 256 KiB over TCP and close each half"));
             let (mut read, mut write) = tokio::io::split(stream);
             let sent: Vec<u8> = (0..256 * 1024).map(|i| (i % 251) as u8).collect();
             let sender = async {
@@ -104,6 +111,7 @@ async fn roundtrip(psk: Option<[u8; 32]>) {
             };
             tokio::join!(sender, receiver);
             drop((read, write));
+            at(format!("{ip}: open a UDP session"));
             let session = client
                 .open_udp(SocketAddr::new(ip.parse().unwrap(), udp_port))
                 .await
@@ -114,6 +122,7 @@ async fn roundtrip(psk: Option<[u8; 32]>) {
                 1372
             };
             let payload = vec![0x5a; max_payload];
+            at(format!("{ip}: echo one full-size datagram"));
             session.send(&payload).await.unwrap();
             assert_eq!(&session.recv().await.unwrap()[..], payload);
             assert!(matches!(
@@ -132,6 +141,7 @@ async fn roundtrip(psk: Option<[u8; 32]>) {
             } else {
                 "2001:db8::7"
             };
+            at(format!("{ip}: echo a datagram on kept UDP session {index}"));
             let session = client
                 .open_udp(SocketAddr::new(ip.parse().unwrap(), udp_port))
                 .await
@@ -146,6 +156,7 @@ async fn roundtrip(psk: Option<[u8; 32]>) {
             1,
             "shared engine protects one socket"
         );
+        at("stop the client".to_owned());
         timeout(Duration::from_secs(3), client.shutdown())
             .await
             .expect("shutdown while workers wait");
@@ -160,7 +171,13 @@ async fn roundtrip(psk: Option<[u8; 32]>) {
         let _ = tokio::join!(echo_tcp, echo_udp);
     })
     .await
-    .expect("WireGuard live test deadline");
+    .unwrap_or_else(|_| {
+        let (name, since) = &*step.borrow();
+        panic!(
+            "WireGuard live test deadline: {name} had not finished after {:.1?}",
+            since.elapsed()
+        )
+    });
 }
 
 #[tokio::test]
