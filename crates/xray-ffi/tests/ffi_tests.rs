@@ -1158,7 +1158,6 @@ fn ffi_connection_and_accounting_snapshots_have_stable_empty_schema() {
 
 #[test]
 fn ffi_connection_snapshot_close_and_accounting_control_live_socks_flow() {
-    let inbound_port = reserve_loopback_port();
     let echo_listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     let echo_addr = echo_listener.local_addr().unwrap();
     let echo_thread = thread::spawn(move || {
@@ -1174,30 +1173,7 @@ fn ffi_connection_snapshot_close_and_accounting_control_live_socks_flow() {
     });
 
     let mut err = std::ptr::null_mut();
-    let core = unsafe { xray_core_new(&mut err) };
-    let raw = CString::new(format!(
-        r#"{{
-          "inbounds": [{{
-            "tag": "socks-in",
-            "protocol": "socks",
-            "listen": "127.0.0.1",
-            "port": {inbound_port},
-            "settings": {{ "udp": false }}
-          }}],
-          "outbounds": [{{ "tag": "direct", "protocol": "freedom" }}]
-        }}"#
-    ))
-    .unwrap();
-    assert_eq!(
-        unsafe { xray_core_load_config_json(core, raw.as_ptr(), &mut err) },
-        XrayStatus::Ok
-    );
-    assert_eq!(
-        unsafe { xray_core_start(core, &mut err) },
-        XrayStatus::Ok,
-        "start error: {}",
-        error_message(err)
-    );
+    let (core, inbound_port) = start_core_on_fresh_port(socks_direct_config);
 
     let mut client = TcpStream::connect((Ipv4Addr::LOCALHOST, inbound_port)).unwrap();
     client
@@ -1289,6 +1265,32 @@ fn ffi_connection_snapshot_close_and_accounting_control_live_socks_flow() {
     assert_eq!(unsafe { xray_core_stop(core, &mut err) }, XrayStatus::Ok);
     unsafe { xray_core_free(core) };
     echo_thread.join().unwrap();
+}
+
+#[test]
+fn ffi_test_start_moves_to_a_fresh_port_when_another_socket_took_it() {
+    let taken = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let taken_port = taken.local_addr().unwrap().port();
+    let mut ports =
+        std::iter::once(taken_port).chain(std::iter::repeat_with(reserve_loopback_port));
+    let mut tried = Vec::new();
+    let (core, port) = start_core_on_ports(
+        || {
+            let port = ports.next().unwrap();
+            tried.push(port);
+            port
+        },
+        socks_direct_config,
+    );
+    assert_eq!(tried[0], taken_port);
+    assert_eq!(tried.last(), Some(&port));
+    assert_ne!(port, taken_port);
+    TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+
+    let mut err = std::ptr::null_mut();
+    assert_eq!(unsafe { xray_core_stop(core, &mut err) }, XrayStatus::Ok);
+    unsafe { xray_core_free(core) };
+    drop(taken);
 }
 
 #[test]
@@ -3861,6 +3863,84 @@ fn reserve_loopback_port() -> u16 {
         .local_addr()
         .expect("read temporary loopback listener address")
         .port()
+}
+
+/// Starts of a core whose inbound port another socket took, each on a fresh
+/// port. A test picks the port by binding it and lets go for the core to
+/// bind; a parallel test's socket can take it in between ("address already in
+/// use").
+const INBOUND_PORT_ATTEMPTS: usize = 5;
+
+/// A core loaded with `config(port)` and started, and that port, a loopback
+/// port from [`reserve_loopback_port`]. When the start fails because another
+/// socket took the port, the core is freed and a new one started on a fresh
+/// port, up to [`INBOUND_PORT_ATTEMPTS`] times. Any other error fails at once.
+fn start_core_on_fresh_port(
+    config: impl Fn(u16) -> String,
+) -> (*mut xray_ffi::XrayCoreHandle, u16) {
+    start_core_on_ports(reserve_loopback_port, config)
+}
+
+/// [`start_core_on_fresh_port`] on the ports `next_port` gives.
+fn start_core_on_ports(
+    mut next_port: impl FnMut() -> u16,
+    config: impl Fn(u16) -> String,
+) -> (*mut xray_ffi::XrayCoreHandle, u16) {
+    // The bind error as the OS words it: "Address already in use (os error
+    // 98)" on Linux, 48 on macOS.
+    let addr_in_use = std::io::Error::from_raw_os_error(libc::EADDRINUSE).to_string();
+    for attempt in 1..=INBOUND_PORT_ATTEMPTS {
+        let port = next_port();
+        let mut err = std::ptr::null_mut();
+        let core = unsafe { xray_core_new(&mut err) };
+        assert!(!core.is_null(), "new error: {}", error_message(err));
+        let raw = CString::new(config(port)).unwrap();
+        assert_eq!(
+            unsafe { xray_core_load_config_json(core, raw.as_ptr(), &mut err) },
+            XrayStatus::Ok,
+            "load error: {}",
+            error_message(err)
+        );
+        let status = unsafe { xray_core_start(core, &mut err) };
+        if status == XrayStatus::Ok {
+            return (core, port);
+        }
+        let message = error_message(err);
+        unsafe {
+            xray_error_free(err);
+            xray_core_free(core);
+        }
+        assert!(
+            status == XrayStatus::RuntimeError && message.contains(&addr_in_use),
+            "start error ({status:?}): {message}"
+        );
+        assert!(
+            attempt < INBOUND_PORT_ATTEMPTS,
+            "the inbound port was taken on all {INBOUND_PORT_ATTEMPTS} starts; last: {message}"
+        );
+        eprintln!(
+            "the core lost port {port} to another socket; starting it again on a fresh port \
+             ({attempt} of {INBOUND_PORT_ATTEMPTS})"
+        );
+    }
+    unreachable!("the last start returns or panics")
+}
+
+/// A SOCKS inbound `socks-in` on loopback `port`, TCP only, to a freedom
+/// outbound `direct`.
+fn socks_direct_config(port: u16) -> String {
+    format!(
+        r#"{{
+          "inbounds": [{{
+            "tag": "socks-in",
+            "protocol": "socks",
+            "listen": "127.0.0.1",
+            "port": {port},
+            "settings": {{ "udp": false }}
+          }}],
+          "outbounds": [{{ "tag": "direct", "protocol": "freedom" }}]
+        }}"#
+    )
 }
 
 fn minimal_geosite_data() -> Vec<u8> {
