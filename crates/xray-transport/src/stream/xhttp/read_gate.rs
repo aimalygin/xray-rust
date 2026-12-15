@@ -1,13 +1,60 @@
-//! A bound on the response DATA that HTTP/2 connections hold unread, kept
-//! by pausing their socket reads rather than by small flow-control windows.
+//! A strict bound on the response DATA that HTTP/2 connections hold unread,
+//! kept by pausing their socket reads, and the stream windows that keep
+//! them from reaching it.
 //!
 //! A byte the server sends becomes process memory only when a connection
 //! reads it off its socket; until then it waits in the kernel and TCP pushes
 //! back. So connections that share a [`ReadGate`] stop reading while the DATA
 //! they have read and their readers have not yet taken reaches the gate's
-//! limit, and read again once readers bring it back under. The windows can
-//! then stay as large as speed needs: credit a connection announced is not
-//! memory until it is read.
+//! limit, and read again once readers bring it back under: under seven
+//! eighths of it, or under half the room above what streams whose readers
+//! stopped hold, whichever is higher.
+//!
+//! Paused reads stop everything on a connection: a small exchange and the
+//! control frames wait behind a full socket with the rest, and the TCP
+//! window shuts. So the gate is a backstop. On a connection made with
+//! [`ConnectionStreams::with_stream_windows`] each stream's window follows
+//! its reader instead, so that queues stay short and the gate stays open:
+//!
+//! - Every stream opens with the protocol's window, [`PROTOCOL_WINDOW`],
+//!   which the connection's SETTINGS carry, and is granted a share of
+//!   [`OPEN_BUDGET`] on top once its response headers arrive: what streams
+//!   that have not earned their windows left of it, over the streams
+//!   waiting for theirs, between [`OPEN_LEAST`] and [`OPEN_MOST`]. A lone
+//!   download opens with the most, each of a dozen that open together with
+//!   about a third of a MiB, each of a hundred with the least. The share
+//!   goes back to the budget as the stream's reader takes its bytes, and
+//!   what is left of it once the stream's window first grows, once its
+//!   connection finds it, after a whole evaluation interval, holding less
+//!   than [`OPEN_LEAST`] unread, or when it goes away. A new stream
+//!   evaluates its connection before it takes its share, so that streams
+//!   gone quiet since give theirs back first. A stream whose response is a status only, an upload's
+//!   ([`ConnectionStreams::register_status_only`]), takes no share and does
+//!   not count as waiting: its response may not come before the upload
+//!   ends.
+//! - A window grows by grants, which raise one stream's window and leave
+//!   the connection's alone (h2's `FlowControl::grant_capacity`). A reader
+//!   that ran dry and took a whole window since the window last grew keeps
+//!   up, and its window doubles, up to the most a stream may have, while the
+//!   gate stayed open meanwhile and the stream was not behind within
+//!   [`BEHIND_FOR`].
+//! - A stream whose queue stood above its cap over an evaluation interval
+//!   ([`EVAL_EVERY`]) is behind: it withholds the excess over half its cap
+//!   from what its reader returns, credit h2 is not given back, so that its
+//!   window shrinks to what keeps its reader fed. Once its reader runs dry
+//!   and takes a whole window again it gets withheld credit back, in steps
+//!   of a cap or a quarter of its window.
+//! - The caps are shares of one process-wide budget for standing queues,
+//!   [`STANDING_BUDGET`]: each stream behind lately may keep the budget over
+//!   their number, between [`STREAM_FLOOR`] and [`STREAM_HIGH`].
+//! - The connection window is not shared out: the peer may always send the
+//!   connection's fixed window on top of what its streams hold unread and
+//!   withhold, so that nothing one stream holds uses up what the others may
+//!   be sent. It bounds only what is on the way, as on a standard host.
+//!
+//! A burst of new streams may still reach the gate's limit before their
+//! windows settle, and the gate closes a few times while they start. With
+//! readers at a steady pace, past that start-up, it does not close.
 //!
 //! Accounting is exact and needs nothing from h2. Each connection's reads
 //! pass through a [`FrameCounter`] that follows the frame headers in the
@@ -26,16 +73,18 @@
 //! Readers that stopped could hold the gate closed for everybody. A stream
 //! is stalled when it holds unread DATA and its reader has taken nothing for
 //! [`STALL_AFTER`]. Stalled streams are left alone while the others have
-//! room; when they crowd the others out (the gate stays closed for
-//! [`STALL_AFTER`], or they hold more than half the limit when it closes),
-//! [`STALLED_STREAMS`] decides: reset every stalled stream, or hold them
-//! and keep everybody waiting until they read.
+//! room. When they crowd the others out (the gate stays closed for
+//! [`STALL_AFTER`], or they hold more than half the limit when it closes or
+//! when their connection is evaluated), [`STALLED_STREAMS`] decides: reset
+//! every stalled stream, or hold them and keep everybody waiting until they
+//! read.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
 use std::task::{Context, Waker};
 
+use futures_util::task::AtomicWaker;
 use tokio::sync::Notify;
 use tokio::time::{Duration, Instant};
 
@@ -60,6 +109,62 @@ pub(crate) enum StalledStreams {
     Hold,
 }
 
+/// The least time between two evaluations of one connection's streams.
+pub(crate) const EVAL_EVERY: Duration = Duration::from_millis(100);
+
+/// A stream whose reader took nothing for this long, while others read,
+/// counts as stopped for the gate's reopen mark. Shorter than
+/// [`STALL_AFTER`], which still decides about resets.
+pub(crate) const PARK_AFTER: Duration = Duration::from_millis(300);
+
+/// What the streams of a constrained host that are behind may keep standing
+/// together, shared out evenly: each may keep its share
+/// ([`ReadGate::stream_cap`]) between [`STREAM_FLOOR`] and
+/// [`STREAM_HIGH`].
+pub(crate) const STANDING_BUDGET: usize = 2 * 1024 * 1024;
+
+/// The most a stream may keep standing: what 16 streams behind each keep.
+pub(crate) const STREAM_HIGH: usize = 128 * 1024;
+
+/// The least a stream may keep standing, about one DATA frame; a stream
+/// whose queue stood above it over an interval is behind.
+pub(crate) const STREAM_FLOOR: usize = 16 * 1024;
+
+/// A stream that was behind within this long does not double its window:
+/// its reader, not its window, holds it back.
+pub(crate) const BEHIND_FOR: Duration = Duration::from_secs(1);
+
+/// The window HTTP/2 gives every stream before anything is granted
+/// (RFC 9113 6.5.2): what a regulated connection's SETTINGS keep.
+pub(crate) const PROTOCOL_WINDOW: usize = 65_535;
+
+/// What the streams of a constrained host may hold of windows they did not
+/// earn. A stream opens with a share of what is left of it
+/// ([`ReadGate::opening_window`]): what is left over the streams waiting
+/// for theirs, between [`OPEN_LEAST`] and [`OPEN_MOST`]. The stream gives
+/// its share back as its reader takes its bytes; what is left of it goes
+/// back once its window first grows, once its connection finds its queue
+/// short after a whole interval, or when it goes away.
+pub(crate) const OPEN_BUDGET: usize = 4 * 1024 * 1024;
+
+/// The least window a stream opens with.
+pub(crate) const OPEN_LEAST: usize = 64 * 1024;
+
+/// The most window a stream opens with: what a lone download opens with.
+pub(crate) const OPEN_MOST: usize = 1024 * 1024;
+
+/// Why stalled streams are looked at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Check {
+    /// The gate closed, or a connection found stalled streams: at most once
+    /// per [`CHECK_EVERY`].
+    Closed,
+    /// Streams came to count as stalled while the gate stayed closed.
+    Due,
+    /// The gate has stayed closed for [`STALL_AFTER`].
+    Frozen,
+}
+
 /// What this build does with stalled streams that crowd the others out.
 pub(crate) const STALLED_STREAMS: StalledStreams = StalledStreams::Reset;
 
@@ -73,8 +178,9 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// What ends a stream for its gate: called once, with no lock held.
-pub(crate) type ResetStream = Box<dyn FnOnce() + Send>;
+/// What ends a stream for its gate: called once, with no lock held, with
+/// the credit the stream withheld from h2, to be released with it.
+pub(crate) type ResetStream = Box<dyn FnOnce(usize) + Send>;
 
 /// Unread response DATA of the connections that share it, and whether they
 /// may read.
@@ -84,6 +190,10 @@ pub struct ReadGate {
     /// not close and open for every frame.
     reopen: usize,
     counted: AtomicUsize,
+    /// What streams whose readers stopped hold, as their connections last
+    /// found it: the gate reopens with room left above it, not only below
+    /// `reopen`.
+    parked: AtomicUsize,
     /// Changes only under `waiting`'s lock. `counted` and `closed` are
     /// written and read in sequentially consistent order, and a closing
     /// thread checks `counted` again after it stores `closed`, so a reader
@@ -92,6 +202,16 @@ pub struct ReadGate {
     waiting: Mutex<Vec<Waker>>,
     /// Counts the times the gate closed.
     closures: AtomicU64,
+    /// Streams behind (whose queue stood), as their connections last found
+    /// them: they share [`STANDING_BUDGET`].
+    behind: AtomicUsize,
+    /// What streams opened with and have not earned yet.
+    opening: AtomicUsize,
+    /// Streams whose request is out and whose opening window is not yet
+    /// granted.
+    awaiting: AtomicUsize,
+    /// The most streams behind lately, and when that was.
+    behind_peak: Mutex<(usize, Instant)>,
     /// A task watches for stalled streams once the gate first closed.
     watching: AtomicBool,
     last_check: Mutex<Option<Instant>>,
@@ -128,6 +248,11 @@ impl ReadGate {
             limit,
             reopen: limit - limit / 8,
             counted: AtomicUsize::new(0),
+            parked: AtomicUsize::new(0),
+            behind: AtomicUsize::new(0),
+            opening: AtomicUsize::new(0),
+            awaiting: AtomicUsize::new(0),
+            behind_peak: Mutex::new((0, Instant::now())),
             closed: AtomicBool::new(false),
             waiting: Mutex::new(Vec::new()),
             closures: AtomicU64::new(0),
@@ -161,6 +286,11 @@ impl ReadGate {
         self.resets.load(Ordering::Relaxed)
     }
 
+    /// The times this gate closed.
+    pub fn closures(&self) -> u64 {
+        self.closures.load(Ordering::SeqCst)
+    }
+
     /// Whether a connection may read now. A closed gate wakes `cx` when it
     /// opens.
     pub(crate) fn poll_open(self: &Arc<Self>, cx: &Context<'_>) -> bool {
@@ -173,7 +303,7 @@ impl ReadGate {
         }
         // Closed with too little counted to stay closed cannot happen; if it
         // did, opening here is what keeps the connections alive.
-        if self.counted.load(Ordering::SeqCst) <= self.reopen {
+        if self.counted.load(Ordering::SeqCst) <= self.reopen_mark() {
             self.closed.store(false, Ordering::SeqCst);
             let others = std::mem::take(&mut *waiting);
             drop(waiting);
@@ -207,7 +337,7 @@ impl ReadGate {
         self.closed.store(true, Ordering::SeqCst);
         // A `release` that drained the gate before it saw `closed` leaves
         // this to us.
-        if self.counted.load(Ordering::SeqCst) <= self.reopen {
+        if self.counted.load(Ordering::SeqCst) <= self.reopen_mark() {
             self.closed.store(false, Ordering::SeqCst);
             let others = std::mem::take(&mut *waiting);
             drop(waiting);
@@ -221,21 +351,89 @@ impl ReadGate {
         self.on_close.notify_waiters();
     }
 
-    fn release(&self, bytes: usize) {
-        if bytes == 0 {
+    /// Where a closed gate opens again: at seven eighths of the limit, or
+    /// once half the room above what stopped readers hold is free, so that
+    /// streams nobody reads do not keep the others waiting with room left
+    /// under the limit. Always below the limit, which does not move.
+    fn reopen_mark(&self) -> usize {
+        let parked = self.parked.load(Ordering::SeqCst).min(self.limit);
+        let room = parked + (self.limit - parked) / 2;
+        self.reopen.max(room).min(self.limit - self.limit / 64)
+    }
+
+    /// What each stream behind may keep standing: an even share of
+    /// [`STANDING_BUDGET`], between [`STREAM_FLOOR`] and [`STREAM_HIGH`].
+    pub(crate) fn stream_cap(&self) -> usize {
+        (STANDING_BUDGET / self.behind_lately().max(1)).clamp(STREAM_FLOOR, STREAM_HIGH)
+    }
+
+    /// The most streams behind within [`BEHIND_FOR`]: the cap follows a
+    /// rise at once and a fall only after that, so that streams that just
+    /// caught up do not all regrow at the same moment.
+    fn behind_lately(&self) -> usize {
+        let now = self.behind.load(Ordering::Relaxed);
+        let mut peak = lock(&self.behind_peak);
+        let at = Instant::now();
+        if now >= peak.0 || at.saturating_duration_since(peak.1) >= BEHIND_FOR {
+            *peak = (now, at);
+        }
+        peak.0
+    }
+
+    /// The window a stream opens with: what streams that have not earned
+    /// their windows left of [`OPEN_BUDGET`], shared among the streams
+    /// awaiting theirs, between [`OPEN_LEAST`] and [`OPEN_MOST`]. Taken from the budget until the stream gives it
+    /// back ([`Self::earned`]).
+    pub(crate) fn opening_window(&self) -> usize {
+        let left = OPEN_BUDGET.saturating_sub(self.opening.load(Ordering::Relaxed));
+        // Shared among the streams waiting for theirs, this one included.
+        let awaiting = self.awaiting.load(Ordering::Relaxed).max(1);
+        let window = (left / awaiting).clamp(OPEN_LEAST, OPEN_MOST);
+        self.opening.fetch_add(window, Ordering::Relaxed);
+        window
+    }
+
+    /// A stream gives back `window` of what it opened with: its reader took
+    /// that much, its window grew, or it went away.
+    pub(crate) fn earned(&self, window: usize) {
+        self.opening.fetch_sub(window, Ordering::Relaxed);
+    }
+
+    /// The streams behind on one connection changed from `before` to `now`.
+    pub(crate) fn behind_changed(&self, before: usize, now: usize) {
+        if now > before {
+            self.behind.fetch_add(now - before, Ordering::Relaxed);
+        } else {
+            self.behind.fetch_sub(before - now, Ordering::Relaxed);
+        }
+    }
+
+    /// What streams whose readers stopped hold on one connection changed
+    /// from `before` to `now`.
+    pub(crate) fn parked_changed(&self, before: usize, now: usize) {
+        if now == before {
             return;
         }
+        if now > before {
+            self.parked.fetch_add(now - before, Ordering::SeqCst);
+            self.release(0);
+        } else {
+            self.parked.fetch_sub(before - now, Ordering::SeqCst);
+        }
+    }
+
+    fn release(&self, bytes: usize) {
         let now = self
             .counted
             .fetch_sub(bytes, Ordering::SeqCst)
             .saturating_sub(bytes);
-        if now > self.reopen || !self.closed.load(Ordering::SeqCst) {
+        if !self.closed.load(Ordering::SeqCst) || now > self.reopen_mark() {
             return;
         }
         let waiting = {
             let mut waiting = lock(&self.waiting);
             if !self.closed.load(Ordering::SeqCst)
-                || self.counted.load(Ordering::SeqCst) > self.reopen
+                || self.counted.load(Ordering::SeqCst) > self.reopen_mark()
             {
                 return;
             }
@@ -297,20 +495,53 @@ impl ReadGate {
                 closed.await;
             }
             let closure = self.closures.load(Ordering::SeqCst);
-            self.check(Instant::now(), false);
-            tokio::time::sleep(STALL_AFTER).await;
-            if self.is_closed() && self.closures.load(Ordering::SeqCst) == closure {
-                self.check(Instant::now(), true);
+            let closed_at = Instant::now();
+            self.check(closed_at, Check::Closed);
+            // Streams that come to count as stalled while the gate stays
+            // closed are looked at when they do, not only once it has
+            // stayed closed for the stall time.
+            loop {
+                let frozen_at = closed_at + STALL_AFTER;
+                let next = self
+                    .next_stall(Instant::now())
+                    .map_or(frozen_at, |stall| stall.min(frozen_at));
+                tokio::time::sleep_until(next).await;
+                if !self.is_closed() || self.closures.load(Ordering::SeqCst) != closure {
+                    break;
+                }
+                let now = Instant::now();
+                if now >= frozen_at {
+                    self.check(now, Check::Frozen);
+                    break;
+                }
+                self.check(now, Check::Due);
             }
         }
     }
 
+    /// The earliest time after `now` at which a stream that holds unread
+    /// DATA and is not stalled yet comes to count as stalled.
+    fn next_stall(&self, now: Instant) -> Option<Instant> {
+        let mut next: Option<Instant> = None;
+        for connection in self.connections() {
+            for stream in lock(&connection.streams).values() {
+                let state = lock(stream);
+                let at = state.last_progress + STALL_AFTER;
+                if state.unread > 0 && at > now {
+                    next = Some(next.map_or(at, |next| next.min(at)));
+                }
+            }
+        }
+        next
+    }
+
     /// Resets (or holds) the stalled streams if they crowd the others out:
-    /// the gate has been closed for [`STALL_AFTER`] (`frozen`), or they hold
-    /// more than half the limit. Checks made because the gate closed come at
-    /// most once per [`CHECK_EVERY`].
-    pub(crate) fn check(&self, now: Instant, frozen: bool) -> usize {
-        if !frozen {
+    /// the gate has been closed for [`STALL_AFTER`] ([`Check::Frozen`]), or
+    /// they hold more than half the limit. Checks made because the gate
+    /// closed ([`Check::Closed`]) come at most once per [`CHECK_EVERY`].
+    pub(crate) fn check(&self, now: Instant, why: Check) -> usize {
+        let frozen = why == Check::Frozen;
+        if why == Check::Closed {
             let mut last = lock(&self.last_check);
             if last.is_some_and(|last| now.saturating_duration_since(last) < CHECK_EVERY) {
                 return 0;
@@ -341,19 +572,25 @@ impl ReadGate {
             return 0;
         }
         // Every stalled stream goes, not just enough of them: what is left
-        // still has its credit, refills, and would crowd the others out
+        // still has its window, refills, and would crowd the others out
         // again at the next check.
         let mut reset = 0;
         for (connection, id, stream, _) in stalled {
-            let (left, handle) = {
+            let (left, withheld, handle) = {
                 let mut state = lock(&stream);
                 state.was_reset = true;
-                (std::mem::take(&mut state.unread), state.reset.take())
+                let withheld = state.take_withheld();
+                (
+                    std::mem::take(&mut state.unread),
+                    withheld,
+                    state.reset.take(),
+                )
             };
             lock(&connection.streams).remove(&id);
-            self.release(left);
+            connection.release(left);
+            connection.unwithhold(withheld);
             if let Some(handle) = handle {
-                handle();
+                handle(withheld);
             }
             self.resets.fetch_add(1, Ordering::Relaxed);
             reset += left;
@@ -387,12 +624,58 @@ struct StreamState {
     reset: Option<ResetStream>,
     /// The gate reset the stream: DATA still arriving counts nothing.
     was_reset: bool,
+    /// The least `unread` since the connection's last evaluation.
+    least: usize,
+    /// What the reader took since the connection's last evaluation.
+    taken: usize,
+    /// Credit the reader returned that was not released to h2: the stream's
+    /// window, less this, is what its peer may send it.
+    withheld: usize,
+    /// What is still to be withheld from the reader's next returns.
+    owed: usize,
+    /// The queue the stream may keep standing, as of the last evaluation.
+    cap: usize,
+    /// The stream's window: the protocol's, and what was granted on top.
+    window: usize,
+    /// The reader found nothing to read since the window last grew.
+    ran_dry: bool,
+    /// What the reader took since the window last grew.
+    taken_since_growth: usize,
+    /// Credit was withheld since the window last grew: it grows back in
+    /// cap-sized steps, not by doubling.
+    trimmed: bool,
+    /// What the stream holds of the opening budget: what it was granted,
+    /// less what its reader took, until its window first grows.
+    opening: usize,
+    /// The stream counts among the gate's streams awaiting their opening
+    /// window.
+    awaiting: bool,
+    /// The gate's closures when the window last grew: a window grows only
+    /// while the gate has stayed open since.
+    closures: u64,
+    /// When the stream was last behind (its queue stood): within
+    /// [`BEHIND_FOR`] of that its window does not double.
+    behind_at: Option<Instant>,
+    /// The stream has been through a whole evaluation interval, so that
+    /// `least` says something.
+    measured: bool,
+}
+
+impl StreamState {
+    /// Takes all withheld credit, and anything still owed.
+    fn take_withheld(&mut self) -> usize {
+        self.owed = 0;
+        std::mem::take(&mut self.withheld)
+    }
 }
 
 /// The streams of one connection whose DATA counts against its gate.
 pub(crate) struct ConnectionStreams {
     gate: Arc<ReadGate>,
     streams: Mutex<HashMap<u32, Arc<Mutex<StreamState>>>>,
+    /// The stream level and the connection window that goes with it, on a
+    /// connection whose streams regulate their own windows.
+    windows: Option<StreamWindows>,
 }
 
 impl std::fmt::Debug for ConnectionStreams {
@@ -401,11 +684,115 @@ impl std::fmt::Debug for ConnectionStreams {
     }
 }
 
+impl Drop for ConnectionStreams {
+    fn drop(&mut self) {
+        if let Some(windows) = &mut self.windows {
+            self.gate.parked_changed(*windows.stopped.get_mut(), 0);
+            self.gate.behind_changed(*windows.behind.get_mut(), 0);
+        }
+    }
+}
+
+/// What a connection keeps for its streams' windows: kept on the paths DATA
+/// arrives and leaves by with an atomic or two each; a lock is taken only
+/// when an evaluation is due.
+struct StreamWindows {
+    /// The clock `due` counts from.
+    epoch: Instant,
+    /// The connection's unread DATA, counted as the gate counts it.
+    unread: AtomicUsize,
+    /// Credit the connection's streams withheld from h2: in h2's in-flight
+    /// count, yet not memory.
+    withheld: AtomicUsize,
+    /// Nanoseconds after `epoch` when the next evaluation is due.
+    due: AtomicU64,
+    /// Held while the connection is evaluated.
+    evaluating: Mutex<()>,
+    /// The connection window the peer may fill whatever the streams hold.
+    window: usize,
+    /// The connection window target last handed to the driver.
+    target: AtomicUsize,
+    /// A target the driver has not applied yet, or zero.
+    pending: AtomicU32,
+    /// What streams whose readers stopped held at the last evaluation, as
+    /// reported to the gate.
+    stopped: AtomicUsize,
+    /// The streams behind (whose queue stood) at the last evaluation, as
+    /// reported to the gate.
+    behind: AtomicUsize,
+    /// The most window a stream may grow to.
+    stream_max: usize,
+    /// The gate's closures at the last evaluation.
+    closures: AtomicU64,
+    driver: AtomicWaker,
+}
+
+impl StreamWindows {
+    /// What the peer may send in all: the connection window on top of what
+    /// the streams hold unread and withhold, so that neither uses up what the
+    /// others may be sent.
+    fn wanted(&self) -> usize {
+        self.window + self.unread.load(Ordering::Relaxed) + self.withheld.load(Ordering::Relaxed)
+    }
+
+    /// Hands the driver a new target if it moved, or (`drift`) if it moved
+    /// up by an eighth of the window.
+    fn offer(&self, drift: bool) {
+        let wanted = self.wanted();
+        let applied = self.target.load(Ordering::Relaxed);
+        let due = if drift {
+            wanted >= applied + self.window / 8
+        } else {
+            wanted != applied
+        };
+        if due {
+            self.target.store(wanted, Ordering::Relaxed);
+            self.pending.store(window(wanted), Ordering::Release);
+            self.driver.wake();
+        }
+    }
+}
+
 impl ConnectionStreams {
     pub(crate) fn new(gate: Arc<ReadGate>) -> Arc<Self> {
+        Self::build(gate, None)
+    }
+
+    /// [`Self::new`] for a connection whose streams regulate their own
+    /// windows, opened with `window` as its connection window and the
+    /// protocol's 65,535 bytes as every stream's, which each grows by grants
+    /// up to `stream_max`.
+    pub(crate) fn with_stream_windows(
+        gate: Arc<ReadGate>,
+        window: usize,
+        stream_max: u32,
+    ) -> Arc<Self> {
+        let now = Instant::now();
+        Self::build(
+            gate,
+            Some(StreamWindows {
+                epoch: now,
+                unread: AtomicUsize::new(0),
+                withheld: AtomicUsize::new(0),
+                due: AtomicU64::new(nanos(EVAL_EVERY)),
+                evaluating: Mutex::new(()),
+                window,
+                target: AtomicUsize::new(window),
+                pending: AtomicU32::new(0),
+                stopped: AtomicUsize::new(0),
+                behind: AtomicUsize::new(0),
+                stream_max: stream_max as usize,
+                closures: AtomicU64::new(0),
+                driver: AtomicWaker::new(),
+            }),
+        )
+    }
+
+    fn build(gate: Arc<ReadGate>, windows: Option<StreamWindows>) -> Arc<Self> {
         let connection = Arc::new(Self {
             gate: Arc::clone(&gate),
             streams: Mutex::new(HashMap::new()),
+            windows,
         });
         let mut connections = lock(&gate.connections);
         connections.retain(|connection| connection.strong_count() > 0);
@@ -417,15 +804,178 @@ impl ConnectionStreams {
         &self.gate
     }
 
+    /// Whether the connection's streams regulate their own windows.
+    pub(crate) fn regulates(&self) -> bool {
+        self.windows.is_some()
+    }
+
+    /// The most window a stream may grow to; 0 without regulation.
+    fn stream_max(&self) -> usize {
+        self.windows
+            .as_ref()
+            .map_or(0, |windows| windows.stream_max)
+    }
+
+    /// Called by the connection's driver on every poll: remembers its waker
+    /// and hands over a connection window target to apply.
+    pub(crate) fn take_target(&self, waker: &Waker) -> Option<u32> {
+        let windows = self.windows.as_ref()?;
+        windows.driver.register(waker);
+        match windows.pending.swap(0, Ordering::AcqRel) {
+            0 => None,
+            target => Some(target),
+        }
+    }
+
+    /// Counts what its streams newly withheld from h2 and got back.
+    fn withhold(&self, held: usize, granted: usize) {
+        if let Some(windows) = &self.windows {
+            if held > granted {
+                windows
+                    .withheld
+                    .fetch_add(held - granted, Ordering::Relaxed);
+                windows.offer(true);
+            } else if granted > held {
+                windows
+                    .withheld
+                    .fetch_sub(granted - held, Ordering::Relaxed);
+            }
+        }
+    }
+
+    /// Withheld credit that left the connection's sum.
+    fn unwithhold(&self, bytes: usize) {
+        self.withhold(0, bytes);
+    }
+
+    fn add(&self, bytes: usize) {
+        self.gate.add(bytes);
+        if let Some(windows) = &self.windows {
+            windows.unread.fetch_add(bytes, Ordering::Relaxed);
+            windows.offer(true);
+        }
+    }
+
+    fn release(&self, bytes: usize) {
+        self.gate.release(bytes);
+        if let Some(windows) = &self.windows {
+            windows.unread.fetch_sub(bytes, Ordering::Relaxed);
+        }
+    }
+
+    /// Evaluates the streams if an evaluation is due. Call with no lock
+    /// held.
+    pub(crate) fn evaluate(&self) {
+        if self.windows.is_some() {
+            self.evaluate_at(Instant::now());
+        }
+    }
+
+    /// [`Self::evaluate`] at `now`.
+    fn evaluate_at(&self, now: Instant) {
+        let Some(windows) = &self.windows else {
+            return;
+        };
+        let at = nanos(now.saturating_duration_since(windows.epoch));
+        if at < windows.due.load(Ordering::Relaxed) {
+            return;
+        }
+        let Ok(_evaluating) = windows.evaluating.try_lock() else {
+            return;
+        };
+        if at < windows.due.load(Ordering::Relaxed) {
+            return;
+        }
+        windows.due.store(at + nanos(EVAL_EVERY), Ordering::Relaxed);
+        let streams: Vec<_> = lock(&self.streams).values().cloned().collect();
+        // Streams whose readers stopped, for the gate's reopen mark: only
+        // while others read (one took something, or one holds nothing, its
+        // reader waiting).
+        let others_read = streams.iter().any(|stream| {
+            let stream = lock(stream);
+            stream.taken > 0 || stream.unread == 0
+        });
+        let cap = self.gate.stream_cap();
+        // While the gate holds the connection's reads, queues drain without
+        // anything arriving: a stream that holds unread DATA is behind then
+        // even if its queue did not stand the whole interval.
+        let closures = self.gate.closures();
+        let gated =
+            self.gate.is_closed() || windows.closures.swap(closures, Ordering::Relaxed) != closures;
+        let (mut stalled, mut stopped, mut behind) = (0, 0, 0);
+        for stream in &streams {
+            let mut stream = lock(stream);
+            let idle = now.saturating_duration_since(stream.last_progress);
+            if stream.unread > 0 && idle >= STALL_AFTER {
+                stalled += stream.unread;
+            }
+            if stream.unread > 0 && (idle >= STALL_AFTER || (others_read && idle >= PARK_AFTER)) {
+                stopped += stream.unread;
+            }
+            // A stream whose reader keeps its queue short (a light one, or
+            // one that took what arrived, or one gone quiet) gives back what
+            // is left of its opening share after its first interval: the
+            // budget is for streams whose windows fill without being read.
+            if stream.opening > 0 && stream.measured && stream.unread < OPEN_LEAST {
+                self.gate.earned(std::mem::take(&mut stream.opening));
+            }
+            if regulate(&mut stream, cap, gated) {
+                stream.behind_at = Some(now);
+                behind += 1;
+            }
+        }
+
+        let before = windows.stopped.swap(stopped, Ordering::Relaxed);
+        self.gate.parked_changed(before, stopped);
+        let before = windows.behind.swap(behind, Ordering::Relaxed);
+        self.gate.behind_changed(before, behind);
+        windows.offer(false);
+        drop(_evaluating);
+        if stalled > 0 {
+            // Stalled streams that crowd the others out go, by the gate's
+            // own rule; it limits how often it looks.
+            self.gate.check(now, Check::Closed);
+        }
+    }
+
     /// Counts the DATA of stream `id` from now until the returned reader
     /// goes away. Register a stream before its response can arrive.
     pub(crate) fn register(self: &Arc<Self>, id: u32) -> StreamUnread {
+        self.register_as(id, true)
+    }
+
+    /// [`Self::register`] for a stream whose response is a status only, an
+    /// upload's: its DATA still counts, but it never waits for an opening
+    /// window and takes none.
+    pub(crate) fn register_status_only(self: &Arc<Self>, id: u32) -> StreamUnread {
+        self.register_as(id, false)
+    }
+
+    fn register_as(self: &Arc<Self>, id: u32, opens: bool) -> StreamUnread {
+        let awaiting = opens && self.windows.is_some();
         let state = Arc::new(Mutex::new(StreamState {
             unread: 0,
             last_progress: Instant::now(),
             reset: None,
             was_reset: false,
+            least: 0,
+            taken: 0,
+            withheld: 0,
+            owed: 0,
+            cap: STREAM_HIGH,
+            window: PROTOCOL_WINDOW,
+            ran_dry: false,
+            taken_since_growth: 0,
+            trimmed: false,
+            opening: 0,
+            awaiting,
+            closures: 0,
+            behind_at: None,
+            measured: false,
         }));
+        if awaiting {
+            self.gate.awaiting.fetch_add(1, Ordering::Relaxed);
+        }
         lock(&self.streams).insert(id, Arc::clone(&state));
         StreamUnread {
             connection: Arc::clone(self),
@@ -447,11 +997,21 @@ impl ConnectionStreams {
             }
             state.unread += bytes;
         }
-        self.gate.add(bytes);
+        self.add(bytes);
         if self.gate.is_closed() {
             self.gate.ensure_watch();
         }
+        self.evaluate();
     }
+}
+
+fn nanos(duration: Duration) -> u64 {
+    u64::try_from(duration.as_nanos()).unwrap_or(u64::MAX)
+}
+
+/// A window h2 takes: at most 2^31 - 1 (RFC 9113 6.9.1).
+fn window(bytes: usize) -> u32 {
+    u32::try_from(bytes).unwrap_or(u32::MAX).min((1 << 31) - 1)
 }
 
 /// One stream's unread DATA. Dropping it releases what is left and stops
@@ -476,25 +1036,188 @@ impl StreamUnread {
         lock(&self.state).reset = Some(reset);
     }
 
-    /// The reader took `bytes`.
-    pub(crate) fn consumed(&self, bytes: usize) {
-        let taken = {
+    /// The window the stream opens with: returns what to grant it on top of
+    /// the protocol's.
+    pub(crate) fn opening_grant(&self) -> usize {
+        let max = self.connection.stream_max();
+        if max == 0 {
+            return 0;
+        }
+        // Streams that have gone quiet since the connection was last
+        // evaluated give back their shares before this one takes its own:
+        // after a pause, nothing else would evaluate the connection until
+        // this stream's data arrives.
+        self.connection.evaluate();
+        let mut state = lock(&self.state);
+        if !std::mem::take(&mut state.awaiting) {
+            return 0;
+        }
+        let opening = self.connection.gate.opening_window();
+        self.connection
+            .gate
+            .awaiting
+            .fetch_sub(1, Ordering::Relaxed);
+        let window = opening.min(max);
+        let grant = window.saturating_sub(state.window);
+        state.window += grant;
+        state.opening = opening;
+        grant
+    }
+
+    /// The reader found nothing to read.
+    pub(crate) fn ran_dry(&self) {
+        lock(&self.state).ran_dry = true;
+    }
+
+    /// The reader took `bytes`: returns the credit to release to h2 now,
+    /// which is `bytes` less what the stream withholds, or more when it gets
+    /// withheld credit back, and what to grant the stream on top.
+    pub(crate) fn consumed(&self, bytes: usize) -> (usize, usize) {
+        let now = Instant::now();
+        let max = self.connection.stream_max();
+        let (taken, release, grant) = {
             let mut state = lock(&self.state);
             let taken = state.unread.min(bytes);
             state.unread -= taken;
-            state.last_progress = Instant::now();
-            taken
+            state.last_progress = now;
+            state.least = state.least.min(state.unread);
+            state.taken += bytes;
+            state.taken_since_growth += bytes;
+            // The opening share goes back as the stream's own bytes are
+            // taken: what was read of it is no longer credit nobody earned.
+            let earned = state.opening.min(bytes);
+            if earned > 0 {
+                state.opening -= earned;
+                self.connection.gate.earned(earned);
+            }
+            // Withheld only while the reader still has half its cap queued,
+            // and never below its cap of window: a reader that empties its
+            // queue in a burst is not held back, and the peer can always
+            // send the stream something, so its reader always reads again.
+            let held = state
+                .owed
+                .min(bytes)
+                .min(state.unread.saturating_sub(state.cap / 2))
+                .min(
+                    state
+                        .window
+                        .saturating_sub(state.withheld)
+                        .saturating_sub(state.cap),
+                );
+            state.owed -= held;
+            state.withheld += held;
+            if held > 0 {
+                state.trimmed = true;
+            }
+            // A reader that ran dry and took a whole window since the window
+            // last grew keeps up: its window grows, by doubling, or in
+            // cap-sized steps for a stream that was trimmed.
+            let (mut back, mut grant) = (0, 0);
+            let effective = state.window - state.withheld;
+            // Memory, not the window, is what holds a stream back while the
+            // gate closes: nothing grows then, and what was taken meanwhile
+            // does not count.
+            let closures = self.connection.gate.closures();
+            if closures != state.closures || self.connection.gate.is_closed() {
+                state.closures = closures;
+                state.ran_dry = false;
+                state.taken_since_growth = 0;
+            }
+            if state.ran_dry && state.taken_since_growth >= effective {
+                let lately_behind = state
+                    .behind_at
+                    .is_some_and(|at| now.saturating_duration_since(at) < BEHIND_FOR);
+                if state.trimmed || state.withheld > 0 {
+                    // In steps of a cap, or a quarter of its window once that
+                    // is more: a whole doubling at once would make the queue
+                    // jump by half the window.
+                    back = state.withheld.min(state.cap.max(effective / 4));
+                    state.withheld -= back;
+                    if state.withheld == 0 {
+                        state.trimmed = false;
+                    }
+                } else if max > state.window && !lately_behind {
+                    // A stream whose queue stood lately is held back by its
+                    // reader, not its window: it does not double.
+                    grant = effective.min(max - state.window);
+                    state.window += grant;
+                }
+                state.ran_dry = false;
+                state.taken_since_growth = 0;
+                let opening = std::mem::take(&mut state.opening);
+                if opening > 0 {
+                    self.connection.gate.earned(opening);
+                }
+            }
+            self.connection.withhold(held, back);
+            (taken, bytes - held + back, grant)
         };
-        self.connection.gate.release(taken);
+        self.connection.release(taken);
+        self.connection.evaluate_at(now);
+        (release, grant)
+    }
+
+    /// Takes the credit the stream withheld from h2, for the caller to
+    /// release as the stream ends.
+    pub(crate) fn take_withheld(&self) -> usize {
+        let withheld = lock(&self.state).take_withheld();
+        self.connection.unwithhold(withheld);
+        withheld
     }
 }
 
 impl Drop for StreamUnread {
     fn drop(&mut self) {
         lock(&self.connection.streams).remove(&self.id);
-        let left = std::mem::take(&mut lock(&self.state).unread);
-        self.connection.gate.release(left);
+        let (left, withheld, opening) = {
+            let mut state = lock(&self.state);
+            if std::mem::take(&mut state.awaiting) {
+                self.connection
+                    .gate
+                    .awaiting
+                    .fetch_sub(1, Ordering::Relaxed);
+            }
+            (
+                std::mem::take(&mut state.unread),
+                state.take_withheld(),
+                std::mem::take(&mut state.opening),
+            )
+        };
+        if opening > 0 {
+            self.connection.gate.earned(opening);
+        }
+        self.connection.release(left);
+        // Credit not taken back by its body leaves the connection's sum: h2
+        // releases a closed stream's unreleased credit itself.
+        self.connection.unwithhold(withheld);
     }
+}
+
+/// The stream level, at the connection's evaluation: a stream whose queue
+/// stood above `cap` for the whole interval (or, while the gate held the
+/// connection's reads, that holds more than `cap`) withholds the excess over
+/// half the cap from what its reader returns next, so that its window
+/// shrinks to what keeps its reader fed. Returns whether the stream is
+/// behind: its queue stood, or it holds unread DATA under the gate.
+fn regulate(stream: &mut StreamState, cap: usize, gated: bool) -> bool {
+    stream.cap = cap;
+    if !std::mem::replace(&mut stream.measured, true) {
+        stream.least = stream.unread;
+        stream.taken = 0;
+        return false;
+    }
+    let queue = if gated {
+        stream.least.max(stream.unread)
+    } else {
+        stream.least
+    };
+    let behind = queue > STREAM_FLOOR;
+    if stream.owed == 0 && queue > cap {
+        stream.owed = queue - cap / 2;
+    }
+    stream.least = stream.unread;
+    stream.taken = 0;
+    behind
 }
 
 /// Follows the HTTP/2 frames in a connection's read stream (RFC 9113
@@ -611,6 +1334,122 @@ mod tests {
         assert_eq!(gate.unread(), 0);
     }
 
+    fn regulated() -> (Arc<ReadGate>, Arc<ConnectionStreams>) {
+        let gate = ReadGate::new(8 << 20);
+        let connection =
+            ConnectionStreams::with_stream_windows(Arc::clone(&gate), 16 << 20, 4 << 20);
+        (gate, connection)
+    }
+
+    /// A lone stream opens with the most.
+    #[test]
+    fn a_lone_stream_opens_with_the_most() {
+        let (_gate, connection) = regulated();
+        let lone = connection.register(1);
+        assert_eq!(lone.opening_grant(), OPEN_MOST - PROTOCOL_WINDOW);
+        assert_eq!(
+            lone.opening_grant(),
+            0,
+            "a stream is granted its opening once"
+        );
+    }
+
+    /// Twelve requests out together share the budget evenly, a twelfth of
+    /// it each. 110 get the least each, and none gets the most.
+    #[test]
+    fn streams_awaiting_their_windows_share_the_budget() {
+        let (_gate, connection) = regulated();
+        let twelve: Vec<_> = (0..12).map(|i| connection.register(1 + 2 * i)).collect();
+        let windows: Vec<usize> = twelve
+            .iter()
+            .map(|stream| stream.opening_grant() + PROTOCOL_WINDOW)
+            .collect();
+        assert!(
+            windows.iter().all(|w| (349_525..=349_530).contains(w)),
+            "{windows:?}"
+        );
+        drop(twelve);
+        let (_gate, connection) = regulated();
+        let many: Vec<_> = (0..110).map(|i| connection.register(1 + 2 * i)).collect();
+        for stream in &many {
+            assert_eq!(stream.opening_grant(), OPEN_LEAST - PROTOCOL_WINDOW);
+        }
+    }
+
+    /// A stream whose response is a status only neither counts as waiting
+    /// nor draws from the budget: downloads next to it get their shares.
+    #[test]
+    fn status_only_streams_neither_wait_nor_draw() {
+        let (gate, connection) = regulated();
+        let upload = connection.register_status_only(1);
+        assert_eq!(gate.awaiting.load(Ordering::Relaxed), 0);
+        let lone = connection.register(3);
+        assert_eq!(upload.opening_grant(), 0);
+        assert_eq!(lone.opening_grant(), OPEN_MOST - PROTOCOL_WINDOW);
+        assert_eq!(gate.opening.load(Ordering::Relaxed), OPEN_MOST);
+        drop(upload);
+        assert_eq!(gate.awaiting.load(Ordering::Relaxed), 0);
+    }
+
+    /// Streams that opened, read a little and went quiet for longer than an
+    /// interval give their shares back when the next batch opens, though
+    /// nothing else evaluated their connection meanwhile: twelve opening
+    /// after the pause get their full even shares.
+    #[tokio::test(start_paused = true)]
+    async fn shares_of_streams_gone_quiet_go_back_before_the_next_batch() {
+        let (gate, connection) = regulated();
+        let quiet: Vec<_> = (0..4).map(|i| connection.register(1 + 2 * i)).collect();
+        for stream in &quiet {
+            stream.opening_grant();
+            stream.consumed(1024);
+        }
+        // They read for a while: an interval passes and they take a little
+        // more, then they go quiet.
+        tokio::time::advance(EVAL_EVERY * 2).await;
+        for stream in &quiet {
+            stream.consumed(1024);
+        }
+        assert!(gate.opening.load(Ordering::Relaxed) > 3 * OPEN_MOST);
+        tokio::time::advance(EVAL_EVERY * 20).await;
+        let batch: Vec<_> = (0..12).map(|i| connection.register(101 + 2 * i)).collect();
+        for stream in &batch {
+            let window = stream.opening_grant() + PROTOCOL_WINDOW;
+            assert!((349_525..=349_530).contains(&window), "{window}");
+        }
+        drop(quiet);
+    }
+
+    /// A stream that goes away before its grant no longer counts as waiting.
+    #[test]
+    fn a_stream_dropped_while_waiting_leaves_the_count() {
+        let (gate, connection) = regulated();
+        let gone = connection.register(1);
+        let kept = connection.register(3);
+        assert_eq!(gate.awaiting.load(Ordering::Relaxed), 2);
+        drop(gone);
+        assert_eq!(gate.awaiting.load(Ordering::Relaxed), 1);
+        assert_eq!(kept.opening_grant(), OPEN_MOST - PROTOCOL_WINDOW);
+        assert_eq!(gate.awaiting.load(Ordering::Relaxed), 0);
+        drop(kept);
+        assert_eq!(gate.opening.load(Ordering::Relaxed), 0);
+    }
+
+    /// A stream gives its opening share back as its reader takes its bytes,
+    /// and nothing more once the share is back.
+    #[test]
+    fn the_opening_share_goes_back_as_it_is_read() {
+        let (gate, connection) = regulated();
+        let first = connection.register(1);
+        assert_eq!(first.opening_grant(), OPEN_MOST - PROTOCOL_WINDOW);
+        first.consumed(300 * 1024);
+        assert_eq!(gate.opening.load(Ordering::Relaxed), OPEN_MOST - 300 * 1024);
+        first.consumed(OPEN_MOST);
+        assert_eq!(gate.opening.load(Ordering::Relaxed), 0);
+        first.consumed(OPEN_MOST);
+        drop(first);
+        assert_eq!(gate.opening.load(Ordering::Relaxed), 0);
+    }
+
     #[test]
     fn closes_at_its_limit_and_opens_below_its_reopen_mark() {
         let gate = ReadGate::new(8 * 1024);
@@ -688,7 +1527,7 @@ mod tests {
         second.block_on(async {
             let stream = connection.register(3);
             let flag = Arc::clone(&reset);
-            stream.on_reset(Box::new(move || flag.store(true, Ordering::SeqCst)));
+            stream.on_reset(Box::new(move |_| flag.store(true, Ordering::SeqCst)));
             connection.received(3, 64 * 1024);
             assert!(gate.is_closed());
             tokio::time::sleep(STALL_AFTER * 3).await;
@@ -720,7 +1559,7 @@ mod tests {
         let stream = connection.register(1);
         let reset = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&reset);
-        stream.on_reset(Box::new(move || flag.store(true, Ordering::SeqCst)));
+        stream.on_reset(Box::new(move |_| flag.store(true, Ordering::SeqCst)));
         let first = paused();
         first.block_on(async {
             connection.received(1, 64 * 1024);
@@ -754,6 +1593,64 @@ mod tests {
         assert!(reset.load(Ordering::SeqCst), "the stalled stream was reset");
         assert_eq!(gate.unread(), 0);
         drop(stream);
+    }
+
+    /// Streams whose readers stopped keep the gate shut no longer than they
+    /// must: it opens once half the room above what they hold is free, not
+    /// only at seven eighths of the limit. It still closes at the limit.
+    #[test]
+    fn stopped_readers_leave_the_room_above_them_to_the_others() {
+        let gate = ReadGate::new(1024 * 1024);
+        let connection = ConnectionStreams::new(Arc::clone(&gate));
+        let stopped = connection.register(1);
+        let live = connection.register(3);
+        connection.received(1, 900 * 1024);
+        connection.received(3, 124 * 1024);
+        assert!(gate.is_closed());
+        gate.parked_changed(0, 900 * 1024);
+        assert!(gate.is_closed(), "less than half the room is free");
+        live.consumed(70 * 1024);
+        assert!(
+            !gate.is_closed(),
+            "half the room above the stopped one is free"
+        );
+        connection.received(3, 70 * 1024);
+        assert!(gate.is_closed(), "the limit does not move");
+        gate.parked_changed(900 * 1024, 0);
+        live.consumed(70 * 1024);
+        assert!(gate.is_closed(), "back at seven eighths");
+        drop((stopped, live));
+    }
+
+    /// A stream that comes to count as stalled just after the gate closed
+    /// is looked at then, not once the gate has stayed closed for another
+    /// stall time.
+    #[test]
+    fn stalled_streams_are_looked_at_when_they_come_due() {
+        let gate = ReadGate::new(64 * 1024);
+        let connection = ConnectionStreams::new(Arc::clone(&gate));
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .start_paused(true)
+            .build()
+            .unwrap();
+        let reset = Arc::new(AtomicBool::new(false));
+        runtime.block_on(async {
+            let started = Instant::now();
+            let stream = connection.register(1);
+            let flag = Arc::clone(&reset);
+            stream.on_reset(Box::new(move |_| flag.store(true, Ordering::SeqCst)));
+            tokio::time::sleep(STALL_AFTER - Duration::from_millis(100)).await;
+            // The gate closes 100 ms before the stream counts as stalled.
+            connection.received(1, 64 * 1024);
+            assert!(gate.is_closed());
+            tokio::task::yield_now().await;
+            assert!(!reset.load(Ordering::SeqCst));
+            tokio::time::sleep_until(started + STALL_AFTER + Duration::from_millis(50)).await;
+            assert!(reset.load(Ordering::SeqCst), "reset when it came due");
+            assert!(!gate.is_closed());
+            drop(stream);
+        });
     }
 
     #[test]

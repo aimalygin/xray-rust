@@ -9,8 +9,7 @@
   iOS) the HTTP/2 connections of XHTTP and of the HTTP/2 CONNECT outbound
   together hold at most 8 MiB of response data unread. At that mark they stop reading their sockets, and
   read again once readers have taken an eighth of it; what the server sends
-  meanwhile waits in the kernel. Receive windows do not change, so one
-  download is as fast as before. A configured `h2StreamReceiveWindow`
+  meanwhile waits in the kernel. A configured `h2StreamReceiveWindow`
   keeps its connections outside this bound, as before.
 - A speed test with many flows through VLESS, REALITY and XHTTP used to
   push an iOS packet tunnel past its 50 MB limit. On a Mac with the
