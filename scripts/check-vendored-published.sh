@@ -49,7 +49,9 @@ trap 'rm -rf "$temporary"' EXIT
 # release on crates.io, the ones the copies have moved on from included.
 published='
 xray-gotatun      0.9.100    fb11358b0aac5c3c7ecfe3473b8726ff9df0f22dc94015aeba95089d85c4f5da
+xray-gotatun      0.9.101    553151982b43c77a51ca6a104d39d896e5321e1a33dc016c13d076cc114d589f
 xray-h2           0.4.2000   4e75d77c0b94312d27ad422687771ee3724f24785bbc0761a65b82c95799088d
+xray-h2           0.4.2001   2cc357aa3dcb38c286612da36b7e603bedf0d2137d72ad176ea97919c233abbe
 xray-h3           0.0.800    3b887266ea1a0267622118c7ed3ca0a19f4514e90939026f49da2bbab5393fc0
 xray-h3-quinn     0.0.1000   6fe202ccf3a931a7c9ac8cc41df30a64c61533bc3cdf619fe27917ee45f4c556
 xray-quinn        0.11.1200  fdaab5b088caebdf4ca3bd26496238fa5f15221041dcc431f38132f685d72676
@@ -57,6 +59,7 @@ xray-quinn-proto  0.11.1900  9990bffafe7600ffdac6f264ae71b1afbd704a4e778c2a84440
 xray-smoltcp      0.14.0     dae857ff47fec9de345794a15cb1b646c998b9cc1833dc4d8b1b0e2def14d70f
 xray-smoltcp      0.14.1     f17fda9dc881c59fbd37dd37ebe41ec54f593ddc069639307bf61ff9718b6d9b
 xray-smoltcp      0.14.2     9555aa7e1e99cf6b7a0a41c257dfbf146af2018b71d848bf72b5d316f63b8cac
+xray-smoltcp      0.14.3     1397921170c221b37e7a4b170856c46b3f71871a80ef994267aed9b30859716e
 '
 
 cargo_files=(.cargo_vcs_info.json Cargo.toml.orig Cargo.toml Cargo.lock)
