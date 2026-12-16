@@ -40,9 +40,9 @@ does not establish battery savings or CPU savings.
   and `xray-smoltcp` 0.14.3 archives matched both the local packages and
   the registry checksums. [#462](https://github.com/aimalygin/xray-rust/pull/462)
   pins the [SHA-256 values](../scripts/check-vendored-published.sh).
-- [ ] Verify the module size report on Apple CI and the explicit fixed-window
+- [x] Verify the module size report on Apple CI and the explicit fixed-window
   regression test in [#463](https://github.com/aimalygin/xray-rust/pull/463).
-- [ ] Complete SDK [#71](https://github.com/aimalygin/xray-rust-mobile/pull/71)
+- [x] Complete SDK [#71](https://github.com/aimalygin/xray-rust-mobile/pull/71)
   for the pre-candidate ABI sync, DNS changes and `v012` evidence selector.
 - [x] Run the [phone trials](v012-release-evidence.md#mobile-checks-before-the-release-campaign).
   Assess throughput, CPU, footprint, latency, drops and failures before making
@@ -99,7 +99,39 @@ A loaded exchange still took 2.50 s at 1500/6. These probes include opening
 a fresh TCP connection. This setup cannot establish the cause of the
 timeouts or rule out a regression on the affected REALITY connection.
 
+### Loaded latency with REALITY
+
+A separate comparison used the same iPhone and XrayClient instrumentation
+with two release libraries. The control was `a44b3bbf`, the parent of #461.
+The other was `72c1f857`, which adds #461 and an FFI test change. The Mac
+hosted the v26.11.9 server and a synthetic endpoint. Both builds used VLESS
+over REALITY with XHTTP `auto`, no fixed window, MTU 1500 and six workers.
+Each build ran three sessions of three 96-way downloads, 1 MiB per flow.
+Both completed all nine batches with zero TUN drops or failed exchanges.
+
+| Metric | Before #461 | With #461 |
+| --- | ---: | ---: |
+| Median batch throughput, MiB/s | 6.915 | 15.778 |
+| Highest extension footprint, MiB | 19.64 | 16.27 |
+| Median loaded exchange, ms | 24.33 | 67.05 |
+| Loaded p95, ms | 1128.52 | 1085.92 |
+| Longest exchange, ms | 4065.63 | 1162.00 |
+| Exchanges above one second | 19/315 | 9/86 |
+
+Each timed exchange opened a new TCP connection. Latencies pool individual
+samples. Longer batches yielded more samples. The sessions with #461 ran
+first. Wi-Fi conditions and the order of the runs can affect the comparison.
+The median transfer rate was higher and the worst delay was shorter with
+#461, but both the median delay and the fraction above one second increased.
+The owner chose this test profile on 2026-12-16. It does not reproduce Ookla
+Multi on the affected connection or establish that the problem is resolved.
+
 ## Candidate and evidence
+
+The owner asked to keep mobile data off on the Samsung. Record both
+`wifi-cellular-wifi` and `xhttp-h3-network-change` as untested for each
+Android backend. Lock and wake remain required on both backends. Test
+network changes on the iPhone.
 
 - [ ] Close the scope, prepare version 0.12.0, consolidate `changelog.d`,
   regenerate the configuration contract, merge and record the exact revision
