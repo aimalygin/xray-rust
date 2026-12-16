@@ -1,0 +1,46 @@
+name: Diagnose core lifetime on Linux
+on:
+  push:
+    branches: [codex/v012-asan]
+permissions:
+  contents: read
+jobs:
+  core-asan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Install the host-hardening toolchain
+        run: |
+          rustup toolchain install nightly-2026-05-22 --profile minimal --component rust-src
+          symbolizer=$(find /usr/lib/llvm-*/bin -name llvm-symbolizer -type f | sort -V | tail -1)
+          if [[ -x "$symbolizer" ]]; then
+            echo "ASAN_SYMBOLIZER_PATH=$symbolizer" >> "$GITHUB_ENV"
+          fi
+      - name: Rebuild the core tests with the same sanitizer configuration
+        env:
+          RUSTFLAGS: -Zsanitizer=address
+        run: |
+          cargo +nightly-2026-05-22 test -Zbuild-std --target x86_64-unknown-linux-gnu --locked -p xray-core-rs --lib --no-run --message-format=json-render-diagnostics > "$RUNNER_TEMP/build.jsonl"
+          exe=$(jq -r 'select(.target.name=="xray_core_rs" and .executable!=null) | .executable' "$RUNNER_TEMP/build.jsonl" | tail -1)
+          test -x "$exe"
+          echo "CORE_TEST=$exe" >> "$GITHUB_ENV"
+      - name: Check parallel and serial test shutdown
+        env:
+          ASAN_OPTIONS: symbolize=1:detect_leaks=1:malloc_context_size=48:allow_addr2line=1
+        run: |
+          status=0
+          for threads in default 1 default; do
+            args=()
+            if [[ $threads != default ]]; then args+=(--test-threads="$threads"); fi
+            echo "Threads $threads"
+            "$CORE_TEST" "${args[@]}" --quiet 2>"$RUNNER_TEMP/diagnostic.log" || status=1
+            if [[ -s "$RUNNER_TEMP/diagnostic.log" ]]; then
+              head -n 110 "$RUNNER_TEMP/diagnostic.log"
+              grep -E 'SUMMARY|Direct leak|crates/xray-' "$RUNNER_TEMP/diagnostic.log" | sort | uniq -c | sort -rn | head -n 120 || true
+              grep 'SUMMARY:' "$RUNNER_TEMP/diagnostic.log" || true
+            fi
+          done
+          exit "$status"
