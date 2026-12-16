@@ -1,1 +1,0 @@
-- Preserve the most recent Hysteria UDP activity timestamp when send and receive updates arrive out of order.

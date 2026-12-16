@@ -1,1 +1,0 @@
-- Read a complete TLS ClientHello record up to 16 KiB plus its header for SNI routing on SOCKS and TUN connections.

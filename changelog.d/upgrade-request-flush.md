@@ -1,1 +1,0 @@
-- Flush WebSocket and HTTPUpgrade handshake requests before reading the response so buffered carriers can complete the upgrade.

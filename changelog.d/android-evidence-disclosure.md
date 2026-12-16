@@ -1,1 +1,0 @@
-- Check that v0.12 release evidence names Android network changes omitted from device testing.
