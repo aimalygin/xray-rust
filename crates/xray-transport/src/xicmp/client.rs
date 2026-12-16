@@ -64,9 +64,7 @@ struct Shared {
     /// The addresses packets are drawn among, duplicates kept, as Xray-core
     /// draws among `ips`.
     addresses: Vec<IpAddr>,
-    /// The socket of each distinct address. Sends go straight to the
-    /// system, which a Tokio socket defers until its reactor has seen the
-    /// socket writable; a clone of each reads.
+    /// The socket of each distinct address.
     sockets: Vec<Socket>,
     /// Protects the sockets that ask the system where to scope one.
     protector: Option<Arc<dyn SocketProtector>>,
@@ -81,6 +79,8 @@ struct Shared {
 struct Socket {
     address: IpAddr,
     socket: std::net::UdpSocket,
+    /// A clone of `socket` registered with Tokio for reads and writable sends.
+    io: UdpSocket,
     connected: bool,
     scope: scope::Scope,
 }
@@ -99,20 +99,19 @@ impl XicmpClient {
             config.ips.iter().map(IpAddr::to_canonical).collect()
         };
         let mut sockets: Vec<Socket> = Vec::new();
-        let mut readers = Vec::new();
         for &address in &addresses {
             if sockets.iter().any(|socket| socket.address == address) {
                 continue;
             }
             let (socket, scope, connected) = open(address, config.dgram, protector.as_deref())?;
-            let reader = socket
+            let io = socket
                 .try_clone()
                 .and_then(UdpSocket::from_std)
                 .map_err(XicmpError::Socket)?;
-            readers.push((address, connected, reader));
             sockets.push(Socket {
                 address,
                 socket,
+                io,
                 connected,
                 scope,
             });
@@ -129,17 +128,8 @@ impl XicmpClient {
             dgram: config.dgram,
         });
         let (sender, received) = mpsc::channel(RECEIVE_QUEUE);
-        let tasks = readers
-            .into_iter()
-            .map(|(address, connected, reader)| {
-                tokio::spawn(read(
-                    shared.clone(),
-                    address,
-                    connected,
-                    reader,
-                    sender.clone(),
-                ))
-            })
+        let tasks = (0..shared.sockets.len())
+            .map(|index| tokio::spawn(read(shared.clone(), index, sender.clone())))
             .collect();
         Ok(Self {
             shared,
@@ -150,10 +140,35 @@ impl XicmpClient {
         })
     }
 
-    /// `WriteTo`: one echo request to an address drawn from the list. A
-    /// packet too large for an echo is dropped, as is one the system has no
-    /// room for.
+    /// One nonblocking write for mKCP, which handles `WouldBlock` as loss.
     pub(crate) fn send(&self, packet: &[u8]) -> io::Result<()> {
+        self.send_with(packet, false, |socket, echo, destination| {
+            if socket.connected {
+                socket.socket.send(echo)
+            } else {
+                socket.socket.send_to(echo, destination)
+            }
+        })
+    }
+
+    /// Try the drawn address first. Since the carrier waits for any socket
+    /// to be writable, try the other addresses too if the first is blocked.
+    pub(super) fn try_send(&self, packet: &[u8]) -> io::Result<()> {
+        self.send_with(packet, true, |socket, echo, destination| {
+            if socket.connected {
+                socket.io.try_send(echo)
+            } else {
+                socket.io.try_send_to(echo, destination)
+            }
+        })
+    }
+
+    fn send_with(
+        &self,
+        packet: &[u8],
+        try_other_addresses: bool,
+        write: impl Fn(&Socket, &[u8], SocketAddr) -> io::Result<usize>,
+    ) -> io::Result<()> {
         if packet.len() + OVERHEAD > MAX_PACKET {
             return Ok(());
         }
@@ -165,38 +180,48 @@ impl XicmpClient {
         };
         let addresses = &self.shared.addresses;
         let address = addresses[rand::thread_rng().gen_range(0..addresses.len())];
-        let Some(Socket {
-            socket,
-            connected,
-            scope,
-            ..
-        }) = self
-            .shared
-            .sockets
+        let sockets = &self.shared.sockets;
+        let chosen = sockets
             .iter()
             .find(|socket| socket.address == address)
-        else {
-            return Ok(());
-        };
-        scope.refresh(socket, address, self.shared.protector.as_deref());
+            .expect("an ICMP socket for each configured address");
+        let alternatives = sockets
+            .iter()
+            .filter(|socket| try_other_addresses && socket.address != address);
         let mut data = Vec::with_capacity(8 + packet.len());
         data.extend_from_slice(&self.shared.client_id);
         data.extend_from_slice(packet);
-        let kind = if address.is_ipv4() {
-            message::ECHO_REQUEST_V4
-        } else {
-            message::ECHO_REQUEST_V6
-        };
-        let echo = message::echo(kind, self.shared.id, seq, &data);
-        let sent = if *connected {
-            socket.send(&echo)
-        } else {
-            socket.send_to(&echo, SocketAddr::new(address, 0))
-        };
-        match sent {
-            Err(error) if error.kind() == io::ErrorKind::WouldBlock => Ok(()),
-            result => result.map(drop),
+        for socket in std::iter::once(chosen).chain(alternatives) {
+            socket.scope.refresh(
+                &socket.socket,
+                socket.address,
+                self.shared.protector.as_deref(),
+            );
+            let kind = if socket.address.is_ipv4() {
+                message::ECHO_REQUEST_V4
+            } else {
+                message::ECHO_REQUEST_V6
+            };
+            let echo = message::echo(kind, self.shared.id, seq, &data);
+            match write(socket, &echo, SocketAddr::new(socket.address, 0)) {
+                Ok(sent) if sent == echo.len() => return Ok(()),
+                Ok(_) => return Err(io::ErrorKind::WriteZero.into()),
+                Err(error) if try_other_addresses && error.kind() == io::ErrorKind::WouldBlock => {}
+                Err(error) => return Err(error),
+            }
         }
+        Err(io::ErrorKind::WouldBlock.into())
+    }
+
+    /// Waits on Tokio's per-future registrations so simultaneous pollers
+    /// can wait for the same socket without replacing each other's wakers.
+    pub(super) async fn writable(&self) -> io::Result<()> {
+        let sockets = &self.shared.sockets;
+        if sockets.len() == 1 {
+            return sockets[0].io.writable().await;
+        }
+        let waits = sockets.iter().map(|socket| Box::pin(socket.io.writable()));
+        futures_util::future::select_ok(waits).await.map(|_| ())
     }
 
     pub(crate) async fn recv(&self) -> Option<Packet> {
@@ -326,24 +351,24 @@ fn strip_header(socket: &socket2::Socket) -> io::Result<()> {
 /// all a connected one would get; Xray-core's hands on a reply from any
 /// address with that address. A read error stops the reader, as it stops
 /// Xray-core's.
-async fn read(
-    shared: Arc<Shared>,
-    address: IpAddr,
-    connected: bool,
-    socket: UdpSocket,
-    sender: mpsc::Sender<Packet>,
-) {
+async fn read(shared: Arc<Shared>, index: usize, sender: mpsc::Sender<Packet>) {
+    let Socket {
+        address,
+        connected,
+        io: socket,
+        ..
+    } = &shared.sockets[index];
     let mut buf = vec![0u8; MAX_PACKET];
     let v6 = address.is_ipv6();
     loop {
-        let length = if connected {
+        let length = if *connected {
             match socket.recv(&mut buf).await {
                 Ok(length) => length,
                 Err(_) => return,
             }
         } else {
             match socket.recv_from(&mut buf).await {
-                Ok((length, from)) if from.ip().to_canonical() == address => length,
+                Ok((length, from)) if from.ip().to_canonical() == *address => length,
                 Ok(_) => continue,
                 Err(_) => return,
             }
@@ -353,7 +378,7 @@ async fn read(
         };
         let packet = Packet {
             data: data.to_vec(),
-            from: SocketAddr::new(address, 0),
+            from: SocketAddr::new(*address, 0),
         };
         if sender.send(packet).await.is_err() {
             return;

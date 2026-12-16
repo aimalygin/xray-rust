@@ -1103,8 +1103,8 @@ Deliberate differences:
   reply the system gets, so replies are told apart by identifier and
   address, as on a raw socket. Xray-core's datagram sockets there also read
   the replies meant for other connections.
-- An echo the socket has no room for is dropped, as a datagram would be;
-  Xray-core's writer waits.
+- QUIC and masked UDP wait for a writable echo socket under send pressure.
+  mKCP keeps its nonblocking write and handles a full socket as packet loss.
 
 Evidence: `tools/xicmp-oracle` records `Xicmp.Build`'s verdicts on 36
 addresses and 13 settings, 44 echoes from Xray-core's `marshal`, 32

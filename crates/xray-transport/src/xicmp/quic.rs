@@ -9,11 +9,12 @@ use super::XicmpClient;
 use quinn::{udp, AsyncUdpSocket, UdpPoller};
 use std::{
     fmt,
+    future::Future,
     io::{self, IoSliceMut},
     net::{Ipv4Addr, Ipv6Addr, SocketAddr},
     pin::Pin,
     sync::Arc,
-    task::{Context, Poll},
+    task::{ready, Context, Poll},
 };
 
 /// A socket over `client` whose packets report `peer` as their source, the
@@ -35,19 +36,38 @@ impl fmt::Debug for XicmpSocket {
     }
 }
 
-/// Echoes never wait: a socket that cannot take one drops it.
-#[derive(Debug)]
-struct Ready;
+type WriteReady = Pin<Box<dyn Future<Output = io::Result<()>> + Send + Sync>>;
 
-impl UdpPoller for Ready {
-    fn poll_writable(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
-        Poll::Ready(Ok(()))
+struct Writable {
+    client: Arc<XicmpClient>,
+    pending: Option<WriteReady>,
+}
+
+impl fmt::Debug for Writable {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("XicmpWritable").finish_non_exhaustive()
+    }
+}
+
+impl UdpPoller for Writable {
+    fn poll_writable(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        let this = self.get_mut();
+        let pending = this.pending.get_or_insert_with(|| {
+            let client = this.client.clone();
+            Box::pin(async move { client.writable().await })
+        });
+        let result = ready!(pending.as_mut().poll(cx));
+        this.pending = None;
+        Poll::Ready(result)
     }
 }
 
 impl AsyncUdpSocket for XicmpSocket {
     fn create_io_poller(self: Arc<Self>) -> Pin<Box<dyn UdpPoller>> {
-        Box::pin(Ready)
+        Box::pin(Writable {
+            client: self.client.clone(),
+            pending: None,
+        })
     }
 
     fn try_send(&self, transmit: &udp::Transmit) -> io::Result<()> {
@@ -60,7 +80,7 @@ impl AsyncUdpSocket for XicmpSocket {
                 "xicmp sends one packet at a time",
             ));
         }
-        self.client.send(transmit.contents)
+        self.client.try_send(transmit.contents)
     }
 
     fn poll_recv(
