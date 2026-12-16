@@ -1,46 +1,33 @@
-- On a constrained host (the mobile profiles; the default on Android and
-  iOS) each download over an HTTP/2 connection of XHTTP or of the HTTP/2
-  CONNECT outbound now gets a receive window that follows its own reader,
-  so that the 8 MiB bound on unread response data is reached only while a
-  burst of new downloads starts. Before, with many downloads whose app read
-  less than the server sent, as in a speed test, the connections held the
-  bound almost all the time, and a stopped socket read held every stream
-  behind a full socket: a small request through the same connection took
-  300–500 ms instead of a round trip, and the connection's speed swung.
-  On a Mac with the `Mobile` profile, with 64 and 110 downloads read at
-  50 MiB/s over a 100 ms round trip, such a request takes about 102 ms
-  (median; 0.11.0: 124 ms).
-- Each download opens with HTTP/2's own 65,535-byte window plus a share of
-  a 4 MiB opening budget, split among the downloads waiting for theirs: a
-  lone download gets 1 MiB, a dozen started together about a third of a
-  MiB each, a hundred 64 KiB each. Its window then doubles while its reader
-  takes what arrives, up to 4 MiB. A download the app reads slowly keeps a
-  queue of 16–128 KiB instead of its whole window and no longer holds the
-  downloads next to it on the same connection to its pace; one whose app
-  stops reading holds what its window had left. A download is reset, as
-  before, only once the app has read nothing for 5 s and such downloads
-  together hold more than half of the 8 MiB. The SETTINGS frame of these
-  connections now carries an initial window of 65,535 bytes instead of
-  1 MiB, and they no longer send BDP pings.
-- The 8 MiB bound now reopens once half the room above what downloads
-  whose app stopped reading hold is free, not only at 7 MiB, and downloads
-  that come to count as stalled while it holds are looked at when they do.
-- Costs, measured on a Mac against 0.11.0:
-  - CPU per byte with many downloads read at 40 MiB/s depends on how the
-    app reads: in 16 KiB reads, within 3.5 % for 16–110 downloads and
-    8.5 % more for 256; in reads of one segment (1400 bytes), 3 % more for
-    16 downloads and 31–46 % more for 64–256.
-  - Next to downloads read slower than they arrive, downloads that keep up
-    grow to the 4 MiB window and can refill the 8 MiB bound in bursts: with
-    8 of each over a 100 ms round trip, in some runs the reads stop about
-    20 times a second (2.5 % of the time) and a small request takes about
-    160 ms instead of about 110.
-  - With 16 downloads read as fast as they arrive over a 100 ms round
-    trip, a small request takes about 160 ms (0.11.0: 135 ms).
-  - A response of more than 64 KiB sent at once on a new stream takes one
-    round trip longer, since the opening share goes out after the response
-    headers: 1 MiB over a 100 ms round trip takes about 715 ms instead of
-    611. Twelve downloads of 256 KiB started together finish as fast as on
-    0.11.0.
-- A configured `h2StreamReceiveWindow`, and every host that is not
-  constrained, keep the windows they had.
+- On mobile profiles, XHTTP over HTTP/2 and the HTTP/2 CONNECT outbound
+  adjust each download's receive window as its application reads. This
+  keeps queues for slow readers small and leaves room for other downloads
+  on the same connection. On a Mac with the `Mobile` profile, a 100 ms
+  round trip and 64 or 110 downloads read at 50 MiB/s in aggregate, the
+  median time for a small request fell from about 124 ms on 0.11.0 to
+  102 ms.
+- These connections advertise a 65,535-byte stream window and send no BDP
+  pings. When response headers arrive, each download gets enough credit to
+  bring its window to its share of a 4 MiB opening budget, between 64 KiB
+  and 1 MiB. A fast reader can grow its window to 4 MiB. A slow reader's
+  queue target is 16–128 KiB.
+- At 8 MiB of unread response data across these connections, the core
+  pauses socket reads after finishing any frame in progress. Reads resume
+  at 7 MiB or sooner if stopped readers hold most of the data. Streams
+  with unread data and no progress for 5 seconds can be reset if they
+  together hold more than 4 MiB or reads have stayed paused for 5 seconds.
+- In comparisons with 0.11.0 on a Mac, CPU cost depended on the size of
+  the application's reads. At 40 MiB/s, with reads of at least 16 KiB,
+  instructions per byte stayed within 3.5% for 16–110 downloads and rose
+  8.5% for 256. With a minimum read of 1,400 bytes, the increase was 3%
+  for 16 downloads and 31–46% for 64–256.
+- On a path with a 100 ms round trip, eight fast downloads alongside eight
+  slow ones could fill the shared buffer in bursts. A small request then
+  took about 160 ms (0.11.0 measured about 110 ms). With 16 fast downloads,
+  it took about 160 ms (0.11.0 measured 135 ms).
+- A response larger than 64 KiB sent at once on a new stream can take one
+  extra round trip while the sender waits for credit. Over the same path,
+  a 1 MiB response took about 715 ms, up from 611 ms. Twelve concurrent
+  downloads of 256 KiB finished as fast as on 0.11.0.
+- Standard hosts keep their existing windows. An explicit
+  `h2StreamReceiveWindow`, including `4194304`, keeps that XHTTP carrier's
+  window fixed and excludes it from the shared read limit.

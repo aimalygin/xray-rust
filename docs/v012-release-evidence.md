@@ -273,6 +273,43 @@ in a workspace crate caused the growth. The section size measures linked
 code. Resident pages and the iOS process footprint require separate
 measurements.
 
+## Mobile checks before the release campaign
+
+The host campaign does not exercise the phone's TUN. The following checks
+are planned separately. The archive checker still uses the
+[0.11 device scenarios](v0110-release.md#evidence-contract).
+
+### XHTTP over HTTP/2 on iPhone
+
+Check the download memory budget ([#454](https://github.com/aimalygin/xray-rust/pull/454))
+and latency under load ([#461](https://github.com/aimalygin/xray-rust/pull/461))
+together. Record the core commit and the linked framework's hash for each
+build. Development builds may report the same version as the previous release.
+
+1. Compare with 0.11.0 on the same phone, network, profile and test server.
+   Confirm that the download uses HTTP/2 and the mobile memory profile.
+   Leave [`h2StreamReceiveWindow`](config-compatibility.md#http2-stream-receive-window)
+   unset on both carriers, including any effective `extra` settings. A fixed
+   window would skip the behavior under test.
+2. Run repeated multi-connection speed tests without restarting the tunnel
+   between runs. Record each run's throughput, idle and loaded latency,
+   and any disconnect. Keep the time series so that stalls within one run
+   remain visible.
+3. Record the extension's peak footprint and its recovery between runs when
+   available. Check for a new provider process or a memory termination after
+   a disconnect. Report missing measurements explicitly. The CLI's memory
+   usage on macOS cannot establish how much room the extension has on iOS.
+
+### TUN settings
+
+Compare MTUs 1500 and 4000 with two and six runtime workers on the same
+device. Keep each Android backend separate. Match the interface MTU to the
+core through the adapter and record the effective values. Hold the transfer
+size, profile, server and flow count constant across settings. Include a
+single flow and 64 concurrent uploads to check queue pressure. Report both
+MiB/s and CPU ms/GiB for the tunnel process, along with peak memory and
+failed transfers. These trials leave the shipping defaults unchanged.
+
 ## Not there yet
 
 These parts of the design are not built:

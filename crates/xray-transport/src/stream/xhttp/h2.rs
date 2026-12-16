@@ -106,9 +106,9 @@ impl H2ReceiveWindow {
         }
     }
 
-    /// The window of a connection no XHTTP config shapes, opened as XHTTP
-    /// opens one without a configured window: Go's 4 MiB, or a quarter of it
-    /// growing back to 4 MiB on a constrained host.
+    /// Connections without XHTTP settings use the same host policy as XHTTP
+    /// with the window omitted. On constrained hosts each stream starts at
+    /// 65,535 bytes and receives additional credit after the response headers.
     pub(crate) fn for_host(class: MemoryClass) -> Self {
         match class {
             MemoryClass::Constrained => Self::constrained(STREAM_WINDOW_SIZE),
@@ -1520,10 +1520,13 @@ mod tests {
     #[test]
     fn a_configured_window_stays_fixed_on_every_host() {
         for class in [MemoryClass::Standard, MemoryClass::Constrained] {
-            assert_eq!(
-                H2ReceiveWindow::for_config(&config(Some(8 << 20)), class),
-                H2ReceiveWindow::Fixed(8 << 20)
-            );
+            // Explicitly setting the adaptive ceiling also opts out of adaptation.
+            for bytes in [4 << 20, 8 << 20] {
+                assert_eq!(
+                    H2ReceiveWindow::for_config(&config(Some(bytes)), class),
+                    H2ReceiveWindow::Fixed(bytes)
+                );
+            }
         }
     }
 }

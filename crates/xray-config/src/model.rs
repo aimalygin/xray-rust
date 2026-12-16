@@ -2618,7 +2618,8 @@ impl Default for XhttpXmuxSettings {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct XhttpSettings {
     pub download: Option<Box<XhttpDownloadSettings>>,
-    /// Rust-specific H2 receive credit per stream, in bytes. None uses 4 MiB.
+    /// Rust-specific fixed H2 stream window in bytes. With `None`, constrained
+    /// hosts adapt up to 4 MiB and standard hosts use a fixed 4 MiB.
     /// Does not change H1/H3 or the 16 MiB H2 connection window.
     pub h2_stream_receive_window: Option<u32>,
     pub host: Option<String>,

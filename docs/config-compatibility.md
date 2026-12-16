@@ -2244,16 +2244,31 @@ The accepted `xhttpSettings` surface is:
 - `xmux`, with `maxConcurrency`, `maxConnections`, `cMaxReuseTimes`,
   `hMaxRequestTimes`, `hMaxReusableSecs`, and `hKeepAlivePeriod`.
 
-`h2StreamReceiveWindow` is an optional **xray-rust extension**, in bytes.
-It accepts an integer from **65,535 through 16,777,216** inclusive. An absent
-field or `null` selects **4,194,304 bytes (4 MiB)**; zero, fractional numbers,
-strings and ranges are rejected. It controls the receive window of each
-HTTP/2 stream opened by this XHTTP carrier, in all XHTTP modes, including
-reused, rotated and replacement connections. It does not change upload
-credit, H1, H3, gRPC or the fixed **16 MiB connection receive window**.
-Go Xray-core does not implement this extension.
+#### HTTP/2 stream receive window
 
-For example, the following is a `streamSettings` fragment:
+`h2StreamReceiveWindow` is an optional **xray-rust extension**. Go Xray-core
+does not implement it. It applies to HTTP/2 downloads in all XHTTP modes,
+including reused, rotated and replacement connections. The server controls
+upload credit. The setting leaves H1, H3 and gRPC unchanged.
+
+| Value | Standard host | Constrained host (mobile profiles) |
+| --- | --- | --- |
+| Absent or `null` | Fixed 4 MiB | Starts at 65,535 bytes and adapts up to 4 MiB |
+| Integer from 65,535 through 16,777,216 | Fixed at the given byte count | Fixed at the given byte count |
+
+Zero, fractions, strings and ranges are rejected. **Leave the field out to
+keep mobile flow control.** Setting `4194304` explicitly fixes the window
+at 4 MiB and takes that carrier out of the shared read limit.
+
+On constrained hosts, each adaptive download receives additional credit
+after its response headers arrive. Its share of a 4 MiB opening budget sets
+the window to between 64 KiB and 1 MiB. The window can then grow if the
+reader keeps up. The core pauses socket reads when these connections
+together hold 8 MiB of unread response data. Each connection may still
+finish the frame in progress. The 16 MiB connection window remains
+available on top of data held by the streams.
+
+This `streamSettings` fragment requests a fixed 4 MiB window on every host.
 
 ```json
 {
@@ -2275,13 +2290,14 @@ replacement semantics apply and an outer value is discarded. An independent
 it does not inherit the upload carrier's override. H1/H3 carriers accept a
 valid value but do not use it.
 
-Larger values permit more unread data per stream; they do not eagerly
-allocate the entire window. At 8 MiB, two entirely unread streams can exhaust
-the 16 MiB connection credit; at 16 MiB, one can. This setting is not a
-process-memory budget, and separate H2 connections have separate limits.
-The 4 MiB default retains the issue #28 policy. See the
-[window audit](transport-window-audit.md) for measured tradeoffs and the
+A fixed window permits unread data without allocating the whole window
+in advance. At 8 MiB, two entirely unread streams can exhaust the 16 MiB
+connection credit. At 16 MiB, one can. Separate connections have separate
+limits. See the [window audit](transport-window-audit.md) for measured
+tradeoffs and the
 [deferred protocol decisions](transport-window-followups.md).
+
+#### Session IDs and request settings
 
 An empty `sessionIDTable` selects Xray's lowercase UUID v4 fallback. A non-empty
 table selects target-compatible custom IDs after Xray's ASCII, positive-length,

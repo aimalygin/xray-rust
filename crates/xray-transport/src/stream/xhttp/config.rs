@@ -203,7 +203,8 @@ impl Default for XhttpSessionIdConfig {
 /// resolve `mode: auto`.
 #[derive(Debug, Clone)]
 pub struct XhttpConfigInput {
-    /// Optional fixed H2 stream receive credit in bytes; None selects 4 MiB.
+    /// Fixed H2 receive credit in bytes. With `None`, constrained hosts
+    /// adapt each stream up to 4 MiB and standard hosts use a fixed 4 MiB.
     pub h2_stream_receive_window: Option<u32>,
     pub mode: XhttpModeSelection,
     pub is_reality: bool,
@@ -267,7 +268,8 @@ impl Default for XhttpConfigInput {
 
 #[derive(Debug, Clone)]
 pub struct XhttpConfig {
-    /// Fixed H2 receive credit per stream. H1/H3 ignore this setting.
+    /// Fixed H2 stream window or upper bound for adaptive streams, in bytes.
+    /// H1 and H3 ignore this setting.
     pub h2_stream_receive_window: u32,
     /// Whether `h2_stream_receive_window` was configured. A configured
     /// window stays fixed; the default adapts on a constrained host.
