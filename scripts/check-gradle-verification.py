@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import concurrent.futures
 import hashlib
+import itertools
 import pathlib
 import re
 import subprocess
@@ -78,9 +79,9 @@ def download(url: str, destination: pathlib.Path) -> subprocess.CompletedProcess
     # curl can truncate its --output file before retrying a partial transfer.
     # A stdout pipe cannot retract bytes already consumed by the verifier.
     return subprocess.run(
-        [*curl_arguments(url), "--output", str(destination)],
+        [*curl_arguments(url), "--output", str(destination), "--write-out", "%{http_code}"],
         check=False,
-        stdout=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
     )
 
@@ -92,6 +93,7 @@ def verify_remote_url(url: str, expected_sha256: str, label: str) -> None:
             artifact_path = pathlib.Path(directory) / "artifact"
             sidecar = ""
             sidecar_algorithm = ""
+            request_errors = []
             # Some canonical Maven metadata artifacts publish only an MD5 sidecar.
             # The artifact itself is still fetched over HTTPS and must match the
             # independently recorded Gradle SHA-256; the sidecar binds it to the
@@ -106,8 +108,21 @@ def verify_remote_url(url: str, expected_sha256: str, label: str) -> None:
                     sidecar = candidate
                     sidecar_algorithm = algorithm
                     break
+                # curl --fail exits 22 for HTTP errors. A missing sidecar
+                # can be normal, but a rejected or interrupted request is
+                # evidence of a failed download, not a missing checksum.
+                status = sidecar_result.stdout.decode("ascii", errors="replace").strip()
+                if sidecar_result.returncode != 22 or status not in ("404", "410"):
+                    request_errors.append(
+                        f"{algorithm} HTTP {status or 'unknown'} (curl {sidecar_result.returncode})"
+                    )
             if not sidecar_algorithm:
-                raise VerificationError(f"{label}: canonical repository has no checksum sidecar")
+                host = urllib.parse.urlsplit(url).hostname
+                if request_errors:
+                    raise VerificationError(
+                        f"{label}: {host} checksum download failed: {', '.join(request_errors)}"
+                    )
+                raise VerificationError(f"{label}: canonical repository {host} has no checksum sidecar")
             result = download(url, artifact_path)
             if result.returncode != 0:
                 raise VerificationError(
@@ -180,6 +195,23 @@ def parse_metadata(path: pathlib.Path, allow_generated: bool):
     return items
 
 
+def verify_online(items, workers: int = 12) -> None:
+    # Submitting the whole list makes the executor drain hundreds of
+    # queued downloads on exit even after a verification has failed.
+    remaining = iter(items)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as executor:
+        pending = {executor.submit(verify_remote, item) for item in itertools.islice(remaining, workers)}
+        while pending:
+            finished, pending = concurrent.futures.wait(
+                pending, return_when=concurrent.futures.FIRST_COMPLETED
+            )
+            for future in finished:
+                future.result()
+            pending.update(
+                executor.submit(verify_remote, item) for item in itertools.islice(remaining, len(finished))
+            )
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("metadata", type=pathlib.Path)
@@ -189,10 +221,7 @@ def main() -> int:
     try:
         items = parse_metadata(args.metadata, args.allow_generated)
         if args.online:
-            with concurrent.futures.ThreadPoolExecutor(max_workers=12) as executor:
-                futures = [executor.submit(verify_remote, item) for item in items]
-                for future in concurrent.futures.as_completed(futures):
-                    future.result()
+            verify_online(items)
     except (ET.ParseError, OSError, VerificationError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
