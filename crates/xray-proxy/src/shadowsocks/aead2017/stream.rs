@@ -639,18 +639,14 @@ mod tests {
         }
     }
 
-    async fn buffered(wire: &[u8], close: bool) -> ClientStream<tokio::io::DuplexStream> {
+    async fn buffered(wire: &[u8]) -> ClientStream<tokio::io::DuplexStream> {
         let case = &fixtures()[0];
         let (inner, mut peer) = tokio::io::duplex(1 << 20);
         let salt = vec![4; method(case).cipher.key_len()];
         let mut stream = ClientStream::with_salt(inner, method(case), &target(), &salt).unwrap();
         stream.flush().await.unwrap();
         peer.write_all(wire).await.unwrap();
-        if close {
-            peer.shutdown().await.unwrap();
-        }
-        // Keep the peer open unless closed: dropping it would end the stream.
-        std::mem::forget(peer);
+        peer.shutdown().await.unwrap();
         stream
     }
 
@@ -663,7 +659,7 @@ mod tests {
         let wire = response(&method, &refs);
         // A large room takes them all at once; a small one is filled exactly.
         for room in [1 << 17, 20_000, 10_000, 5_000] {
-            let mut stream = buffered(&wire, true).await;
+            let mut stream = buffered(&wire).await;
             let mut buf = vec![0; room];
             let mut out = Vec::new();
             let n = stream.read(&mut buf).await.unwrap();
@@ -681,7 +677,7 @@ mod tests {
         let refs: Vec<&[u8]> = records.iter().map(Vec::as_slice).collect();
         let plain = records.concat();
         assert!(plain.len() > READ_BOUND);
-        let mut stream = buffered(&response(&method, &refs), true).await;
+        let mut stream = buffered(&response(&method, &refs)).await;
         let mut buf = vec![0xee; 1 << 17];
         let n = stream.read(&mut buf).await.unwrap();
         assert!(n > 0 && n <= READ_BOUND, "{n}");
@@ -715,7 +711,7 @@ mod tests {
                 if truncated {
                     wire.pop();
                 }
-                let mut stream = buffered(&wire, true).await;
+                let mut stream = buffered(&wire).await;
                 let mut buf = vec![0; room];
                 assert_eq!(stream.read(&mut buf).await.unwrap(), first.len());
                 assert_eq!(buf[..first.len()], first[..]);
@@ -735,7 +731,7 @@ mod tests {
                 } else {
                     lone.pop();
                 }
-                let mut alone = buffered(&lone, true).await;
+                let mut alone = buffered(&lone).await;
                 let error = alone.read(&mut buf).await.unwrap_err();
                 assert_eq!((error.kind(), error.to_string()), (kind, message.into()));
                 let after = stream.read(&mut buf).await.unwrap_err();
