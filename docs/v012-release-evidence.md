@@ -4,7 +4,7 @@ Status: the collector, the contract and the checker exist. The first complete
 A/A campaign ran on 2026-12-07 and set the first thresholds: six classes are
 in mode `gate`, and throughput, latency and peak footprint stay in mode
 `record` (below). **No release campaign has run yet.** The device part of the
-v0.12 profile is 0.11's until the 0.12 release page sets its own scenarios.
+v0.12 profile retains 0.11's scenarios for [0.12.0](v0120-release.md#candidate-and-evidence).
 If an Android scenario omits a network change allowed by the
 [device policy](v0110-release.md), the archive's `known-limitations` must
 name Android and each omitted transition (`wifi-cellular-wifi` or
@@ -309,6 +309,74 @@ size, profile, server and flow count constant across settings. Include a
 single flow and 64 concurrent uploads to check queue pressure. Report both
 MiB/s and CPU ms/GiB for the tunnel process, along with peak memory and
 failed transfers. These trials leave the shipping defaults unchanged.
+
+### Collecting the TUN trials
+
+Use a private Wi-Fi network, the verified release builds of `xray-ffi`
+and the Debug device apps. Keep both phones on external power. Run only
+one transfer workload at a time. The synthetic destination `198.51.100.7`
+routes through a local Xray-core v26.11.9 server to a bounded loopback
+service. Start it from the core checkout with the Go tool on `PATH`.
+
+```bash
+python3 scripts/run-v012-tun-fixture.py --bind "$LAN_IP" \
+  --reference-binary "$XRAY" --output "$TRIAL" --seconds 1800 --mode resources
+```
+
+The standard fixture uses VLESS over XHTTP H2 with TLS and `stream-up`.
+Each stage moves 32 MiB. A single upload and 64 parallel uploads precede
+eight parallel downloads. Each upload must earn an acknowledgement after
+byte verification. Each client verifies the download. The fixture contains
+ephemeral credentials. Share only the redacted results. Stop the fixture
+after the run to remove the keys.
+
+**Android.** Build `devicehost` and `deviceprobe` with
+`-PdeviceGateApplicationIdSuffix=.v012trial`. Install both on the phone
+named by `ANDROID_SERIAL`, unlock it and approve the system VPN prompt.
+Only the probe UID enters the VPN. With USB debugging enabled, run
+
+```bash
+python3 scripts/run-v012-android-trials.py --fixture "$TRIAL/v07-probe.json" \
+  --output "$RESULTS"
+python3 scripts/summarize-v012-tun-trial.py "$RESULTS"/*.txt
+```
+
+Use a fresh directory per attempt. The driver accepts repeated `--backend`
+and `--setting` filters. Keep each `.txt` with its matching `.csv`. CPU time
+is read in the VPN service process and interpolated at the probe's transfer
+boundaries using the same elapsed realtime clock. The RSS peak is sampled
+at approximately 300 ms intervals and includes the host app.
+
+**iOS.** Install the signed Debug XrayClient. Before each launch copy
+`v07-probe.json` to the app's `Documents` directory. The probe deletes
+the file on completion. Launch with `XRAY_V07_DEVICE_PROBE=1` and
+`XRAY_V012_TRIAL` set to one of `1500-6`, `4000-2`, `1500-2` or `4000-6`.
+Capture the console output. For example, with `UDID` and `APP_ID` set,
+
+```bash
+xcrun devicectl device copy to --device "$UDID" --domain-type appDataContainer \
+  --domain-identifier "$APP_ID" --source "$TRIAL/v07-probe.json" \
+  --destination Documents/v07-probe.json
+DEVICECTL_CHILD_XRAY_V07_DEVICE_PROBE=1 DEVICECTL_CHILD_XRAY_V012_TRIAL=1500-6 \
+  xcrun devicectl device process launch --device "$UDID" --terminate-existing \
+    --console "$APP_ID" > ios-1500-6.log
+python3 scripts/summarize-v012-tun-trial.py ios-1500-6.log
+```
+
+Wait for the final `complete` event and removal of the test VPN before
+ending the console session. The phone repeats the download three times.
+Each latency probe opens a fresh connection and times a small exchange.
+The first idle probe can include a cold connection. CPU time and the kernel's
+lifetime footprint peak belong to the extension. A missing peak is `null`.
+If the extension process was reused, its peak may include an earlier run.
+
+**High concurrency on iOS.** Start a second fixture with `--stream-one`
+and set `DEVICECTL_CHILD_XRAY_V012_FANOUT=1` on launch. This substitutes
+three 96-way downloads of 1 MiB per flow, using the same VPN session.
+This TLS test isolates stream pressure. Record a separate real-network
+Speedtest for the affected profile and keep failed launches alongside
+the successful logs. Include summarized trials in the `benchmark-raw`
+artifact of the exact candidate.
 
 ## Not there yet
 

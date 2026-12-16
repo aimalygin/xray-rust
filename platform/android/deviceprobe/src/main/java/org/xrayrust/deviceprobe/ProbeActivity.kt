@@ -161,6 +161,15 @@ class ProbeActivity : Activity() {
 
     private fun handleAutomationCommand(intent: Intent?) {
         when (intent?.getStringExtra(EXTRA_COMMAND)) {
+            "tun-trial" -> {
+                val pending = java.io.File(noBackupFilesDir, "v012-port")
+                if (packageName.endsWith(".v012trial") && pending.isFile) {
+                    val port = pending.readText().trim().toIntOrNull()
+                    if (pending.delete() && port != null && port in 1024..65535) {
+                        Thread { TunTrial.run(port, java.io.File(noBackupFilesDir, "v012-results")) }.start()
+                    }
+                }
+            }
             COMMAND_START -> startProbes(intent)
             COMMAND_STOP -> sendServiceAction(ProbeService.ACTION_STOP, foreground = false)
             COMMAND_RESET -> sendServiceAction(ProbeService.ACTION_RESET, foreground = false)
