@@ -29,10 +29,60 @@ comparison of observatory activity.
   regression test in [#463](https://github.com/aimalygin/xray-rust/pull/463).
 - [ ] Complete SDK [#71](https://github.com/aimalygin/xray-rust-mobile/pull/71)
   for the pre-candidate ABI sync, DNS changes and `v012` evidence selector.
-- [ ] Run the [phone trials](v012-release-evidence.md#mobile-checks-before-the-release-campaign).
+- [x] Run the [phone trials](v012-release-evidence.md#mobile-checks-before-the-release-campaign).
   Assess throughput, CPU, footprint, latency, drops and failures before making
   any change to MTU 1500 or the default worker count. A trial on development
   sources does not count toward the release archive.
+
+## Exploratory phone trials, 2026-12-16
+
+Keep the existing MTU and worker defaults for the candidate. The tests used
+the production code of `72c1f857`, a release ARM64 library and development
+hosts with the [#464](https://github.com/aimalygin/xray-rust/pull/464)
+instrumentation under development. They used Xray-core v26.11.9 on a Wi-Fi
+Mac, VLESS over XHTTP H2 with TLS and no fixed receive window. These numbers
+describe that setup only. Run the matrix again on the exact candidate.
+
+The iPhone 17 Pro Max used the Mobile profile and the Samsung SM-A145F used
+MobilePlus. The table shows the 64-way upload, eight-way download, download
+CPU cost and peak memory over the whole session. Each stage moved 32 MiB.
+Downloads are medians of three stages on iOS and one stage per setting on
+Android. CPU time is for the tunnel process. Memory is the iOS extension's
+kernel lifetime footprint peak or the Android app's sampled RSS.
+
+| Host and backend | MTU | Workers | Up MiB/s | Down MiB/s | CPU ms/GiB | Peak MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| iOS FD | 1500 | 6 | 6.09 | 5.54 | 15,790 | 25.25 |
+| iOS FD | 1500 | 2 | 6.00 | 3.58 | 8,624 | 23.14 |
+| iOS FD | 4000 | 6 | 6.80 | 3.20 | 13,953 | 23.14 |
+| iOS FD | 4000 | 2 | 6.12 | 5.04 | 14,701 | 20.08 |
+| Android FD | 1500 | 6 | 6.01 | 2.71 | 220,409 | 186.59 |
+| Android FD | 1500 | 2 | 6.05 | 3.18 | 148,637 | 181.22 |
+| Android FD | 4000 | 6 | 5.47 | 3.99 | 138,573 | 189.28 |
+| Android FD | 4000 | 2 | 4.31 | 2.76 | 102,970 | 182.37 |
+| Android packet pump | 1500 | 6 | 6.39 | 3.03 | 487,708 | 181.95 |
+| Android packet pump | 1500 | 2 | 5.47 | 2.17 | 466,744 | 178.84 |
+| Android packet pump | 4000 | 6 | 3.75 | 2.08 | 280,906 | 184.29 |
+| Android packet pump | 4000 | 2 | 3.01 | 2.77 | 246,405 | 180.96 |
+
+All twelve completed configurations reported zero TUN drops. The Android
+FD 4000/2 run completed on the phone during an ADB outage. Its full samples
+and completion record were retrieved after USB reconnection. The iOS series
+shown here used a five-second settle time and a kernel peak counter. Earlier
+two-second trials included a first-exchange timeout at both 1500/6 and
+4000/2 and a network error 53 at 4000/2. The five-second series still
+recorded a loaded exchange of 5.37 s at 4000/6. Throughput varied widely
+even within the same session.
+
+In separate `stream-one` trials, each of three sessions completed three
+96-way downloads of 1 MiB per connection. At 1500/6 the two sessions peaked
+at 12.28 and 13.85 MiB and at 4000/2 the peak was 11.92 MiB. The first
+three attempts at 1500/6 had timed out before the load began. The last two
+successful sessions kept the Mac's Wi-Fi active as in the
+[previous LAN diagnostic](device-results/2026-11-17-v0101-candidate/diagnostics/arp-first-exchange.md).
+A loaded exchange still took 2.50 s at 1500/6. These probes include opening
+a fresh TCP connection. This setup cannot establish the cause of the
+timeouts or rule out a regression on the affected REALITY connection.
 
 ## Candidate and evidence
 
