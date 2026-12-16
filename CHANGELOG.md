@@ -17,6 +17,9 @@ then the entries below: `python3 scripts/changelog.py unreleased`.
 
 ## 0.12.0 - 2026-12-16
 
+- Dropping a core after a startup probe now releases the DNS transport and
+  outbound router retained by the SRV and TXT resolver for `dns.servers`,
+  even when the host never starts or stops that core.
 - The observatory skips scheduled checks for members of idle balancers
   after the initial round. The first flow through a skipped balancer
   uses the last known results and triggers fresh checks, up to four at

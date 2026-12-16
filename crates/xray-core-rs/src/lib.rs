@@ -557,6 +557,15 @@ pub struct Core {
     fake_ip_store: FakeIpStore,
 }
 
+impl Drop for Core {
+    fn drop(&mut self) {
+        // Preflight can build DNS on a core that never starts or calls stop.
+        // The slot owns a resolver whose query transport holds the dialer,
+        // and the dialer holds the slot. Break that cycle on every exit.
+        self.unconfigured_records.set(None);
+    }
+}
+
 struct CoreDnsDependencies {
     destination: Arc<dyn DnsResolver>,
     bootstrap: Option<Arc<dyn DnsResolver>>,
@@ -2264,6 +2273,35 @@ mod tests {
             .unwrap()
             .unwrap();
         assert!(cleaned.load(Ordering::Acquire));
+    }
+
+    #[tokio::test]
+    async fn dropping_preflight_core_releases_configured_dns_without_stop() {
+        let config = parse_xray_json(
+            r#"{"outbounds":[{"protocol":"freedom"}],"dns":{"servers":["192.0.2.53"]}}"#,
+        )
+        .unwrap()
+        .config;
+        let core = Core::new(config)
+            .unwrap()
+            .with_startup_probe(super::StartupProbeOptions {
+                url: "http://127.0.0.1/".into(),
+                timeout: Duration::from_secs(1),
+                outbound_tag: None,
+            });
+        // Preflight builds the runtime resolvers before polling cancellation.
+        // Cancel up front so the test never dials a server.
+        core.cancel_outbound_probes();
+        assert!(matches!(
+            core.preflight_startup_probe().await,
+            Err(super::CoreError::StartupProbeCancelled)
+        ));
+        assert!(core.unconfigured_records.get().is_some());
+        let dialer = Arc::downgrade(&core.transport_dialer);
+        let router = Arc::downgrade(&core.outbound_router);
+        drop(core);
+        assert!(dialer.upgrade().is_none());
+        assert!(router.upgrade().is_none());
     }
 
     /// Only a split `fakedns` builds split state: a config without
