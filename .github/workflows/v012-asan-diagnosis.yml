@@ -23,24 +23,24 @@ jobs:
         env:
           RUSTFLAGS: -Zsanitizer=address
         run: |
-          cargo +nightly-2026-05-22 test -Zbuild-std --target x86_64-unknown-linux-gnu --locked -p xray-core-rs --lib --no-run --message-format=json-render-diagnostics > "$RUNNER_TEMP/build.jsonl"
-          exe=$(jq -r 'select(.target.name=="xray_core_rs" and .executable!=null) | .executable' "$RUNNER_TEMP/build.jsonl" | tail -1)
-          test -x "$exe"
-          echo "CORE_TEST=$exe" >> "$GITHUB_ENV"
-      - name: Check parallel and serial test shutdown
+          common=(-Zbuild-std --target x86_64-unknown-linux-gnu --locked --no-run --message-format=json-render-diagnostics)
+          cargo +nightly-2026-05-22 test "${common[@]}" -p xray-config -p xray-proxy -p xray-vless-encryption -p xray-transport -p xray-tun -p xray-core-rs -p xray-ffi --lib > "$RUNNER_TEMP/build.jsonl"
+          cargo +nightly-2026-05-22 test "${common[@]}" -p xray-ffi --test ffi_tests >> "$RUNNER_TEMP/build.jsonl"
+      - name: Run every sanitizer binary and collect ownership stacks
         env:
-          ASAN_OPTIONS: symbolize=1:detect_leaks=1:malloc_context_size=48:allow_addr2line=1
+          ASAN_OPTIONS: symbolize=1:detect_leaks=1:malloc_context_size=50:allow_addr2line=1
         run: |
           status=0
-          for threads in default 1 default; do
-            args=()
-            if [[ $threads != default ]]; then args+=(--test-threads="$threads"); fi
-            echo "Threads $threads"
-            "$CORE_TEST" "${args[@]}" --quiet 2>"$RUNNER_TEMP/diagnostic.log" || status=1
-            if [[ -s "$RUNNER_TEMP/diagnostic.log" ]]; then
-              head -n 110 "$RUNNER_TEMP/diagnostic.log"
-              grep -E 'SUMMARY|Direct leak|crates/xray-' "$RUNNER_TEMP/diagnostic.log" | sort | uniq -c | sort -rn | head -n 120 || true
-              grep 'SUMMARY:' "$RUNNER_TEMP/diagnostic.log" || true
+          for name in xray_proxy xray_transport xray_tun xray_vless_encryption ffi_tests xray_core_rs xray_config xray_ffi; do
+            exe=$(jq -r --arg name "$name" 'select(.target.name==$name and .executable!=null) | .executable' "$RUNNER_TEMP/build.jsonl" | tail -1)
+            test -x "$exe"
+            echo "Testing $name"
+            log="$RUNNER_TEMP/$name.log"
+            "$exe" --quiet 2>"$log" || status=1
+            if [[ -s "$log" ]]; then
+              head -n 65 "$log"
+              awk '/^(Direct|Indirect) leak/ {print; n=0} /crates\/xray-.*\.rs:/ && n++ < 5 {print}' "$log" | head -n 550 || true
+              grep 'SUMMARY:' "$log" || true
             fi
           done
           exit "$status"
