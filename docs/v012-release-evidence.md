@@ -229,12 +229,55 @@ in percent.
 - The archive of this campaign judged by this contract: 48 rows pass, 95 are
   recorded, none fails.
 
+## CLI code size in CI
+
+The `apple` job measures the release CLI for `aarch64-apple-darwin` with the
+workspace's usual ThinLTO and symbol stripping. The job summary shows the
+15 largest modules and dependencies. Download `cli-code-size-<commit>`
+for the full `cli-code-size.json`. Size changes are informational. A missing
+or unreadable report fails the job.
+
+To compare two downloaded reports on any host, run
+
+```bash
+python3 scripts/report-code-size.py compare before/cli-code-size.json after/cli-code-size.json
+```
+
+The comparison includes additions and removals and shows the 15 largest
+changes by absolute byte count. Use matching Rust and Xcode versions. Both
+versions and the revision are in each report.
+
+To collect a report locally on macOS, run the following from a clean checkout.
+Use a different target directory for each checkout. Keep the map alongside
+the build since Cargo can skip a link when its inputs are unchanged.
+
+```bash
+export MACOSX_DEPLOYMENT_TARGET=11.0
+cargo rustc --locked --release -p xray-cli --bin xray-rust --target aarch64-apple-darwin \
+  -- -C link-arg=-Wl,-map,"$PWD/target/cli.map"
+python3 scripts/report-code-size.py collect target/cli.map \
+  --revision "$(git rev-parse HEAD)" --output target/cli-code-size.json
+```
+
+`textBytes` is the size of the Mach-O `__TEXT,__text` section in the link
+map. Only live symbols in that range count. Aliases share one range.
+`modules` groups the bytes by the first Rust path in the symbol, down to
+the first module for `xray_*` crates. Drop glue uses the type's path where
+available. Native objects use the enclosing Rust archive. `other` groups
+unrecognized symbols and `unmappedBytes` covers gaps such as alignment.
+The module counts plus the gaps sum to `textBytes`.
+
+Attribution is approximate. Inlining charges code to its caller, and
+generic functions can appear under `core` or `tokio` even when a change
+in a workspace crate caused the growth. The section size measures linked
+code. Resident pages and the iOS process footprint require separate
+measurements.
+
 ## Not there yet
 
 These parts of the design are not built:
 
-- the resident pages of the engine's own `__TEXT` (clean code), so clean code
-  is not recorded at all; code size belongs to plan item 8;
+- the resident pages of the engine's own `__TEXT` (clean code);
 - on Linux, a stand-in for the peak footprint and the `Rss` of the engine's
   `r-xp` mappings; the harness reads only `RssAnon + VmSwap` and context
   switches there, and Linux runs no campaign;
