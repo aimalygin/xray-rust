@@ -15,8 +15,23 @@ stack polls, descriptor reads, reads that would block and writes.
 The larger WebSocket frames, full-cone SOCKS inbound, general key casing and
 unknown-key changes, WireGuard in a chain and binary size reduction are deferred
 to 0.13. The Apple CI code size report is informational. ECH remains outside
-the supported configuration surface. Keep #383 in draft pending a screen-off
-comparison of observatory activity.
+the supported configuration surface.
+
+### Idle balancers
+
+Include the observatory changes from #383. The original draft conflicted
+with later development. The two code commits from #383 were reapplied
+with their authorship, with the changelog moved to a fragment.
+
+On 2026-12-16 the Samsung ran the same probe-only VPN and two `freedom`
+outbounds in one round-robin balancer. Both were observed concurrently
+every ten seconds against a local HTTP endpoint returning 204. Both builds
+made two initial requests. In 65 seconds with the display asleep (Android
+`Dozing`), the server then saw twelve requests from the original build
+and zero in each of two runs with #383. After wake, a TCP echo through
+the balancer succeeded and both checks reached the server within 0.3 s
+of issuing the probe command. This measures requests while idle. It
+does not establish battery savings or CPU savings.
 
 ## Preparation
 
