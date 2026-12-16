@@ -416,12 +416,18 @@ public final class NetworkExtensionTunnelController: XrayClientTunnelControlling
                 statusMonitor = XrayTunnelStatusMonitor(connection: connection)
                 if let session = connection as? NETunnelProviderSession {
                     XrayAppleLog.info("TunnelController", "Calling NETunnelProviderSession.startTunnel")
-                    try session.startTunnel(
-                        options: Self.startTunnelOptions(
-                            for: profile,
-                            configReference: configReference
-                        )
-                    )
+                    let startOptions = Self.startTunnelOptions(for: profile, configReference: configReference)
+                    #if DEBUG && os(iOS)
+                    var options = startOptions
+                    let environment = ProcessInfo.processInfo.environment
+                    if environment["XRAY_V07_DEVICE_PROBE"] == "1",
+                       let trial = environment["XRAY_V012_TRIAL"] {
+                        options["v012-trial"] = trial as NSString
+                    }
+                    #else
+                    let options = startOptions
+                    #endif
+                    try session.startTunnel(options: options)
                     XrayAppleLog.info("TunnelController", "NETunnelProviderSession.startTunnel returned")
                 } else {
                     XrayAppleLog.info("TunnelController", "Calling NEVPNConnection.startVPNTunnel")

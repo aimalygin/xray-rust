@@ -19,6 +19,7 @@ import org.xrayrust.mobile.XrayCoreException
 import org.xrayrust.mobile.XrayNetworkRebindResult
 import org.xrayrust.mobile.XrayRebindRequestResult
 import org.xrayrust.mobile.XrayTunBackend
+import org.xrayrust.mobile.XrayTunInterface
 import org.xrayrust.mobile.XrayTunRuntimeProfile
 import org.xrayrust.mobile.XrayTunStats
 import org.xrayrust.mobile.XrayVpnService
@@ -34,6 +35,9 @@ class DeviceGateVpnService : XrayVpnService() {
     @Volatile private var lastStats = ZeroStats
     @Volatile private var selectedBackend = XrayTunBackend.FileDescriptor
     @Volatile private var probeOnly = false
+    @Volatile private var trialMtu = XrayTunInterface.MTU
+    @Volatile private var trialWorkers: Int? = null
+    override fun runtimeWorkerThreads(): Int? = trialWorkers
     @Volatile private var admissionEnabled = false
     private val admissionAllowed = AtomicInteger()
     private val admissionDenied = AtomicInteger()
@@ -199,7 +203,27 @@ class DeviceGateVpnService : XrayVpnService() {
         }
 
         try {
+            val trial = File(noBackupFilesDir, "v012-trial")
+            trialMtu = XrayTunInterface.MTU
+            trialWorkers = null
+            if (probeOnly && packageName.endsWith(".v012trial") && trial.isFile) {
+                val values = trial.readText().trim().split("-").map { it.toInt() }
+                require(values.size == 2 && values[0] in listOf(1500, 4000) && values[1] in listOf(2, 6))
+                trialMtu = values[0]
+                trialWorkers = values[1]
+                check(trial.delete())
+                sampler.scheduleWithFixedDelay({
+                    runCatching {
+                        val stats = xrayVpnRuntimeSnapshot().tunStats ?: return@runCatching
+                        val row = listOf(android.os.SystemClock.elapsedRealtime(), android.os.Process.myPid(),
+                            android.os.Process.getElapsedCpuTime(), residentMemoryBytes(), trialMtu, trialWorkers,
+                            stats.tunLoopTurns, stats.tunStackPolls, stats.tunFdReadCalls, stats.droppedPackets)
+                        File(noBackupFilesDir, "v012-samples").appendText(row.joinToString(",") + "\n")
+                    }
+                }, 0, 300, TimeUnit.MILLISECONDS)
+            }
             startXrayTunnel(
+                tunMtu = trialMtu,
                 configJson = configJson,
                 tunBackend = backend,
                 tunRuntimeProfile = XrayTunRuntimeProfile.MobilePlus,

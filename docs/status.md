@@ -185,16 +185,17 @@ every TLS ALPN list other than the exact H1/H3 cases select HTTP/2. REALITY is
 accepted. Without VLESS encryption, Vision remains refused because XHTTP returns an HTTP wrapper
 rather than the security connection Vision needs to splice into.
 
-Since 0.6.1 XHTTP/H2 raises per-stream receive credit from
-65,535 bytes to 4 MiB to address the single-download RTT ceiling in issue #28.
-The connection window stays at 16 MiB. An optional Rust-specific
-`xhttpSettings.h2StreamReceiveWindow`
-selects 65,535–16,777,216 bytes; absent/null retains 4 MiB. Independent
-downloads have their own setting. Other protocol decisions are recorded in
-the [follow-up plan](transport-window-followups.md). Larger credit permits
-more data per unread response and fewer completely stalled responses before
-shared credit is exhausted; the [transport window audit](transport-window-audit.md) records
-the bounds, regression tests and related gRPC/H3 constraints. The initial
+XHTTP/H2 uses a fixed 4 MiB stream window on standard hosts. On constrained
+hosts, including the mobile profiles, 0.12.0 opens each stream at 65,535
+bytes and adapts its window up to 4 MiB as the application reads. An explicit
+[`xhttpSettings.h2StreamReceiveWindow`](config-compatibility.md#http2-stream-receive-window)
+of 65,535–16,777,216 bytes fixes the window and bypasses the shared 8 MiB
+read limit. Independent downloads have their own setting. With a fixed
+window, increasing the credit lets fewer stalled responses exhaust the
+16 MiB connection window. The [transport window audit](transport-window-audit.md)
+records the tradeoffs for [issue #28](https://github.com/aimalygin/xray-rust/issues/28).
+See the [follow-up plan](transport-window-followups.md) for other protocols.
+The initial
 [iPhone A/B](issue28-iphone-validation.md) exposed shared TUN backpressure.
 The accompanying TUN repair keeps neighboring data/control events moving
 and bounds remote prefetch to 256 KiB per flow. The repeated

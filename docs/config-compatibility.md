@@ -2244,16 +2244,31 @@ The accepted `xhttpSettings` surface is:
 - `xmux`, with `maxConcurrency`, `maxConnections`, `cMaxReuseTimes`,
   `hMaxRequestTimes`, `hMaxReusableSecs`, and `hKeepAlivePeriod`.
 
-`h2StreamReceiveWindow` is an optional **xray-rust extension**, in bytes.
-It accepts an integer from **65,535 through 16,777,216** inclusive. An absent
-field or `null` selects **4,194,304 bytes (4 MiB)**; zero, fractional numbers,
-strings and ranges are rejected. It controls the receive window of each
-HTTP/2 stream opened by this XHTTP carrier, in all XHTTP modes, including
-reused, rotated and replacement connections. It does not change upload
-credit, H1, H3, gRPC or the fixed **16 MiB connection receive window**.
-Go Xray-core does not implement this extension.
+#### HTTP/2 stream receive window
 
-For example, the following is a `streamSettings` fragment:
+`h2StreamReceiveWindow` is an optional **xray-rust extension**. Go Xray-core
+does not implement it. It applies to HTTP/2 downloads in all XHTTP modes,
+including reused, rotated and replacement connections. The server controls
+upload credit. The setting leaves H1, H3 and gRPC unchanged.
+
+| Value | Standard host | Constrained host (mobile profiles) |
+| --- | --- | --- |
+| Absent or `null` | Fixed 4 MiB | Starts at 65,535 bytes and adapts up to 4 MiB |
+| Integer from 65,535 through 16,777,216 | Fixed at the given byte count | Fixed at the given byte count |
+
+Zero, fractions, strings and ranges are rejected. **Leave the field out to
+keep mobile flow control.** Setting `4194304` explicitly fixes the window
+at 4 MiB and takes that carrier out of the shared read limit.
+
+On constrained hosts, each adaptive download receives additional credit
+after its response headers arrive. Its share of a 4 MiB opening budget sets
+the window to between 64 KiB and 1 MiB. The window can then grow if the
+reader keeps up. The core pauses socket reads when these connections
+together hold 8 MiB of unread response data. Each connection may still
+finish the frame in progress. The 16 MiB connection window remains
+available on top of data held by the streams.
+
+This `streamSettings` fragment requests a fixed 4 MiB window on every host.
 
 ```json
 {
@@ -2275,13 +2290,14 @@ replacement semantics apply and an outer value is discarded. An independent
 it does not inherit the upload carrier's override. H1/H3 carriers accept a
 valid value but do not use it.
 
-Larger values permit more unread data per stream; they do not eagerly
-allocate the entire window. At 8 MiB, two entirely unread streams can exhaust
-the 16 MiB connection credit; at 16 MiB, one can. This setting is not a
-process-memory budget, and separate H2 connections have separate limits.
-The 4 MiB default retains the issue #28 policy. See the
-[window audit](transport-window-audit.md) for measured tradeoffs and the
+A fixed window permits unread data without allocating the whole window
+in advance. At 8 MiB, two entirely unread streams can exhaust the 16 MiB
+connection credit. At 16 MiB, one can. Separate connections have separate
+limits. See the [window audit](transport-window-audit.md) for measured
+tradeoffs and the
 [deferred protocol decisions](transport-window-followups.md).
+
+#### Session IDs and request settings
 
 An empty `sessionIDTable` selects Xray's lowercase UUID v4 fallback. A non-empty
 table selects target-compatible custom IDs after Xray's ASCII, positive-length,
@@ -4438,13 +4454,34 @@ when a report through a member or that fallback reaches a balancer none of
 whose observed members is healthy, all of them are probed again, 15 seconds
 at the earliest after the last such pass finished, and twice the previous
 wait, up to `probeInterval`, after a pass in which every probe failed. Reports
-only bring probes forward: without failures, probes follow the interval as
-before, the scheduled round is not moved and its results are recorded as
-they are, and re-probes use the same concurrency bound. The 16-sample window
+only bring probes forward: the scheduled round is not moved and its results
+are recorded as they are, and re-probes use the same concurrency bound. The 16-sample window
 that `leastLoad` reads for `tolerance`, the average and the deviation counts
 scheduled probes only: a re-probe sets the health state, the last delay and
 the failure count, but adds no sample to it. Startup and on-demand probes
 report nothing.
+
+Unlike Xray-core, the observer also skips the scheduled probe of an observed
+member of a balancer when no flow was routed through any of its balancers since
+that member's last probe, so a device nobody uses sends no probes and does not
+wake its radio every `probeInterval`. The first round probes every observed
+outbound. The first flow through a balancer whose members were skipped wakes
+the observer, which probes them at once, up to four at a time even with
+`enableConcurrency: false`, so that a member that died meanwhile delays the
+refresh by one probe timeout rather than one per member; until those probes
+finish, flows are routed by the results from before the skip. Those probes are
+re-probes: that first flow often comes as a phone wakes, when its network may
+not carry traffic yet, so one that fails on an outbound that is not unhealthy
+is recorded only when the probe 10 seconds later fails too, and none adds a
+`leastLoad` sample. Failure re-probes and their follow-ups run whether or not
+the balancer was used. While no observed outbound is due, the observer sets no
+timer at all: only a flow through a balancer, a reported failure or a
+follow-up wakes it, and the interval starts again after the probes that flow
+brings. An observed outbound outside every balancer is always due and keeps the
+interval. A selection, including one that ends at the balancer's fallback or an
+override, is a use; a flow routed to a member by tag is not. The health
+snapshot's last-try time of a skipped outbound stays at its last probe. The
+burst observatory below keeps its own schedule.
 
 The observer starts only after the core and any configured startup probe have
 started successfully. It dials each leaf directly by tag, so routing rules and

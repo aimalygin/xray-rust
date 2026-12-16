@@ -5,7 +5,12 @@ Report: [issue #28](https://github.com/aimalygin/xray-rust/issues/28).
 
 ## XHTTP/H2 change
 
-`crates/xray-transport/src/stream/xhttp/h2.rs` now advertises a 4 MiB
+The measurements and credit limits below describe the fixed window used
+for issue #28. In 0.12.0 constrained hosts use
+[adaptive stream windows](config-compatibility.md#http2-stream-receive-window)
+by default. An explicit window still selects the fixed policy.
+
+The issue #28 fix in `crates/xray-transport/src/stream/xhttp/h2.rs` advertised a 4 MiB
 per-stream receive window through `h2::client::Builder::initial_window_size`.
 This is the default used by the pinned Go `x/net/http2` client. The old
 65,535-byte stream window survived even though the connection window had
@@ -17,7 +22,7 @@ in aggregate benchmarks.
 All XHTTP modes using an H2 response, including an independent H2 download
 carrier, use this handshake. Upload credit is advertised by the server and
 is not changed. The optional Rust-specific `h2StreamReceiveWindow` JSON field
-overrides the stream credit for one carrier; absent/null retains 4 MiB. Valid
+overrides the stream credit for one carrier. With the fixed policy, valid
 integer values are 65,535 through 16,777,216 bytes. The connection window
 stays 16 MiB. See [configuration semantics](config-compatibility.md) for
 `extra`, aliases and independent downloads. H1, H3, gRPC, TLS/REALITY,

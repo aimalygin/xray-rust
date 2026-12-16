@@ -163,6 +163,11 @@ private final class ProtocolDeviceProbe: ObservableObject {
                         hostBundleIdentifier: Bundle.main.bundleIdentifier),
                     serverAddress: item.serverAddress, configJSON: item.configJSON,
                     debugLoggingEnabled: false, useTunFileDescriptor: true, tunRuntimeProfile: .mobile)
+                if let trial = ProcessInfo.processInfo.environment["XRAY_V012_TRIAL"] {
+                    try await tunTrial(fixture, profile: profile, trial: trial, update: update)
+                    try await cleanup()
+                    continue
+                }
                 if let probes = item.sniffProbes {
                     try await sniffing(fixture, probes: probes, profile: profile, update: update)
                     try await cleanup()
@@ -420,6 +425,82 @@ private final class ProtocolDeviceProbe: ObservableObject {
             emit(["event": "rapid-restart", "cycle": cycle, "result": "passed",
                   "seconds": ProcessInfo.processInfo.systemUptime - start])
         }
+    }
+
+    private func tunTrial(_ fixture: Fixture, profile: XrayClientProfile, trial: String,
+                          update: (String) -> Void) async throws {
+        try await startAndSettle(profile)
+        try await Task.sleep(nanoseconds: 5_000_000_000)
+        guard let base = try await controller.protocolProbeCPU(), let mtu = base["mtu"],
+              let workers = base["workers"], "\(Int(mtu))-\(Int(workers))" == trial,
+              let initial = try await controller.runtimeStats() else { throw Failure.mismatch }
+        let port = fixture.tcpPort
+        let host = "198.51.100.7"
+        let clock = ProcessInfo.processInfo
+        emit(["event": "tun-ready", "trial": trial, "values": base, "footprint": initial.physicalFootprintBytes])
+        let stress = ProcessInfo.processInfo.environment["XRAY_V012_FANOUT"] == "1"
+        let stages = stress ? Array(repeating: ("down", 96), count: 3)
+            : [("up", 1), ("up", 64), ("down", 8), ("down", 8), ("down", 8)]
+        for (index, spec) in stages.enumerated() {
+            let (direction, flows) = spec
+            let stage = "\(trial)-\(index)-\(direction)-\(flows)"
+            update("TUN \(trial) · \(direction) × \(flows)")
+            let length = stress ? 1024 * 1024 : 32 * 1024 * 1024 / flows
+            let body = Data(repeating: 42, count: length)
+            var request = Data("\(direction) \(length)\n".utf8)
+            if direction == "up" { request.append(body) }
+            let payload = request
+            let expected = direction == "up" ? Data("ok".utf8) : body
+            let ping = Data("ping\n".utf8)
+            let idleStart = clock.systemUptime
+            guard try await ProbeExchange.run(host: host, port: port, request: ping, tcpLength: 2)
+                == Data("ok".utf8) else { throw Failure.mismatch }
+            let idle = clock.systemUptime - idleStart
+            guard let before = try await controller.protocolProbeCPU() else { throw Failure.missingStats }
+            let started = clock.systemUptime
+            let monitor = Task {
+                while !Task.isCancelled {
+                    do {
+                        try await Task.sleep(nanoseconds: 300_000_000)
+                        let sent = clock.systemUptime
+                        let response = try await ProbeExchange.run(host: host, port: port, request: ping, tcpLength: 2)
+                        guard !Task.isCancelled else { return }
+                        let elapsed = clock.systemUptime - sent
+                        guard response == Data("ok".utf8), let stats = try await controller.runtimeStats()
+                        else { throw Failure.missingStats }
+                        emit(["event": "tun-sample", "stage": stage, "latency": elapsed,
+                              "at": sent - started, "footprint": stats.physicalFootprintBytes,
+                              "dropped": stats.droppedPackets, "runtime": stats.runtimeIdentifier])
+                    } catch {
+                        if !Task.isCancelled { emit(["event": "tun-ping-failed", "stage": stage]) }
+                        return
+                    }
+                }
+            }
+            defer { monitor.cancel() }
+            try await withThrowingTaskGroup(of: Void.self) { group in
+                for _ in 0..<flows {
+                    group.addTask {
+                        let reply = try await ProbeExchange.run(host: host, port: port, request: payload,
+                                                               tcpLength: expected.count, timeout: 90)
+                        guard reply == expected else { throw Failure.mismatch }
+                    }
+                }
+                try await group.waitForAll()
+            }
+            let seconds = clock.systemUptime - started
+            monitor.cancel()
+            guard let after = try await controller.protocolProbeCPU(), before["pid"] == after["pid"],
+                  let stats = try await controller.runtimeStats(), initial.runtimeIdentifier == stats.runtimeIdentifier
+            else { throw Failure.unexpectedRuntimeRestart }
+            emit(["event": "tun-result", "stage": stage, "bytes": length * flows, "seconds": seconds,
+                  "idle": idle, "before": before, "after": after, "footprint": stats.physicalFootprintBytes,
+                  "thermal": clock.thermalState.rawValue, "dropped": stats.droppedPackets])
+            try await Task.sleep(nanoseconds: 2_000_000_000)
+            try await sample(cycle: index, stage: stage)
+        }
+        try await controller.stop()
+        try await waitDisconnected()
     }
 
     private func resources(_ fixture: Fixture, profile: XrayClientProfile,

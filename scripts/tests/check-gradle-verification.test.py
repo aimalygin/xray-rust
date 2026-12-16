@@ -22,7 +22,7 @@ DIGEST = hashlib.sha256(ARTIFACT).hexdigest()
 
 
 @contextmanager
-def repository(*, interrupted=None, artifact=ARTIFACT, sidecar=None, algorithm="sha256"):
+def repository(*, interrupted=None, artifact=ARTIFACT, sidecar=None, algorithm="sha256", missing_status=404):
     requests = Counter()
     bodies = {
         "/artifact.jar": artifact,
@@ -36,7 +36,7 @@ def repository(*, interrupted=None, artifact=ARTIFACT, sidecar=None, algorithm="
             requests[self.path] += 1
             body = bodies.get(self.path)
             if body is None:
-                self.send_error(404)
+                self.send_error(missing_status)
                 return
             self.send_response(200)
             self.send_header("Content-Length", str(len(body)))
@@ -97,6 +97,25 @@ class GradleVerificationTests(unittest.TestCase):
         with repository(algorithm=None) as (url, _requests):
             with self.assertRaisesRegex(VERIFIER.VerificationError, "no checksum sidecar"):
                 VERIFIER.verify_remote_url(url, DIGEST, "fixture")
+
+    def test_denied_sidecars_report_the_host_and_status(self):
+        with repository(algorithm=None, missing_status=403) as (url, _requests):
+            with self.assertRaisesRegex(VERIFIER.VerificationError, r"127\.0\.0\.1 checksum download failed: sha256 HTTP 403"):
+                VERIFIER.verify_remote_url(url, DIGEST, "fixture")
+
+    def test_online_checks_every_item_once_including_the_last_partial_batch(self):
+        items = list(range(29))
+        with patch.object(VERIFIER, "verify_remote") as verify:
+            VERIFIER.verify_online(items, workers=3)
+        self.assertCountEqual([c.args[0] for c in verify.call_args_list], items)
+
+    def test_online_stops_scheduling_downloads_after_failure(self):
+        error = VERIFIER.VerificationError("checksum mismatch")
+        with patch.object(VERIFIER, "verify_remote", side_effect=error) as verify:
+            with self.assertRaisesRegex(VERIFIER.VerificationError, "checksum mismatch"):
+                VERIFIER.verify_online(range(882), workers=3)
+        self.assertGreater(verify.call_count, 0)
+        self.assertLessEqual(verify.call_count, 3)
 
     def test_partial_artifact_timeout_does_not_pollute_successful_retry(self):
         with repository(interrupted="/artifact.jar") as (url, requests):

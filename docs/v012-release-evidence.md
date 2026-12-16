@@ -4,7 +4,7 @@ Status: the collector, the contract and the checker exist. The first complete
 A/A campaign ran on 2026-12-07 and set the first thresholds: six classes are
 in mode `gate`, and throughput, latency and peak footprint stay in mode
 `record` (below). **No release campaign has run yet.** The device part of the
-v0.12 profile is 0.11's until the 0.12 release page sets its own scenarios.
+v0.12 profile retains 0.11's scenarios for [0.12.0](v0120-release.md#candidate-and-evidence).
 If an Android scenario omits a network change allowed by the
 [device policy](v0110-release.md), the archive's `known-limitations` must
 name Android and each omitted transition (`wifi-cellular-wifi` or
@@ -229,12 +229,160 @@ in percent.
 - The archive of this campaign judged by this contract: 48 rows pass, 95 are
   recorded, none fails.
 
+## CLI code size in CI
+
+The `apple` job measures the release CLI for `aarch64-apple-darwin` with the
+workspace's usual ThinLTO and symbol stripping. The job summary shows the
+15 largest modules and dependencies. Download `cli-code-size-<commit>`
+for the full `cli-code-size.json`. Size changes are informational. A missing
+or unreadable report fails the job.
+
+To compare two downloaded reports on any host, run
+
+```bash
+python3 scripts/report-code-size.py compare before/cli-code-size.json after/cli-code-size.json
+```
+
+The comparison includes additions and removals and shows the 15 largest
+changes by absolute byte count. Use matching Rust and Xcode versions. Both
+versions and the revision are in each report.
+
+To collect a report locally on macOS, run the following from a clean checkout.
+Use a different target directory for each checkout. Keep the map alongside
+the build since Cargo can skip a link when its inputs are unchanged.
+
+```bash
+export MACOSX_DEPLOYMENT_TARGET=11.0
+cargo rustc --locked --release -p xray-cli --bin xray-rust --target aarch64-apple-darwin \
+  -- -C link-arg=-Wl,-map,"$PWD/target/cli.map"
+python3 scripts/report-code-size.py collect target/cli.map \
+  --revision "$(git rev-parse HEAD)" --output target/cli-code-size.json
+```
+
+`textBytes` is the size of the Mach-O `__TEXT,__text` section in the link
+map. Only live symbols in that range count. Aliases share one range.
+`modules` groups the bytes by the first Rust path in the symbol, down to
+the first module for `xray_*` crates. Drop glue uses the type's path where
+available. Native objects use the enclosing Rust archive. `other` groups
+unrecognized symbols and `unmappedBytes` covers gaps such as alignment.
+The module counts plus the gaps sum to `textBytes`.
+
+Attribution is approximate. Inlining charges code to its caller, and
+generic functions can appear under `core` or `tokio` even when a change
+in a workspace crate caused the growth. The section size measures linked
+code. Resident pages and the iOS process footprint require separate
+measurements.
+
+## Mobile checks before the release campaign
+
+The host campaign does not exercise the phone's TUN. The following checks
+are planned separately. The archive checker still uses the
+[0.11 device scenarios](v0110-release.md#evidence-contract).
+
+### XHTTP over HTTP/2 on iPhone
+
+Check the download memory budget ([#454](https://github.com/aimalygin/xray-rust/pull/454))
+and latency under load ([#461](https://github.com/aimalygin/xray-rust/pull/461))
+together. Record the core commit and the linked framework's hash for each
+build. Development builds may report the same version as the previous release.
+
+1. Compare with 0.11.0 on the same phone, network, profile and test server.
+   Confirm that the download uses HTTP/2 and the mobile memory profile.
+   Leave [`h2StreamReceiveWindow`](config-compatibility.md#http2-stream-receive-window)
+   unset on both carriers, including any effective `extra` settings. A fixed
+   window would skip the behavior under test.
+2. Run repeated multi-connection speed tests without restarting the tunnel
+   between runs. Record each run's throughput, idle and loaded latency,
+   and any disconnect. Keep the time series so that stalls within one run
+   remain visible.
+3. Record the extension's peak footprint and its recovery between runs when
+   available. Check for a new provider process or a memory termination after
+   a disconnect. Report missing measurements explicitly. The CLI's memory
+   usage on macOS cannot establish how much room the extension has on iOS.
+
+### TUN settings
+
+Compare MTUs 1500 and 4000 with two and six runtime workers on the same
+device. Keep each Android backend separate. Match the interface MTU to the
+core through the adapter and record the effective values. Hold the transfer
+size, profile, server and flow count constant across settings. Include a
+single flow and 64 concurrent uploads to check queue pressure. Report both
+MiB/s and CPU ms/GiB for the tunnel process, along with peak memory and
+failed transfers. These trials leave the shipping defaults unchanged.
+
+### Collecting the TUN trials
+
+Use a private Wi-Fi network, the verified release builds of `xray-ffi`
+and the Debug device apps. Keep both phones on external power. Run only
+one transfer workload at a time. The synthetic destination `198.51.100.7`
+routes through a local Xray-core v26.11.9 server to a bounded loopback
+service. Start it from the core checkout with the Go tool on `PATH`.
+
+```bash
+python3 scripts/run-v012-tun-fixture.py --bind "$LAN_IP" \
+  --reference-binary "$XRAY" --output "$TRIAL" --seconds 1800 --mode resources
+```
+
+The standard fixture uses VLESS over XHTTP H2 with TLS and `stream-up`.
+Each stage moves 32 MiB. A single upload and 64 parallel uploads precede
+eight parallel downloads. Each upload must earn an acknowledgement after
+byte verification. Each client verifies the download. The fixture contains
+ephemeral credentials. Share only the redacted results. Stop the fixture
+after the run to remove the keys.
+
+**Android.** Build `devicehost` and `deviceprobe` with
+`-PdeviceGateApplicationIdSuffix=.v012trial`. Install both on the phone
+named by `ANDROID_SERIAL`, unlock it and approve the system VPN prompt.
+Only the probe UID enters the VPN. With USB debugging enabled, run
+
+```bash
+python3 scripts/run-v012-android-trials.py --fixture "$TRIAL/v07-probe.json" \
+  --output "$RESULTS"
+python3 scripts/summarize-v012-tun-trial.py "$RESULTS"/*.txt
+```
+
+Use a fresh directory per attempt. The driver accepts repeated `--backend`
+and `--setting` filters. Keep each `.txt` with its matching `.csv`. CPU time
+is read in the VPN service process and interpolated at the probe's transfer
+boundaries using the same elapsed realtime clock. The RSS peak is sampled
+at approximately 300 ms intervals and includes the host app.
+
+**iOS.** Install the signed Debug XrayClient. Before each launch copy
+`v07-probe.json` to the app's `Documents` directory. The probe deletes
+the file on completion. Launch with `XRAY_V07_DEVICE_PROBE=1` and
+`XRAY_V012_TRIAL` set to one of `1500-6`, `4000-2`, `1500-2` or `4000-6`.
+Capture the console output. For example, with `UDID` and `APP_ID` set,
+
+```bash
+xcrun devicectl device copy to --device "$UDID" --domain-type appDataContainer \
+  --domain-identifier "$APP_ID" --source "$TRIAL/v07-probe.json" \
+  --destination Documents/v07-probe.json
+DEVICECTL_CHILD_XRAY_V07_DEVICE_PROBE=1 DEVICECTL_CHILD_XRAY_V012_TRIAL=1500-6 \
+  xcrun devicectl device process launch --device "$UDID" --terminate-existing \
+    --console "$APP_ID" > ios-1500-6.log
+python3 scripts/summarize-v012-tun-trial.py ios-1500-6.log
+```
+
+Wait for the final `complete` event and removal of the test VPN before
+ending the console session. The phone repeats the download three times.
+Each latency probe opens a fresh connection and times a small exchange.
+The first idle probe can include a cold connection. CPU time and the kernel's
+lifetime footprint peak belong to the extension. A missing peak is `null`.
+If the extension process was reused, its peak may include an earlier run.
+
+**High concurrency on iOS.** Start a second fixture with `--stream-one`
+and set `DEVICECTL_CHILD_XRAY_V012_FANOUT=1` on launch. This substitutes
+three 96-way downloads of 1 MiB per flow, using the same VPN session.
+This TLS test isolates stream pressure. Record a separate real-network
+Speedtest for the affected profile and keep failed launches alongside
+the successful logs. Include summarized trials in the `benchmark-raw`
+artifact of the exact candidate.
+
 ## Not there yet
 
 These parts of the design are not built:
 
-- the resident pages of the engine's own `__TEXT` (clean code), so clean code
-  is not recorded at all; code size belongs to plan item 8;
+- the resident pages of the engine's own `__TEXT` (clean code);
 - on Linux, a stand-in for the peak footprint and the `Rss` of the engine's
   `r-xp` mappings; the harness reads only `RssAnon + VmSwap` and context
   switches there, and Linux runs no campaign;

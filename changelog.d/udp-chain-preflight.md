@@ -1,1 +1,0 @@
-- Reject unsupported native UDP hops before resolving chain server names or opening sockets when the hop's UDP path is known. Shadowsocks continues to follow its Mux and UDP/443 settings.

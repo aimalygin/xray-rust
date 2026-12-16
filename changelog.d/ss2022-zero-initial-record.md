@@ -1,1 +1,0 @@
-- Accept a header-only Shadowsocks 2022 TCP response without consuming a payload nonce, and reject an empty ordinary record as invalid data.

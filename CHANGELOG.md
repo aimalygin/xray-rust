@@ -15,6 +15,351 @@ are folded into this file when a release is prepared. This command prints
 this section as it will read at release, those files first, newest first,
 then the entries below: `python3 scripts/changelog.py unreleased`.
 
+## 0.12.0 - 2026-12-16
+
+- The observatory skips scheduled checks for members of idle balancers
+  after the initial round. The first flow through a skipped balancer
+  uses the last known results and triggers fresh checks, up to four at
+  a time even with `enableConcurrency: false`. A failed check on resume
+  needs confirmation ten seconds later before a previously healthy
+  outbound is marked unhealthy. Failure checks and their follow-ups
+  still run. Outbounds outside all balancers and the burst observatory
+  keep their schedules. Thanks to Loretiks for #316.
+- Apple CI reports the release CLI's machine code size by Rust module and
+  dependency. Compare two downloaded reports with
+  `python3 scripts/report-code-size.py compare before.json after.json` to see
+  which parts grew or shrank. This measures linked code on macOS arm64.
+- On mobile profiles, XHTTP over HTTP/2 and the HTTP/2 CONNECT outbound
+  adjust each download's receive window as its application reads. This
+  keeps queues for slow readers small and leaves room for other downloads
+  on the same connection. On a Mac with the `Mobile` profile, a 100 ms
+  round trip and 64 or 110 downloads read at 50 MiB/s in aggregate, the
+  median time for a small request fell from about 124 ms on 0.11.0 to
+  102 ms.
+- These connections advertise a 65,535-byte stream window and send no BDP
+  pings. When response headers arrive, each download gets enough credit to
+  bring its window to its share of a 4 MiB opening budget, between 64 KiB
+  and 1 MiB. A fast reader can grow its window to 4 MiB. A slow reader's
+  queue target is 16–128 KiB.
+- At 8 MiB of unread response data across these connections, the core
+  pauses socket reads after finishing any frame in progress. Reads resume
+  at 7 MiB or sooner if stopped readers hold most of the data. Streams
+  with unread data and no progress for 5 seconds can be reset if they
+  together hold more than 4 MiB or reads have stayed paused for 5 seconds.
+- In comparisons with 0.11.0 on a Mac, CPU cost depended on the size of
+  the application's reads. At 40 MiB/s, with reads of at least 16 KiB,
+  instructions per byte stayed within 3.5% for 16–110 downloads and rose
+  8.5% for 256. With a minimum read of 1,400 bytes, the increase was 3%
+  for 16 downloads and 31–46% for 64–256.
+- On a path with a 100 ms round trip, eight fast downloads alongside eight
+  slow ones could fill the shared buffer in bursts. A small request then
+  took about 160 ms (0.11.0 measured about 110 ms). With 16 fast downloads,
+  it took about 160 ms (0.11.0 measured 135 ms).
+- A response larger than 64 KiB sent at once on a new stream can take one
+  extra round trip while the sender waits for credit. Over the same path,
+  a 1 MiB response took about 715 ms, up from 611 ms. Twelve concurrent
+  downloads of 256 KiB finished as fast as on 0.11.0.
+- Standard hosts keep their existing windows. An explicit
+  `h2StreamReceiveWindow`, including `4194304`, keeps that XHTTP carrier's
+  window fixed and excludes it from the shared read limit.
+- The performance gate, the release comparison and the migration benchmark
+  give every engine its own WireGuard key and server peer. xray-rust now
+  stamps WireGuard handshakes on wireguard-go's TAI64N base, 27 s behind
+  the 0.9.0 and 0.11.0 builds the gate compares it with, and a server
+  refuses an initiation older than the last one on that key: with one key
+  for all of them, a candidate run that followed an anchor run failed.
+- A WireGuard outbound that stops now resets the TCP flows it carries:
+  WireGuard has no close of its own, and the server used to learn nothing,
+  so the far end of each flow stayed open until the server's own timeout
+  (no EOF in 20 s in the 0.11.0 device run `android-cancel-v07`). Before
+  its device stops, each synchronized TCP flow to a peer it has a session
+  with sends one RST, which waits for no answer; the client waits until
+  the device has sent everything it was handed, the resets last. The resets
+  add at most 250 ms to a stop, and the core's stop (`xray_core_stop`, and
+  the CLI on SIGTERM) waits at most 1 s for each WireGuard device it
+  closed. Without a live session (the handshake never completed, or the
+  session is older than 170 s) no reset is sent and no handshake started.
+  Against Xray-core v26.11.9 with 1, 4 and 64 flows, idle, uploading or
+  downloading at the SIGTERM, the target saw every flow end within 15 ms in
+  each of 20 stops. Flows that carry data both ways at the stop are not
+  always ended at once: with an echoing target, 4 of 20 stops with one flow
+  and 5 of 20 with four flows left a flow that the server ended only after
+  about 5 s.
+- WireGuard handshake timestamps use wireguard-go's TAI64N base, 2^62 + 10,
+  in place of boringtun's 2^62 + 37, which ran 27 s ahead of it. A server
+  accepts an initiation only with a timestamp newer than the peer's last
+  one, so Xray-core's client, the official WireGuard apps and the Linux
+  module were refused for about 27 s when they took over a key this client
+  had just used: against Xray-core v26.11.9 on one key, Xray-core's client
+  passed traffic 31 s after this one stopped, and now in 0.1 s. The other
+  way round there was no delay and is none. The cost moves to clients of
+  the old base: for 27 s after the last handshake of an older xray-rust (or
+  another boringtun or GotaTun client) with the same key, this version's
+  initiations are refused, and WireGuard's retries every 5 s get through
+  after that, so a tunnel restarted on the new version within that window
+  waits up to about 33 s for its first handshake (32.7 s measured).
+  The GotaTun fork is still `xray-gotatun` 0.9.101, which waits for its
+  upload to crates.io.
+- XHTTP over HTTP/2 copies response data that waits for its reader end to
+  end into shared 16 KiB blocks, rather than one allocation per frame. On a
+  Mac with the phone profile and 110–256 flows, this takes 2–6 MiB off the
+  peak process footprint for the same amount of waiting data. A response
+  that waits for nothing holds no block.
+- Active TCP downloads now share a TUN read-ahead budget of 4 MiB on
+  `Mobile`, 8 MiB on `MobilePlus` and 2 MiB on `LowMemory`. Each flow can
+  prefetch up to 256 KiB. A flow with an empty queue can still read 16 KiB
+  when the budget is full. For example, on `Mobile` the read-ahead bound
+  for 256 flows is 8 MiB, including those extra reads.
+- On a Mac with the `Mobile` profile and an application reading 40 MiB/s,
+  110 and 256 downloads through freedom peaked at 24 and 32 MiB, down from
+  55 and 99 MiB. An iOS packet tunnel also needs memory for the extension
+  and its buffers.
+- Check that v0.12 release evidence names Android network changes omitted from device testing.
+- Burst observatory HEAD probes omit `Accept-Encoding`, matching Xray-core.
+- Keep regular `burstObservatory` pings out of the settling interval after
+  a network change. A premature failure could suppress the new network's
+  probes and leave a balancer using stale results.
+- Apply the DNS outbound's socket options to Direct TCP and UDP connections.
+  A domain destination now honors `addressPortStrategy` after the DNS rewrite.
+- Support Xray-core's `h2c://` and `h2c+local://` DNS servers in the built-in
+  resolver, TUN DNS proxy and mobile profile checks. Both schemes explicitly
+  select HTTP/2 without TLS. HTTPS keeps a separate encrypted connection.
+- A `domain:` rule that starts with a dot matches subdomains of the name
+  after that dot, and the dotted pattern, but not that name alone.
+- A `fakedns` server whose IP filters reject the proposed fake address no
+  longer consumes or renews a lease in the shared FakeDNS pool when the
+  servers mix `fakedns` with real servers.
+- Allow FFI callers in a Tokio runtime to change the core's worker count
+  before config load without panicking during runtime shutdown.
+- Keep TUN Freedom UDP flows and their joined destinations open when the
+  socket drops the first datagram with `ENOBUFS`.
+- Release QUIC network-change followers and MASQUE HTTP/3 driver tasks when connection setup is cancelled.
+- Let TCP opens through WireGuard, MASQUE and Hysteria use their transport
+  deadlines when the handshake policy is zero.
+- Closing a plain HTTP request through the host connection API now cancels
+  a blackhole exchange even while the client is still uploading its request.
+- An HTTP proxy exchange now closes when the upstream response is truncated
+  or forwarding it fails, even if the client is still uploading its request.
+- Preserve the most recent Hysteria UDP activity timestamp when send and receive updates arrive out of order.
+- Preserve fractional milliseconds in `leastLoad` baselines when comparing
+  weighted RTT deviation, so eligible outbounds can carry traffic.
+- Send the required WARP HTTP/2 tunnel headers once when a MASQUE profile also supplies them.
+- Flush TCP payload read during SOCKS sniffing so a client waiting for a
+  response can make progress on a buffered outbound.
+- Drop individual oversized SOCKS5 UDP requests at the relay or chained-hop limit and continue sending later datagrams on the association.
+- Accept a header-only Shadowsocks 2022 TCP response without consuming a payload nonce, and reject an empty ordinary record as invalid data.
+- Read a complete TLS ClientHello record up to 16 KiB plus its header for SNI routing on SOCKS and TUN connections.
+- Match `localIP` and `localPort` against the bound listener for Linux TPROXY
+  UDP flows. Destination rules still use the packet's original destination.
+- TUN TCP retries a lost FIN at its original retransmission deadline even
+  after receiving three duplicate ACKs for the preceding data.
+- Point ICMPv6 Parameter Problem replies at the unrecognized Next Header
+  field and include any parsed Hop-by-Hop header in the quoted packet.
+- Release the connection entry for an idle joined TUN UDP destination in the same pass that removes its flow.
+- Apply the TUN UDP queue byte limit to a joined datagram including its encoded destination.
+- A stale UDP forget for an old joined TUN destination no longer removes
+  the destination that replaced it, including one that rejoined the same
+  live full-cone leg. The forget carries the generation recorded with the
+  queued datagram. A forget for the generation still registered removes
+  that destination and its connection. The generation counts in the joined
+  datagram's queue bytes. A flow's own datagrams are unchanged.
+- Reject unsupported native UDP hops before resolving chain server names or opening sockets when the hop's UDP path is known. Shadowsocks continues to follow its Mux and UDP/443 settings.
+- For chained SOCKS and Shadowsocks UDP, pin a named relay to the source IP of
+  its first valid reply from the expected port.
+- Shaped TLS for WebSocket and HTTPUpgrade now offers an explicit
+  `["h2", "http/1.1"]` ALPN pair even when the fingerprint has no ALPN, as in
+  Xray-core v26.11.9.
+- Flush WebSocket and HTTPUpgrade handshake requests before reading the response so buffered carriers can complete the upgrade.
+- Drop empty VMess XUDP datagrams on a shared TUN session, including its initial datagram, so later traffic to each destination can continue.
+- Distinguish a normal WebSocket close from a truncated connection, an abnormal status or a malformed close frame, after delivering all preceding data.
+- Continue processing WireGuard TCP and UDP flow commands and timers while a
+  network change opens a replacement masked carrier.
+- Release earlier UDP resolver sockets and reader tasks when XDNS client construction fails or is cancelled.
+- Apply `sockopt.domainStrategy` when XDRIVE resolves an HTTP storage host
+  or fronting address.
+- Honor positive XHTTP Xmux keepalive periods on HTTP/3 when QUIC parameters
+  do not specify an interval. As in quic-go, an HTTP/3 keepalive is at most
+  half the idle timeout, so a very large `hKeepAlivePeriod` no longer reaches
+  the QUIC connection unbounded.
+- `serde`, `serde_core` and `serde_derive` 1.0.229 were yanked and are now
+  1.0.230; `heapless` is 0.9.4, which fixes nine unsoundness advisories in
+  types this build does not use.
+- The GotaTun fork is `xray-gotatun` 0.9.101: it carries upstream's fix for
+  RUSTSEC-2026-0663 (commit `891e2137`, GotaTun 0.10.0), under which one
+  oversized UDP datagram on Windows stopped all inbound WireGuard traffic.
+  The changed code is Windows-only and outside this build, which also brings
+  its own UDP transport. 0.9.101 waits for its upload to crates.io.
+- The `http` crate is updated to 1.6.0. Its string conversions now refuse a
+  header value with a byte above 0x7f, so a gRPC `user_agent`, a MASQUE or
+  XDRIVE header, an HTTP outbound header over HTTP/2 or a REALITY crawl
+  `Referer` that is not ASCII would have been refused where Xray-core sends
+  it unchanged. Those values are now built from their bytes, which keeps the
+  rule they had before: any byte but a control character other than tab
+  goes out as written, and CR, LF, NUL and DEL are still refused.
+- The performance gate judges the UDP rows against 0.11.0 alone: the 0.9.0
+  build hangs on UDP now and then (in about half of its runs over XHTTP on
+  HTTP/2, in one of 26 elsewhere), which ended the first and the third
+  campaign. The contract can also take a single row off the 0.9.0 reference
+  (`rowOverrides`, `"anchor": "prev"`). The collector no longer ends a
+  campaign over a compiler seen beside a run, which ended the second one
+  (macOS's `ANECompilerService`): such a run is discarded, kept in the
+  manifest, and repeated once no compiler has been seen for 20 s, at most 5
+  attempts per run and 60 discarded per campaign; a machine that stays busy
+  for 15 minutes, or any other fault, still ends the campaign.
+- The performance gate has its first thresholds, from the first complete A/A
+  campaign (143 rows on main): instructions per GiB, footprint per held flow,
+  the idle footprint and the heap held after a burst now fail a release
+  campaign when the candidate is worse than its reference by more than 2 to
+  3 % (or twice the campaign's own A/A), and each burst row has an absolute
+  ceiling about 10 % above its measured level. Throughput, latency and peak
+  footprint stay recorded only: their A/A on the release Mac while in use
+  was 6 to 19 %.
+- TUN UDP is full cone, as in Xray-core: the destinations one app port sends
+  to through one outbound, each at the address it is dialed at, share one
+  leg, so they meet one socket at the server, and a reply from an address the
+  port never sent to reaches the app from that address. It covers freedom,
+  Trojan, Shadowsocks, SOCKS, Hysteria2, and VLESS and VMess over XUDP;
+  native VLESS and VMess UDP, Mux, WireGuard, MASQUE and freedom with
+  `redirect`, `proxyProtocol`, `noises` or `finalmask.udp` keep a flow per
+  destination, and so does a destination dialed at another address than the
+  app's (a fake IP or a sniffed name): it behaves as before. Unlike
+  Xray-core, each destination is still restored from FakeDNS, sniffed and
+  routed on its own. One destination's send error leaves the others of its
+  port. The XUDP Global ID is a keyed BLAKE3 of the app port and the
+  outbound. A port's destinations count against the profile's UDP flow limit
+  as flows did; a joined destination idles out after a quiet period, keeps
+  its access line and its connection, and the host can close it alone; a leg
+  idles out after 60 seconds, as a flow did. One port talking to 64
+  destinations through freedom holds 90 KiB of heap and one socket instead
+  of 924 KiB and 64 sockets. A port with one destination holds what a flow
+  did, 14.4 KiB.
+- A `fakedns` DNS server that Xray-core asks for some names only now starts
+  instead of failing parsing: with `domains`, after another server, beside a
+  server with `domains` or `localhost`, with `skipFallback`, `finalQuery`,
+  `queryStrategy` or `expectIPs`, and several times in one list. Each entry
+  stays a server in its place, as in Xray-core v26.11.9: an A query through
+  the TUN DNS anchor (UDP or TCP) or a DNS outbound walks the name's plan,
+  asks the real servers ahead of `fakedns` first and gets a fake address
+  when none of them answers; a name the plan does not send to `fakedns` gets
+  a real answer, and the core's own lookups for routing and dialing never
+  get a fake one. An AAAA query `fakedns` would answer is answered empty, as
+  fake addresses stay IPv4 only. Such a `fakedns` fails beside
+  `dns.fakeIp`, with `enableParallelQuery`, without another server or
+  without an IPv4 pool. The every-name `fakedns` first in the list still
+  maps onto `dns.fakeIp` unchanged, and a config without `fakedns` builds
+  the same resolvers as before.
+- The release evidence measures memory and CPU in a way that shows slow
+  growth. Until 0.11 each release was compared with the one before it, by
+  the sampled peak RSS and the speed of one flow, with a budget of 110% that
+  only had to be disclosed; most of the memory growth since 0.9.0 was clean
+  code pages, which RSS counts and the iOS footprint does not. From 0.12 one
+  campaign runs the candidate, a copy of it, builds of 0.9.0 and 0.11.0, and
+  the Xray-core v26.11.9 client, and each figure is judged against the
+  better of 0.9.0 and the previous release, so no release can drift more
+  than one threshold from 0.9.0. It records instructions per GiB, speed and
+  peak footprint for every protocol the release comparison covered, plus
+  VLESS over WebSocket and gRPC; the idle footprint of a typical client;
+  the footprint per idle flow with 1000 flows open; and the peak and the
+  memory still held after bursts on freedom, XHTTP packet-up with its real
+  1,000,000-byte POST limit, Hysteria2 and WireGuard, also with the mobile
+  memory class. Every protocol is compared with the Xray-core client in
+  every release. A threshold applies only once an A/A campaign, the
+  candidate against its own copy, has measured the noise of its figure; a
+  row that fails is cleared by a new campaign in which it passes or by a
+  bounded exception for that release (`docs/v012-release-evidence.md`).
+- A TUN over a file descriptor no longer drops what the host sends when the
+  core's inbound queue is full, by bytes or by packets: the core stops
+  reading the descriptor until the queue has room, and the packets wait in
+  the kernel's TUN queue. The queue is bounded in bytes, so at an MTU above
+  1500 uploads filled it before its packet slots, and on the `Mobile`
+  profile 64 uploads on the host harness lost 70 to 125 segments per
+  512 MiB and ran at about 475 MiB/s at MTU 4000 and 9000; they now lose
+  none and run at 2,300 and 2,790 MiB/s. `xray_tun_push_packet` still
+  drops, counts and reports a packet that finds the queue full.
+- ABI 1.19: `XrayTunStats` gains five counters of the TUN packet path,
+  always on in release builds: `tun_loop_turns` (wakeups of the loop that
+  owns the packet stack), `tun_stack_polls` (passes of the stack over its
+  sockets), and the file-descriptor pump's `tun_fd_read_calls`,
+  `tun_fd_read_would_block` (reads that found no packet) and
+  `tun_fd_write_calls`. With the packet counts already there they give
+  packets per loop turn and system calls per packet on a phone. They wrap
+  modulo 2^64; subtract two snapshots. Each task adds its counts once per
+  turn, measured at no cost in instructions. The struct grows from 592 to
+  632 bytes on 64-bit targets; older callers keep working. Kotlin
+  `XrayTunStats` and Swift `XrayTunStatsSnapshot` carry them as
+  `tunLoopTurns`, `tunStackPolls`, `tunFdReadCalls`, `tunFdReadWouldBlock`
+  and `tunFdWriteCalls`.
+- A Shadowsocks or SOCKS outbound's UDP flow no longer keeps a 64 KiB
+  receive buffer for as long as it is open: each datagram is read into an
+  uninitialized buffer on the stack of the poll that receives it and decoded
+  there. Measured on macOS against Xray-core v26.11.9, 100 idle UDP flows
+  through the SOCKS inbound: Shadowsocks 2022 153,539 to 87,843 bytes of heap
+  per flow, SOCKS 149,811 to 84,275; an open TUN UDP flow through
+  Shadowsocks 78.4 to 14.3 KiB, as much as through freedom. A UDP round trip
+  through TUN and Shadowsocks costs what it cost (135,754 against 136,300 and
+  136,296 instructions for the same binary twice). The largest datagram
+  read is unchanged, and nothing else changes.
+- Shadowsocks without Mux and SOCKS now carry UDP through a
+  `streamSettings.sockopt.dialerProxy` chain, as in Xray-core: their datagrams
+  ride the hop's own UDP to their server over a VLESS, VMess, Trojan,
+  Shadowsocks or SOCKS hop, and longer chains in turn, where every such flow
+  failed by name. A SOCKS outbound opens its association through the chain.
+  No socket of this side carries those datagrams, and nothing changes for an
+  outbound without a chain. A datagram is carried whole up to what the hop
+  takes (8192 bytes over VLESS and Trojan, a whole IP datagram over SOCKS),
+  where Xray-core cuts every datagram at 8192 bytes. A freedom or HTTP hop
+  cannot carry them: the flow fails by name before any lookup or socket.
+- UDP now goes through a `streamSettings.sockopt.dialerProxy` chain when the
+  outbound carries it inside its own stream, as in Xray-core: VLESS, Trojan
+  and VMess, and any outbound whose UDP rides Mux or XUDP, over any hop that
+  carries TCP, HTTP and freedom included. Before, every UDP flow of a chained
+  outbound failed ("outbound chaining does not support UDP"), so QUIC, calls
+  and games did not work on a double-hop profile. A UDP name server routed to
+  such an outbound is answered through the chain too. A Mux or XUDP pool
+  stays with its outbound and always dials through that outbound's chain.
+  Where datagrams would leave beside the chain, the flow fails by name and
+  opens no socket: Shadowsocks without Mux, SOCKS, and UDP through a freedom
+  outbound's `dialerProxy`. Nothing changes for an outbound without a chain.
+- A REALITY outbound now works in a `streamSettings.sockopt.dialerProxy`
+  chain (or the legacy `proxySettings` form), as in Xray-core, where the
+  parser refused "outbound chaining over REALITY" and the core "REALITY over
+  a preconnected stream". It can be the outbound that has `dialerProxy`,
+  whose handshake now runs over the stream the next hop returns, after that
+  carrier's masks and fragment, each applied once; it can be the hop that
+  carries another outbound, a freedom target included; and it can sit in
+  the middle of a longer chain. The ClientHello, the crawl of a server that
+  answers with a real certificate and the verification are the same as over
+  a socket, and nothing changes for an outbound without a chain. A
+  third-party REALITY engine that can only dial its own socket fails with
+  "REALITY cannot use a chained TCP carrier" rather than leave the chain.
+  UDP and DNS through a chain are still refused.
+- `serde_json` is updated from 1.0.154 to 1.0.157 for an advisory: a
+  `RawValue` read from a `Map` could hold content that is not one valid JSON
+  value (serde-rs/json#1382). This build does not use `RawValue`, so no
+  config or FFI input reached the defect.
+- A Shadowsocks connection with a classic AEAD method (`aes-128-gcm`,
+  `aes-256-gcm`, `chacha20-poly1305`, `xchacha20-poly1305`) costs up to a
+  third less CPU in bulk. A write sealed one record of at most 8,158 bytes
+  and sent it alone, and a read handed over one record; a write now seals
+  up to four records, 32 KiB, for one send, and a read opens every record
+  that has arrived, up to 64 KiB, in the caller's buffer, so the plaintext
+  needs no buffer of its own. The records on the wire are unchanged, and a
+  write of 1 KiB still leaves as one record at once. Measured on macOS
+  against Xray-core v26.11.9 by the instructions the CLI retires, against
+  the same binary under another name (-2.9 to +3.9%), medians of five runs
+  of 256 MiB: with `aes-128-gcm` 34% fewer per GiB downloading, 30% fewer
+  both ways at once and downloading on 8 flows, 17% fewer uploading and 21%
+  fewer uploading on 8 flows, with 63 to 83% fewer system calls; with
+  `chacha20-poly1305` 14% fewer downloading and 9% fewer uploading. A 1 KiB
+  request answered with 1 KiB costs what it cost (+0.3%). It costs memory
+  while data moves: a batch's 32 KiB is held from the write to the flush
+  that sends it, then waits on its thread for the next batch, so a process
+  keeps one per thread that has sent one, and a read now fills up to 64 KiB
+  of the relay's buffer. In `phys_footprint`, 8 flows peaked 0.2 to 0.4 MiB
+  higher uploading or downloading, and 15 seconds after an 8-flow upload,
+  with the connections open, the process held 0.2 to 0.3 MiB more; one flow
+  and downloads came back to within 0.1 MiB. An idle connection holds no
+  batch. Shadowsocks 2022, UDP and other protocols are unchanged.
 - A download over TLS or REALITY costs a sixth less CPU. A read of a TLS
   session returned the plaintext of one record (at most 16 KiB) whatever
   room the relay had, so the relay sent each record on by itself; it now also

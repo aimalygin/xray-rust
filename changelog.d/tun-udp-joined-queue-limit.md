@@ -1,1 +1,0 @@
-- Apply the TUN UDP queue byte limit to a joined datagram including its encoded destination.

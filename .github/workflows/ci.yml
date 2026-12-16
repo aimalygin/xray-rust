@@ -297,8 +297,9 @@ jobs:
           python3 -m unittest scripts.tests.test_v06_release_evidence scripts.tests.test_v06_stable_promotion scripts.tests.test_v07_release_evidence scripts.tests.test_v07_stable_promotion scripts.tests.test_v08_release_evidence scripts.tests.test_v09_release_evidence scripts.tests.test_v010_release_evidence scripts.tests.test_v011_release_evidence scripts.tests.test_v012_release_evidence
           python3 -m unittest scripts.tests.test_v07_protocol_parity scripts.tests.test_v07_performance_processes scripts.tests.test_v08_protocol_comparison scripts.tests.test_v08_android_fixture scripts.tests.test_migration_benchmarks scripts.tests.test_migration_campaign scripts.tests.test_build_isolated_release scripts.tests.test_v010_performance scripts.tests.test_v011_performance
           python3 -m unittest scripts.tests.test_candidate_ci scripts.tests.test_release_records scripts.tests.test_changelog scripts.tests.test_perf_gate scripts.tests.test_perf_gate_memory scripts.tests.test_run_perf_gate
+          python3 -m unittest scripts.tests.test_report_code_size
           python3 scripts/changelog.py check
-          python3 -m unittest scripts.tests.test_v09_device_fixtures scripts.tests.test_v010_device_fixtures scripts.tests.test_v011_device_fixtures
+          python3 -m unittest scripts.tests.test_v09_device_fixtures scripts.tests.test_v010_device_fixtures scripts.tests.test_v011_device_fixtures scripts.tests.test_v012_tun_trials
           python3 scripts/publish-migration-benchmarks.py verify --report docs/benchmarks/results/2026-10-27-v26.10.21-migration
           python3 scripts/publish-migration-benchmarks.py verify --report docs/benchmarks/results/2026-10-30-perf-branch
           python3 scripts/tests/set-xray-ss2022-udp-pmtu.test.py
@@ -764,7 +765,27 @@ jobs:
             --component rust-src
 
       - name: Build Apple XCFramework
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/apple-cargo
         run: bash scripts/build-apple-xcframework.sh
+
+      - name: Report release CLI code size by module
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/apple-cargo
+          MACOSX_DEPLOYMENT_TARGET: "11.0"
+        run: |
+          cargo rustc --locked --release -p xray-cli --bin xray-rust --target aarch64-apple-darwin \
+            -- -C link-arg=-Wl,-map,"$RUNNER_TEMP/cli.map"
+          python3 scripts/report-code-size.py collect "$RUNNER_TEMP/cli.map" \
+            --revision "$GITHUB_SHA" --output "$RUNNER_TEMP/cli-code-size.json" >>"$GITHUB_STEP_SUMMARY"
+
+      - name: Archive CLI code size
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cli-code-size-${{ github.sha }}
+          path: ${{ runner.temp }}/cli-code-size.json
+          if-no-files-found: error
+          retention-days: 90
 
       # Ahead of the Swift tests: the regional-routing test builds a real core
       # over rules carrying geosite/geoip matchers, so it needs the .dat files
