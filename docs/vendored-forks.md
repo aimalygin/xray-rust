@@ -12,25 +12,27 @@ a crates.io package itself. All seven are, and the root manifest has no
 
 | Directory | Package | Version | Upstream release | On crates.io |
 | --- | --- | --- | --- | --- |
-| `vendor/h2` | `xray-h2` | 0.4.2001 | h2 0.4.20 | 0.4.2000 on 2026-11-23, from `06ad5e23`; 0.4.2001 waits for its upload |
+| `vendor/h2` | `xray-h2` | 0.4.2001 | h2 0.4.20 | 0.4.2000 on 2026-11-23, from `06ad5e23`; 0.4.2001 on 2026-12-16, from `72c1f857` |
 | `vendor/h3` | `xray-h3` | 0.0.800 | h3 0.0.8 | 2026-11-23, from `06ad5e23` |
 | `vendor/h3-quinn` | `xray-h3-quinn` | 0.0.1000 | h3-quinn 0.0.10 | 2026-11-23, from `06ad5e23` |
 | `vendor/quinn-proto` | `xray-quinn-proto` | 0.11.1900 | quinn-proto 0.11.19 | 2026-11-23, from `06ad5e23` |
 | `vendor/quinn` | `xray-quinn` | 0.11.1200 | quinn 0.11.12 | 2026-11-23, from `06ad5e23` |
-| `vendor/smoltcp` | `xray-smoltcp` | 0.14.3 | smoltcp 0.14.0 | 0.14.0 on 2026-11-23, from `06ad5e23`; 0.14.1 on 2026-11-25, from `36f6ebcd`; 0.14.2 on 2026-12-04, from `2ba55ef2` |
-| `vendor/gotatun` | `xray-gotatun` | 0.9.101 | GotaTun 0.9.1, commit `dab390cd` | 0.9.100 on 2026-11-23, from `06ad5e23`; 0.9.101 waits for its upload |
+| `vendor/smoltcp` | `xray-smoltcp` | 0.14.3 | smoltcp 0.14.0 | 0.14.0 on 2026-11-23, from `06ad5e23`; 0.14.1 on 2026-11-25, from `36f6ebcd`; 0.14.2 on 2026-12-04, from `2ba55ef2`; 0.14.3 on 2026-12-16, from `72c1f857` |
+| `vendor/gotatun` | `xray-gotatun` | 0.9.101 | GotaTun 0.9.1, commit `dab390cd` | 0.9.100 on 2026-11-23, from `06ad5e23`; 0.9.101 on 2026-12-16, from `72c1f857` |
 
 The last column is the day of the upload and the commit of this repository it
 was made from: `06ad5e23e60da92c7c5e1b12a40baa71de5a05fa` for the first release
 of all seven, `36f6ebcd493e0297155f3f1b5fca76ff80792b52` for `xray-smoltcp`
 0.14.1 and `2ba55ef232aae02aa104a7c927f90ac65135986c` for `xray-smoltcp`
-0.14.2. Each archive records its commit in `.cargo_vcs_info.json`.
+0.14.2. The three uploads on 2026-12-16 came from
+`72c1f8577b327b1629cbb3cf2c8b4b35a2da61c2`. Each archive records its
+commit in `.cargo_vcs_info.json`.
 
-`xray-h2` 0.4.2001, not uploaded yet, differs from 0.4.2000 in one added
+`xray-h2` 0.4.2001 differs from 0.4.2000 in one added
 method, `FlowControl::grant_capacity`, which raises one stream's receive
 window (`vendor/h2/XRAY-PATCH.md`).
 
-`xray-gotatun` 0.9.101, not uploaded yet, differs from 0.9.100 in two patches:
+`xray-gotatun` 0.9.101 differs from 0.9.100 in two patches. These are
 upstream's fix for RUSTSEC-2026-0663 (Windows only) and the TAI64N base of
 handshake timestamps, wireguard-go's 2^62 + 10 in place of boringtun's
 2^62 + 37 (`tools/wireguard-adapter-prototype/patches/README.md`). The SHA-256
