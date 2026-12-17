@@ -24,6 +24,41 @@ ARCHIVE_ALLOWLIST = "Nine verified file digests in the v0.7 automated evidence i
 
 
 class EvidenceAllowlists(unittest.TestCase):
+    def test_v0120_evidence_exceptions_are_narrow(self):
+        base = "docs/device-results/2026-12-17-v0120-candidate/"
+        feature = base + "performance-features/build-manifest.json"
+        collector = base + "tools/campaign/shared/udp_cancel_v09.py"
+        inventory = json.loads((ROOT / base / "inventory.json").read_text())
+        hashes = {base + f["path"]: f["publishedSHA256"] for f in inventory["files"]}
+        reviewed = {}
+        for path in (feature, collector):
+            data = (ROOT / path).read_bytes()
+            self.assertEqual(hashlib.sha256(data).hexdigest(), hashes[path])
+            reviewed[path] = data.decode()
+        self.assertEqual(self.scan(reviewed), set())
+
+        other = "e79a0029cc782ff8166c708f8c911ef39de33563b71a30df2cd2ff1d63d799ab"
+        digests = json.loads(reviewed[feature])["binarySha256"]
+        for field, rule in [("keys", "generic-api-key"), ("xray-core", "jfrog-identity-token"),
+                            ("xray-rust", "jfrog-identity-token")]:
+            with self.subTest(field=field):
+                changed = reviewed[feature].replace(digests[field], other)
+                self.assertIn((feature, rule), self.scan({feature: changed}))
+                self.assertIn(("other/" + feature, rule), self.scan({"other/" + feature: reviewed[feature]}))
+        changed = reviewed[collector].replace("shadowsocks-aead-aes-256-gcm", "ABcdeF01234" + "GHijk56789lMno")
+        self.assertIn((collector, "generic-api-key"), self.scan({collector: changed}))
+        self.assertIn(("other/" + collector, "generic-api-key"), self.scan({"other/" + collector: reviewed[collector]}))
+        commands = "docs/benchmarks/results/2026-12-17-v26.11.9-three-engine/commands.sh"
+        replay = (ROOT / commands).read_text()
+        gate = json.loads((ROOT / base / "perf-gate/perf-gate.json").read_text())
+        checksum = gate["engines"]["xray"]["sha256"]
+        self.assertIn("xray_core_sha256=" + checksum, replay.splitlines())
+        self.assertEqual(self.scan({commands: replay}), set())
+        self.assertIn((commands, "jfrog-identity-token"), self.scan({commands: replay.replace(checksum, other)}))
+        self.assertIn(("other/" + commands, "jfrog-identity-token"), self.scan({"other/" + commands: replay}))
+        for path in [*reviewed, commands]:
+            self.assertIn((path, "generic-api-key"), self.scan({path: json.dumps({"api_key": digests["keys"]})}))
+
     def test_v0110_evidence_exceptions_are_narrow(self):
         base = "docs/device-results/2026-12-01-v0110-candidate/"
         feature = base + "performance-features/build-manifest.json"

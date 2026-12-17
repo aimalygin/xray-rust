@@ -1,0 +1,1058 @@
+[
+  {
+    "event" : "abi",
+    "major" : 1,
+    "minor" : 19,
+    "protocol" : "setup",
+    "time" : "2026-12-17T02:03:51Z"
+  },
+  {
+    "event" : "import",
+    "protocol" : "vless-reality",
+    "result" : "passed",
+    "time" : "2026-12-17T02:03:51Z"
+  },
+  {
+    "cycle" : 1,
+    "event" : "startup-cancelled",
+    "protocol" : "vless-reality",
+    "result" : "passed",
+    "seconds" : 1.0698875833768398,
+    "time" : "2026-12-17T02:03:53Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "vless-reality",
+    "time" : "2026-12-17T02:03:53Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.42572175001259893,
+    "host" : "198.51.100.7",
+    "protocol" : "vless-reality",
+    "result" : "passed",
+    "time" : "2026-12-17T02:03:53Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "vless-reality",
+    "time" : "2026-12-17T02:03:53Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.25491008337121457,
+    "host" : "2001:db8::7",
+    "protocol" : "vless-reality",
+    "result" : "passed",
+    "time" : "2026-12-17T02:03:54Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "v07-probe-7c924029328d.test",
+    "protocol" : "vless-reality",
+    "time" : "2026-12-17T02:03:54Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.23996879160404205,
+    "host" : "v07-probe-7c924029328d.test",
+    "protocol" : "vless-reality",
+    "result" : "passed",
+    "time" : "2026-12-17T02:03:54Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "vless-reality",
+    "time" : "2026-12-17T02:03:54Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp",
+    "exchangeSeconds" : 0.14889358333311975,
+    "host" : "198.51.100.7",
+    "protocol" : "vless-reality",
+    "result" : "passed",
+    "time" : "2026-12-17T02:03:54Z",
+    "transition" : "ipv4-udp"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "vless-reality",
+    "time" : "2026-12-17T02:03:54Z"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp",
+    "exchangeSeconds" : 0.12469658337067813,
+    "host" : "2001:db8::7",
+    "protocol" : "vless-reality",
+    "result" : "passed",
+    "time" : "2026-12-17T02:03:54Z",
+    "transition" : "ipv6-udp"
+  },
+  {
+    "event" : "dns-anchor",
+    "protocol" : "vless-reality",
+    "result" : "passed",
+    "time" : "2026-12-17T02:03:54Z"
+  },
+  {
+    "event" : "network-observer",
+    "events" : [
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "764351.5133900417"
+      },
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "764351.61469075"
+      },
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "764352.0394217917"
+      }
+    ],
+    "protocol" : "vless-reality",
+    "stage" : "after-cancel-restart",
+    "time" : "2026-12-17T02:03:54Z"
+  },
+  {
+    "cycle" : 1,
+    "droppedPackets" : 0,
+    "event" : "sample",
+    "footprint" : 4523656,
+    "inboundPackets" : 211,
+    "outboundPackets" : 188,
+    "protocol" : "vless-reality",
+    "rss" : 34537472,
+    "runtime" : "74aff944-6c88-4676-9e17-6784c1c4504f",
+    "stage" : "after-cancel-restart",
+    "tcp" : 2,
+    "threads" : 10,
+    "time" : "2026-12-17T02:03:54Z",
+    "tunFDReadLoopExits" : 0,
+    "tunFDWriteLoopExits" : 0,
+    "udp" : 2
+  },
+  {
+    "cycle" : 2,
+    "event" : "startup-cancelled",
+    "protocol" : "vless-reality",
+    "result" : "passed",
+    "seconds" : 1.0380443333415315,
+    "time" : "2026-12-17T02:03:56Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "vless-reality",
+    "time" : "2026-12-17T02:03:56Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.48684166674502194,
+    "host" : "198.51.100.7",
+    "protocol" : "vless-reality",
+    "result" : "passed",
+    "time" : "2026-12-17T02:03:57Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "vless-reality",
+    "time" : "2026-12-17T02:03:57Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.16063004161696881,
+    "host" : "2001:db8::7",
+    "protocol" : "vless-reality",
+    "result" : "passed",
+    "time" : "2026-12-17T02:03:57Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "v07-probe-7c924029328d.test",
+    "protocol" : "vless-reality",
+    "time" : "2026-12-17T02:03:57Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.30979195842519403,
+    "host" : "v07-probe-7c924029328d.test",
+    "protocol" : "vless-reality",
+    "result" : "passed",
+    "time" : "2026-12-17T02:03:57Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "vless-reality",
+    "time" : "2026-12-17T02:03:57Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp",
+    "exchangeSeconds" : 0.13947791664395481,
+    "host" : "198.51.100.7",
+    "protocol" : "vless-reality",
+    "result" : "passed",
+    "time" : "2026-12-17T02:03:57Z",
+    "transition" : "ipv4-udp"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "vless-reality",
+    "time" : "2026-12-17T02:03:57Z"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp",
+    "exchangeSeconds" : 0.22053991665598005,
+    "host" : "2001:db8::7",
+    "protocol" : "vless-reality",
+    "result" : "passed",
+    "time" : "2026-12-17T02:03:58Z",
+    "transition" : "ipv6-udp"
+  },
+  {
+    "event" : "dns-anchor",
+    "protocol" : "vless-reality",
+    "result" : "passed",
+    "time" : "2026-12-17T02:03:58Z"
+  },
+  {
+    "event" : "network-observer",
+    "events" : [
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "764354.8619070834"
+      },
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "764356.1263417084"
+      }
+    ],
+    "protocol" : "vless-reality",
+    "stage" : "after-cancel-restart",
+    "time" : "2026-12-17T02:03:58Z"
+  },
+  {
+    "cycle" : 2,
+    "droppedPackets" : 0,
+    "event" : "sample",
+    "footprint" : 4277872,
+    "inboundPackets" : 193,
+    "outboundPackets" : 174,
+    "protocol" : "vless-reality",
+    "rss" : 33832960,
+    "runtime" : "f75c60db-83dd-4e50-b2a5-129126165762",
+    "stage" : "after-cancel-restart",
+    "tcp" : 2,
+    "threads" : 10,
+    "time" : "2026-12-17T02:03:58Z",
+    "tunFDReadLoopExits" : 0,
+    "tunFDWriteLoopExits" : 0,
+    "udp" : 2
+  },
+  {
+    "cycle" : 3,
+    "event" : "startup-cancelled",
+    "protocol" : "vless-reality",
+    "result" : "passed",
+    "seconds" : 1.0679887083824724,
+    "time" : "2026-12-17T02:03:59Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "vless-reality",
+    "time" : "2026-12-17T02:04:00Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.284641083329916,
+    "host" : "198.51.100.7",
+    "protocol" : "vless-reality",
+    "result" : "passed",
+    "time" : "2026-12-17T02:04:00Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "vless-reality",
+    "time" : "2026-12-17T02:04:00Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.26848645834252238,
+    "host" : "2001:db8::7",
+    "protocol" : "vless-reality",
+    "result" : "passed",
+    "time" : "2026-12-17T02:04:00Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "v07-probe-7c924029328d.test",
+    "protocol" : "vless-reality",
+    "time" : "2026-12-17T02:04:00Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.27980558341369033,
+    "host" : "v07-probe-7c924029328d.test",
+    "protocol" : "vless-reality",
+    "result" : "passed",
+    "time" : "2026-12-17T02:04:01Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "vless-reality",
+    "time" : "2026-12-17T02:04:01Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp",
+    "exchangeSeconds" : 0.20281683339271694,
+    "host" : "198.51.100.7",
+    "protocol" : "vless-reality",
+    "result" : "passed",
+    "time" : "2026-12-17T02:04:01Z",
+    "transition" : "ipv4-udp"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "vless-reality",
+    "time" : "2026-12-17T02:04:01Z"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp",
+    "exchangeSeconds" : 0.12972262501716614,
+    "host" : "2001:db8::7",
+    "protocol" : "vless-reality",
+    "result" : "passed",
+    "time" : "2026-12-17T02:04:01Z",
+    "transition" : "ipv6-udp"
+  },
+  {
+    "event" : "dns-anchor",
+    "protocol" : "vless-reality",
+    "result" : "passed",
+    "time" : "2026-12-17T02:04:01Z"
+  },
+  {
+    "event" : "network-observer",
+    "events" : [
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "764358.363487625"
+      },
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "764358.4548972084"
+      },
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "764358.75574325"
+      }
+    ],
+    "protocol" : "vless-reality",
+    "stage" : "after-cancel-restart",
+    "time" : "2026-12-17T02:04:01Z"
+  },
+  {
+    "cycle" : 3,
+    "droppedPackets" : 0,
+    "event" : "sample",
+    "footprint" : 4441712,
+    "inboundPackets" : 210,
+    "outboundPackets" : 188,
+    "protocol" : "vless-reality",
+    "rss" : 34324480,
+    "runtime" : "a0f01360-f71a-40c1-b4e0-920c439a1d16",
+    "stage" : "after-cancel-restart",
+    "tcp" : 2,
+    "threads" : 11,
+    "time" : "2026-12-17T02:04:01Z",
+    "tunFDReadLoopExits" : 0,
+    "tunFDWriteLoopExits" : 0,
+    "udp" : 2
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "vless-reality",
+    "time" : "2026-12-17T02:04:02Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.33583262504544109,
+    "host" : "198.51.100.7",
+    "protocol" : "vless-reality",
+    "result" : "passed",
+    "time" : "2026-12-17T02:04:02Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "vless-reality",
+    "time" : "2026-12-17T02:04:02Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.17499758338090032,
+    "host" : "2001:db8::7",
+    "protocol" : "vless-reality",
+    "result" : "passed",
+    "time" : "2026-12-17T02:04:02Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "v07-probe-7c924029328d.test",
+    "protocol" : "vless-reality",
+    "time" : "2026-12-17T02:04:03Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.28634733334183693,
+    "host" : "v07-probe-7c924029328d.test",
+    "protocol" : "vless-reality",
+    "result" : "passed",
+    "time" : "2026-12-17T02:04:03Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "vless-reality",
+    "time" : "2026-12-17T02:04:03Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp",
+    "exchangeSeconds" : 0.13507866661529988,
+    "host" : "198.51.100.7",
+    "protocol" : "vless-reality",
+    "result" : "passed",
+    "time" : "2026-12-17T02:04:03Z",
+    "transition" : "ipv4-udp"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "vless-reality",
+    "time" : "2026-12-17T02:04:03Z"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp",
+    "exchangeSeconds" : 0.12906208331696689,
+    "host" : "2001:db8::7",
+    "protocol" : "vless-reality",
+    "result" : "passed",
+    "time" : "2026-12-17T02:04:03Z",
+    "transition" : "ipv6-udp"
+  },
+  {
+    "event" : "dns-anchor",
+    "protocol" : "vless-reality",
+    "result" : "passed",
+    "time" : "2026-12-17T02:04:03Z"
+  },
+  {
+    "event" : "network-observer",
+    "events" : [
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "764360.5755500417"
+      }
+    ],
+    "protocol" : "vless-reality",
+    "stage" : "rapid-restart",
+    "time" : "2026-12-17T02:04:03Z"
+  },
+  {
+    "cycle" : 1,
+    "droppedPackets" : 0,
+    "event" : "sample",
+    "footprint" : 4327048,
+    "inboundPackets" : 189,
+    "outboundPackets" : 174,
+    "protocol" : "vless-reality",
+    "rss" : 33947648,
+    "runtime" : "e8b95154-a966-4763-ab98-ec1dc6de50d8",
+    "stage" : "rapid-restart",
+    "tcp" : 2,
+    "threads" : 10,
+    "time" : "2026-12-17T02:04:03Z",
+    "tunFDReadLoopExits" : 0,
+    "tunFDWriteLoopExits" : 0,
+    "udp" : 2
+  },
+  {
+    "cycle" : 1,
+    "event" : "rapid-restart",
+    "protocol" : "vless-reality",
+    "result" : "passed",
+    "seconds" : 2.0917339166626334,
+    "time" : "2026-12-17T02:04:04Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "vless-reality",
+    "time" : "2026-12-17T02:04:04Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.26716154161840677,
+    "host" : "198.51.100.7",
+    "protocol" : "vless-reality",
+    "result" : "passed",
+    "time" : "2026-12-17T02:04:04Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "vless-reality",
+    "time" : "2026-12-17T02:04:04Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.22236295836046338,
+    "host" : "2001:db8::7",
+    "protocol" : "vless-reality",
+    "result" : "passed",
+    "time" : "2026-12-17T02:04:05Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "v07-probe-7c924029328d.test",
+    "protocol" : "vless-reality",
+    "time" : "2026-12-17T02:04:05Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.24520362494513392,
+    "host" : "v07-probe-7c924029328d.test",
+    "protocol" : "vless-reality",
+    "result" : "passed",
+    "time" : "2026-12-17T02:04:05Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "vless-reality",
+    "time" : "2026-12-17T02:04:05Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp",
+    "exchangeSeconds" : 0.16980016662273556,
+    "host" : "198.51.100.7",
+    "protocol" : "vless-reality",
+    "result" : "passed",
+    "time" : "2026-12-17T02:04:05Z",
+    "transition" : "ipv4-udp"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "vless-reality",
+    "time" : "2026-12-17T02:04:05Z"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp",
+    "exchangeSeconds" : 0.1571680000051856,
+    "host" : "2001:db8::7",
+    "protocol" : "vless-reality",
+    "result" : "passed",
+    "time" : "2026-12-17T02:04:05Z",
+    "transition" : "ipv6-udp"
+  },
+  {
+    "event" : "dns-anchor",
+    "protocol" : "vless-reality",
+    "result" : "passed",
+    "time" : "2026-12-17T02:04:05Z"
+  },
+  {
+    "event" : "network-observer",
+    "events" : [
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "764362.6785445"
+      },
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "764363.6662627917"
+      },
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "764363.7892600833"
+      }
+    ],
+    "protocol" : "vless-reality",
+    "stage" : "rapid-restart",
+    "time" : "2026-12-17T02:04:05Z"
+  },
+  {
+    "cycle" : 2,
+    "droppedPackets" : 0,
+    "event" : "sample",
+    "footprint" : 4490888,
+    "inboundPackets" : 215,
+    "outboundPackets" : 197,
+    "protocol" : "vless-reality",
+    "rss" : 34504704,
+    "runtime" : "e397bb3a-dcc4-404a-91bb-cd2c45a135bd",
+    "stage" : "rapid-restart",
+    "tcp" : 2,
+    "threads" : 11,
+    "time" : "2026-12-17T02:04:05Z",
+    "tunFDReadLoopExits" : 0,
+    "tunFDWriteLoopExits" : 0,
+    "udp" : 2
+  },
+  {
+    "cycle" : 2,
+    "event" : "rapid-restart",
+    "protocol" : "vless-reality",
+    "result" : "passed",
+    "seconds" : 2.0614675832912326,
+    "time" : "2026-12-17T02:04:06Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "vless-reality",
+    "time" : "2026-12-17T02:04:06Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 1.2318181665614247,
+    "host" : "198.51.100.7",
+    "protocol" : "vless-reality",
+    "result" : "passed",
+    "time" : "2026-12-17T02:04:07Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "vless-reality",
+    "time" : "2026-12-17T02:04:07Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.27627925004344434,
+    "host" : "2001:db8::7",
+    "protocol" : "vless-reality",
+    "result" : "passed",
+    "time" : "2026-12-17T02:04:08Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "v07-probe-7c924029328d.test",
+    "protocol" : "vless-reality",
+    "time" : "2026-12-17T02:04:08Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.26913625001907349,
+    "host" : "v07-probe-7c924029328d.test",
+    "protocol" : "vless-reality",
+    "result" : "passed",
+    "time" : "2026-12-17T02:04:08Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "vless-reality",
+    "time" : "2026-12-17T02:04:08Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp",
+    "exchangeSeconds" : 0.15678004175424576,
+    "host" : "198.51.100.7",
+    "protocol" : "vless-reality",
+    "result" : "passed",
+    "time" : "2026-12-17T02:04:08Z",
+    "transition" : "ipv4-udp"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "vless-reality",
+    "time" : "2026-12-17T02:04:08Z"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp",
+    "exchangeSeconds" : 0.17372645833529532,
+    "host" : "2001:db8::7",
+    "protocol" : "vless-reality",
+    "result" : "passed",
+    "time" : "2026-12-17T02:04:08Z",
+    "transition" : "ipv6-udp"
+  },
+  {
+    "event" : "dns-anchor",
+    "protocol" : "vless-reality",
+    "result" : "passed",
+    "time" : "2026-12-17T02:04:08Z"
+  },
+  {
+    "event" : "network-observer",
+    "events" : [
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "764364.78864625"
+      },
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "764364.9749534584"
+      }
+    ],
+    "protocol" : "vless-reality",
+    "stage" : "rapid-restart",
+    "time" : "2026-12-17T02:04:09Z"
+  },
+  {
+    "cycle" : 3,
+    "droppedPackets" : 0,
+    "event" : "sample",
+    "footprint" : 4540016,
+    "inboundPackets" : 200,
+    "outboundPackets" : 179,
+    "protocol" : "vless-reality",
+    "rss" : 34160640,
+    "runtime" : "f51b6ef6-aa4f-45ea-b469-8b00b5ac81b7",
+    "stage" : "rapid-restart",
+    "tcp" : 2,
+    "threads" : 10,
+    "time" : "2026-12-17T02:04:09Z",
+    "tunFDReadLoopExits" : 0,
+    "tunFDWriteLoopExits" : 0,
+    "udp" : 2
+  },
+  {
+    "cycle" : 3,
+    "event" : "rapid-restart",
+    "protocol" : "vless-reality",
+    "result" : "passed",
+    "seconds" : 3.1117138332920149,
+    "time" : "2026-12-17T02:04:09Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "vless-reality",
+    "time" : "2026-12-17T02:04:09Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.31811887503135949,
+    "host" : "198.51.100.7",
+    "protocol" : "vless-reality",
+    "result" : "passed",
+    "time" : "2026-12-17T02:04:10Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "vless-reality",
+    "time" : "2026-12-17T02:04:10Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.15757091669365764,
+    "host" : "2001:db8::7",
+    "protocol" : "vless-reality",
+    "result" : "passed",
+    "time" : "2026-12-17T02:04:10Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "v07-probe-7c924029328d.test",
+    "protocol" : "vless-reality",
+    "time" : "2026-12-17T02:04:10Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.26436083333101124,
+    "host" : "v07-probe-7c924029328d.test",
+    "protocol" : "vless-reality",
+    "result" : "passed",
+    "time" : "2026-12-17T02:04:10Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "vless-reality",
+    "time" : "2026-12-17T02:04:10Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp",
+    "exchangeSeconds" : 0.13893554173409939,
+    "host" : "198.51.100.7",
+    "protocol" : "vless-reality",
+    "result" : "passed",
+    "time" : "2026-12-17T02:04:10Z",
+    "transition" : "ipv4-udp"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "vless-reality",
+    "time" : "2026-12-17T02:04:10Z"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp",
+    "exchangeSeconds" : 0.13021608325652778,
+    "host" : "2001:db8::7",
+    "protocol" : "vless-reality",
+    "result" : "passed",
+    "time" : "2026-12-17T02:04:11Z",
+    "transition" : "ipv6-udp"
+  },
+  {
+    "event" : "dns-anchor",
+    "protocol" : "vless-reality",
+    "result" : "passed",
+    "time" : "2026-12-17T02:04:11Z"
+  },
+  {
+    "event" : "network-observer",
+    "events" : [
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "764367.9731705834"
+      },
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "764368.6643525"
+      }
+    ],
+    "protocol" : "vless-reality",
+    "stage" : "rapid-restart",
+    "time" : "2026-12-17T02:04:11Z"
+  },
+  {
+    "cycle" : 4,
+    "droppedPackets" : 0,
+    "event" : "sample",
+    "footprint" : 4327048,
+    "inboundPackets" : 192,
+    "outboundPackets" : 174,
+    "protocol" : "vless-reality",
+    "rss" : 33947648,
+    "runtime" : "a5092b67-c1fe-4afb-b77c-996865b69f0a",
+    "stage" : "rapid-restart",
+    "tcp" : 2,
+    "threads" : 11,
+    "time" : "2026-12-17T02:04:11Z",
+    "tunFDReadLoopExits" : 0,
+    "tunFDWriteLoopExits" : 0,
+    "udp" : 2
+  },
+  {
+    "cycle" : 4,
+    "event" : "rapid-restart",
+    "protocol" : "vless-reality",
+    "result" : "passed",
+    "seconds" : 2.0201032500481233,
+    "time" : "2026-12-17T02:04:11Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "vless-reality",
+    "time" : "2026-12-17T02:04:11Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.30930770840495825,
+    "host" : "198.51.100.7",
+    "protocol" : "vless-reality",
+    "result" : "passed",
+    "time" : "2026-12-17T02:04:12Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "vless-reality",
+    "time" : "2026-12-17T02:04:12Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.20791016658768058,
+    "host" : "2001:db8::7",
+    "protocol" : "vless-reality",
+    "result" : "passed",
+    "time" : "2026-12-17T02:04:12Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "v07-probe-7c924029328d.test",
+    "protocol" : "vless-reality",
+    "time" : "2026-12-17T02:04:12Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.25617549999151379,
+    "host" : "v07-probe-7c924029328d.test",
+    "protocol" : "vless-reality",
+    "result" : "passed",
+    "time" : "2026-12-17T02:04:12Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "vless-reality",
+    "time" : "2026-12-17T02:04:12Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp",
+    "exchangeSeconds" : 0.14244087506085634,
+    "host" : "198.51.100.7",
+    "protocol" : "vless-reality",
+    "result" : "passed",
+    "time" : "2026-12-17T02:04:12Z",
+    "transition" : "ipv4-udp"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "vless-reality",
+    "time" : "2026-12-17T02:04:12Z"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp",
+    "exchangeSeconds" : 0.12662487500347197,
+    "host" : "2001:db8::7",
+    "protocol" : "vless-reality",
+    "result" : "passed",
+    "time" : "2026-12-17T02:04:13Z",
+    "transition" : "ipv6-udp"
+  },
+  {
+    "event" : "dns-anchor",
+    "protocol" : "vless-reality",
+    "result" : "passed",
+    "time" : "2026-12-17T02:04:13Z"
+  },
+  {
+    "event" : "network-observer",
+    "events" : [
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "764370.0266454167"
+      }
+    ],
+    "protocol" : "vless-reality",
+    "stage" : "rapid-restart",
+    "time" : "2026-12-17T02:04:13Z"
+  },
+  {
+    "cycle" : 5,
+    "droppedPackets" : 0,
+    "event" : "sample",
+    "footprint" : 4212360,
+    "inboundPackets" : 195,
+    "outboundPackets" : 174,
+    "protocol" : "vless-reality",
+    "rss" : 33898496,
+    "runtime" : "7be71b01-ecee-4959-bb45-dc04862962d1",
+    "stage" : "rapid-restart",
+    "tcp" : 2,
+    "threads" : 11,
+    "time" : "2026-12-17T02:04:13Z",
+    "tunFDReadLoopExits" : 0,
+    "tunFDWriteLoopExits" : 0,
+    "udp" : 2
+  },
+  {
+    "cycle" : 5,
+    "event" : "rapid-restart",
+    "protocol" : "vless-reality",
+    "result" : "passed",
+    "seconds" : 2.0468804166885093,
+    "time" : "2026-12-17T02:04:13Z"
+  },
+  {
+    "event" : "complete",
+    "protocol" : "vless-reality",
+    "result" : "passed",
+    "time" : "2026-12-17T02:04:13Z"
+  }
+]

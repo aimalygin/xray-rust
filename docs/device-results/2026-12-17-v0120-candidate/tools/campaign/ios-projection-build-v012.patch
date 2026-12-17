@@ -1,0 +1,77 @@
+--- a/platform/apple/Sources/XrayAppleClient/Debug/XrayProtocolDeviceProbe.swift
++++ b/platform/apple/Sources/XrayAppleClient/Debug/XrayProtocolDeviceProbe.swift
+@@ -162,7 +162,7 @@
+                     providerBundleIdentifier: XrayClientProfile.defaultProviderBundleIdentifier(
+                         hostBundleIdentifier: Bundle.main.bundleIdentifier),
+                     serverAddress: item.serverAddress, configJSON: item.configJSON,
+-                    debugLoggingEnabled: false, useTunFileDescriptor: true, tunRuntimeProfile: .mobile)
++                    debugLoggingEnabled: false, useTunFileDescriptor: ProcessInfo.processInfo.environment["XRAY_PROJECTION_PACKET_PUMP"] != "1", tunRuntimeProfile: .mobile)
+                 if let trial = ProcessInfo.processInfo.environment["XRAY_V012_TRIAL"] {
+                     try await tunTrial(fixture, profile: profile, trial: trial, update: update)
+                     try await cleanup()
+@@ -783,6 +783,14 @@
+     }
+
+     private func sample(cycle: Int, stage: String) async throws {
++        if ProcessInfo.processInfo.environment["XRAY_ADAPTER_PROJECTION_DEVICE_CHECK"] == "1" {
++            guard let counts = try await controller.protocolProbeCPU(),
++                  let tcp = counts["admissionTCP"], let udp = counts["admissionUDP"], tcp > 0, udp > 0,
++                  counts["invalidTuples"] == 0 else { throw Failure.configuration }
++            emit(["event": "host-adapter-projection", "result": "passed", "tcpCallbacks": tcp,
++                  "udpCallbacks": udp, "stage": stage,
++                  "backend": ProcessInfo.processInfo.environment["XRAY_PROJECTION_PACKET_PUMP"] == "1" ? "packet-pump" : "file-descriptor"])
++        }
+         if let events = try await controller.protocolProbeNetworkEvents() {
+             emit(["event": "network-observer", "stage": stage, "events": events])
+         }
+--- a/platform/apple/XrayClient/Tunnel/PacketTunnelProvider.swift
++++ b/platform/apple/XrayClient/Tunnel/PacketTunnelProvider.swift
+@@ -8,6 +8,12 @@
+ @available(iOSApplicationExtension 15.0, tvOSApplicationExtension 17.0, *)
+ final class PacketTunnelProvider: XrayPacketTunnelProvider {
+ #if DEBUG
++    private let projection = ProjectionCounters()
++    override func tunAdmissionOptions() throws -> XrayTunAdmissionOptions? {
++        let counters = projection
++        return try XrayTunAdmissionOptions { flow in counters.record(flow); return true }
++    }
++
+     private var trialMtu: XrayTunMtu?
+     private var trialWorkers: UInt32?
+
+@@ -56,12 +62,33 @@
+         guard getrusage(RUSAGE_SELF, &usage) == 0 else { completionHandler?(nil); return }
+         let user = Double(usage.ru_utime.tv_sec) + Double(usage.ru_utime.tv_usec) / 1_000_000
+         let system = Double(usage.ru_stime.tv_sec) + Double(usage.ru_stime.tv_usec) / 1_000_000
+-        completionHandler?(try? JSONSerialization.data(withJSONObject: [
++        let values: [String: Double] = [
+             "userSeconds": user, "systemSeconds": system,
+             "uptime": ProcessInfo.processInfo.systemUptime, "pid": Double(getpid()),
+             "peakFootprint": lifetimeFootprintPeak(),
+             "mtu": Double(activeCore?.tunMtu.value ?? 0), "workers": Double(trialWorkers ?? 0)
+-        ]))
++        ]
++        let measurements = values.merging(projection.snapshot()) { existing, _ in existing }
++        completionHandler?(try? JSONSerialization.data(withJSONObject: measurements))
+     }
+ #endif
+ }
++
++#if DEBUG
++private final class ProjectionCounters: @unchecked Sendable {
++    private let lock = NSLock()
++    private var tcp = 0, udp = 0, invalid = 0
++    func record(_ flow: XrayTunFlow) {
++        lock.lock(); defer { lock.unlock() }
++        if flow.protocolNumber == 6 { tcp += 1 }
++        if flow.protocolNumber == 17 { udp += 1 }
++        let length = flow.addressFamily == 4 ? 4 : (flow.addressFamily == 6 ? 16 : 0)
++        if length == 0 || flow.sourceAddress.count != length || flow.destinationAddress.count != length
++            || flow.sourcePort == 0 || flow.destinationPort == 0 { invalid += 1 }
++    }
++    func snapshot() -> [String: Double] {
++        lock.lock(); defer { lock.unlock() }
++        return ["admissionTCP": Double(tcp), "admissionUDP": Double(udp), "invalidTuples": Double(invalid)]
++    }
++}
++#endif

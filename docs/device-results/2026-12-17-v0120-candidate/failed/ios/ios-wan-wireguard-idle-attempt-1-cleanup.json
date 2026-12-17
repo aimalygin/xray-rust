@@ -1,0 +1,15 @@
+[
+  {
+    "code" : 0,
+    "domain" : "XrayProtocolDeviceProbe",
+    "event" : "failure",
+    "protocol" : "setup",
+    "time" : "2026-12-16T22:26:45Z"
+  },
+  {
+    "event" : "complete",
+    "protocol" : "setup",
+    "result" : "failed",
+    "time" : "2026-12-16T22:26:50Z"
+  }
+]

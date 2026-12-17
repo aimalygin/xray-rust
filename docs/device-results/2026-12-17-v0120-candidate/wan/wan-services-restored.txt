@@ -1,0 +1,9 @@
+android-xicmp attempt-1  TCP and UDP 53053 restored
+ios-xicmp attempt-1  TCP and UDP 53053 restored
+ios-wan-reality attempt-1  TCP and UDP 53053 restored
+ios-wan-hysteria2 attempt-1  TCP and UDP 53053 restored
+ios-wan-xhttp-h3 attempt-1  TCP and UDP 53053 restored
+ios-wan-wireguard-idle attempt-1  TCP and UDP 53053 restored
+ios-wan-wireguard-idle attempt-2  TCP and UDP 53053 restored
+ios-wan-wireguard-idle attempt-3  TCP and UDP 53053 restored
+Both test services active. All temporary files checked against the local copies and removed.

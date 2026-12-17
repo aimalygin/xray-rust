@@ -1,0 +1,137 @@
+[
+  {
+    "path": "chart-inputs/many-idle-flows-100/sing-box/many-idle-flows/summary.json",
+    "rawSHA256": "7e972f3b45d34937d296d772e855b3d6de11c8e8f3a187c8191b975434426a54",
+    "publishedSHA256": "b84f51210b24356eac59a7fa92c8f63a2ef2bd67956b30b97ec81a2da623c842"
+  },
+  {
+    "path": "chart-inputs/many-idle-flows-100/xray-core/many-idle-flows/summary.json",
+    "rawSHA256": "4510ba2a47012f7c39aedc195e1d924b07ea10ed6b2a406cc8abcaf0ad136375",
+    "publishedSHA256": "ce320744f3c5f89b799805dbb7e7c7148f16ef91897965f8ff7a87f663e0751b"
+  },
+  {
+    "path": "chart-inputs/many-idle-flows-100/xray-rust/many-idle-flows/summary.json",
+    "rawSHA256": "db2fec9b001810626f3f1751648bb2a66ec697ee9646981ce081308ffc6de20c",
+    "publishedSHA256": "628a0fd65b9d3b122bb7ea853cd8080404ebb5c08b1776d27935e5952cc4a46b"
+  },
+  {
+    "path": "chart-inputs/many-idle-flows-1000/sing-box/many-idle-flows/summary.json",
+    "rawSHA256": "953c4dab626ff3d5b4df2afe0cd04d43c6bf8d67da989c4bf3357317613562e8",
+    "publishedSHA256": "7ea4564506f432d77ffd584572fc423d1fe61bb06f7495c1fb62dbac45686430"
+  },
+  {
+    "path": "chart-inputs/many-idle-flows-1000/xray-core/many-idle-flows/summary.json",
+    "rawSHA256": "e95709d01d0fe5f16f12bc8cad04b9092efc9d53c9bbefef97fcd4ecd665d163",
+    "publishedSHA256": "c6c354fce0ec31cc622a769a219e390a476f6b9eae8fb04d114ceac1f569f1ca"
+  },
+  {
+    "path": "chart-inputs/many-idle-flows-1000/xray-rust/many-idle-flows/summary.json",
+    "rawSHA256": "2863def41d7e9709e6568fda9deb7e18f98e2dae0b00453ce95bc54a1fa3cc26",
+    "publishedSHA256": "2c469dd30c7bd4a4e56579fffae4d59fc371b246cae35f780b3da6f466fd830e"
+  },
+  {
+    "path": "chart-inputs/routed-tcp-freedom/xray-core/routed-tcp-freedom/summary.json",
+    "rawSHA256": "d71119ecc20bbfa02413cab9a19c5538e17d2998a5f1002c59811195305be386",
+    "publishedSHA256": "438a5b03435ce6098590e78d9181000f1ac2c1644c0a7bc699b2c285cfb7eda9"
+  },
+  {
+    "path": "chart-inputs/routed-tcp-freedom/xray-rust/routed-tcp-freedom/summary.json",
+    "rawSHA256": "dff09709d1697aef36ad705d63d6af88314d99136383d55a6163edc7d2a1fb28",
+    "publishedSHA256": "e4bb6de51352a1638ddc9739fda7ee94a8f64558cf9d8a4b936e479b333399b3"
+  },
+  {
+    "path": "chart-inputs/idle/sing-box/idle/summary.json",
+    "rawSHA256": "147ecaf3691f0a4b3f0a07fb8494391e356abba7f62e7f354485c70e87ac550d",
+    "publishedSHA256": "af9b6637ed083b98375f7464547930fed03a060a654446b805dd713b580d2f89"
+  },
+  {
+    "path": "chart-inputs/idle/xray-core/idle/summary.json",
+    "rawSHA256": "8a662a28d06b8158e07e8208343400a3397c5ee9ba9ba326fca9a6064909010c",
+    "publishedSHA256": "c426ee9780b68e9f30b1add230f250108b4809869933028927c3032658137328"
+  },
+  {
+    "path": "chart-inputs/idle/xray-rust/idle/summary.json",
+    "rawSHA256": "41d7738203b2559c0d6e79a8f6d817aeb3718eb8236f3210b6aeb9c7ce428896",
+    "publishedSHA256": "7fb11b7acf51fd6ab393bcb96cbbf49756139b97dc068eb9882fa1e9506d92cb"
+  },
+  {
+    "path": "chart-inputs/reality-vision-bulk-throughput/xray-core/reality-vision-bulk-throughput/summary.json",
+    "rawSHA256": "6581ca0ce024b405eff4715906a388ce26512fec8cf10fed9181629a81e5c6a1",
+    "publishedSHA256": "39f6df7f8ed94bf329437110a183ce1675d779e0ce0e9e0c9808b476b726ee88"
+  },
+  {
+    "path": "chart-inputs/reality-vision-bulk-throughput/xray-rust/reality-vision-bulk-throughput/summary.json",
+    "rawSHA256": "20c7ce7b78cf8f34e4da44ddc4f291b213511ecf0dce1a2c8158eadf0a2ddcf1",
+    "publishedSHA256": "f0de74d13f1ffd84b8f0273aa4393cdbb85d95e64d623f79748da626864a5704"
+  },
+  {
+    "path": "chart-inputs/reality-vision-xudp/xray-core/reality-vision-xudp/summary.json",
+    "rawSHA256": "b8a09d321b8effc1dfa13e66bef72176f202a5c0961b25b38957d9951d0af804",
+    "publishedSHA256": "3f6dd8386dc7dc5530f7805d1637fbb736db9c052dee46cb5b00d4602bf50288"
+  },
+  {
+    "path": "chart-inputs/reality-vision-xudp/xray-rust/reality-vision-xudp/summary.json",
+    "rawSHA256": "a2c0126cb402ae05c239ba05c4828a58306fe610052b00c3f2b2d72f8790731c",
+    "publishedSHA256": "5116473181068a617eec1e0bb37b032d2501b535e186b3019ce9e6e75d7042d1"
+  },
+  {
+    "path": "chart-inputs/reconnect-burst/sing-box/reconnect-burst/summary.json",
+    "rawSHA256": "87b2d672f361357c882e10904976b69ba28b8178aecd369d6c18c12bd1f31ff8",
+    "publishedSHA256": "1aff83b6171202e15ed8a33a0213599fb2bb89d54f2fd2abb0f2a8a2f57e648c"
+  },
+  {
+    "path": "chart-inputs/reconnect-burst/xray-core/reconnect-burst/summary.json",
+    "rawSHA256": "4ac0ea9c47bd4269cecb8a3a6e4cf09324cfbafeb0d9e4986a346c34582ee218",
+    "publishedSHA256": "8f303c6d2e217f98b401421451bcc898e70f15ff26de7469ffcffaca70f5e609"
+  },
+  {
+    "path": "chart-inputs/reconnect-burst/xray-rust/reconnect-burst/summary.json",
+    "rawSHA256": "4aee13e6b84d1b672091a7faa4f8c0f9c61a6eff01ec36b6082d5c07ceb847a0",
+    "publishedSHA256": "29816409d9055deca0706523b72ae07d0e2a154ab756ca55ec0e086cb782a84b"
+  },
+  {
+    "path": "chart-inputs/tcp-freedom/sing-box/tcp-freedom/summary.json",
+    "rawSHA256": "1d1f0019084078e16a7e1bb3c02b46b39696c7560c09087f1ba041062646eaf5",
+    "publishedSHA256": "ba41b204a7ad1211f98205841529015cc21885971ec5584c87dda5513275ea5c"
+  },
+  {
+    "path": "chart-inputs/tcp-freedom/xray-core/tcp-freedom/summary.json",
+    "rawSHA256": "60a6be52c672f617c5b4588b9609567cf868fcfabbc015d551eede5d7c915115",
+    "publishedSHA256": "f2d039aaf3ea115f74d9e079d1b32e566921f8787e70ef0cd628ffbbd4bedcb1"
+  },
+  {
+    "path": "chart-inputs/tcp-freedom/xray-rust/tcp-freedom/summary.json",
+    "rawSHA256": "f35125e05f53f02f4125e7c49d6f48671fcdebaa9f783086e96a0349446c451c",
+    "publishedSHA256": "0b2e2edda25696fad5c817f85e771c015f87d91c89f502fdc2d8191ca827343b"
+  },
+  {
+    "path": "chart-inputs/tcp-bulk-throughput/sing-box/tcp-bulk-throughput/summary.json",
+    "rawSHA256": "df6ab23863c3fb33d90520cce508424c12d8f59f1813c34e308919218a26aa3e",
+    "publishedSHA256": "d3e4cb955cdd9348fa0c8e36d1188f6148d99052e54924e0047305da2daa3722"
+  },
+  {
+    "path": "chart-inputs/tcp-bulk-throughput/xray-core/tcp-bulk-throughput/summary.json",
+    "rawSHA256": "34c62d7fd6e2a5f19c5d471916b42886434195709e6b82880d7cb0153be691dc",
+    "publishedSHA256": "3ab31e55d45704b6fe1fbfb1aa9b25c13493b56e4ce59cb3045d741e26eab1af"
+  },
+  {
+    "path": "chart-inputs/tcp-bulk-throughput/xray-rust/tcp-bulk-throughput/summary.json",
+    "rawSHA256": "db415db46b3042e49dac02b12c72a2e0da81b1aea08cabb5610e4afba77c75df",
+    "publishedSHA256": "009c5eb733c0746d7d640028642465609e55fffbc2f260a8405a234a23c66ec1"
+  },
+  {
+    "path": "chart-inputs/udp-freedom/sing-box/udp-freedom/summary.json",
+    "rawSHA256": "934cf9693e8aff7a10333efacefbb2f0c33d371c68b247437162150bce40b8cd",
+    "publishedSHA256": "ca03e94ea884cc6a492db0de579df5a34db49ee58166317d717bcb838bdf210b"
+  },
+  {
+    "path": "chart-inputs/udp-freedom/xray-core/udp-freedom/summary.json",
+    "rawSHA256": "03ee2cbc890d65ffb3483b979de81968c85df452e54df88dff8a377dd1678b92",
+    "publishedSHA256": "9647afd2f663e36c1b70cb1135bf281048d630910e40358f395aaaf81af7ce11"
+  },
+  {
+    "path": "chart-inputs/udp-freedom/xray-rust/udp-freedom/summary.json",
+    "rawSHA256": "126f6756ff37283bd861165dc196e3db08d1045b98db19fa7d8fa880dbbae549",
+    "publishedSHA256": "c6eadb0c9316038f87692328dbd4df52c2f4cd1dafcedbe125d9e2baa20e6feb"
+  }
+]
