@@ -101,8 +101,8 @@ then the entries below: `python3 scripts/changelog.py unreleased`.
   initiations are refused, and WireGuard's retries every 5 s get through
   after that, so a tunnel restarted on the new version within that window
   waits up to about 33 s for its first handshake (32.7 s measured).
-  The GotaTun fork is still `xray-gotatun` 0.9.101, which waits for its
-  upload to crates.io.
+  The timestamp change ships in
+  [`xray-gotatun` 0.9.101](https://crates.io/crates/xray-gotatun/0.9.101).
 - XHTTP over HTTP/2 copies response data that waits for its reader end to
   end into shared 16 KiB blocks, rather than one allocation per frame. On a
   Mac with the phone profile and 110–256 flows, this takes 2–6 MiB off the
@@ -191,7 +191,7 @@ then the entries below: `python3 scripts/changelog.py unreleased`.
   RUSTSEC-2026-0663 (commit `891e2137`, GotaTun 0.10.0), under which one
   oversized UDP datagram on Windows stopped all inbound WireGuard traffic.
   The changed code is Windows-only and outside this build, which also brings
-  its own UDP transport. 0.9.101 waits for its upload to crates.io.
+  its own UDP transport.
 - The `http` crate is updated to 1.6.0. Its string conversions now refuse a
   header value with a byte above 0x7f, so a gRPC `user_agent`, a MASQUE or
   XDRIVE header, an HTTP outbound header over HTTP/2 or a REALITY crawl

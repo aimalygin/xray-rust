@@ -5,7 +5,7 @@ passed [all 13 applicable CI jobs](https://github.com/aimalygin/xray-rust/action
 The [device report](device-results/2026-12-17-v0120-candidate/README.md)
 and [archive record](releases/v0.12.0-device-evidence.json) identify the
 builds tested. The [release process](release-process.md) defines the
-remaining checks, tags and package publication order.
+checks, tags and package publication order.
 
 ## Scope
 
@@ -134,7 +134,8 @@ Multi on the affected connection or establish that the problem is resolved.
 The measured tree is `c348a499edbc6058271967f00408971d0c04ebda`.
 [SDK #72](https://github.com/aimalygin/xray-rust-mobile/pull/72)
 pins it at `b86a705aba6da0800f80f400c9ae731d87f90349`.
-The core tag must identify that core commit even after this report lands.
+The core tag points to that candidate. The report landed separately in
+[#470](https://github.com/aimalygin/xray-rust/pull/470).
 
 - The two physical phones supplied 11 iOS and 14 Android scenarios.
   Both Android backends passed lock/wake and the WireGuard idle restart.
@@ -155,5 +156,74 @@ The core tag must identify that core commit even after this report lands.
   updates the ten headline workloads and README figures.
 
 See the [changelog](../CHANGELOG.md) for the effects of small reads,
-the initial HTTP/2 receive window and mixed-load latency. The SDK tag
-and KMP pin follow publication of their upstream artifacts.
+the initial HTTP/2 receive window and mixed-load latency.
+
+## Publication
+
+### Core
+
+The annotated tag `v0.12.0` (object `1c5b5f93110bdbaa9fba2994635689ad3b6ef3cd`)
+points to `166e1537fc4fe1bd0e7a54f09a10cb5963c751bc`. The
+[evidence workflow](https://github.com/aimalygin/xray-rust/actions/runs/50081876416)
+verified the archive with SHA-256
+`ebf7bb9990d820666eac4825f7afe614f0a9d2927ed621ce3b298dea05d76205`.
+[Tag CI](https://github.com/aimalygin/xray-rust/actions/runs/50094686563)
+passed all four checks. The [immutable release](https://github.com/aimalygin/xray-rust/releases/tag/v0.12.0)
+went live on 2026-12-17 at 16:01 UTC. All seven files were downloaded and
+checked before publication.
+
+Each fork passed a dry run. The SHA-256 values below identify the published
+crate archives.
+
+| Crate | SHA-256 |
+| --- | --- |
+| [xray-h2 0.4.2001](https://crates.io/crates/xray-h2/0.4.2001) | `2cc357aa3dcb38c286612da36b7e603bedf0d2137d72ad176ea97919c233abbe` |
+| [xray-gotatun 0.9.101](https://crates.io/crates/xray-gotatun/0.9.101) | `553151982b43c77a51ca6a104d39d896e5321e1a33dc016c13d076cc114d589f` |
+| [xray-smoltcp 0.14.3](https://crates.io/crates/xray-smoltcp/0.14.3) | `1397921170c221b37e7a4b170856c46b3f71871a80ef994267aed9b30859716e` |
+
+### Mobile SDK
+
+[SDK #73](https://github.com/aimalygin/xray-rust-mobile/pull/73) switched the
+measured core pin to its annotated tag. [Prepare release](https://github.com/aimalygin/xray-rust-mobile/actions/runs/50119637100)
+built the Apple archive from `a5a66e6e192b409974e676f36a8beebb88931a67`.
+[SDK #74](https://github.com/aimalygin/xray-rust-mobile/pull/74) changed only
+`Package.swift` and `release/artifacts.env`. The annotated tag `v0.12.0`
+(object `5c904a149cef0358107cd56d17d3a2fcc6ddbef4`) points to
+`be69443df7df172488b3d7b5398600cf7d97e2fa`.
+
+All ten jobs in [the release workflow](https://github.com/aimalygin/xray-rust-mobile/actions/runs/50141588364)
+passed. The [GitHub release](https://github.com/aimalygin/xray-rust-mobile/releases/tag/v0.12.0)
+went live on 2026-12-17 at 20:33 UTC. The workflow also published to GitHub
+Packages and [Maven Central](https://central.sonatype.com/artifact/io.github.aimalygin/xray-rust-mobile/0.12.0).
+All five files downloaded from Central matched the Maven bundle.
+
+| Artifact | SHA-256 |
+| --- | --- |
+| XrayRust.xcframework.zip | `6204a359fe5be3e602e350acf8aa35c12f43e089dbadcec7edb2678f0abaa8df` |
+| xray-rust-mobile-0.12.0.aar | `cfa4204951dc9c132a9a36acd657340fba95b07e7eacc84f5980b6727e9d11e5` |
+
+Two clean applications verified the published packages.
+
+- SwiftPM resolved exactly 0.12.0 at the tagged commit. A release build on
+  macOS loaded the XCFramework, reported ABI 1.19 and referenced all five
+  new TUN counters.
+- With a fresh cache and strict dependency verification enabled, Gradle
+  resolved `io.github.aimalygin:xray-rust-mobile:0.12.0` from Central. The
+  minified APK passed checks for the VPN service manifest, JNI callback
+  names and both native libraries for all four Android ABIs.
+
+### Kotlin Multiplatform
+
+[KMP #5](https://github.com/aimalygin/xray-rust-kmp/pull/5) pinned SDK 0.12.0,
+the C header and module map, and the AAR and Apple checksums above.
+[CI on the merge](https://github.com/aimalygin/xray-rust-kmp/actions/runs/50155524746)
+tested the library, verified the dependencies, linked both iOS frameworks
+and built both samples. The device campaign covered the native clients.
+The KMP samples have build coverage only.
+
+The [source release](https://github.com/aimalygin/xray-rust-kmp/releases/tag/v0.12.0)
+went live on 2026-12-17 at 21:21 UTC. The annotated tag `v0.12.0` (object
+`0c2a33e3b586b3efc13c43ad74d4deb34d5b7399`) points to
+`bdfb775ec6d9b77fc5fe08e2cf32f1e35276a7b0`. Use the
+[Gradle composite build](https://github.com/aimalygin/xray-rust-kmp/tree/v0.12.0#use-it-in-your-project)
+to consume the library.
