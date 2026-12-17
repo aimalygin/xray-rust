@@ -1,0 +1,108 @@
+[
+  {
+    "event" : "abi",
+    "major" : 1,
+    "minor" : 19,
+    "protocol" : "setup",
+    "time" : "2026-12-17T02:14:30Z"
+  },
+  {
+    "event" : "import",
+    "protocol" : "ip-on-demand",
+    "result" : "passed",
+    "time" : "2026-12-17T02:14:30Z"
+  },
+  {
+    "cycle" : 1,
+    "event" : "connected",
+    "protocol" : "ip-on-demand",
+    "seconds" : 0.21827900409698486,
+    "time" : "2026-12-17T02:14:30Z"
+  },
+  {
+    "event" : "dns-fakeip-anchor",
+    "protocol" : "ip-on-demand",
+    "result" : "passed",
+    "time" : "2026-12-17T02:14:30Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "ip-on-demand",
+    "time" : "2026-12-17T02:14:30Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 1.367910583387129,
+    "host" : "198.51.100.7",
+    "protocol" : "ip-on-demand",
+    "result" : "passed",
+    "time" : "2026-12-17T02:14:32Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "ip-on-demand",
+    "time" : "2026-12-17T02:14:32Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.10877766669727862,
+    "host" : "2001:db8::7",
+    "protocol" : "ip-on-demand",
+    "result" : "passed",
+    "time" : "2026-12-17T02:14:32Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "v07-probe-2836c7a167e4.test",
+    "protocol" : "ip-on-demand",
+    "time" : "2026-12-17T02:14:32Z"
+  },
+  {
+    "code" : 1,
+    "domain" : "XrayProtocolDeviceProbe.Network",
+    "event" : "failure",
+    "protocol" : "ip-on-demand",
+    "time" : "2026-12-17T02:14:32Z"
+  },
+  {
+    "event" : "network-observer",
+    "events" : [
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "764988.81656575"
+      }
+    ],
+    "protocol" : "ip-on-demand",
+    "stage" : "failure",
+    "time" : "2026-12-17T02:14:32Z"
+  },
+  {
+    "cycle" : 0,
+    "droppedPackets" : 0,
+    "event" : "sample",
+    "footprint" : 3950216,
+    "inboundPackets" : 135,
+    "outboundPackets" : 120,
+    "protocol" : "ip-on-demand",
+    "rss" : 29736960,
+    "runtime" : "c5256e3b-f051-4f15-9ea2-08d7ac2db93b",
+    "stage" : "failure",
+    "tcp" : 2,
+    "threads" : 10,
+    "time" : "2026-12-17T02:14:32Z",
+    "tunFDReadLoopExits" : 0,
+    "tunFDWriteLoopExits" : 0,
+    "udp" : 0
+  },
+  {
+    "event" : "complete",
+    "protocol" : "ip-on-demand",
+    "result" : "failed",
+    "time" : "2026-12-17T02:14:32Z"
+  }
+]

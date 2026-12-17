@@ -1,0 +1,589 @@
+{
+  "run_id": "1797489704511",
+  "provenance": {
+    "harness_profile": "release",
+    "workspace_git": {
+      "revision": "166e1537fc4fe1bd0e7a54f09a10cb5963c751bc",
+      "dirty": false
+    },
+    "engine_source_git": {
+      "revision": "166e1537fc4fe1bd0e7a54f09a10cb5963c751bc",
+      "dirty": false
+    },
+    "harness_binary_path": "<release-dir>/perf/bin/harness",
+    "harness_binary_sha256": "adfd1f4c33023219aabace5848bae216fdc540e5f75043682ed14c15776ee48a",
+    "engine_binary_path": "<release-dir>/perf/bin/cand",
+    "engine_binary_sha256": "0d9857c15c98bd69d360d0b57838be0954db938281e5a8600465720ef4a687a3",
+    "working_directory": "<candidate>",
+    "invocation_args": [
+      "run",
+      "--engine",
+      "xray-rust",
+      "--workload",
+      "reality-vision-bulk-throughput",
+      "--duration-ms",
+      "2000",
+      "--sample-interval-ms",
+      "100",
+      "--run-timeout-ms",
+      "120000",
+      "--connections",
+      "1",
+      "--iterations",
+      "256",
+      "--payload-size",
+      "4194304",
+      "--transport",
+      "both",
+      "--dns-upstream-transport",
+      "classic",
+      "--runs",
+      "5",
+      "--out-dir",
+      "<release-dir>/three-engine/base-reality-bulk",
+      "--xray-rust-bin",
+      "<release-dir>/perf/bin/cand",
+      "--xray-core-bin",
+      "<reference>",
+      "--skip-sing-box",
+      "--no-auto-build"
+    ]
+  },
+  "engine": "xray-rust",
+  "workload": "reality-vision-bulk-throughput",
+  "status": "ok",
+  "runs": 5,
+  "duration_ms": {
+    "min": 1062,
+    "median": 1078,
+    "p95": 1087
+  },
+  "transfer_duration_ms": {
+    "min": 475,
+    "median": 492,
+    "p95": 497
+  },
+  "peak_rss_kib": {
+    "min": 9632,
+    "median": 9696,
+    "p95": 9776
+  },
+  "cpu_millis": {
+    "min": 470,
+    "median": 470,
+    "p95": 490
+  },
+  "cpu_millis_per_gib": {
+    "min": 470,
+    "median": 470,
+    "p95": 490
+  },
+  "throughput_mbps": {
+    "min": 17284,
+    "median": 17460,
+    "p95": 18085
+  },
+  "connections": 1,
+  "iterations": 256,
+  "payload_size": 4194304,
+  "settle_ms": 0,
+  "latency_us": null,
+  "setup_us": null,
+  "bytes_sent": {
+    "min": 0,
+    "median": 0,
+    "p95": 0
+  },
+  "bytes_received": {
+    "min": 1073741824,
+    "median": 1073741824,
+    "p95": 1073741824
+  },
+  "results": [
+    {
+      "run_id": "1797489704511",
+      "run_index": 1,
+      "provenance": {
+        "harness_profile": "release",
+        "workspace_git": {
+          "revision": "166e1537fc4fe1bd0e7a54f09a10cb5963c751bc",
+          "dirty": false
+        },
+        "engine_source_git": {
+          "revision": "166e1537fc4fe1bd0e7a54f09a10cb5963c751bc",
+          "dirty": false
+        },
+        "harness_binary_path": "<release-dir>/perf/bin/harness",
+        "harness_binary_sha256": "adfd1f4c33023219aabace5848bae216fdc540e5f75043682ed14c15776ee48a",
+        "engine_binary_path": "<release-dir>/perf/bin/cand",
+        "engine_binary_sha256": "0d9857c15c98bd69d360d0b57838be0954db938281e5a8600465720ef4a687a3",
+        "working_directory": "<candidate>",
+        "invocation_args": [
+          "run",
+          "--engine",
+          "xray-rust",
+          "--workload",
+          "reality-vision-bulk-throughput",
+          "--duration-ms",
+          "2000",
+          "--sample-interval-ms",
+          "100",
+          "--run-timeout-ms",
+          "120000",
+          "--connections",
+          "1",
+          "--iterations",
+          "256",
+          "--payload-size",
+          "4194304",
+          "--transport",
+          "both",
+          "--dns-upstream-transport",
+          "classic",
+          "--runs",
+          "5",
+          "--out-dir",
+          "<release-dir>/three-engine/base-reality-bulk",
+          "--xray-rust-bin",
+          "<release-dir>/perf/bin/cand",
+          "--xray-core-bin",
+          "<reference>",
+          "--skip-sing-box",
+          "--no-auto-build"
+        ]
+      },
+      "engine": "xray-rust",
+      "workload": "reality-vision-bulk-throughput",
+      "status": "ok",
+      "duration_ms": 1080,
+      "transfer_duration_ms": 478,
+      "bytes_sent": 0,
+      "bytes_received": 1073741824,
+      "peak_rss_kib": 9776,
+      "cpu_millis": 470,
+      "cpu_millis_per_gib": 470,
+      "throughput_mbps": 17971,
+      "connections": 1,
+      "iterations": 256,
+      "payload_size": 4194304,
+      "settle_ms": 0,
+      "memory_phases": [
+        {
+          "phase": "startup",
+          "samples": 1,
+          "first_rss_kib": 5472,
+          "median_rss_kib": 5472,
+          "peak_rss_kib": 5472,
+          "last_rss_kib": 5472
+        },
+        {
+          "phase": "workload",
+          "samples": 10,
+          "first_rss_kib": 9376,
+          "median_rss_kib": 9776,
+          "peak_rss_kib": 9776,
+          "last_rss_kib": 9776
+        },
+        {
+          "phase": "complete",
+          "samples": 1,
+          "first_rss_kib": 9776,
+          "median_rss_kib": 9776,
+          "peak_rss_kib": 9776,
+          "last_rss_kib": 9776
+        }
+      ],
+      "latency_us": null,
+      "setup_us": null,
+      "samples": 12
+    },
+    {
+      "run_id": "1797489704511",
+      "run_index": 2,
+      "provenance": {
+        "harness_profile": "release",
+        "workspace_git": {
+          "revision": "166e1537fc4fe1bd0e7a54f09a10cb5963c751bc",
+          "dirty": false
+        },
+        "engine_source_git": {
+          "revision": "166e1537fc4fe1bd0e7a54f09a10cb5963c751bc",
+          "dirty": false
+        },
+        "harness_binary_path": "<release-dir>/perf/bin/harness",
+        "harness_binary_sha256": "adfd1f4c33023219aabace5848bae216fdc540e5f75043682ed14c15776ee48a",
+        "engine_binary_path": "<release-dir>/perf/bin/cand",
+        "engine_binary_sha256": "0d9857c15c98bd69d360d0b57838be0954db938281e5a8600465720ef4a687a3",
+        "working_directory": "<candidate>",
+        "invocation_args": [
+          "run",
+          "--engine",
+          "xray-rust",
+          "--workload",
+          "reality-vision-bulk-throughput",
+          "--duration-ms",
+          "2000",
+          "--sample-interval-ms",
+          "100",
+          "--run-timeout-ms",
+          "120000",
+          "--connections",
+          "1",
+          "--iterations",
+          "256",
+          "--payload-size",
+          "4194304",
+          "--transport",
+          "both",
+          "--dns-upstream-transport",
+          "classic",
+          "--runs",
+          "5",
+          "--out-dir",
+          "<release-dir>/three-engine/base-reality-bulk",
+          "--xray-rust-bin",
+          "<release-dir>/perf/bin/cand",
+          "--xray-core-bin",
+          "<reference>",
+          "--skip-sing-box",
+          "--no-auto-build"
+        ]
+      },
+      "engine": "xray-rust",
+      "workload": "reality-vision-bulk-throughput",
+      "status": "ok",
+      "duration_ms": 1068,
+      "transfer_duration_ms": 494,
+      "bytes_sent": 0,
+      "bytes_received": 1073741824,
+      "peak_rss_kib": 9632,
+      "cpu_millis": 490,
+      "cpu_millis_per_gib": 490,
+      "throughput_mbps": 17389,
+      "connections": 1,
+      "iterations": 256,
+      "payload_size": 4194304,
+      "settle_ms": 0,
+      "memory_phases": [
+        {
+          "phase": "startup",
+          "samples": 1,
+          "first_rss_kib": 5424,
+          "median_rss_kib": 5424,
+          "peak_rss_kib": 5424,
+          "last_rss_kib": 5424
+        },
+        {
+          "phase": "workload",
+          "samples": 10,
+          "first_rss_kib": 9184,
+          "median_rss_kib": 9552,
+          "peak_rss_kib": 9552,
+          "last_rss_kib": 9552
+        },
+        {
+          "phase": "complete",
+          "samples": 1,
+          "first_rss_kib": 9632,
+          "median_rss_kib": 9632,
+          "peak_rss_kib": 9632,
+          "last_rss_kib": 9632
+        }
+      ],
+      "latency_us": null,
+      "setup_us": null,
+      "samples": 12
+    },
+    {
+      "run_id": "1797489704511",
+      "run_index": 3,
+      "provenance": {
+        "harness_profile": "release",
+        "workspace_git": {
+          "revision": "166e1537fc4fe1bd0e7a54f09a10cb5963c751bc",
+          "dirty": false
+        },
+        "engine_source_git": {
+          "revision": "166e1537fc4fe1bd0e7a54f09a10cb5963c751bc",
+          "dirty": false
+        },
+        "harness_binary_path": "<release-dir>/perf/bin/harness",
+        "harness_binary_sha256": "adfd1f4c33023219aabace5848bae216fdc540e5f75043682ed14c15776ee48a",
+        "engine_binary_path": "<release-dir>/perf/bin/cand",
+        "engine_binary_sha256": "0d9857c15c98bd69d360d0b57838be0954db938281e5a8600465720ef4a687a3",
+        "working_directory": "<candidate>",
+        "invocation_args": [
+          "run",
+          "--engine",
+          "xray-rust",
+          "--workload",
+          "reality-vision-bulk-throughput",
+          "--duration-ms",
+          "2000",
+          "--sample-interval-ms",
+          "100",
+          "--run-timeout-ms",
+          "120000",
+          "--connections",
+          "1",
+          "--iterations",
+          "256",
+          "--payload-size",
+          "4194304",
+          "--transport",
+          "both",
+          "--dns-upstream-transport",
+          "classic",
+          "--runs",
+          "5",
+          "--out-dir",
+          "<release-dir>/three-engine/base-reality-bulk",
+          "--xray-rust-bin",
+          "<release-dir>/perf/bin/cand",
+          "--xray-core-bin",
+          "<reference>",
+          "--skip-sing-box",
+          "--no-auto-build"
+        ]
+      },
+      "engine": "xray-rust",
+      "workload": "reality-vision-bulk-throughput",
+      "status": "ok",
+      "duration_ms": 1062,
+      "transfer_duration_ms": 492,
+      "bytes_sent": 0,
+      "bytes_received": 1073741824,
+      "peak_rss_kib": 9696,
+      "cpu_millis": 480,
+      "cpu_millis_per_gib": 480,
+      "throughput_mbps": 17460,
+      "connections": 1,
+      "iterations": 256,
+      "payload_size": 4194304,
+      "settle_ms": 0,
+      "memory_phases": [
+        {
+          "phase": "startup",
+          "samples": 1,
+          "first_rss_kib": 5488,
+          "median_rss_kib": 5488,
+          "peak_rss_kib": 5488,
+          "last_rss_kib": 5488
+        },
+        {
+          "phase": "workload",
+          "samples": 10,
+          "first_rss_kib": 9232,
+          "median_rss_kib": 9616,
+          "peak_rss_kib": 9616,
+          "last_rss_kib": 9616
+        },
+        {
+          "phase": "complete",
+          "samples": 1,
+          "first_rss_kib": 9696,
+          "median_rss_kib": 9696,
+          "peak_rss_kib": 9696,
+          "last_rss_kib": 9696
+        }
+      ],
+      "latency_us": null,
+      "setup_us": null,
+      "samples": 12
+    },
+    {
+      "run_id": "1797489704511",
+      "run_index": 4,
+      "provenance": {
+        "harness_profile": "release",
+        "workspace_git": {
+          "revision": "166e1537fc4fe1bd0e7a54f09a10cb5963c751bc",
+          "dirty": false
+        },
+        "engine_source_git": {
+          "revision": "166e1537fc4fe1bd0e7a54f09a10cb5963c751bc",
+          "dirty": false
+        },
+        "harness_binary_path": "<release-dir>/perf/bin/harness",
+        "harness_binary_sha256": "adfd1f4c33023219aabace5848bae216fdc540e5f75043682ed14c15776ee48a",
+        "engine_binary_path": "<release-dir>/perf/bin/cand",
+        "engine_binary_sha256": "0d9857c15c98bd69d360d0b57838be0954db938281e5a8600465720ef4a687a3",
+        "working_directory": "<candidate>",
+        "invocation_args": [
+          "run",
+          "--engine",
+          "xray-rust",
+          "--workload",
+          "reality-vision-bulk-throughput",
+          "--duration-ms",
+          "2000",
+          "--sample-interval-ms",
+          "100",
+          "--run-timeout-ms",
+          "120000",
+          "--connections",
+          "1",
+          "--iterations",
+          "256",
+          "--payload-size",
+          "4194304",
+          "--transport",
+          "both",
+          "--dns-upstream-transport",
+          "classic",
+          "--runs",
+          "5",
+          "--out-dir",
+          "<release-dir>/three-engine/base-reality-bulk",
+          "--xray-rust-bin",
+          "<release-dir>/perf/bin/cand",
+          "--xray-core-bin",
+          "<reference>",
+          "--skip-sing-box",
+          "--no-auto-build"
+        ]
+      },
+      "engine": "xray-rust",
+      "workload": "reality-vision-bulk-throughput",
+      "status": "ok",
+      "duration_ms": 1087,
+      "transfer_duration_ms": 497,
+      "bytes_sent": 0,
+      "bytes_received": 1073741824,
+      "peak_rss_kib": 9696,
+      "cpu_millis": 470,
+      "cpu_millis_per_gib": 470,
+      "throughput_mbps": 17284,
+      "connections": 1,
+      "iterations": 256,
+      "payload_size": 4194304,
+      "settle_ms": 0,
+      "memory_phases": [
+        {
+          "phase": "startup",
+          "samples": 1,
+          "first_rss_kib": 5472,
+          "median_rss_kib": 5472,
+          "peak_rss_kib": 5472,
+          "last_rss_kib": 5472
+        },
+        {
+          "phase": "workload",
+          "samples": 10,
+          "first_rss_kib": 9200,
+          "median_rss_kib": 9616,
+          "peak_rss_kib": 9616,
+          "last_rss_kib": 9616
+        },
+        {
+          "phase": "complete",
+          "samples": 1,
+          "first_rss_kib": 9696,
+          "median_rss_kib": 9696,
+          "peak_rss_kib": 9696,
+          "last_rss_kib": 9696
+        }
+      ],
+      "latency_us": null,
+      "setup_us": null,
+      "samples": 12
+    },
+    {
+      "run_id": "1797489704511",
+      "run_index": 5,
+      "provenance": {
+        "harness_profile": "release",
+        "workspace_git": {
+          "revision": "166e1537fc4fe1bd0e7a54f09a10cb5963c751bc",
+          "dirty": false
+        },
+        "engine_source_git": {
+          "revision": "166e1537fc4fe1bd0e7a54f09a10cb5963c751bc",
+          "dirty": false
+        },
+        "harness_binary_path": "<release-dir>/perf/bin/harness",
+        "harness_binary_sha256": "adfd1f4c33023219aabace5848bae216fdc540e5f75043682ed14c15776ee48a",
+        "engine_binary_path": "<release-dir>/perf/bin/cand",
+        "engine_binary_sha256": "0d9857c15c98bd69d360d0b57838be0954db938281e5a8600465720ef4a687a3",
+        "working_directory": "<candidate>",
+        "invocation_args": [
+          "run",
+          "--engine",
+          "xray-rust",
+          "--workload",
+          "reality-vision-bulk-throughput",
+          "--duration-ms",
+          "2000",
+          "--sample-interval-ms",
+          "100",
+          "--run-timeout-ms",
+          "120000",
+          "--connections",
+          "1",
+          "--iterations",
+          "256",
+          "--payload-size",
+          "4194304",
+          "--transport",
+          "both",
+          "--dns-upstream-transport",
+          "classic",
+          "--runs",
+          "5",
+          "--out-dir",
+          "<release-dir>/three-engine/base-reality-bulk",
+          "--xray-rust-bin",
+          "<release-dir>/perf/bin/cand",
+          "--xray-core-bin",
+          "<reference>",
+          "--skip-sing-box",
+          "--no-auto-build"
+        ]
+      },
+      "engine": "xray-rust",
+      "workload": "reality-vision-bulk-throughput",
+      "status": "ok",
+      "duration_ms": 1078,
+      "transfer_duration_ms": 475,
+      "bytes_sent": 0,
+      "bytes_received": 1073741824,
+      "peak_rss_kib": 9696,
+      "cpu_millis": 470,
+      "cpu_millis_per_gib": 470,
+      "throughput_mbps": 18085,
+      "connections": 1,
+      "iterations": 256,
+      "payload_size": 4194304,
+      "settle_ms": 0,
+      "memory_phases": [
+        {
+          "phase": "startup",
+          "samples": 1,
+          "first_rss_kib": 5376,
+          "median_rss_kib": 5376,
+          "peak_rss_kib": 5376,
+          "last_rss_kib": 5376
+        },
+        {
+          "phase": "workload",
+          "samples": 10,
+          "first_rss_kib": 9136,
+          "median_rss_kib": 9488,
+          "peak_rss_kib": 9616,
+          "last_rss_kib": 9616
+        },
+        {
+          "phase": "complete",
+          "samples": 1,
+          "first_rss_kib": 9696,
+          "median_rss_kib": 9696,
+          "peak_rss_kib": 9696,
+          "last_rss_kib": 9696
+        }
+      ],
+      "latency_us": null,
+      "setup_us": null,
+      "samples": 12
+    }
+  ]
+}

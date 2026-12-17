@@ -179,6 +179,14 @@ its verification script reconstructs the published summaries. Overall CPU and
 throughput parity is not yet met. These host SOCKS measurements do not replace
 candidate-bound device, WAN or TUN acceptance.
 
+## Three-engine group, 2026-12-17
+
+The [0.12.0 comparison](benchmarks/results/2026-12-17-v26.11.9-three-engine/README.md)
+updates the ten headline workloads on the release Mac, including all
+three 1,000-flow cases. The 27 series retain all five samples and
+the commands to rebuild the charts. The older stream-transport
+matrix remains in the October group.
+
 ## Three-engine group, 2026-10-30
 
 The [2026-10-30 group](benchmarks/results/2026-10-30-v26.10.21-three-engine/README.md)

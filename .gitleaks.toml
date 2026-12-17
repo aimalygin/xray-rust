@@ -3,6 +3,43 @@ title = "xray-rust secret scanning"
 [extend]
 useDefault = true
 
+# The 0.12.0 feature harness hashes its executables before generating test keys.
+# Match only the recorded SHA-256 values and the literal UDP case filter.
+[[allowlists]]
+description = "Harness-recorded 0.12.0 feature key-generator executable SHA256"
+targetRules = ["generic-api-key"]
+condition = "AND"
+regexTarget = "line"
+paths = ['''^docs/device-results/2026-12-17-v0120-candidate/performance-features/build-manifest\.json$''']
+regexes = ['''^\s*"keys": "2ddb2a4813feb850bfaf32949a6474e8b7906b05b5d5c79f1e2ed4001cd31c84",?\s*$''']
+
+[[allowlists]]
+description = "0.12.0 feature benchmark client executable SHA256 fields"
+targetRules = ["jfrog-identity-token"]
+condition = "AND"
+regexTarget = "line"
+paths = ['''^docs/device-results/2026-12-17-v0120-candidate/performance-features/build-manifest\.json$''']
+regexes = [
+  '''^\s*"xray-core": "e9728a9ebeaa114da461bd4a219a2759f99d5e73cde8cbc01aa4bf6a097de04d",?\s*$''',
+  '''^\s*"xray-rust": "8ce86ed96e88a0e5272bcb2dba6b81c43f375b8b082f16d27a9cdab353bf305d",?\s*$''',
+]
+
+[[allowlists]]
+description = "0.12.0 copy of the UDP cancellation collector's case-id filter"
+targetRules = ["generic-api-key"]
+condition = "AND"
+regexTarget = "line"
+paths = ['''^docs/device-results/2026-12-17-v0120-candidate/tools/campaign/shared/udp_cancel_v09\.py$''']
+regexes = ['''^\s*for case in \[c for c in env\['cases'\] if c\['caseId'\] in \('socks-password','shadowsocks-aead-aes-256-gcm'\)\]:  # HTTP carries no UDP$''']
+
+[[allowlists]]
+description = "0.12.0 three-engine replay checks the pinned Xray-core binary"
+targetRules = ["jfrog-identity-token"]
+condition = "AND"
+regexTarget = "line"
+paths = ['''^docs/benchmarks/results/2026-12-17-v26\.11\.9-three-engine/commands\.sh$''']
+regexes = ['''^\s*xray_core_sha256=d79f88c264fc0bde087d7b5506aaa69b2fa8e741a63fc6c24859cf1df446f555\s*$''']
+
 # 0.11.0 evidence. The pinned Xray-core v26.11.9 reference build is rehashed
 # from the retained binary; the feature harness recorded "keys", "xray-core"
 # and "xray-rust" from the executables it built in its own directories. These

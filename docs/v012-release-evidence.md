@@ -1,9 +1,10 @@
 # v0.12 evidence collection: the performance gate
 
-Status: the collector, the contract and the checker exist. The first complete
-A/A campaign ran on 2026-12-07 and set the first thresholds: six classes are
-in mode `gate`, and throughput, latency and peak footprint stay in mode
-`record` (below). **No release campaign has run yet.** The device part of the
+The [0.12.0 campaign](device-results/2026-12-17-v0120-candidate/README.md)
+passed 48 gated rows and recorded 95 on the measured core commit.
+The first complete A/A campaign on 2026-12-07 set the thresholds.
+Six classes are in mode `gate`. Throughput, latency and peak footprint
+remain in mode `record`. The device part of the
 v0.12 profile retains 0.11's scenarios for [0.12.0](v0120-release.md#candidate-and-evidence).
 If an Android scenario omits a network change allowed by the
 [device policy](v0110-release.md), the archive's `known-limitations` must
@@ -276,7 +277,8 @@ measurements.
 ## Mobile checks before the release campaign
 
 The host campaign does not exercise the phone's TUN. The following checks
-are planned separately. The archive checker still uses the
+run separately. See the [device results](device-results/2026-12-17-v0120-candidate/README.md)
+for the coverage and limitations of this release. The archive checker still uses the
 [0.11 device scenarios](v0110-release.md#evidence-contract).
 
 ### XHTTP over HTTP/2 on iPhone

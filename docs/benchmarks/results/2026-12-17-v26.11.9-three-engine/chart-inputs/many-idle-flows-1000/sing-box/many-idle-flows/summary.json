@@ -1,0 +1,883 @@
+{
+  "run_id": "1797489373958",
+  "provenance": {
+    "harness_profile": "release",
+    "workspace_git": {
+      "revision": "166e1537fc4fe1bd0e7a54f09a10cb5963c751bc",
+      "dirty": false
+    },
+    "engine_source_git": {
+      "revision": "c005f35300ce76427dc285481ec5695f5b179cd2",
+      "dirty": false
+    },
+    "harness_binary_path": "<release-dir>/perf/bin/harness",
+    "harness_binary_sha256": "adfd1f4c33023219aabace5848bae216fdc540e5f75043682ed14c15776ee48a",
+    "engine_binary_path": "<comparators>/bin/sing-box-v1.14.4",
+    "engine_binary_sha256": "b163d69ea5a31bdffc40e2d49415330d383ca6399d6b19c1935eb7cb896577b5",
+    "working_directory": "<candidate>",
+    "invocation_args": [
+      "run",
+      "--engine",
+      "sing-box",
+      "--workload",
+      "many-idle-flows",
+      "--duration-ms",
+      "5000",
+      "--sample-interval-ms",
+      "100",
+      "--run-timeout-ms",
+      "30000",
+      "--connections",
+      "1000",
+      "--iterations",
+      "1",
+      "--payload-size",
+      "1024",
+      "--transport",
+      "both",
+      "--dns-upstream-transport",
+      "classic",
+      "--runs",
+      "5",
+      "--out-dir",
+      "<release-dir>/three-engine/base-flows-1000-sing-box",
+      "--sing-box-bin",
+      "<comparators>/bin/sing-box-v1.14.4",
+      "--sing-box-dir",
+      "<comparators>/sing-box",
+      "--no-auto-build"
+    ]
+  },
+  "engine": "sing-box",
+  "workload": "many-idle-flows",
+  "status": "ok",
+  "runs": 5,
+  "duration_ms": {
+    "min": 5063,
+    "median": 5066,
+    "p95": 5073
+  },
+  "transfer_duration_ms": null,
+  "peak_rss_kib": {
+    "min": 74640,
+    "median": 77776,
+    "p95": 79328
+  },
+  "cpu_millis": {
+    "min": 160,
+    "median": 180,
+    "p95": 190
+  },
+  "cpu_millis_per_gib": null,
+  "throughput_mbps": null,
+  "connections": 1000,
+  "iterations": 1,
+  "payload_size": 1024,
+  "settle_ms": 0,
+  "latency_us": {
+    "min": {
+      "min": 33054,
+      "median": 33366,
+      "p95": 38980
+    },
+    "median": {
+      "min": 40565,
+      "median": 42092,
+      "p95": 43623
+    },
+    "p95": {
+      "min": 43362,
+      "median": 44360,
+      "p95": 46039
+    },
+    "p99": {
+      "min": 44658,
+      "median": 45204,
+      "p95": 46867
+    }
+  },
+  "setup_us": {
+    "tcp_connect_us": {
+      "min": {
+        "min": 398,
+        "median": 445,
+        "p95": 2773
+      },
+      "median": {
+        "min": 8107,
+        "median": 10438,
+        "p95": 11384
+      },
+      "p95": {
+        "min": 10577,
+        "median": 14529,
+        "p95": 15704
+      },
+      "p99": {
+        "min": 10893,
+        "median": 14719,
+        "p95": 16197
+      }
+    },
+    "socks_method_us": {
+      "min": {
+        "min": 4033,
+        "median": 4705,
+        "p95": 8499
+      },
+      "median": {
+        "min": 14589,
+        "median": 16452,
+        "p95": 17489
+      },
+      "p95": {
+        "min": 15151,
+        "median": 16671,
+        "p95": 18840
+      },
+      "p99": {
+        "min": 15248,
+        "median": 16757,
+        "p95": 18951
+      }
+    },
+    "socks_connect_us": {
+      "min": {
+        "min": 10606,
+        "median": 12122,
+        "p95": 14483
+      },
+      "median": {
+        "min": 15118,
+        "median": 16634,
+        "p95": 17823
+      },
+      "p95": {
+        "min": 23140,
+        "median": 24757,
+        "p95": 28898
+      },
+      "p99": {
+        "min": 25315,
+        "median": 27760,
+        "p95": 30163
+      }
+    },
+    "socks_setup_us": {
+      "min": {
+        "min": 24934,
+        "median": 26622,
+        "p95": 31252
+      },
+      "median": {
+        "min": 31482,
+        "median": 32787,
+        "p95": 35148
+      },
+      "p95": {
+        "min": 36904,
+        "median": 38456,
+        "p95": 41157
+      },
+      "p99": {
+        "min": 39144,
+        "median": 39866,
+        "p95": 41975
+      }
+    },
+    "total_us": {
+      "min": {
+        "min": 33054,
+        "median": 33366,
+        "p95": 38980
+      },
+      "median": {
+        "min": 40565,
+        "median": 42092,
+        "p95": 43623
+      },
+      "p95": {
+        "min": 43362,
+        "median": 44360,
+        "p95": 46039
+      },
+      "p99": {
+        "min": 44658,
+        "median": 45204,
+        "p95": 46867
+      }
+    }
+  },
+  "bytes_sent": {
+    "min": 0,
+    "median": 0,
+    "p95": 0
+  },
+  "bytes_received": {
+    "min": 0,
+    "median": 0,
+    "p95": 0
+  },
+  "results": [
+    {
+      "run_id": "1797489373958",
+      "run_index": 1,
+      "provenance": {
+        "harness_profile": "release",
+        "workspace_git": {
+          "revision": "166e1537fc4fe1bd0e7a54f09a10cb5963c751bc",
+          "dirty": false
+        },
+        "engine_source_git": {
+          "revision": "c005f35300ce76427dc285481ec5695f5b179cd2",
+          "dirty": false
+        },
+        "harness_binary_path": "<release-dir>/perf/bin/harness",
+        "harness_binary_sha256": "adfd1f4c33023219aabace5848bae216fdc540e5f75043682ed14c15776ee48a",
+        "engine_binary_path": "<comparators>/bin/sing-box-v1.14.4",
+        "engine_binary_sha256": "b163d69ea5a31bdffc40e2d49415330d383ca6399d6b19c1935eb7cb896577b5",
+        "working_directory": "<candidate>",
+        "invocation_args": [
+          "run",
+          "--engine",
+          "sing-box",
+          "--workload",
+          "many-idle-flows",
+          "--duration-ms",
+          "5000",
+          "--sample-interval-ms",
+          "100",
+          "--run-timeout-ms",
+          "30000",
+          "--connections",
+          "1000",
+          "--iterations",
+          "1",
+          "--payload-size",
+          "1024",
+          "--transport",
+          "both",
+          "--dns-upstream-transport",
+          "classic",
+          "--runs",
+          "5",
+          "--out-dir",
+          "<release-dir>/three-engine/base-flows-1000-sing-box",
+          "--sing-box-bin",
+          "<comparators>/bin/sing-box-v1.14.4",
+          "--sing-box-dir",
+          "<comparators>/sing-box",
+          "--no-auto-build"
+        ]
+      },
+      "engine": "sing-box",
+      "workload": "many-idle-flows",
+      "status": "ok",
+      "duration_ms": 5066,
+      "transfer_duration_ms": null,
+      "bytes_sent": 0,
+      "bytes_received": 0,
+      "peak_rss_kib": 76768,
+      "cpu_millis": 160,
+      "cpu_millis_per_gib": null,
+      "throughput_mbps": null,
+      "connections": 1000,
+      "iterations": 1,
+      "payload_size": 1024,
+      "settle_ms": 0,
+      "memory_phases": [
+        {
+          "phase": "startup",
+          "samples": 1,
+          "first_rss_kib": 32128,
+          "median_rss_kib": 32128,
+          "peak_rss_kib": 32128,
+          "last_rss_kib": 32128
+        },
+        {
+          "phase": "workload",
+          "samples": 47,
+          "first_rss_kib": 76768,
+          "median_rss_kib": 76768,
+          "peak_rss_kib": 76768,
+          "last_rss_kib": 76768
+        },
+        {
+          "phase": "complete",
+          "samples": 1,
+          "first_rss_kib": 76768,
+          "median_rss_kib": 76768,
+          "peak_rss_kib": 76768,
+          "last_rss_kib": 76768
+        }
+      ],
+      "latency_us": {
+        "min": 38980,
+        "median": 42092,
+        "p95": 46039,
+        "p99": 46867
+      },
+      "setup_us": {
+        "tcp_connect_us": {
+          "min": 2773,
+          "median": 8107,
+          "p95": 11277,
+          "p99": 12200
+        },
+        "socks_method_us": {
+          "min": 8499,
+          "median": 17489,
+          "p95": 18840,
+          "p99": 18951
+        },
+        "socks_connect_us": {
+          "min": 10606,
+          "median": 17823,
+          "p95": 28898,
+          "p99": 30163
+        },
+        "socks_setup_us": {
+          "min": 27935,
+          "median": 35148,
+          "p95": 41157,
+          "p99": 41975
+        },
+        "total_us": {
+          "min": 38980,
+          "median": 42092,
+          "p95": 46039,
+          "p99": 46867
+        }
+      },
+      "samples": 49
+    },
+    {
+      "run_id": "1797489373958",
+      "run_index": 2,
+      "provenance": {
+        "harness_profile": "release",
+        "workspace_git": {
+          "revision": "166e1537fc4fe1bd0e7a54f09a10cb5963c751bc",
+          "dirty": false
+        },
+        "engine_source_git": {
+          "revision": "c005f35300ce76427dc285481ec5695f5b179cd2",
+          "dirty": false
+        },
+        "harness_binary_path": "<release-dir>/perf/bin/harness",
+        "harness_binary_sha256": "adfd1f4c33023219aabace5848bae216fdc540e5f75043682ed14c15776ee48a",
+        "engine_binary_path": "<comparators>/bin/sing-box-v1.14.4",
+        "engine_binary_sha256": "b163d69ea5a31bdffc40e2d49415330d383ca6399d6b19c1935eb7cb896577b5",
+        "working_directory": "<candidate>",
+        "invocation_args": [
+          "run",
+          "--engine",
+          "sing-box",
+          "--workload",
+          "many-idle-flows",
+          "--duration-ms",
+          "5000",
+          "--sample-interval-ms",
+          "100",
+          "--run-timeout-ms",
+          "30000",
+          "--connections",
+          "1000",
+          "--iterations",
+          "1",
+          "--payload-size",
+          "1024",
+          "--transport",
+          "both",
+          "--dns-upstream-transport",
+          "classic",
+          "--runs",
+          "5",
+          "--out-dir",
+          "<release-dir>/three-engine/base-flows-1000-sing-box",
+          "--sing-box-bin",
+          "<comparators>/bin/sing-box-v1.14.4",
+          "--sing-box-dir",
+          "<comparators>/sing-box",
+          "--no-auto-build"
+        ]
+      },
+      "engine": "sing-box",
+      "workload": "many-idle-flows",
+      "status": "ok",
+      "duration_ms": 5073,
+      "transfer_duration_ms": null,
+      "bytes_sent": 0,
+      "bytes_received": 0,
+      "peak_rss_kib": 77776,
+      "cpu_millis": 190,
+      "cpu_millis_per_gib": null,
+      "throughput_mbps": null,
+      "connections": 1000,
+      "iterations": 1,
+      "payload_size": 1024,
+      "settle_ms": 0,
+      "memory_phases": [
+        {
+          "phase": "startup",
+          "samples": 1,
+          "first_rss_kib": 31520,
+          "median_rss_kib": 31520,
+          "peak_rss_kib": 31520,
+          "last_rss_kib": 31520
+        },
+        {
+          "phase": "workload",
+          "samples": 47,
+          "first_rss_kib": 77776,
+          "median_rss_kib": 77776,
+          "peak_rss_kib": 77776,
+          "last_rss_kib": 77776
+        },
+        {
+          "phase": "complete",
+          "samples": 1,
+          "first_rss_kib": 77776,
+          "median_rss_kib": 77776,
+          "peak_rss_kib": 77776,
+          "last_rss_kib": 77776
+        }
+      ],
+      "latency_us": {
+        "min": 33069,
+        "median": 42126,
+        "p95": 44360,
+        "p99": 44820
+      },
+      "setup_us": {
+        "tcp_connect_us": {
+          "min": 398,
+          "median": 11384,
+          "p95": 14827,
+          "p99": 15236
+        },
+        "socks_method_us": {
+          "min": 4034,
+          "median": 15350,
+          "p95": 16542,
+          "p99": 16653
+        },
+        "socks_connect_us": {
+          "min": 12122,
+          "median": 15950,
+          "p95": 23154,
+          "p99": 25581
+        },
+        "socks_setup_us": {
+          "min": 26061,
+          "median": 31929,
+          "p95": 37893,
+          "p99": 39144
+        },
+        "total_us": {
+          "min": 33069,
+          "median": 42126,
+          "p95": 44360,
+          "p99": 44820
+        }
+      },
+      "samples": 49
+    },
+    {
+      "run_id": "1797489373958",
+      "run_index": 3,
+      "provenance": {
+        "harness_profile": "release",
+        "workspace_git": {
+          "revision": "166e1537fc4fe1bd0e7a54f09a10cb5963c751bc",
+          "dirty": false
+        },
+        "engine_source_git": {
+          "revision": "c005f35300ce76427dc285481ec5695f5b179cd2",
+          "dirty": false
+        },
+        "harness_binary_path": "<release-dir>/perf/bin/harness",
+        "harness_binary_sha256": "adfd1f4c33023219aabace5848bae216fdc540e5f75043682ed14c15776ee48a",
+        "engine_binary_path": "<comparators>/bin/sing-box-v1.14.4",
+        "engine_binary_sha256": "b163d69ea5a31bdffc40e2d49415330d383ca6399d6b19c1935eb7cb896577b5",
+        "working_directory": "<candidate>",
+        "invocation_args": [
+          "run",
+          "--engine",
+          "sing-box",
+          "--workload",
+          "many-idle-flows",
+          "--duration-ms",
+          "5000",
+          "--sample-interval-ms",
+          "100",
+          "--run-timeout-ms",
+          "30000",
+          "--connections",
+          "1000",
+          "--iterations",
+          "1",
+          "--payload-size",
+          "1024",
+          "--transport",
+          "both",
+          "--dns-upstream-transport",
+          "classic",
+          "--runs",
+          "5",
+          "--out-dir",
+          "<release-dir>/three-engine/base-flows-1000-sing-box",
+          "--sing-box-bin",
+          "<comparators>/bin/sing-box-v1.14.4",
+          "--sing-box-dir",
+          "<comparators>/sing-box",
+          "--no-auto-build"
+        ]
+      },
+      "engine": "sing-box",
+      "workload": "many-idle-flows",
+      "status": "ok",
+      "duration_ms": 5063,
+      "transfer_duration_ms": null,
+      "bytes_sent": 0,
+      "bytes_received": 0,
+      "peak_rss_kib": 79168,
+      "cpu_millis": 180,
+      "cpu_millis_per_gib": null,
+      "throughput_mbps": null,
+      "connections": 1000,
+      "iterations": 1,
+      "payload_size": 1024,
+      "settle_ms": 0,
+      "memory_phases": [
+        {
+          "phase": "startup",
+          "samples": 1,
+          "first_rss_kib": 31072,
+          "median_rss_kib": 31072,
+          "peak_rss_kib": 31072,
+          "last_rss_kib": 31072
+        },
+        {
+          "phase": "workload",
+          "samples": 47,
+          "first_rss_kib": 79136,
+          "median_rss_kib": 79136,
+          "peak_rss_kib": 79136,
+          "last_rss_kib": 79136
+        },
+        {
+          "phase": "complete",
+          "samples": 1,
+          "first_rss_kib": 79168,
+          "median_rss_kib": 79168,
+          "peak_rss_kib": 79168,
+          "last_rss_kib": 79168
+        }
+      ],
+      "latency_us": {
+        "min": 36200,
+        "median": 43623,
+        "p95": 45242,
+        "p99": 45819
+      },
+      "setup_us": {
+        "tcp_connect_us": {
+          "min": 526,
+          "median": 11044,
+          "p95": 15704,
+          "p99": 16197
+        },
+        "socks_method_us": {
+          "min": 4857,
+          "median": 16539,
+          "p95": 18375,
+          "p99": 18447
+        },
+        "socks_connect_us": {
+          "min": 12136,
+          "median": 15118,
+          "p95": 24757,
+          "p99": 27760
+        },
+        "socks_setup_us": {
+          "min": 26622,
+          "median": 32787,
+          "p95": 38956,
+          "p99": 39394
+        },
+        "total_us": {
+          "min": 36200,
+          "median": 43623,
+          "p95": 45242,
+          "p99": 45819
+        }
+      },
+      "samples": 49
+    },
+    {
+      "run_id": "1797489373958",
+      "run_index": 4,
+      "provenance": {
+        "harness_profile": "release",
+        "workspace_git": {
+          "revision": "166e1537fc4fe1bd0e7a54f09a10cb5963c751bc",
+          "dirty": false
+        },
+        "engine_source_git": {
+          "revision": "c005f35300ce76427dc285481ec5695f5b179cd2",
+          "dirty": false
+        },
+        "harness_binary_path": "<release-dir>/perf/bin/harness",
+        "harness_binary_sha256": "adfd1f4c33023219aabace5848bae216fdc540e5f75043682ed14c15776ee48a",
+        "engine_binary_path": "<comparators>/bin/sing-box-v1.14.4",
+        "engine_binary_sha256": "b163d69ea5a31bdffc40e2d49415330d383ca6399d6b19c1935eb7cb896577b5",
+        "working_directory": "<candidate>",
+        "invocation_args": [
+          "run",
+          "--engine",
+          "sing-box",
+          "--workload",
+          "many-idle-flows",
+          "--duration-ms",
+          "5000",
+          "--sample-interval-ms",
+          "100",
+          "--run-timeout-ms",
+          "30000",
+          "--connections",
+          "1000",
+          "--iterations",
+          "1",
+          "--payload-size",
+          "1024",
+          "--transport",
+          "both",
+          "--dns-upstream-transport",
+          "classic",
+          "--runs",
+          "5",
+          "--out-dir",
+          "<release-dir>/three-engine/base-flows-1000-sing-box",
+          "--sing-box-bin",
+          "<comparators>/bin/sing-box-v1.14.4",
+          "--sing-box-dir",
+          "<comparators>/sing-box",
+          "--no-auto-build"
+        ]
+      },
+      "engine": "sing-box",
+      "workload": "many-idle-flows",
+      "status": "ok",
+      "duration_ms": 5072,
+      "transfer_duration_ms": null,
+      "bytes_sent": 0,
+      "bytes_received": 0,
+      "peak_rss_kib": 74640,
+      "cpu_millis": 190,
+      "cpu_millis_per_gib": null,
+      "throughput_mbps": null,
+      "connections": 1000,
+      "iterations": 1,
+      "payload_size": 1024,
+      "settle_ms": 0,
+      "memory_phases": [
+        {
+          "phase": "startup",
+          "samples": 1,
+          "first_rss_kib": 31648,
+          "median_rss_kib": 31648,
+          "peak_rss_kib": 31648,
+          "last_rss_kib": 31648
+        },
+        {
+          "phase": "workload",
+          "samples": 47,
+          "first_rss_kib": 74640,
+          "median_rss_kib": 74640,
+          "peak_rss_kib": 74640,
+          "last_rss_kib": 74640
+        },
+        {
+          "phase": "complete",
+          "samples": 1,
+          "first_rss_kib": 74640,
+          "median_rss_kib": 74640,
+          "peak_rss_kib": 74640,
+          "last_rss_kib": 74640
+        }
+      ],
+      "latency_us": {
+        "min": 33054,
+        "median": 40565,
+        "p95": 43362,
+        "p99": 44658
+      },
+      "setup_us": {
+        "tcp_connect_us": {
+          "min": 445,
+          "median": 10438,
+          "p95": 14529,
+          "p99": 14719
+        },
+        "socks_method_us": {
+          "min": 4033,
+          "median": 14589,
+          "p95": 15151,
+          "p99": 15248
+        },
+        "socks_connect_us": {
+          "min": 11337,
+          "median": 16634,
+          "p95": 23140,
+          "p99": 25315
+        },
+        "socks_setup_us": {
+          "min": 24934,
+          "median": 31482,
+          "p95": 36904,
+          "p99": 40006
+        },
+        "total_us": {
+          "min": 33054,
+          "median": 40565,
+          "p95": 43362,
+          "p99": 44658
+        }
+      },
+      "samples": 49
+    },
+    {
+      "run_id": "1797489373958",
+      "run_index": 5,
+      "provenance": {
+        "harness_profile": "release",
+        "workspace_git": {
+          "revision": "166e1537fc4fe1bd0e7a54f09a10cb5963c751bc",
+          "dirty": false
+        },
+        "engine_source_git": {
+          "revision": "c005f35300ce76427dc285481ec5695f5b179cd2",
+          "dirty": false
+        },
+        "harness_binary_path": "<release-dir>/perf/bin/harness",
+        "harness_binary_sha256": "adfd1f4c33023219aabace5848bae216fdc540e5f75043682ed14c15776ee48a",
+        "engine_binary_path": "<comparators>/bin/sing-box-v1.14.4",
+        "engine_binary_sha256": "b163d69ea5a31bdffc40e2d49415330d383ca6399d6b19c1935eb7cb896577b5",
+        "working_directory": "<candidate>",
+        "invocation_args": [
+          "run",
+          "--engine",
+          "sing-box",
+          "--workload",
+          "many-idle-flows",
+          "--duration-ms",
+          "5000",
+          "--sample-interval-ms",
+          "100",
+          "--run-timeout-ms",
+          "30000",
+          "--connections",
+          "1000",
+          "--iterations",
+          "1",
+          "--payload-size",
+          "1024",
+          "--transport",
+          "both",
+          "--dns-upstream-transport",
+          "classic",
+          "--runs",
+          "5",
+          "--out-dir",
+          "<release-dir>/three-engine/base-flows-1000-sing-box",
+          "--sing-box-bin",
+          "<comparators>/bin/sing-box-v1.14.4",
+          "--sing-box-dir",
+          "<comparators>/sing-box",
+          "--no-auto-build"
+        ]
+      },
+      "engine": "sing-box",
+      "workload": "many-idle-flows",
+      "status": "ok",
+      "duration_ms": 5064,
+      "transfer_duration_ms": null,
+      "bytes_sent": 0,
+      "bytes_received": 0,
+      "peak_rss_kib": 79328,
+      "cpu_millis": 160,
+      "cpu_millis_per_gib": null,
+      "throughput_mbps": null,
+      "connections": 1000,
+      "iterations": 1,
+      "payload_size": 1024,
+      "settle_ms": 0,
+      "memory_phases": [
+        {
+          "phase": "startup",
+          "samples": 1,
+          "first_rss_kib": 31552,
+          "median_rss_kib": 31552,
+          "peak_rss_kib": 31552,
+          "last_rss_kib": 31552
+        },
+        {
+          "phase": "workload",
+          "samples": 47,
+          "first_rss_kib": 79312,
+          "median_rss_kib": 79312,
+          "peak_rss_kib": 79312,
+          "last_rss_kib": 79312
+        },
+        {
+          "phase": "complete",
+          "samples": 1,
+          "first_rss_kib": 79328,
+          "median_rss_kib": 79328,
+          "peak_rss_kib": 79328,
+          "last_rss_kib": 79328
+        }
+      ],
+      "latency_us": {
+        "min": 33366,
+        "median": 41964,
+        "p95": 43799,
+        "p99": 45204
+      },
+      "setup_us": {
+        "tcp_connect_us": {
+          "min": 401,
+          "median": 8556,
+          "p95": 10577,
+          "p99": 10893
+        },
+        "socks_method_us": {
+          "min": 4705,
+          "median": 16452,
+          "p95": 16671,
+          "p99": 16757
+        },
+        "socks_connect_us": {
+          "min": 14483,
+          "median": 16849,
+          "p95": 27292,
+          "p99": 28402
+        },
+        "socks_setup_us": {
+          "min": 31252,
+          "median": 33327,
+          "p95": 38456,
+          "p99": 39866
+        },
+        "total_us": {
+          "min": 33366,
+          "median": 41964,
+          "p95": 43799,
+          "p99": 45204
+        }
+      },
+      "samples": 49
+    }
+  ]
+}

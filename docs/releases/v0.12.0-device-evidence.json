@@ -1,0 +1,12 @@
+{
+  "candidateCommit": "166e1537fc4fe1bd0e7a54f09a10cb5963c751bc",
+  "candidateTree": "c348a499edbc6058271967f00408971d0c04ebda",
+  "archive": "v0.12.0-device-evidence.zip",
+  "archiveSHA256": "ebf7bb9990d820666eac4825f7afe614f0a9d2927ed621ce3b298dea05d76205",
+  "schemaVersion": 5,
+  "localValidation": "passed with the candidate's unchanged check-v012-release-evidence.py",
+  "workflowValidation": "passed",
+  "publication": "Authorized after all release checks. Pending tag validation and immutable release assets.",
+  "scope": "Physical iPhone and Samsung runs under the v0.12 profile, every run on the 0.12.0 candidate's build: the LAN runs of both phones, the iPhone's four owner-driven WAN runs (VLESS+REALITY, Hysteria2, WireGuard with its idle restart, XHTTP H3) and both phones' xicmp runs against the owner's VPS; the schema-5 feature metrics and the five-engine performance gate, all failed attempts retained.",
+  "workflowRun": "https://github.com/aimalygin/xray-rust/actions/runs/50081876416"
+}

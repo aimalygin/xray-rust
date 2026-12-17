@@ -1,0 +1,863 @@
+{
+  "run_id": "1797489797294",
+  "provenance": {
+    "harness_profile": "release",
+    "workspace_git": {
+      "revision": "166e1537fc4fe1bd0e7a54f09a10cb5963c751bc",
+      "dirty": false
+    },
+    "engine_source_git": {
+      "revision": "166e1537fc4fe1bd0e7a54f09a10cb5963c751bc",
+      "dirty": false
+    },
+    "harness_binary_path": "<release-dir>/perf/bin/harness",
+    "harness_binary_sha256": "adfd1f4c33023219aabace5848bae216fdc540e5f75043682ed14c15776ee48a",
+    "engine_binary_path": "<release-dir>/perf/bin/cand",
+    "engine_binary_sha256": "0d9857c15c98bd69d360d0b57838be0954db938281e5a8600465720ef4a687a3",
+    "working_directory": "<candidate>",
+    "invocation_args": [
+      "run",
+      "--engine",
+      "xray-rust",
+      "--workload",
+      "routed-tcp-freedom",
+      "--duration-ms",
+      "2000",
+      "--sample-interval-ms",
+      "100",
+      "--run-timeout-ms",
+      "120000",
+      "--connections",
+      "8",
+      "--iterations",
+      "100",
+      "--payload-size",
+      "1024",
+      "--transport",
+      "both",
+      "--dns-upstream-transport",
+      "classic",
+      "--runs",
+      "5",
+      "--out-dir",
+      "<release-dir>/three-engine/base-geodata",
+      "--xray-rust-bin",
+      "<release-dir>/perf/bin/cand",
+      "--xray-core-bin",
+      "<reference>",
+      "--no-auto-build",
+      "--geodata-dir",
+      "<comparators>/geodata"
+    ]
+  },
+  "engine": "xray-rust",
+  "workload": "routed-tcp-freedom",
+  "status": "ok",
+  "runs": 5,
+  "duration_ms": {
+    "min": 13,
+    "median": 17,
+    "p95": 22
+  },
+  "transfer_duration_ms": null,
+  "peak_rss_kib": {
+    "min": 9088,
+    "median": 9104,
+    "p95": 9216
+  },
+  "cpu_millis": {
+    "min": 10,
+    "median": 10,
+    "p95": 10
+  },
+  "cpu_millis_per_gib": {
+    "min": 6554,
+    "median": 6554,
+    "p95": 6554
+  },
+  "throughput_mbps": {
+    "min": 596,
+    "median": 772,
+    "p95": 1009
+  },
+  "connections": 8,
+  "iterations": 100,
+  "payload_size": 1024,
+  "settle_ms": 0,
+  "latency_us": {
+    "min": {
+      "min": 24,
+      "median": 72,
+      "p95": 85
+    },
+    "median": {
+      "min": 63,
+      "median": 127,
+      "p95": 161
+    },
+    "p95": {
+      "min": 120,
+      "median": 182,
+      "p95": 392
+    },
+    "p99": {
+      "min": 177,
+      "median": 267,
+      "p95": 442
+    }
+  },
+  "setup_us": {
+    "tcp_connect_us": {
+      "min": {
+        "min": 48,
+        "median": 112,
+        "p95": 259
+      },
+      "median": {
+        "min": 59,
+        "median": 130,
+        "p95": 268
+      },
+      "p95": {
+        "min": 76,
+        "median": 145,
+        "p95": 285
+      },
+      "p99": {
+        "min": 76,
+        "median": 145,
+        "p95": 285
+      }
+    },
+    "socks_method_us": {
+      "min": {
+        "min": 51,
+        "median": 80,
+        "p95": 177
+      },
+      "median": {
+        "min": 75,
+        "median": 92,
+        "p95": 199
+      },
+      "p95": {
+        "min": 91,
+        "median": 127,
+        "p95": 226
+      },
+      "p99": {
+        "min": 91,
+        "median": 127,
+        "p95": 226
+      }
+    },
+    "socks_connect_us": {
+      "min": {
+        "min": 264,
+        "median": 429,
+        "p95": 2472
+      },
+      "median": {
+        "min": 305,
+        "median": 508,
+        "p95": 2769
+      },
+      "p95": {
+        "min": 343,
+        "median": 572,
+        "p95": 2797
+      },
+      "p99": {
+        "min": 343,
+        "median": 572,
+        "p95": 2797
+      }
+    },
+    "socks_setup_us": {
+      "min": {
+        "min": 339,
+        "median": 580,
+        "p95": 2524
+      },
+      "median": {
+        "min": 397,
+        "median": 673,
+        "p95": 2849
+      },
+      "p95": {
+        "min": 429,
+        "median": 733,
+        "p95": 2889
+      },
+      "p99": {
+        "min": 429,
+        "median": 733,
+        "p95": 2889
+      }
+    },
+    "total_us": {
+      "min": {
+        "min": 461,
+        "median": 813,
+        "p95": 2573
+      },
+      "median": {
+        "min": 515,
+        "median": 913,
+        "p95": 2907
+      },
+      "p95": {
+        "min": 562,
+        "median": 982,
+        "p95": 2966
+      },
+      "p99": {
+        "min": 562,
+        "median": 982,
+        "p95": 2966
+      }
+    }
+  },
+  "bytes_sent": {
+    "min": 819200,
+    "median": 819200,
+    "p95": 819200
+  },
+  "bytes_received": {
+    "min": 819200,
+    "median": 819200,
+    "p95": 819200
+  },
+  "results": [
+    {
+      "run_id": "1797489797294",
+      "run_index": 1,
+      "provenance": {
+        "harness_profile": "release",
+        "workspace_git": {
+          "revision": "166e1537fc4fe1bd0e7a54f09a10cb5963c751bc",
+          "dirty": false
+        },
+        "engine_source_git": {
+          "revision": "166e1537fc4fe1bd0e7a54f09a10cb5963c751bc",
+          "dirty": false
+        },
+        "harness_binary_path": "<release-dir>/perf/bin/harness",
+        "harness_binary_sha256": "adfd1f4c33023219aabace5848bae216fdc540e5f75043682ed14c15776ee48a",
+        "engine_binary_path": "<release-dir>/perf/bin/cand",
+        "engine_binary_sha256": "0d9857c15c98bd69d360d0b57838be0954db938281e5a8600465720ef4a687a3",
+        "working_directory": "<candidate>",
+        "invocation_args": [
+          "run",
+          "--engine",
+          "xray-rust",
+          "--workload",
+          "routed-tcp-freedom",
+          "--duration-ms",
+          "2000",
+          "--sample-interval-ms",
+          "100",
+          "--run-timeout-ms",
+          "120000",
+          "--connections",
+          "8",
+          "--iterations",
+          "100",
+          "--payload-size",
+          "1024",
+          "--transport",
+          "both",
+          "--dns-upstream-transport",
+          "classic",
+          "--runs",
+          "5",
+          "--out-dir",
+          "<release-dir>/three-engine/base-geodata",
+          "--xray-rust-bin",
+          "<release-dir>/perf/bin/cand",
+          "--xray-core-bin",
+          "<reference>",
+          "--no-auto-build",
+          "--geodata-dir",
+          "<comparators>/geodata"
+        ]
+      },
+      "engine": "xray-rust",
+      "workload": "routed-tcp-freedom",
+      "status": "ok",
+      "duration_ms": 13,
+      "transfer_duration_ms": null,
+      "bytes_sent": 819200,
+      "bytes_received": 819200,
+      "peak_rss_kib": 9216,
+      "cpu_millis": 10,
+      "cpu_millis_per_gib": 6554,
+      "throughput_mbps": 1009,
+      "connections": 8,
+      "iterations": 100,
+      "payload_size": 1024,
+      "settle_ms": 0,
+      "memory_phases": [
+        {
+          "phase": "startup",
+          "samples": 1,
+          "first_rss_kib": 7824,
+          "median_rss_kib": 7824,
+          "peak_rss_kib": 7824,
+          "last_rss_kib": 7824
+        },
+        {
+          "phase": "complete",
+          "samples": 1,
+          "first_rss_kib": 9216,
+          "median_rss_kib": 9216,
+          "peak_rss_kib": 9216,
+          "last_rss_kib": 9216
+        }
+      ],
+      "latency_us": {
+        "min": 24,
+        "median": 63,
+        "p95": 120,
+        "p99": 267
+      },
+      "setup_us": {
+        "tcp_connect_us": {
+          "min": 48,
+          "median": 59,
+          "p95": 76,
+          "p99": 76
+        },
+        "socks_method_us": {
+          "min": 51,
+          "median": 75,
+          "p95": 91,
+          "p99": 91
+        },
+        "socks_connect_us": {
+          "min": 2472,
+          "median": 2769,
+          "p95": 2797,
+          "p99": 2797
+        },
+        "socks_setup_us": {
+          "min": 2524,
+          "median": 2849,
+          "p95": 2889,
+          "p99": 2889
+        },
+        "total_us": {
+          "min": 2573,
+          "median": 2907,
+          "p95": 2966,
+          "p99": 2966
+        }
+      },
+      "samples": 2
+    },
+    {
+      "run_id": "1797489797294",
+      "run_index": 2,
+      "provenance": {
+        "harness_profile": "release",
+        "workspace_git": {
+          "revision": "166e1537fc4fe1bd0e7a54f09a10cb5963c751bc",
+          "dirty": false
+        },
+        "engine_source_git": {
+          "revision": "166e1537fc4fe1bd0e7a54f09a10cb5963c751bc",
+          "dirty": false
+        },
+        "harness_binary_path": "<release-dir>/perf/bin/harness",
+        "harness_binary_sha256": "adfd1f4c33023219aabace5848bae216fdc540e5f75043682ed14c15776ee48a",
+        "engine_binary_path": "<release-dir>/perf/bin/cand",
+        "engine_binary_sha256": "0d9857c15c98bd69d360d0b57838be0954db938281e5a8600465720ef4a687a3",
+        "working_directory": "<candidate>",
+        "invocation_args": [
+          "run",
+          "--engine",
+          "xray-rust",
+          "--workload",
+          "routed-tcp-freedom",
+          "--duration-ms",
+          "2000",
+          "--sample-interval-ms",
+          "100",
+          "--run-timeout-ms",
+          "120000",
+          "--connections",
+          "8",
+          "--iterations",
+          "100",
+          "--payload-size",
+          "1024",
+          "--transport",
+          "both",
+          "--dns-upstream-transport",
+          "classic",
+          "--runs",
+          "5",
+          "--out-dir",
+          "<release-dir>/three-engine/base-geodata",
+          "--xray-rust-bin",
+          "<release-dir>/perf/bin/cand",
+          "--xray-core-bin",
+          "<reference>",
+          "--no-auto-build",
+          "--geodata-dir",
+          "<comparators>/geodata"
+        ]
+      },
+      "engine": "xray-rust",
+      "workload": "routed-tcp-freedom",
+      "status": "ok",
+      "duration_ms": 21,
+      "transfer_duration_ms": null,
+      "bytes_sent": 819200,
+      "bytes_received": 819200,
+      "peak_rss_kib": 9088,
+      "cpu_millis": 10,
+      "cpu_millis_per_gib": 6554,
+      "throughput_mbps": 625,
+      "connections": 8,
+      "iterations": 100,
+      "payload_size": 1024,
+      "settle_ms": 0,
+      "memory_phases": [
+        {
+          "phase": "startup",
+          "samples": 1,
+          "first_rss_kib": 7696,
+          "median_rss_kib": 7696,
+          "peak_rss_kib": 7696,
+          "last_rss_kib": 7696
+        },
+        {
+          "phase": "complete",
+          "samples": 1,
+          "first_rss_kib": 9088,
+          "median_rss_kib": 9088,
+          "peak_rss_kib": 9088,
+          "last_rss_kib": 9088
+        }
+      ],
+      "latency_us": {
+        "min": 56,
+        "median": 127,
+        "p95": 392,
+        "p99": 442
+      },
+      "setup_us": {
+        "tcp_connect_us": {
+          "min": 231,
+          "median": 238,
+          "p95": 249,
+          "p99": 249
+        },
+        "socks_method_us": {
+          "min": 150,
+          "median": 164,
+          "p95": 180,
+          "p99": 180
+        },
+        "socks_connect_us": {
+          "min": 429,
+          "median": 508,
+          "p95": 572,
+          "p99": 572
+        },
+        "socks_setup_us": {
+          "min": 580,
+          "median": 673,
+          "p95": 733,
+          "p99": 733
+        },
+        "total_us": {
+          "min": 813,
+          "median": 913,
+          "p95": 982,
+          "p99": 982
+        }
+      },
+      "samples": 2
+    },
+    {
+      "run_id": "1797489797294",
+      "run_index": 3,
+      "provenance": {
+        "harness_profile": "release",
+        "workspace_git": {
+          "revision": "166e1537fc4fe1bd0e7a54f09a10cb5963c751bc",
+          "dirty": false
+        },
+        "engine_source_git": {
+          "revision": "166e1537fc4fe1bd0e7a54f09a10cb5963c751bc",
+          "dirty": false
+        },
+        "harness_binary_path": "<release-dir>/perf/bin/harness",
+        "harness_binary_sha256": "adfd1f4c33023219aabace5848bae216fdc540e5f75043682ed14c15776ee48a",
+        "engine_binary_path": "<release-dir>/perf/bin/cand",
+        "engine_binary_sha256": "0d9857c15c98bd69d360d0b57838be0954db938281e5a8600465720ef4a687a3",
+        "working_directory": "<candidate>",
+        "invocation_args": [
+          "run",
+          "--engine",
+          "xray-rust",
+          "--workload",
+          "routed-tcp-freedom",
+          "--duration-ms",
+          "2000",
+          "--sample-interval-ms",
+          "100",
+          "--run-timeout-ms",
+          "120000",
+          "--connections",
+          "8",
+          "--iterations",
+          "100",
+          "--payload-size",
+          "1024",
+          "--transport",
+          "both",
+          "--dns-upstream-transport",
+          "classic",
+          "--runs",
+          "5",
+          "--out-dir",
+          "<release-dir>/three-engine/base-geodata",
+          "--xray-rust-bin",
+          "<release-dir>/perf/bin/cand",
+          "--xray-core-bin",
+          "<reference>",
+          "--no-auto-build",
+          "--geodata-dir",
+          "<comparators>/geodata"
+        ]
+      },
+      "engine": "xray-rust",
+      "workload": "routed-tcp-freedom",
+      "status": "ok",
+      "duration_ms": 17,
+      "transfer_duration_ms": null,
+      "bytes_sent": 819200,
+      "bytes_received": 819200,
+      "peak_rss_kib": 9104,
+      "cpu_millis": 10,
+      "cpu_millis_per_gib": 6554,
+      "throughput_mbps": 772,
+      "connections": 8,
+      "iterations": 100,
+      "payload_size": 1024,
+      "settle_ms": 0,
+      "memory_phases": [
+        {
+          "phase": "startup",
+          "samples": 1,
+          "first_rss_kib": 7808,
+          "median_rss_kib": 7808,
+          "peak_rss_kib": 7808,
+          "last_rss_kib": 7808
+        },
+        {
+          "phase": "complete",
+          "samples": 1,
+          "first_rss_kib": 9104,
+          "median_rss_kib": 9104,
+          "peak_rss_kib": 9104,
+          "last_rss_kib": 9104
+        }
+      ],
+      "latency_us": {
+        "min": 85,
+        "median": 127,
+        "p95": 182,
+        "p99": 199
+      },
+      "setup_us": {
+        "tcp_connect_us": {
+          "min": 95,
+          "median": 116,
+          "p95": 126,
+          "p99": 126
+        },
+        "socks_method_us": {
+          "min": 73,
+          "median": 92,
+          "p95": 127,
+          "p99": 127
+        },
+        "socks_connect_us": {
+          "min": 264,
+          "median": 305,
+          "p95": 346,
+          "p99": 346
+        },
+        "socks_setup_us": {
+          "min": 339,
+          "median": 397,
+          "p95": 444,
+          "p99": 444
+        },
+        "total_us": {
+          "min": 461,
+          "median": 515,
+          "p95": 563,
+          "p99": 563
+        }
+      },
+      "samples": 2
+    },
+    {
+      "run_id": "1797489797294",
+      "run_index": 4,
+      "provenance": {
+        "harness_profile": "release",
+        "workspace_git": {
+          "revision": "166e1537fc4fe1bd0e7a54f09a10cb5963c751bc",
+          "dirty": false
+        },
+        "engine_source_git": {
+          "revision": "166e1537fc4fe1bd0e7a54f09a10cb5963c751bc",
+          "dirty": false
+        },
+        "harness_binary_path": "<release-dir>/perf/bin/harness",
+        "harness_binary_sha256": "adfd1f4c33023219aabace5848bae216fdc540e5f75043682ed14c15776ee48a",
+        "engine_binary_path": "<release-dir>/perf/bin/cand",
+        "engine_binary_sha256": "0d9857c15c98bd69d360d0b57838be0954db938281e5a8600465720ef4a687a3",
+        "working_directory": "<candidate>",
+        "invocation_args": [
+          "run",
+          "--engine",
+          "xray-rust",
+          "--workload",
+          "routed-tcp-freedom",
+          "--duration-ms",
+          "2000",
+          "--sample-interval-ms",
+          "100",
+          "--run-timeout-ms",
+          "120000",
+          "--connections",
+          "8",
+          "--iterations",
+          "100",
+          "--payload-size",
+          "1024",
+          "--transport",
+          "both",
+          "--dns-upstream-transport",
+          "classic",
+          "--runs",
+          "5",
+          "--out-dir",
+          "<release-dir>/three-engine/base-geodata",
+          "--xray-rust-bin",
+          "<release-dir>/perf/bin/cand",
+          "--xray-core-bin",
+          "<reference>",
+          "--no-auto-build",
+          "--geodata-dir",
+          "<comparators>/geodata"
+        ]
+      },
+      "engine": "xray-rust",
+      "workload": "routed-tcp-freedom",
+      "status": "ok",
+      "duration_ms": 22,
+      "transfer_duration_ms": null,
+      "bytes_sent": 819200,
+      "bytes_received": 819200,
+      "peak_rss_kib": 9088,
+      "cpu_millis": 10,
+      "cpu_millis_per_gib": 6554,
+      "throughput_mbps": 596,
+      "connections": 8,
+      "iterations": 100,
+      "payload_size": 1024,
+      "settle_ms": 0,
+      "memory_phases": [
+        {
+          "phase": "startup",
+          "samples": 1,
+          "first_rss_kib": 7760,
+          "median_rss_kib": 7760,
+          "peak_rss_kib": 7760,
+          "last_rss_kib": 7760
+        },
+        {
+          "phase": "complete",
+          "samples": 1,
+          "first_rss_kib": 9088,
+          "median_rss_kib": 9088,
+          "peak_rss_kib": 9088,
+          "last_rss_kib": 9088
+        }
+      ],
+      "latency_us": {
+        "min": 72,
+        "median": 161,
+        "p95": 365,
+        "p99": 383
+      },
+      "setup_us": {
+        "tcp_connect_us": {
+          "min": 259,
+          "median": 268,
+          "p95": 285,
+          "p99": 285
+        },
+        "socks_method_us": {
+          "min": 177,
+          "median": 199,
+          "p95": 226,
+          "p99": 226
+        },
+        "socks_connect_us": {
+          "min": 498,
+          "median": 548,
+          "p95": 608,
+          "p99": 608
+        },
+        "socks_setup_us": {
+          "min": 681,
+          "median": 746,
+          "p95": 806,
+          "p99": 806
+        },
+        "total_us": {
+          "min": 942,
+          "median": 1011,
+          "p95": 1074,
+          "p99": 1074
+        }
+      },
+      "samples": 2
+    },
+    {
+      "run_id": "1797489797294",
+      "run_index": 5,
+      "provenance": {
+        "harness_profile": "release",
+        "workspace_git": {
+          "revision": "166e1537fc4fe1bd0e7a54f09a10cb5963c751bc",
+          "dirty": false
+        },
+        "engine_source_git": {
+          "revision": "166e1537fc4fe1bd0e7a54f09a10cb5963c751bc",
+          "dirty": false
+        },
+        "harness_binary_path": "<release-dir>/perf/bin/harness",
+        "harness_binary_sha256": "adfd1f4c33023219aabace5848bae216fdc540e5f75043682ed14c15776ee48a",
+        "engine_binary_path": "<release-dir>/perf/bin/cand",
+        "engine_binary_sha256": "0d9857c15c98bd69d360d0b57838be0954db938281e5a8600465720ef4a687a3",
+        "working_directory": "<candidate>",
+        "invocation_args": [
+          "run",
+          "--engine",
+          "xray-rust",
+          "--workload",
+          "routed-tcp-freedom",
+          "--duration-ms",
+          "2000",
+          "--sample-interval-ms",
+          "100",
+          "--run-timeout-ms",
+          "120000",
+          "--connections",
+          "8",
+          "--iterations",
+          "100",
+          "--payload-size",
+          "1024",
+          "--transport",
+          "both",
+          "--dns-upstream-transport",
+          "classic",
+          "--runs",
+          "5",
+          "--out-dir",
+          "<release-dir>/three-engine/base-geodata",
+          "--xray-rust-bin",
+          "<release-dir>/perf/bin/cand",
+          "--xray-core-bin",
+          "<reference>",
+          "--no-auto-build",
+          "--geodata-dir",
+          "<comparators>/geodata"
+        ]
+      },
+      "engine": "xray-rust",
+      "workload": "routed-tcp-freedom",
+      "status": "ok",
+      "duration_ms": 16,
+      "transfer_duration_ms": null,
+      "bytes_sent": 819200,
+      "bytes_received": 819200,
+      "peak_rss_kib": 9136,
+      "cpu_millis": 10,
+      "cpu_millis_per_gib": 6554,
+      "throughput_mbps": 820,
+      "connections": 8,
+      "iterations": 100,
+      "payload_size": 1024,
+      "settle_ms": 0,
+      "memory_phases": [
+        {
+          "phase": "startup",
+          "samples": 1,
+          "first_rss_kib": 7760,
+          "median_rss_kib": 7760,
+          "peak_rss_kib": 7760,
+          "last_rss_kib": 7760
+        },
+        {
+          "phase": "complete",
+          "samples": 1,
+          "first_rss_kib": 9136,
+          "median_rss_kib": 9136,
+          "peak_rss_kib": 9136,
+          "last_rss_kib": 9136
+        }
+      ],
+      "latency_us": {
+        "min": 74,
+        "median": 122,
+        "p95": 159,
+        "p99": 177
+      },
+      "setup_us": {
+        "tcp_connect_us": {
+          "min": 112,
+          "median": 130,
+          "p95": 145,
+          "p99": 145
+        },
+        "socks_method_us": {
+          "min": 80,
+          "median": 83,
+          "p95": 103,
+          "p99": 103
+        },
+        "socks_connect_us": {
+          "min": 278,
+          "median": 317,
+          "p95": 343,
+          "p99": 343
+        },
+        "socks_setup_us": {
+          "min": 363,
+          "median": 403,
+          "p95": 429,
+          "p99": 429
+        },
+        "total_us": {
+          "min": 502,
+          "median": 532,
+          "p95": 562,
+          "p99": 562
+        }
+      },
+      "samples": 2
+    }
+  ]
+}

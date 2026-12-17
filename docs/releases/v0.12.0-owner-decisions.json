@@ -1,0 +1,73 @@
+{
+  "release": "0.12.0",
+  "recordedDate": "2026-12-16",
+  "publicationRequested": true,
+  "ownerInstruction": "Проведи весь выпуск, включая слияния, теги и публикации, после всех проверок",
+  "status": "The owner authorized publication once the required checks pass, with the Android and iOS scope decisions below.",
+  "decisions": [
+    {
+      "id": "v0120-forks",
+      "recordedDate": "2026-12-16",
+      "ownerWords": "Опубликуй все три из проверенного коммита после dry-run и сразу зафиксируй SHA-256",
+      "releaseRequirement": "scope",
+      "scope": "Dry-run and publish xray-h2 0.4.2001, xray-gotatun 0.9.101 and xray-smoltcp 0.14.3. Verify the archives and record their SHA-256 values."
+    },
+    {
+      "id": "v0120-android-cellular",
+      "recordedDate": "2026-12-16",
+      "ownerWords": "Оставь выключенной и укажи пропуски по обоим режимам Android",
+      "releaseRequirement": "device evidence",
+      "scope": "Keep mobile data disabled on the Samsung. Android file-descriptor omits wifi-cellular-wifi and xhttp-h3-network-change. Android packet-pump omits wifi-cellular-wifi and xhttp-h3-network-change. Test lock and wake on both."
+    },
+    {
+      "id": "v0120-ios-loaded-latency",
+      "recordedDate": "2026-12-16",
+      "ownerWords": "Прогоняй в XrayClient на тестовом REALITY и укажи ограничение",
+      "releaseRequirement": "device evidence",
+      "scope": "Use XrayClient with a synthetic VLESS REALITY XHTTP auto profile. Report memory, loaded latency and transfer speed. The test does not reproduce Ookla Multi on the affected connection or validate the third-party app."
+    },
+    {
+      "id": "v0120-ios-baseline",
+      "recordedDate": "2026-12-17",
+      "ownerWords": "Укажи ограничение и продолжай выпуск",
+      "releaseRequirement": "device evidence",
+      "scope": "Proceed with the synthetic REALITY measurements on the candidate and the before/after #461 comparison. Disclose the missing direct 0.11.0 iPhone run. The full host comparison still uses v0.11.0."
+    }
+  ],
+  "candidateCommit": "166e1537fc4fe1bd0e7a54f09a10cb5963c751bc",
+  "candidateTree": "c348a499edbc6058271967f00408971d0c04ebda",
+  "unchangedRequirements": [
+    "Retain attempts, build identities and limitations, including both Android omissions per backend.",
+    "Use the unchanged v0.12 release checker, full candidate CI and the release performance contract.",
+    "Tag the measured source and verify the immutable release assets and SDK pins.",
+    "Check SwiftPM and Maven consumers of the published SDK and verify the KMP pin."
+  ],
+  "evidenceScope": {
+    "measuredSdkCommit": "b86a705aba6da0800f80f400c9ae731d87f90349",
+    "measuredSdkTree": "5d1a54d47ce23e3aa837bfca054fcb583c40c8d8",
+    "excludedPerformanceCampaigns": [
+      "rejected-1",
+      "rejected-2",
+      "rejected-3"
+    ],
+    "gatedRowsBehindXrayCore": [
+      "xhttp-h1-dl-instructions"
+    ],
+    "recordedRowsBehindXrayCore": [
+      "shadowsocks2022-fd-throughput",
+      "trojan-ul-throughput",
+      "vmess-dl-throughput",
+      "vmess-fd-throughput",
+      "vmess-ul-throughput",
+      "xhttp-h1-fd-throughput",
+      "xhttp-h1-ul-throughput"
+    ],
+    "retainedLimitations": [
+      "Android mobile data stayed disabled. Both Android backends omit wifi-cellular-wifi and xhttp-h3-network-change.",
+      "XrayClient on the test REALITY profile completed nine batches. One latency probe failed. The affected Ookla Multi connection was unavailable. The iPhone comparison used the parent of #461 and a development build, without a separate 0.11.0 phone baseline.",
+      "Two supplementary iOS TLS attempts ended early. Retries completed. The cause remains unresolved.",
+      "WireGuard WAN attempts 1 and 2 did not complete the requested transitions. Only attempt 3 counts.",
+      "Small reads under high concurrency raise CPU cost. A new response over 64 KiB can need an extra round trip. The mixed-load latency increase is documented in the report."
+    ]
+  }
+}

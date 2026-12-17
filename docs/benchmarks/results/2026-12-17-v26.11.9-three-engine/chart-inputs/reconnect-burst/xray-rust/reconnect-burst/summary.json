@@ -1,0 +1,867 @@
+{
+  "run_id": "1797489511415",
+  "provenance": {
+    "harness_profile": "release",
+    "workspace_git": {
+      "revision": "166e1537fc4fe1bd0e7a54f09a10cb5963c751bc",
+      "dirty": false
+    },
+    "engine_source_git": {
+      "revision": "166e1537fc4fe1bd0e7a54f09a10cb5963c751bc",
+      "dirty": false
+    },
+    "harness_binary_path": "<release-dir>/perf/bin/harness",
+    "harness_binary_sha256": "adfd1f4c33023219aabace5848bae216fdc540e5f75043682ed14c15776ee48a",
+    "engine_binary_path": "<release-dir>/perf/bin/cand",
+    "engine_binary_sha256": "0d9857c15c98bd69d360d0b57838be0954db938281e5a8600465720ef4a687a3",
+    "working_directory": "<candidate>",
+    "invocation_args": [
+      "run",
+      "--engine",
+      "xray-rust",
+      "--workload",
+      "reconnect-burst",
+      "--duration-ms",
+      "2000",
+      "--sample-interval-ms",
+      "100",
+      "--run-timeout-ms",
+      "30000",
+      "--connections",
+      "16",
+      "--iterations",
+      "25",
+      "--payload-size",
+      "1024",
+      "--transport",
+      "both",
+      "--dns-upstream-transport",
+      "classic",
+      "--runs",
+      "5",
+      "--out-dir",
+      "<release-dir>/three-engine/base-reconnect-retry",
+      "--xray-rust-bin",
+      "<release-dir>/perf/bin/cand",
+      "--xray-core-bin",
+      "<reference>",
+      "--sing-box-bin",
+      "<comparators>/bin/sing-box-v1.14.4",
+      "--sing-box-dir",
+      "<comparators>/sing-box",
+      "--no-auto-build"
+    ]
+  },
+  "engine": "xray-rust",
+  "workload": "reconnect-burst",
+  "status": "ok",
+  "runs": 5,
+  "duration_ms": {
+    "min": 31,
+    "median": 36,
+    "p95": 36
+  },
+  "transfer_duration_ms": null,
+  "peak_rss_kib": {
+    "min": 6336,
+    "median": 6368,
+    "p95": 6384
+  },
+  "cpu_millis": {
+    "min": 20,
+    "median": 20,
+    "p95": 30
+  },
+  "cpu_millis_per_gib": null,
+  "throughput_mbps": null,
+  "connections": 16,
+  "iterations": 25,
+  "payload_size": 1024,
+  "settle_ms": 0,
+  "latency_us": {
+    "min": {
+      "min": 141,
+      "median": 289,
+      "p95": 716
+    },
+    "median": {
+      "min": 946,
+      "median": 1203,
+      "p95": 1220
+    },
+    "p95": {
+      "min": 1162,
+      "median": 1959,
+      "p95": 1983
+    },
+    "p99": {
+      "min": 1996,
+      "median": 2026,
+      "p95": 2322
+    }
+  },
+  "setup_us": {
+    "tcp_connect_us": {
+      "min": {
+        "min": 32,
+        "median": 42,
+        "p95": 154
+      },
+      "median": {
+        "min": 236,
+        "median": 325,
+        "p95": 335
+      },
+      "p95": {
+        "min": 305,
+        "median": 531,
+        "p95": 579
+      },
+      "p99": {
+        "min": 331,
+        "median": 596,
+        "p95": 762
+      }
+    },
+    "socks_method_us": {
+      "min": {
+        "min": 24,
+        "median": 58,
+        "p95": 136
+      },
+      "median": {
+        "min": 241,
+        "median": 336,
+        "p95": 338
+      },
+      "p95": {
+        "min": 324,
+        "median": 544,
+        "p95": 563
+      },
+      "p99": {
+        "min": 457,
+        "median": 573,
+        "p95": 749
+      }
+    },
+    "socks_connect_us": {
+      "min": {
+        "min": 72,
+        "median": 112,
+        "p95": 158
+      },
+      "median": {
+        "min": 456,
+        "median": 557,
+        "p95": 564
+      },
+      "p95": {
+        "min": 638,
+        "median": 927,
+        "p95": 999
+      },
+      "p99": {
+        "min": 942,
+        "median": 1076,
+        "p95": 1931
+      }
+    },
+    "socks_setup_us": {
+      "min": {
+        "min": 97,
+        "median": 209,
+        "p95": 426
+      },
+      "median": {
+        "min": 707,
+        "median": 888,
+        "p95": 899
+      },
+      "p95": {
+        "min": 922,
+        "median": 1454,
+        "p95": 1513
+      },
+      "p99": {
+        "min": 1455,
+        "median": 1612,
+        "p95": 2012
+      }
+    },
+    "total_us": {
+      "min": {
+        "min": 141,
+        "median": 289,
+        "p95": 716
+      },
+      "median": {
+        "min": 946,
+        "median": 1203,
+        "p95": 1220
+      },
+      "p95": {
+        "min": 1162,
+        "median": 1959,
+        "p95": 1983
+      },
+      "p99": {
+        "min": 1996,
+        "median": 2026,
+        "p95": 2322
+      }
+    }
+  },
+  "bytes_sent": {
+    "min": 0,
+    "median": 0,
+    "p95": 0
+  },
+  "bytes_received": {
+    "min": 0,
+    "median": 0,
+    "p95": 0
+  },
+  "results": [
+    {
+      "run_id": "1797489511415",
+      "run_index": 1,
+      "provenance": {
+        "harness_profile": "release",
+        "workspace_git": {
+          "revision": "166e1537fc4fe1bd0e7a54f09a10cb5963c751bc",
+          "dirty": false
+        },
+        "engine_source_git": {
+          "revision": "166e1537fc4fe1bd0e7a54f09a10cb5963c751bc",
+          "dirty": false
+        },
+        "harness_binary_path": "<release-dir>/perf/bin/harness",
+        "harness_binary_sha256": "adfd1f4c33023219aabace5848bae216fdc540e5f75043682ed14c15776ee48a",
+        "engine_binary_path": "<release-dir>/perf/bin/cand",
+        "engine_binary_sha256": "0d9857c15c98bd69d360d0b57838be0954db938281e5a8600465720ef4a687a3",
+        "working_directory": "<candidate>",
+        "invocation_args": [
+          "run",
+          "--engine",
+          "xray-rust",
+          "--workload",
+          "reconnect-burst",
+          "--duration-ms",
+          "2000",
+          "--sample-interval-ms",
+          "100",
+          "--run-timeout-ms",
+          "30000",
+          "--connections",
+          "16",
+          "--iterations",
+          "25",
+          "--payload-size",
+          "1024",
+          "--transport",
+          "both",
+          "--dns-upstream-transport",
+          "classic",
+          "--runs",
+          "5",
+          "--out-dir",
+          "<release-dir>/three-engine/base-reconnect-retry",
+          "--xray-rust-bin",
+          "<release-dir>/perf/bin/cand",
+          "--xray-core-bin",
+          "<reference>",
+          "--sing-box-bin",
+          "<comparators>/bin/sing-box-v1.14.4",
+          "--sing-box-dir",
+          "<comparators>/sing-box",
+          "--no-auto-build"
+        ]
+      },
+      "engine": "xray-rust",
+      "workload": "reconnect-burst",
+      "status": "ok",
+      "duration_ms": 31,
+      "transfer_duration_ms": null,
+      "bytes_sent": 0,
+      "bytes_received": 0,
+      "peak_rss_kib": 6368,
+      "cpu_millis": 30,
+      "cpu_millis_per_gib": null,
+      "throughput_mbps": null,
+      "connections": 16,
+      "iterations": 25,
+      "payload_size": 1024,
+      "settle_ms": 0,
+      "memory_phases": [
+        {
+          "phase": "startup",
+          "samples": 1,
+          "first_rss_kib": 5264,
+          "median_rss_kib": 5264,
+          "peak_rss_kib": 5264,
+          "last_rss_kib": 5264
+        },
+        {
+          "phase": "complete",
+          "samples": 1,
+          "first_rss_kib": 6368,
+          "median_rss_kib": 6368,
+          "peak_rss_kib": 6368,
+          "last_rss_kib": 6368
+        }
+      ],
+      "latency_us": {
+        "min": 141,
+        "median": 946,
+        "p95": 1162,
+        "p99": 2322
+      },
+      "setup_us": {
+        "tcp_connect_us": {
+          "min": 34,
+          "median": 236,
+          "p95": 305,
+          "p99": 331
+        },
+        "socks_method_us": {
+          "min": 24,
+          "median": 241,
+          "p95": 324,
+          "p99": 457
+        },
+        "socks_connect_us": {
+          "min": 72,
+          "median": 456,
+          "p95": 638,
+          "p99": 1931
+        },
+        "socks_setup_us": {
+          "min": 97,
+          "median": 707,
+          "p95": 922,
+          "p99": 2012
+        },
+        "total_us": {
+          "min": 141,
+          "median": 946,
+          "p95": 1162,
+          "p99": 2322
+        }
+      },
+      "samples": 2
+    },
+    {
+      "run_id": "1797489511415",
+      "run_index": 2,
+      "provenance": {
+        "harness_profile": "release",
+        "workspace_git": {
+          "revision": "166e1537fc4fe1bd0e7a54f09a10cb5963c751bc",
+          "dirty": false
+        },
+        "engine_source_git": {
+          "revision": "166e1537fc4fe1bd0e7a54f09a10cb5963c751bc",
+          "dirty": false
+        },
+        "harness_binary_path": "<release-dir>/perf/bin/harness",
+        "harness_binary_sha256": "adfd1f4c33023219aabace5848bae216fdc540e5f75043682ed14c15776ee48a",
+        "engine_binary_path": "<release-dir>/perf/bin/cand",
+        "engine_binary_sha256": "0d9857c15c98bd69d360d0b57838be0954db938281e5a8600465720ef4a687a3",
+        "working_directory": "<candidate>",
+        "invocation_args": [
+          "run",
+          "--engine",
+          "xray-rust",
+          "--workload",
+          "reconnect-burst",
+          "--duration-ms",
+          "2000",
+          "--sample-interval-ms",
+          "100",
+          "--run-timeout-ms",
+          "30000",
+          "--connections",
+          "16",
+          "--iterations",
+          "25",
+          "--payload-size",
+          "1024",
+          "--transport",
+          "both",
+          "--dns-upstream-transport",
+          "classic",
+          "--runs",
+          "5",
+          "--out-dir",
+          "<release-dir>/three-engine/base-reconnect-retry",
+          "--xray-rust-bin",
+          "<release-dir>/perf/bin/cand",
+          "--xray-core-bin",
+          "<reference>",
+          "--sing-box-bin",
+          "<comparators>/bin/sing-box-v1.14.4",
+          "--sing-box-dir",
+          "<comparators>/sing-box",
+          "--no-auto-build"
+        ]
+      },
+      "engine": "xray-rust",
+      "workload": "reconnect-burst",
+      "status": "ok",
+      "duration_ms": 36,
+      "transfer_duration_ms": null,
+      "bytes_sent": 0,
+      "bytes_received": 0,
+      "peak_rss_kib": 6384,
+      "cpu_millis": 20,
+      "cpu_millis_per_gib": null,
+      "throughput_mbps": null,
+      "connections": 16,
+      "iterations": 25,
+      "payload_size": 1024,
+      "settle_ms": 0,
+      "memory_phases": [
+        {
+          "phase": "startup",
+          "samples": 1,
+          "first_rss_kib": 5280,
+          "median_rss_kib": 5280,
+          "peak_rss_kib": 5280,
+          "last_rss_kib": 5280
+        },
+        {
+          "phase": "complete",
+          "samples": 1,
+          "first_rss_kib": 6384,
+          "median_rss_kib": 6384,
+          "peak_rss_kib": 6384,
+          "last_rss_kib": 6384
+        }
+      ],
+      "latency_us": {
+        "min": 289,
+        "median": 1188,
+        "p95": 1983,
+        "p99": 2208
+      },
+      "setup_us": {
+        "tcp_connect_us": {
+          "min": 32,
+          "median": 325,
+          "p95": 579,
+          "p99": 696
+        },
+        "socks_method_us": {
+          "min": 55,
+          "median": 335,
+          "p95": 563,
+          "p99": 675
+        },
+        "socks_connect_us": {
+          "min": 112,
+          "median": 544,
+          "p95": 999,
+          "p99": 1076
+        },
+        "socks_setup_us": {
+          "min": 192,
+          "median": 870,
+          "p95": 1513,
+          "p99": 1612
+        },
+        "total_us": {
+          "min": 289,
+          "median": 1188,
+          "p95": 1983,
+          "p99": 2208
+        }
+      },
+      "samples": 2
+    },
+    {
+      "run_id": "1797489511415",
+      "run_index": 3,
+      "provenance": {
+        "harness_profile": "release",
+        "workspace_git": {
+          "revision": "166e1537fc4fe1bd0e7a54f09a10cb5963c751bc",
+          "dirty": false
+        },
+        "engine_source_git": {
+          "revision": "166e1537fc4fe1bd0e7a54f09a10cb5963c751bc",
+          "dirty": false
+        },
+        "harness_binary_path": "<release-dir>/perf/bin/harness",
+        "harness_binary_sha256": "adfd1f4c33023219aabace5848bae216fdc540e5f75043682ed14c15776ee48a",
+        "engine_binary_path": "<release-dir>/perf/bin/cand",
+        "engine_binary_sha256": "0d9857c15c98bd69d360d0b57838be0954db938281e5a8600465720ef4a687a3",
+        "working_directory": "<candidate>",
+        "invocation_args": [
+          "run",
+          "--engine",
+          "xray-rust",
+          "--workload",
+          "reconnect-burst",
+          "--duration-ms",
+          "2000",
+          "--sample-interval-ms",
+          "100",
+          "--run-timeout-ms",
+          "30000",
+          "--connections",
+          "16",
+          "--iterations",
+          "25",
+          "--payload-size",
+          "1024",
+          "--transport",
+          "both",
+          "--dns-upstream-transport",
+          "classic",
+          "--runs",
+          "5",
+          "--out-dir",
+          "<release-dir>/three-engine/base-reconnect-retry",
+          "--xray-rust-bin",
+          "<release-dir>/perf/bin/cand",
+          "--xray-core-bin",
+          "<reference>",
+          "--sing-box-bin",
+          "<comparators>/bin/sing-box-v1.14.4",
+          "--sing-box-dir",
+          "<comparators>/sing-box",
+          "--no-auto-build"
+        ]
+      },
+      "engine": "xray-rust",
+      "workload": "reconnect-burst",
+      "status": "ok",
+      "duration_ms": 36,
+      "transfer_duration_ms": null,
+      "bytes_sent": 0,
+      "bytes_received": 0,
+      "peak_rss_kib": 6336,
+      "cpu_millis": 20,
+      "cpu_millis_per_gib": null,
+      "throughput_mbps": null,
+      "connections": 16,
+      "iterations": 25,
+      "payload_size": 1024,
+      "settle_ms": 0,
+      "memory_phases": [
+        {
+          "phase": "startup",
+          "samples": 1,
+          "first_rss_kib": 5264,
+          "median_rss_kib": 5264,
+          "peak_rss_kib": 5264,
+          "last_rss_kib": 5264
+        },
+        {
+          "phase": "complete",
+          "samples": 1,
+          "first_rss_kib": 6336,
+          "median_rss_kib": 6336,
+          "peak_rss_kib": 6336,
+          "last_rss_kib": 6336
+        }
+      ],
+      "latency_us": {
+        "min": 398,
+        "median": 1211,
+        "p95": 1959,
+        "p99": 2026
+      },
+      "setup_us": {
+        "tcp_connect_us": {
+          "min": 116,
+          "median": 335,
+          "p95": 567,
+          "p99": 596
+        },
+        "socks_method_us": {
+          "min": 97,
+          "median": 338,
+          "p95": 546,
+          "p99": 573
+        },
+        "socks_connect_us": {
+          "min": 110,
+          "median": 559,
+          "p95": 961,
+          "p99": 1210
+        },
+        "socks_setup_us": {
+          "min": 231,
+          "median": 888,
+          "p95": 1496,
+          "p99": 1636
+        },
+        "total_us": {
+          "min": 398,
+          "median": 1211,
+          "p95": 1959,
+          "p99": 2026
+        }
+      },
+      "samples": 2
+    },
+    {
+      "run_id": "1797489511415",
+      "run_index": 4,
+      "provenance": {
+        "harness_profile": "release",
+        "workspace_git": {
+          "revision": "166e1537fc4fe1bd0e7a54f09a10cb5963c751bc",
+          "dirty": false
+        },
+        "engine_source_git": {
+          "revision": "166e1537fc4fe1bd0e7a54f09a10cb5963c751bc",
+          "dirty": false
+        },
+        "harness_binary_path": "<release-dir>/perf/bin/harness",
+        "harness_binary_sha256": "adfd1f4c33023219aabace5848bae216fdc540e5f75043682ed14c15776ee48a",
+        "engine_binary_path": "<release-dir>/perf/bin/cand",
+        "engine_binary_sha256": "0d9857c15c98bd69d360d0b57838be0954db938281e5a8600465720ef4a687a3",
+        "working_directory": "<candidate>",
+        "invocation_args": [
+          "run",
+          "--engine",
+          "xray-rust",
+          "--workload",
+          "reconnect-burst",
+          "--duration-ms",
+          "2000",
+          "--sample-interval-ms",
+          "100",
+          "--run-timeout-ms",
+          "30000",
+          "--connections",
+          "16",
+          "--iterations",
+          "25",
+          "--payload-size",
+          "1024",
+          "--transport",
+          "both",
+          "--dns-upstream-transport",
+          "classic",
+          "--runs",
+          "5",
+          "--out-dir",
+          "<release-dir>/three-engine/base-reconnect-retry",
+          "--xray-rust-bin",
+          "<release-dir>/perf/bin/cand",
+          "--xray-core-bin",
+          "<reference>",
+          "--sing-box-bin",
+          "<comparators>/bin/sing-box-v1.14.4",
+          "--sing-box-dir",
+          "<comparators>/sing-box",
+          "--no-auto-build"
+        ]
+      },
+      "engine": "xray-rust",
+      "workload": "reconnect-burst",
+      "status": "ok",
+      "duration_ms": 34,
+      "transfer_duration_ms": null,
+      "bytes_sent": 0,
+      "bytes_received": 0,
+      "peak_rss_kib": 6368,
+      "cpu_millis": 20,
+      "cpu_millis_per_gib": null,
+      "throughput_mbps": null,
+      "connections": 16,
+      "iterations": 25,
+      "payload_size": 1024,
+      "settle_ms": 0,
+      "memory_phases": [
+        {
+          "phase": "startup",
+          "samples": 1,
+          "first_rss_kib": 5328,
+          "median_rss_kib": 5328,
+          "peak_rss_kib": 5328,
+          "last_rss_kib": 5328
+        },
+        {
+          "phase": "complete",
+          "samples": 1,
+          "first_rss_kib": 6368,
+          "median_rss_kib": 6368,
+          "peak_rss_kib": 6368,
+          "last_rss_kib": 6368
+        }
+      ],
+      "latency_us": {
+        "min": 289,
+        "median": 1203,
+        "p95": 1821,
+        "p99": 2014
+      },
+      "setup_us": {
+        "tcp_connect_us": {
+          "min": 42,
+          "median": 321,
+          "p95": 531,
+          "p99": 762
+        },
+        "socks_method_us": {
+          "min": 58,
+          "median": 337,
+          "p95": 544,
+          "p99": 749
+        },
+        "socks_connect_us": {
+          "min": 123,
+          "median": 557,
+          "p95": 840,
+          "p99": 942
+        },
+        "socks_setup_us": {
+          "min": 209,
+          "median": 892,
+          "p95": 1354,
+          "p99": 1455
+        },
+        "total_us": {
+          "min": 289,
+          "median": 1203,
+          "p95": 1821,
+          "p99": 2014
+        }
+      },
+      "samples": 2
+    },
+    {
+      "run_id": "1797489511415",
+      "run_index": 5,
+      "provenance": {
+        "harness_profile": "release",
+        "workspace_git": {
+          "revision": "166e1537fc4fe1bd0e7a54f09a10cb5963c751bc",
+          "dirty": false
+        },
+        "engine_source_git": {
+          "revision": "166e1537fc4fe1bd0e7a54f09a10cb5963c751bc",
+          "dirty": false
+        },
+        "harness_binary_path": "<release-dir>/perf/bin/harness",
+        "harness_binary_sha256": "adfd1f4c33023219aabace5848bae216fdc540e5f75043682ed14c15776ee48a",
+        "engine_binary_path": "<release-dir>/perf/bin/cand",
+        "engine_binary_sha256": "0d9857c15c98bd69d360d0b57838be0954db938281e5a8600465720ef4a687a3",
+        "working_directory": "<candidate>",
+        "invocation_args": [
+          "run",
+          "--engine",
+          "xray-rust",
+          "--workload",
+          "reconnect-burst",
+          "--duration-ms",
+          "2000",
+          "--sample-interval-ms",
+          "100",
+          "--run-timeout-ms",
+          "30000",
+          "--connections",
+          "16",
+          "--iterations",
+          "25",
+          "--payload-size",
+          "1024",
+          "--transport",
+          "both",
+          "--dns-upstream-transport",
+          "classic",
+          "--runs",
+          "5",
+          "--out-dir",
+          "<release-dir>/three-engine/base-reconnect-retry",
+          "--xray-rust-bin",
+          "<release-dir>/perf/bin/cand",
+          "--xray-core-bin",
+          "<reference>",
+          "--sing-box-bin",
+          "<comparators>/bin/sing-box-v1.14.4",
+          "--sing-box-dir",
+          "<comparators>/sing-box",
+          "--no-auto-build"
+        ]
+      },
+      "engine": "xray-rust",
+      "workload": "reconnect-burst",
+      "status": "ok",
+      "duration_ms": 36,
+      "transfer_duration_ms": null,
+      "bytes_sent": 0,
+      "bytes_received": 0,
+      "peak_rss_kib": 6368,
+      "cpu_millis": 20,
+      "cpu_millis_per_gib": null,
+      "throughput_mbps": null,
+      "connections": 16,
+      "iterations": 25,
+      "payload_size": 1024,
+      "settle_ms": 0,
+      "memory_phases": [
+        {
+          "phase": "startup",
+          "samples": 1,
+          "first_rss_kib": 5312,
+          "median_rss_kib": 5312,
+          "peak_rss_kib": 5312,
+          "last_rss_kib": 5312
+        },
+        {
+          "phase": "complete",
+          "samples": 1,
+          "first_rss_kib": 6368,
+          "median_rss_kib": 6368,
+          "peak_rss_kib": 6368,
+          "last_rss_kib": 6368
+        }
+      ],
+      "latency_us": {
+        "min": 716,
+        "median": 1220,
+        "p95": 1969,
+        "p99": 1996
+      },
+      "setup_us": {
+        "tcp_connect_us": {
+          "min": 154,
+          "median": 334,
+          "p95": 525,
+          "p99": 561
+        },
+        "socks_method_us": {
+          "min": 136,
+          "median": 336,
+          "p95": 539,
+          "p99": 572
+        },
+        "socks_connect_us": {
+          "min": 158,
+          "median": 564,
+          "p95": 927,
+          "p99": 1011
+        },
+        "socks_setup_us": {
+          "min": 426,
+          "median": 899,
+          "p95": 1454,
+          "p99": 1512
+        },
+        "total_us": {
+          "min": 716,
+          "median": 1220,
+          "p95": 1969,
+          "p99": 1996
+        }
+      },
+      "samples": 2
+    }
+  ]
+}

@@ -1,0 +1,3790 @@
+{
+  "candidateCommit": "166e1537fc4fe1bd0e7a54f09a10cb5963c751bc",
+  "candidateTree": "c348a499edbc6058271967f00408971d0c04ebda",
+  "scope": "Private Wi-Fi. Synthetic iPhone REALITY. The affected Ookla profile was unavailable. Times in series are seconds from each stage start and seconds per fresh TCP exchange. Failed probes end that stage's monitor, so gaps are not zero latency.",
+  "sessions": [
+    {
+      "platform": "ios",
+      "backend": "file-descriptor",
+      "mtu": 1500,
+      "workers": 6,
+      "sampledPeakFootprintBytes": 18892448,
+      "lifetimePeakFootprintBytes": 20154016,
+      "pingFailures": 0,
+      "dropped": 0,
+      "rows": [
+        {
+          "direction": "down",
+          "flows": 96,
+          "bytes": 100663296,
+          "seconds": 33.44062970834784,
+          "mibPerSecond": 2.871,
+          "cpuMsPerGiB": 16112,
+          "idleMs": 14.21,
+          "samples": 50,
+          "loadedMedianMs": 23.94,
+          "loadedMaxMs": 5651.05,
+          "stage": "1500-6-0-down-96",
+          "thermal": 0,
+          "endFootprintBytes": 5211808,
+          "failedLatencyProbes": 0,
+          "recoveryFootprintBytes": [
+            5146272
+          ],
+          "series": [
+            {
+              "at": 0.32010162505321205,
+              "latency": 0.10998895834200084,
+              "footprint": 11617928,
+              "dropped": 0
+            },
+            {
+              "at": 0.7819217083742842,
+              "latency": 0.221857791650109,
+              "footprint": 12125832,
+              "dropped": 0
+            },
+            {
+              "at": 1.3647709167562425,
+              "latency": 0.3034910833230242,
+              "footprint": 13616776,
+              "dropped": 0
+            },
+            {
+              "at": 2.024219166720286,
+              "latency": 1.3363040833501145,
+              "footprint": 18892448,
+              "dropped": 0
+            },
+            {
+              "at": 3.733605124987662,
+              "latency": 5.651048625004478,
+              "footprint": 17237664,
+              "dropped": 0
+            },
+            {
+              "at": 9.742763541755266,
+              "latency": 1.6765458332374692,
+              "footprint": 14255776,
+              "dropped": 0
+            },
+            {
+              "at": 11.765921333339065,
+              "latency": 4.65466474997811,
+              "footprint": 12732064,
+              "dropped": 0
+            },
+            {
+              "at": 16.779459916753694,
+              "latency": 0.08900008327327669,
+              "footprint": 9717408,
+              "dropped": 0
+            },
+            {
+              "at": 17.24306600005366,
+              "latency": 0.02282237494364381,
+              "footprint": 9668256,
+              "dropped": 0
+            },
+            {
+              "at": 17.637023500050418,
+              "latency": 0.01887537504080683,
+              "footprint": 8128160,
+              "dropped": 0
+            },
+            {
+              "at": 18.030116916750558,
+              "latency": 0.024013791582547128,
+              "footprint": 8128160,
+              "dropped": 0
+            },
+            {
+              "at": 18.41897150001023,
+              "latency": 0.02778804174158722,
+              "footprint": 7685792,
+              "dropped": 0
+            },
+            {
+              "at": 18.820799708366394,
+              "latency": 0.02338345837779343,
+              "footprint": 7685792,
+              "dropped": 0
+            },
+            {
+              "at": 19.217633208376355,
+              "latency": 0.019187583355233073,
+              "footprint": 7685792,
+              "dropped": 0
+            },
+            {
+              "at": 19.6108140416909,
+              "latency": 0.017933583352714777,
+              "footprint": 6719136,
+              "dropped": 0
+            },
+            {
+              "at": 20.003844083403237,
+              "latency": 0.01785233325790614,
+              "footprint": 6719136,
+              "dropped": 0
+            },
+            {
+              "at": 20.383931083371863,
+              "latency": 0.014946250012144446,
+              "footprint": 6719136,
+              "dropped": 0
+            },
+            {
+              "at": 20.772849583416246,
+              "latency": 0.024255666648969054,
+              "footprint": 6719136,
+              "dropped": 0
+            },
+            {
+              "at": 21.17190154164564,
+              "latency": 0.023988541681319475,
+              "footprint": 6719136,
+              "dropped": 0
+            },
+            {
+              "at": 21.561977541656233,
+              "latency": 0.02374816674273461,
+              "footprint": 6719136,
+              "dropped": 0
+            },
+            {
+              "at": 21.95240845833905,
+              "latency": 0.02389454166404903,
+              "footprint": 6719136,
+              "dropped": 0
+            },
+            {
+              "at": 22.343244999996386,
+              "latency": 0.02502770838327706,
+              "footprint": 6719136,
+              "dropped": 0
+            },
+            {
+              "at": 22.74227054172661,
+              "latency": 0.018212791648693383,
+              "footprint": 6719136,
+              "dropped": 0
+            },
+            {
+              "at": 23.134306624997407,
+              "latency": 0.018484250060282648,
+              "footprint": 6719136,
+              "dropped": 0
+            },
+            {
+              "at": 23.526132083381526,
+              "latency": 0.02305037493351847,
+              "footprint": 6719136,
+              "dropped": 0
+            },
+            {
+              "at": 23.922905125073157,
+              "latency": 0.019585249945521355,
+              "footprint": 6719136,
+              "dropped": 0
+            },
+            {
+              "at": 24.3163283750182,
+              "latency": 0.02490375004708767,
+              "footprint": 6719136,
+              "dropped": 0
+            },
+            {
+              "at": 24.71007962501608,
+              "latency": 0.026255333330482244,
+              "footprint": 6719136,
+              "dropped": 0
+            },
+            {
+              "at": 25.1068514167564,
+              "latency": 0.025618124986067414,
+              "footprint": 6719136,
+              "dropped": 0
+            },
+            {
+              "at": 25.499388708383776,
+              "latency": 0.025295541621744633,
+              "footprint": 6719136,
+              "dropped": 0
+            },
+            {
+              "at": 25.892488791723736,
+              "latency": 0.02689895825460553,
+              "footprint": 6719136,
+              "dropped": 0
+            },
+            {
+              "at": 26.293761625071056,
+              "latency": 0.023659624974243343,
+              "footprint": 6719136,
+              "dropped": 0
+            },
+            {
+              "at": 26.68896566668991,
+              "latency": 0.020093791652470827,
+              "footprint": 6719136,
+              "dropped": 0
+            },
+            {
+              "at": 27.06868216674775,
+              "latency": 0.02548854157794267,
+              "footprint": 6719136,
+              "dropped": 0
+            },
+            {
+              "at": 27.458272916730493,
+              "latency": 0.02498604159336537,
+              "footprint": 6719136,
+              "dropped": 0
+            },
+            {
+              "at": 27.856677250005305,
+              "latency": 0.021590833319351077,
+              "footprint": 6719136,
+              "dropped": 0
+            },
+            {
+              "at": 28.252717416733503,
+              "latency": 0.027864208328537643,
+              "footprint": 6719136,
+              "dropped": 0
+            },
+            {
+              "at": 28.642167333397083,
+              "latency": 0.019331749994307756,
+              "footprint": 6719136,
+              "dropped": 0
+            },
+            {
+              "at": 29.029504791717045,
+              "latency": 0.021776958368718624,
+              "footprint": 6719136,
+              "dropped": 0
+            },
+            {
+              "at": 29.42292462498881,
+              "latency": 0.022226208355277777,
+              "footprint": 6719136,
+              "dropped": 0
+            },
+            {
+              "at": 29.814238624996506,
+              "latency": 0.021339791710488498,
+              "footprint": 6719136,
+              "dropped": 0
+            },
+            {
+              "at": 30.208303333376534,
+              "latency": 0.02238324994686991,
+              "footprint": 6719136,
+              "dropped": 0
+            },
+            {
+              "at": 30.587502458365634,
+              "latency": 0.03700845828279853,
+              "footprint": 6719136,
+              "dropped": 0
+            },
+            {
+              "at": 30.993444250081666,
+              "latency": 0.017528791562654078,
+              "footprint": 6719136,
+              "dropped": 0
+            },
+            {
+              "at": 31.384609541739337,
+              "latency": 0.023350875009782612,
+              "footprint": 6719136,
+              "dropped": 0
+            },
+            {
+              "at": 31.779478000011295,
+              "latency": 0.028960291645489633,
+              "footprint": 6719136,
+              "dropped": 0
+            },
+            {
+              "at": 32.183507583336905,
+              "latency": 0.02233195840381086,
+              "footprint": 6719136,
+              "dropped": 0
+            },
+            {
+              "at": 32.563311374979094,
+              "latency": 0.03191800008062273,
+              "footprint": 6719136,
+              "dropped": 0
+            },
+            {
+              "at": 32.96944487502333,
+              "latency": 0.02020654163789004,
+              "footprint": 6719136,
+              "dropped": 0
+            },
+            {
+              "at": 33.36398495838512,
+              "latency": 0.024600125034339726,
+              "footprint": 5981856,
+              "dropped": 0
+            }
+          ]
+        },
+        {
+          "direction": "down",
+          "flows": 96,
+          "bytes": 100663296,
+          "seconds": 6.420609833323397,
+          "mibPerSecond": 14.952,
+          "cpuMsPerGiB": 17455,
+          "idleMs": 15.0,
+          "samples": 12,
+          "loadedMedianMs": 76.95,
+          "loadedMaxMs": 526.66,
+          "stage": "1500-6-1-down-96",
+          "thermal": 0,
+          "endFootprintBytes": 5146272,
+          "failedLatencyProbes": 0,
+          "recoveryFootprintBytes": [
+            5146272
+          ],
+          "series": [
+            {
+              "at": 0.3209834999870509,
+              "latency": 0.5266571666579694,
+              "footprint": 5146272,
+              "dropped": 0
+            },
+            {
+              "at": 1.2148052082629874,
+              "latency": 0.36010270833503455,
+              "footprint": 5146272,
+              "dropped": 0
+            },
+            {
+              "at": 1.9305956249590963,
+              "latency": 0.37832174997311085,
+              "footprint": 5146272,
+              "dropped": 0
+            },
+            {
+              "at": 2.6697209583362564,
+              "latency": 0.29337387497071177,
+              "footprint": 5146272,
+              "dropped": 0
+            },
+            {
+              "at": 3.3199354999233037,
+              "latency": 0.0879132499685511,
+              "footprint": 5424800,
+              "dropped": 0
+            },
+            {
+              "at": 3.784070041612722,
+              "latency": 0.02291012497153133,
+              "footprint": 5424800,
+              "dropped": 0
+            },
+            {
+              "at": 4.1614675832679495,
+              "latency": 0.1712361250538379,
+              "footprint": 5179040,
+              "dropped": 0
+            },
+            {
+              "at": 4.703734374954365,
+              "latency": 0.01716579170897603,
+              "footprint": 5179040,
+              "dropped": 0
+            },
+            {
+              "at": 5.095190624939278,
+              "latency": 0.02365145832300186,
+              "footprint": 5179040,
+              "dropped": 0
+            },
+            {
+              "at": 5.492137208231725,
+              "latency": 0.01954637502785772,
+              "footprint": 5146272,
+              "dropped": 0
+            },
+            {
+              "at": 5.867630124907009,
+              "latency": 0.025003416696563363,
+              "footprint": 5146272,
+              "dropped": 0
+            },
+            {
+              "at": 6.262897374923341,
+              "latency": 0.0659886667272076,
+              "footprint": 5146272,
+              "dropped": 0
+            }
+          ]
+        },
+        {
+          "direction": "down",
+          "flows": 96,
+          "bytes": 100663296,
+          "seconds": 7.796954749966972,
+          "mibPerSecond": 12.312,
+          "cpuMsPerGiB": 16636,
+          "idleMs": 53.08,
+          "samples": 14,
+          "loadedMedianMs": 25.3,
+          "loadedMaxMs": 1489.57,
+          "stage": "1500-6-2-down-96",
+          "thermal": 0,
+          "endFootprintBytes": 5129888,
+          "failedLatencyProbes": 0,
+          "recoveryFootprintBytes": [
+            5129888
+          ],
+          "series": [
+            {
+              "at": 0.3035279999021441,
+              "latency": 0.5269502917071804,
+              "footprint": 5129888,
+              "dropped": 0
+            },
+            {
+              "at": 1.1902823749696836,
+              "latency": 1.4895697083557025,
+              "footprint": 5129888,
+              "dropped": 0
+            },
+            {
+              "at": 3.0504779166076332,
+              "latency": 0.3578840000554919,
+              "footprint": 5129888,
+              "dropped": 0
+            },
+            {
+              "at": 3.7624834165908396,
+              "latency": 0.07556641672272235,
+              "footprint": 5129888,
+              "dropped": 0
+            },
+            {
+              "at": 4.211148541653529,
+              "latency": 0.025388458278030157,
+              "footprint": 5129888,
+              "dropped": 0
+            },
+            {
+              "at": 4.598031958332285,
+              "latency": 0.02521187497768551,
+              "footprint": 5129888,
+              "dropped": 0
+            },
+            {
+              "at": 4.973121166578494,
+              "latency": 0.02237270842306316,
+              "footprint": 5129888,
+              "dropped": 0
+            },
+            {
+              "at": 5.354518916574307,
+              "latency": 0.024979916750453413,
+              "footprint": 5129888,
+              "dropped": 0
+            },
+            {
+              "at": 5.754569374956191,
+              "latency": 0.020522291655652225,
+              "footprint": 5129888,
+              "dropped": 0
+            },
+            {
+              "at": 6.1495710832532495,
+              "latency": 0.029367250041104853,
+              "footprint": 5129888,
+              "dropped": 0
+            },
+            {
+              "at": 6.538719541626051,
+              "latency": 0.02272416662890464,
+              "footprint": 5129888,
+              "dropped": 0
+            },
+            {
+              "at": 6.93657095823437,
+              "latency": 0.021189541672356427,
+              "footprint": 5129888,
+              "dropped": 0
+            },
+            {
+              "at": 7.316573791555129,
+              "latency": 0.02335758344270289,
+              "footprint": 5129888,
+              "dropped": 0
+            },
+            {
+              "at": 7.710754833300598,
+              "latency": 0.026422333321534097,
+              "footprint": 5129888,
+              "dropped": 0
+            }
+          ]
+        }
+      ],
+      "session": "trial-reality-1500-6/attempt-1",
+      "profile": "VLESS REALITY XHTTP auto",
+      "sameRuntime": true
+    },
+    {
+      "platform": "ios",
+      "backend": "file-descriptor",
+      "mtu": 1500,
+      "workers": 6,
+      "sampledPeakFootprintBytes": 13026952,
+      "lifetimePeakFootprintBytes": 14239368,
+      "pingFailures": 1,
+      "dropped": 0,
+      "rows": [
+        {
+          "direction": "down",
+          "flows": 96,
+          "bytes": 100663296,
+          "seconds": 20.935350249987096,
+          "mibPerSecond": 4.586,
+          "cpuMsPerGiB": 16602,
+          "idleMs": 13.04,
+          "samples": 3,
+          "loadedMedianMs": 400.22,
+          "loadedMaxMs": 761.35,
+          "stage": "1500-6-0-down-96",
+          "thermal": 0,
+          "endFootprintBytes": 5146272,
+          "failedLatencyProbes": 1,
+          "recoveryFootprintBytes": [
+            5146272
+          ],
+          "series": [
+            {
+              "at": 0.3021496665896848,
+              "latency": 0.22265400004107505,
+              "footprint": 11749000,
+              "dropped": 0
+            },
+            {
+              "at": 0.8802912916289642,
+              "latency": 0.4002196249784902,
+              "footprint": 11683464,
+              "dropped": 0
+            },
+            {
+              "at": 1.6474879999877885,
+              "latency": 0.7613484166795388,
+              "footprint": 13026952,
+              "dropped": 0
+            }
+          ]
+        },
+        {
+          "direction": "down",
+          "flows": 96,
+          "bytes": 100663296,
+          "seconds": 8.34610324993264,
+          "mibPerSecond": 11.502,
+          "cpuMsPerGiB": 17134,
+          "idleMs": 21.58,
+          "samples": 13,
+          "loadedMedianMs": 40.25,
+          "loadedMaxMs": 1152.78,
+          "stage": "1500-6-1-down-96",
+          "thermal": 0,
+          "endFootprintBytes": 5146272,
+          "failedLatencyProbes": 0,
+          "recoveryFootprintBytes": [
+            5146272
+          ],
+          "series": [
+            {
+              "at": 0.3083242082502693,
+              "latency": 0.0783144166925922,
+              "footprint": 5195424,
+              "dropped": 0
+            },
+            {
+              "at": 0.7465359999332577,
+              "latency": 0.18668241670820862,
+              "footprint": 5195424,
+              "dropped": 0
+            },
+            {
+              "at": 1.3037281249416992,
+              "latency": 1.1527807500679046,
+              "footprint": 6358688,
+              "dropped": 0
+            },
+            {
+              "at": 2.8287840832490474,
+              "latency": 0.5032717500580475,
+              "footprint": 5736096,
+              "dropped": 0
+            },
+            {
+              "at": 3.6866073749260977,
+              "latency": 0.28500333335250616,
+              "footprint": 5457568,
+              "dropped": 0
+            },
+            {
+              "at": 4.332102666608989,
+              "latency": 1.0838745000073686,
+              "footprint": 5260960,
+              "dropped": 0
+            },
+            {
+              "at": 5.783792499918491,
+              "latency": 0.01993862504605204,
+              "footprint": 5228192,
+              "dropped": 0
+            },
+            {
+              "at": 6.171510291635059,
+              "latency": 0.023679083329625428,
+              "footprint": 5228192,
+              "dropped": 0
+            },
+            {
+              "at": 6.5695506249321625,
+              "latency": 0.01691379165276885,
+              "footprint": 5211808,
+              "dropped": 0
+            },
+            {
+              "at": 6.948851208318956,
+              "latency": 0.040252458304166794,
+              "footprint": 5211808,
+              "dropped": 0
+            },
+            {
+              "at": 7.35725533333607,
+              "latency": 0.01636279164813459,
+              "footprint": 5211808,
+              "dropped": 0
+            },
+            {
+              "at": 7.747515958268195,
+              "latency": 0.020429500029422343,
+              "footprint": 5211808,
+              "dropped": 0
+            },
+            {
+              "at": 8.136530541582033,
+              "latency": 0.025728583335876465,
+              "footprint": 5211808,
+              "dropped": 0
+            }
+          ]
+        },
+        {
+          "direction": "down",
+          "flows": 96,
+          "bytes": 100663296,
+          "seconds": 5.182936041732319,
+          "mibPerSecond": 18.522,
+          "cpuMsPerGiB": 17585,
+          "idleMs": 159.79,
+          "samples": 7,
+          "loadedMedianMs": 170.01,
+          "loadedMaxMs": 1636.11,
+          "stage": "1500-6-2-down-96",
+          "thermal": 0,
+          "endFootprintBytes": 5162656,
+          "failedLatencyProbes": 0,
+          "recoveryFootprintBytes": [
+            5162656
+          ],
+          "series": [
+            {
+              "at": 0.3088519166922197,
+              "latency": 0.38018099998589605,
+              "footprint": 5146272,
+              "dropped": 0
+            },
+            {
+              "at": 1.0414452083641663,
+              "latency": 1.6361113333841786,
+              "footprint": 5195424,
+              "dropped": 0
+            },
+            {
+              "at": 3.050816291710362,
+              "latency": 0.2074847916373983,
+              "footprint": 5162656,
+              "dropped": 0
+            },
+            {
+              "at": 3.622234083362855,
+              "latency": 0.033059583278372884,
+              "footprint": 5162656,
+              "dropped": 0
+            },
+            {
+              "at": 4.027325749979354,
+              "latency": 0.17001041676849127,
+              "footprint": 5162656,
+              "dropped": 0
+            },
+            {
+              "at": 4.561440916731954,
+              "latency": 0.07632458326406777,
+              "footprint": 5162656,
+              "dropped": 0
+            },
+            {
+              "at": 5.010734874987975,
+              "latency": 0.028412416693754494,
+              "footprint": 5162656,
+              "dropped": 0
+            }
+          ]
+        }
+      ],
+      "session": "trial-reality-1500-6/attempt-2",
+      "profile": "VLESS REALITY XHTTP auto",
+      "sameRuntime": true
+    },
+    {
+      "platform": "ios",
+      "backend": "file-descriptor",
+      "mtu": 1500,
+      "workers": 6,
+      "sampledPeakFootprintBytes": 14911112,
+      "lifetimePeakFootprintBytes": 15238768,
+      "pingFailures": 0,
+      "dropped": 0,
+      "rows": [
+        {
+          "direction": "down",
+          "flows": 96,
+          "bytes": 100663296,
+          "seconds": 7.308651083265431,
+          "mibPerSecond": 13.135,
+          "cpuMsPerGiB": 17608,
+          "idleMs": 14.7,
+          "samples": 12,
+          "loadedMedianMs": 27.1,
+          "loadedMaxMs": 1294.33,
+          "stage": "1500-6-0-down-96",
+          "thermal": 0,
+          "endFootprintBytes": 5244552,
+          "failedLatencyProbes": 0,
+          "recoveryFootprintBytes": [
+            5064328
+          ],
+          "series": [
+            {
+              "at": 0.3020939582493156,
+              "latency": 1.2943298333557323,
+              "footprint": 11830896,
+              "dropped": 0
+            },
+            {
+              "at": 1.9518164166947827,
+              "latency": 1.0665096666198224,
+              "footprint": 14911112,
+              "dropped": 0
+            },
+            {
+              "at": 3.369619583361782,
+              "latency": 0.11423816659953445,
+              "footprint": 13272712,
+              "dropped": 0
+            },
+            {
+              "at": 3.8537985832663253,
+              "latency": 0.024269958375953138,
+              "footprint": 12486280,
+              "dropped": 0
+            },
+            {
+              "at": 4.234067166689783,
+              "latency": 0.04394937492907047,
+              "footprint": 10094216,
+              "dropped": 0
+            },
+            {
+              "at": 4.6435287916101515,
+              "latency": 0.03214862500317395,
+              "footprint": 9438856,
+              "dropped": 0
+            },
+            {
+              "at": 5.041717208339833,
+              "latency": 0.02305841667111963,
+              "footprint": 8488584,
+              "dropped": 0
+            },
+            {
+              "at": 5.424549499992281,
+              "latency": 0.01970670826267451,
+              "footprint": 6997640,
+              "dropped": 0
+            },
+            {
+              "at": 5.812544041662477,
+              "latency": 0.029936208273284137,
+              "footprint": 6997640,
+              "dropped": 0
+            },
+            {
+              "at": 6.216419791686349,
+              "latency": 0.0238132500089705,
+              "footprint": 6751880,
+              "dropped": 0
+            },
+            {
+              "at": 6.613376750028692,
+              "latency": 0.022179624997079372,
+              "footprint": 6669960,
+              "dropped": 0
+            },
+            {
+              "at": 6.993057791609317,
+              "latency": 0.021919083315879107,
+              "footprint": 6669960,
+              "dropped": 0
+            }
+          ]
+        },
+        {
+          "direction": "down",
+          "flows": 96,
+          "bytes": 100663296,
+          "seconds": 12.761563916574232,
+          "mibPerSecond": 7.523,
+          "cpuMsPerGiB": 16717,
+          "idleMs": 17.37,
+          "samples": 17,
+          "loadedMedianMs": 33.35,
+          "loadedMaxMs": 1664.61,
+          "stage": "1500-6-1-down-96",
+          "thermal": 0,
+          "endFootprintBytes": 5113480,
+          "failedLatencyProbes": 0,
+          "recoveryFootprintBytes": [
+            5080712
+          ],
+          "series": [
+            {
+              "at": 0.3033934165723622,
+              "latency": 0.45787841675337404,
+              "footprint": 5113480,
+              "dropped": 0
+            },
+            {
+              "at": 1.1263349166838452,
+              "latency": 0.5180606249487028,
+              "footprint": 5146248,
+              "dropped": 0
+            },
+            {
+              "at": 1.9962611666414887,
+              "latency": 0.658538999967277,
+              "footprint": 5146248,
+              "dropped": 0
+            },
+            {
+              "at": 3.0259557083481923,
+              "latency": 1.6525934583041817,
+              "footprint": 5949064,
+              "dropped": 0
+            },
+            {
+              "at": 5.037822166574188,
+              "latency": 1.6646121250232682,
+              "footprint": 5703304,
+              "dropped": 0
+            },
+            {
+              "at": 7.064531541662291,
+              "latency": 1.0375340416794643,
+              "footprint": 6178440,
+              "dropped": 0
+            },
+            {
+              "at": 8.474374291603453,
+              "latency": 0.029028166667558253,
+              "footprint": 6178440,
+              "dropped": 0
+            },
+            {
+              "at": 8.862894208286889,
+              "latency": 0.020062875002622604,
+              "footprint": 5768840,
+              "dropped": 0
+            },
+            {
+              "at": 9.255861375015229,
+              "latency": 0.05197425000369549,
+              "footprint": 5768840,
+              "dropped": 0
+            },
+            {
+              "at": 9.681188291637227,
+              "latency": 0.02792691660579294,
+              "footprint": 5768840,
+              "dropped": 0
+            },
+            {
+              "at": 10.06922029168345,
+              "latency": 0.03334558324422687,
+              "footprint": 5768840,
+              "dropped": 0
+            },
+            {
+              "at": 10.473388166632503,
+              "latency": 0.052680250024423,
+              "footprint": 5768840,
+              "dropped": 0
+            },
+            {
+              "at": 10.899422916583717,
+              "latency": 0.020040708361193538,
+              "footprint": 5768840,
+              "dropped": 0
+            },
+            {
+              "at": 11.271604291629046,
+              "latency": 0.024918916635215282,
+              "footprint": 5768840,
+              "dropped": 0
+            },
+            {
+              "at": 11.661903999978676,
+              "latency": 0.02451504161581397,
+              "footprint": 5768840,
+              "dropped": 0
+            },
+            {
+              "at": 12.052560499985702,
+              "latency": 0.02107966667972505,
+              "footprint": 5113480,
+              "dropped": 0
+            },
+            {
+              "at": 12.449235958280042,
+              "latency": 0.025742375059053302,
+              "footprint": 5113480,
+              "dropped": 0
+            }
+          ]
+        },
+        {
+          "direction": "down",
+          "flows": 96,
+          "bytes": 100663296,
+          "seconds": 8.6308472083183,
+          "mibPerSecond": 11.123,
+          "cpuMsPerGiB": 15060,
+          "idleMs": 12.13,
+          "samples": 15,
+          "loadedMedianMs": 26.33,
+          "loadedMaxMs": 1039.44,
+          "stage": "1500-6-2-down-96",
+          "thermal": 0,
+          "endFootprintBytes": 5064328,
+          "failedLatencyProbes": 0,
+          "recoveryFootprintBytes": [
+            5064328
+          ],
+          "series": [
+            {
+              "at": 0.30248583329375833,
+              "latency": 0.43052962503861636,
+              "footprint": 5064328,
+              "dropped": 0
+            },
+            {
+              "at": 1.0928555832942948,
+              "latency": 0.350136166671291,
+              "footprint": 5064328,
+              "dropped": 0
+            },
+            {
+              "at": 1.8025811249390244,
+              "latency": 0.6227112916531041,
+              "footprint": 5064328,
+              "dropped": 0
+            },
+            {
+              "at": 2.792287916643545,
+              "latency": 0.4255910416832194,
+              "footprint": 5064328,
+              "dropped": 0
+            },
+            {
+              "at": 3.5743910416495055,
+              "latency": 1.0394356666365638,
+              "footprint": 5064328,
+              "dropped": 0
+            },
+            {
+              "at": 4.984603333286941,
+              "latency": 0.03276558336801827,
+              "footprint": 5064328,
+              "dropped": 0
+            },
+            {
+              "at": 5.391968374955468,
+              "latency": 0.026332208304665983,
+              "footprint": 5064328,
+              "dropped": 0
+            },
+            {
+              "at": 5.772650291677564,
+              "latency": 0.03554154164157808,
+              "footprint": 5064328,
+              "dropped": 0
+            },
+            {
+              "at": 6.171975374920294,
+              "latency": 0.024319333373568952,
+              "footprint": 5064328,
+              "dropped": 0
+            },
+            {
+              "at": 6.5691331250127405,
+              "latency": 0.02567558328155428,
+              "footprint": 5064328,
+              "dropped": 0
+            },
+            {
+              "at": 6.968595374957658,
+              "latency": 0.025812458363361657,
+              "footprint": 5064328,
+              "dropped": 0
+            },
+            {
+              "at": 7.358153583249077,
+              "latency": 0.02237958344630897,
+              "footprint": 5064328,
+              "dropped": 0
+            },
+            {
+              "at": 7.744313124916516,
+              "latency": 0.025759250042028725,
+              "footprint": 5064328,
+              "dropped": 0
+            },
+            {
+              "at": 8.145120958331972,
+              "latency": 0.020041999989189208,
+              "footprint": 5064328,
+              "dropped": 0
+            },
+            {
+              "at": 8.539464666624554,
+              "latency": 0.019065916654653847,
+              "footprint": 5064328,
+              "dropped": 0
+            }
+          ]
+        }
+      ],
+      "session": "trial-reality-1500-6/attempt-3",
+      "profile": "VLESS REALITY XHTTP auto",
+      "sameRuntime": true
+    },
+    {
+      "platform": "ios",
+      "backend": "file-descriptor",
+      "mtu": 1500,
+      "workers": 2,
+      "sampledPeakFootprintBytes": 15910560,
+      "lifetimePeakFootprintBytes": 21022368,
+      "pingFailures": 0,
+      "dropped": 0,
+      "rows": [
+        {
+          "direction": "up",
+          "flows": 1,
+          "bytes": 33554432,
+          "seconds": 1.8748881249921396,
+          "mibPerSecond": 17.068,
+          "cpuMsPerGiB": 7398,
+          "idleMs": 14.81,
+          "samples": 4,
+          "loadedMedianMs": 32.19,
+          "loadedMaxMs": 74.57,
+          "stage": "1500-2-0-up-1",
+          "thermal": 0,
+          "endFootprintBytes": 4032136,
+          "failedLatencyProbes": 0,
+          "recoveryFootprintBytes": [
+            3999368
+          ],
+          "series": [
+            {
+              "at": 0.303678416647017,
+              "latency": 0.037300291704013944,
+              "footprint": 4097672,
+              "dropped": 0
+            },
+            {
+              "at": 0.7085322915809229,
+              "latency": 0.07456700003240258,
+              "footprint": 4097672,
+              "dropped": 0
+            },
+            {
+              "at": 1.1435233749216422,
+              "latency": 0.027080000028945506,
+              "footprint": 4097672,
+              "dropped": 0
+            },
+            {
+              "at": 1.5322299583349377,
+              "latency": 0.026327333296649158,
+              "footprint": 4097672,
+              "dropped": 0
+            }
+          ]
+        },
+        {
+          "direction": "up",
+          "flows": 64,
+          "bytes": 33554432,
+          "seconds": 1.735972166643478,
+          "mibPerSecond": 18.433,
+          "cpuMsPerGiB": 11410,
+          "idleMs": 21.78,
+          "samples": 3,
+          "loadedMedianMs": 217.32,
+          "loadedMaxMs": 358.81,
+          "stage": "1500-2-1-up-64",
+          "thermal": 0,
+          "endFootprintBytes": 4441760,
+          "failedLatencyProbes": 0,
+          "recoveryFootprintBytes": [
+            4441760
+          ],
+          "series": [
+            {
+              "at": 0.3124794999603182,
+              "latency": 0.35880512499716133,
+              "footprint": 15910560,
+              "dropped": 0
+            },
+            {
+              "at": 1.026968333288096,
+              "latency": 0.2173198750242591,
+              "footprint": 9340576,
+              "dropped": 0
+            },
+            {
+              "at": 1.6086830833228305,
+              "latency": 0.12698075000662357,
+              "footprint": 5506720,
+              "dropped": 0
+            }
+          ]
+        },
+        {
+          "direction": "down",
+          "flows": 8,
+          "bytes": 33554432,
+          "seconds": 2.076442458317615,
+          "mibPerSecond": 15.411,
+          "cpuMsPerGiB": 9300,
+          "idleMs": 22.79,
+          "samples": 5,
+          "loadedMedianMs": 44.32,
+          "loadedMaxMs": 81.01,
+          "stage": "1500-2-2-down-8",
+          "thermal": 0,
+          "endFootprintBytes": 4408992,
+          "failedLatencyProbes": 0,
+          "recoveryFootprintBytes": [
+            4408992
+          ],
+          "series": [
+            {
+              "at": 0.306133791571483,
+              "latency": 0.08100512507371604,
+              "footprint": 4408992,
+              "dropped": 0
+            },
+            {
+              "at": 0.7414465416222811,
+              "latency": 0.044323000009171665,
+              "footprint": 4408992,
+              "dropped": 0
+            },
+            {
+              "at": 1.1391280415700749,
+              "latency": 0.04234270832967013,
+              "footprint": 4408992,
+              "dropped": 0
+            },
+            {
+              "at": 1.533783124992624,
+              "latency": 0.0564748749602586,
+              "footprint": 4408992,
+              "dropped": 0
+            },
+            {
+              "at": 1.9419645000016317,
+              "latency": 0.013822708278894424,
+              "footprint": 4408992,
+              "dropped": 0
+            }
+          ]
+        },
+        {
+          "direction": "down",
+          "flows": 8,
+          "bytes": 33554432,
+          "seconds": 1.4928481666138396,
+          "mibPerSecond": 21.436,
+          "cpuMsPerGiB": 8705,
+          "idleMs": 15.4,
+          "samples": 3,
+          "loadedMedianMs": 39.63,
+          "loadedMaxMs": 107.75,
+          "stage": "1500-2-3-down-8",
+          "thermal": 0,
+          "endFootprintBytes": 4408992,
+          "failedLatencyProbes": 0,
+          "recoveryFootprintBytes": [
+            4408992
+          ],
+          "series": [
+            {
+              "at": 0.30226899997796863,
+              "latency": 0.03963033331092447,
+              "footprint": 4408992,
+              "dropped": 0
+            },
+            {
+              "at": 0.6942205416271463,
+              "latency": 0.10774537501856685,
+              "footprint": 4408992,
+              "dropped": 0
+            },
+            {
+              "at": 1.1661063749343157,
+              "latency": 0.012271583313122392,
+              "footprint": 4408992,
+              "dropped": 0
+            }
+          ]
+        },
+        {
+          "direction": "down",
+          "flows": 8,
+          "bytes": 33554432,
+          "seconds": 1.4469169583171606,
+          "mibPerSecond": 22.116,
+          "cpuMsPerGiB": 7785,
+          "idleMs": 17.16,
+          "samples": 3,
+          "loadedMedianMs": 16.82,
+          "loadedMaxMs": 77.98,
+          "stage": "1500-2-4-down-8",
+          "thermal": 0,
+          "endFootprintBytes": 4408992,
+          "failedLatencyProbes": 0,
+          "recoveryFootprintBytes": [
+            4408992
+          ],
+          "series": [
+            {
+              "at": 0.3020233333809301,
+              "latency": 0.07797750004101545,
+              "footprint": 4408992,
+              "dropped": 0
+            },
+            {
+              "at": 0.7459088750183582,
+              "latency": 0.016824208316393197,
+              "footprint": 4408992,
+              "dropped": 0
+            },
+            {
+              "at": 1.11557645839639,
+              "latency": 0.01533129159361124,
+              "footprint": 4408992,
+              "dropped": 0
+            }
+          ]
+        }
+      ],
+      "session": "trial-tls-1500-2/attempt-1",
+      "profile": "VLESS TLS XHTTP H2 stream-up",
+      "sameRuntime": true
+    },
+    {
+      "platform": "ios",
+      "backend": "file-descriptor",
+      "mtu": 1500,
+      "workers": 6,
+      "sampledPeakFootprintBytes": 18581152,
+      "lifetimePeakFootprintBytes": 22726304,
+      "pingFailures": 0,
+      "dropped": 0,
+      "rows": [
+        {
+          "direction": "up",
+          "flows": 1,
+          "bytes": 33554432,
+          "seconds": 2.6407475833548233,
+          "mibPerSecond": 12.118,
+          "cpuMsPerGiB": 13616,
+          "idleMs": 19.43,
+          "samples": 5,
+          "loadedMedianMs": 96.06,
+          "loadedMaxMs": 201.32,
+          "stage": "1500-6-0-up-1",
+          "thermal": 0,
+          "endFootprintBytes": 4851336,
+          "failedLatencyProbes": 0,
+          "recoveryFootprintBytes": [
+            4818568
+          ],
+          "series": [
+            {
+              "at": 0.30130175000522286,
+              "latency": 0.10926195827778429,
+              "footprint": 4753032,
+              "dropped": 0
+            },
+            {
+              "at": 0.7700498750200495,
+              "latency": 0.20132462494075298,
+              "footprint": 4802184,
+              "dropped": 0
+            },
+            {
+              "at": 1.3250073333038017,
+              "latency": 0.07420512498356402,
+              "footprint": 4867720,
+              "dropped": 0
+            },
+            {
+              "at": 1.7622227083193138,
+              "latency": 0.06265708338469267,
+              "footprint": 4867720,
+              "dropped": 0
+            },
+            {
+              "at": 2.181972916703671,
+              "latency": 0.09606129163876176,
+              "footprint": 4867720,
+              "dropped": 0
+            }
+          ]
+        },
+        {
+          "direction": "up",
+          "flows": 64,
+          "bytes": 33554432,
+          "seconds": 2.537728291703388,
+          "mibPerSecond": 12.61,
+          "cpuMsPerGiB": 18589,
+          "idleMs": 23.53,
+          "samples": 4,
+          "loadedMedianMs": 288.86,
+          "loadedMaxMs": 402.98,
+          "stage": "1500-6-1-up-64",
+          "thermal": 0,
+          "endFootprintBytes": 5359264,
+          "failedLatencyProbes": 0,
+          "recoveryFootprintBytes": [
+            5326496
+          ],
+          "series": [
+            {
+              "at": 0.30813291668891907,
+              "latency": 0.30924500001128763,
+              "footprint": 18581152,
+              "dropped": 0
+            },
+            {
+              "at": 0.9741774584399536,
+              "latency": 0.4029819165589288,
+              "footprint": 12011168,
+              "dropped": 0
+            },
+            {
+              "at": 1.7398122500162572,
+              "latency": 0.26847220840863883,
+              "footprint": 9537184,
+              "dropped": 0
+            },
+            {
+              "at": 2.3642665416700765,
+              "latency": 0.12807187507860363,
+              "footprint": 7423648,
+              "dropped": 0
+            }
+          ]
+        },
+        {
+          "direction": "down",
+          "flows": 8,
+          "bytes": 33554432,
+          "seconds": 2.742037249961868,
+          "mibPerSecond": 11.67,
+          "cpuMsPerGiB": 11912,
+          "idleMs": 22.25,
+          "samples": 6,
+          "loadedMedianMs": 83.51,
+          "loadedMaxMs": 143.02,
+          "stage": "1500-6-2-down-8",
+          "thermal": 0,
+          "endFootprintBytes": 5310112,
+          "failedLatencyProbes": 0,
+          "recoveryFootprintBytes": [
+            5310112
+          ],
+          "series": [
+            {
+              "at": 0.3003596250200644,
+              "latency": 0.0655146666103974,
+              "footprint": 5326496,
+              "dropped": 0
+            },
+            {
+              "at": 0.7273417499382049,
+              "latency": 0.103676583385095,
+              "footprint": 5326496,
+              "dropped": 0
+            },
+            {
+              "at": 1.1783429166534916,
+              "latency": 0.1430238332832232,
+              "footprint": 5326496,
+              "dropped": 0
+            },
+            {
+              "at": 1.6743096666177735,
+              "latency": 0.07110362499952316,
+              "footprint": 5326496,
+              "dropped": 0
+            },
+            {
+              "at": 2.0966335833072662,
+              "latency": 0.08891029166989028,
+              "footprint": 5326496,
+              "dropped": 0
+            },
+            {
+              "at": 2.5327681249473244,
+              "latency": 0.07811304170172662,
+              "footprint": 5310112,
+              "dropped": 0
+            }
+          ]
+        },
+        {
+          "direction": "down",
+          "flows": 8,
+          "bytes": 33554432,
+          "seconds": 1.7314672500360757,
+          "mibPerSecond": 18.481,
+          "cpuMsPerGiB": 10305,
+          "idleMs": 34.95,
+          "samples": 4,
+          "loadedMedianMs": 72.82,
+          "loadedMaxMs": 113.06,
+          "stage": "1500-6-3-down-8",
+          "thermal": 0,
+          "endFootprintBytes": 5310112,
+          "failedLatencyProbes": 0,
+          "recoveryFootprintBytes": [
+            5310112
+          ],
+          "series": [
+            {
+              "at": 0.30053095833864063,
+              "latency": 0.08008279174100608,
+              "footprint": 5310112,
+              "dropped": 0
+            },
+            {
+              "at": 0.7352225834038109,
+              "latency": 0.11306158325169235,
+              "footprint": 5310112,
+              "dropped": 0
+            },
+            {
+              "at": 1.1997435833327472,
+              "latency": 0.01608033338561654,
+              "footprint": 5310112,
+              "dropped": 0
+            },
+            {
+              "at": 1.5741107916692272,
+              "latency": 0.06556312507018447,
+              "footprint": 5310112,
+              "dropped": 0
+            }
+          ]
+        },
+        {
+          "direction": "down",
+          "flows": 8,
+          "bytes": 33554432,
+          "seconds": 1.4511205833405256,
+          "mibPerSecond": 22.052,
+          "cpuMsPerGiB": 9806,
+          "idleMs": 25.13,
+          "samples": 3,
+          "loadedMedianMs": 120.97,
+          "loadedMaxMs": 186.43,
+          "stage": "1500-6-4-down-8",
+          "thermal": 0,
+          "endFootprintBytes": 5293728,
+          "failedLatencyProbes": 0,
+          "recoveryFootprintBytes": [
+            5293728
+          ],
+          "series": [
+            {
+              "at": 0.3015755417291075,
+              "latency": 0.12096795823890716,
+              "footprint": 5293728,
+              "dropped": 0
+            },
+            {
+              "at": 0.775251750019379,
+              "latency": 0.032771666650660336,
+              "footprint": 5293728,
+              "dropped": 0
+            },
+            {
+              "at": 1.161055541713722,
+              "latency": 0.18643179163336754,
+              "footprint": 5293728,
+              "dropped": 0
+            }
+          ]
+        }
+      ],
+      "session": "trial-tls-1500-6/attempt-1",
+      "profile": "VLESS TLS XHTTP H2 stream-up",
+      "sameRuntime": true
+    },
+    {
+      "platform": "ios",
+      "backend": "file-descriptor",
+      "mtu": 4000,
+      "workers": 2,
+      "sampledPeakFootprintBytes": 6981256,
+      "lifetimePeakFootprintBytes": 10733192,
+      "pingFailures": 0,
+      "dropped": 0,
+      "rows": [
+        {
+          "direction": "up",
+          "flows": 1,
+          "bytes": 33554432,
+          "seconds": 1.8038128749467432,
+          "mibPerSecond": 17.74,
+          "cpuMsPerGiB": 6676,
+          "idleMs": 12.76,
+          "samples": 4,
+          "loadedMedianMs": 49.31,
+          "loadedMaxMs": 62.85,
+          "stage": "4000-2-0-up-1",
+          "thermal": 0,
+          "endFootprintBytes": 4048520,
+          "failedLatencyProbes": 0,
+          "recoveryFootprintBytes": [
+            4064904
+          ],
+          "series": [
+            {
+              "at": 0.3072623750194907,
+              "latency": 0.04150087502785027,
+              "footprint": 4114056,
+              "dropped": 0
+            },
+            {
+              "at": 0.7198914166074246,
+              "latency": 0.0462806667201221,
+              "footprint": 4114056,
+              "dropped": 0
+            },
+            {
+              "at": 1.1148535832762718,
+              "latency": 0.05233954172581434,
+              "footprint": 4114056,
+              "dropped": 0
+            },
+            {
+              "at": 1.5218636667123064,
+              "latency": 0.06285091664176434,
+              "footprint": 4114056,
+              "dropped": 0
+            }
+          ]
+        },
+        {
+          "direction": "up",
+          "flows": 64,
+          "bytes": 33554432,
+          "seconds": 1.6101102499524131,
+          "mibPerSecond": 19.874,
+          "cpuMsPerGiB": 8440,
+          "idleMs": 12.67,
+          "samples": 3,
+          "loadedMedianMs": 177.12,
+          "loadedMaxMs": 211.46,
+          "stage": "4000-2-1-up-64",
+          "thermal": 0,
+          "endFootprintBytes": 4687496,
+          "failedLatencyProbes": 0,
+          "recoveryFootprintBytes": [
+            4310664
+          ],
+          "series": [
+            {
+              "at": 0.3037358750589192,
+              "latency": 0.17711729160510004,
+              "footprint": 6686344,
+              "dropped": 0
+            },
+            {
+              "at": 0.8370359999826178,
+              "latency": 0.21146474999841303,
+              "footprint": 6981256,
+              "dropped": 0
+            },
+            {
+              "at": 1.4011072916910052,
+              "latency": 0.10939679166767746,
+              "footprint": 4949640,
+              "dropped": 0
+            }
+          ]
+        },
+        {
+          "direction": "down",
+          "flows": 8,
+          "bytes": 33554432,
+          "seconds": 1.2304058333393186,
+          "mibPerSecond": 26.008,
+          "cpuMsPerGiB": 13074,
+          "idleMs": 21.88,
+          "samples": 3,
+          "loadedMedianMs": 44.88,
+          "loadedMaxMs": 54.18,
+          "stage": "4000-2-2-down-8",
+          "thermal": 0,
+          "endFootprintBytes": 4310664,
+          "failedLatencyProbes": 0,
+          "recoveryFootprintBytes": [
+            4277896
+          ],
+          "series": [
+            {
+              "at": 0.31304520834237337,
+              "latency": 0.04487566673196852,
+              "footprint": 4310664,
+              "dropped": 0
+            },
+            {
+              "at": 0.7122356250183657,
+              "latency": 0.02413345838431269,
+              "footprint": 4310664,
+              "dropped": 0
+            },
+            {
+              "at": 1.0918005417333916,
+              "latency": 0.05418249999638647,
+              "footprint": 4310664,
+              "dropped": 0
+            }
+          ]
+        },
+        {
+          "direction": "down",
+          "flows": 8,
+          "bytes": 33554432,
+          "seconds": 1.2893749582581222,
+          "mibPerSecond": 24.818,
+          "cpuMsPerGiB": 7906,
+          "idleMs": 53.54,
+          "samples": 3,
+          "loadedMedianMs": 46.56,
+          "loadedMaxMs": 47.73,
+          "stage": "4000-2-3-down-8",
+          "thermal": 0,
+          "endFootprintBytes": 4277896,
+          "failedLatencyProbes": 0,
+          "recoveryFootprintBytes": [
+            4277896
+          ],
+          "series": [
+            {
+              "at": 0.30107779160607606,
+              "latency": 0.04772945831064135,
+              "footprint": 4277896,
+              "dropped": 0
+            },
+            {
+              "at": 0.6945358333177865,
+              "latency": 0.04655970830935985,
+              "footprint": 4277896,
+              "dropped": 0
+            },
+            {
+              "at": 1.0958371666492894,
+              "latency": 0.020944708259776235,
+              "footprint": 4277896,
+              "dropped": 0
+            }
+          ]
+        },
+        {
+          "direction": "down",
+          "flows": 8,
+          "bytes": 33554432,
+          "seconds": 1.0646176249720156,
+          "mibPerSecond": 30.058,
+          "cpuMsPerGiB": 6572,
+          "idleMs": 16.17,
+          "samples": 2,
+          "loadedMedianMs": 68.87,
+          "loadedMaxMs": 121.43,
+          "stage": "4000-2-4-down-8",
+          "thermal": 0,
+          "endFootprintBytes": 4261512,
+          "failedLatencyProbes": 0,
+          "recoveryFootprintBytes": [
+            4261512
+          ],
+          "series": [
+            {
+              "at": 0.31001516664400697,
+              "latency": 0.016305291675962508,
+              "footprint": 4277896,
+              "dropped": 0
+            },
+            {
+              "at": 0.6846948750317097,
+              "latency": 0.1214270832715556,
+              "footprint": 4261512,
+              "dropped": 0
+            }
+          ]
+        }
+      ],
+      "session": "trial-tls-4000-2/attempt-2",
+      "profile": "VLESS TLS XHTTP H2 stream-up",
+      "sameRuntime": true
+    },
+    {
+      "platform": "ios",
+      "backend": "file-descriptor",
+      "mtu": 4000,
+      "workers": 6,
+      "sampledPeakFootprintBytes": 19433120,
+      "lifetimePeakFootprintBytes": 24954528,
+      "pingFailures": 0,
+      "dropped": 0,
+      "rows": [
+        {
+          "direction": "up",
+          "flows": 1,
+          "bytes": 33554432,
+          "seconds": 1.928939374978654,
+          "mibPerSecond": 16.589,
+          "cpuMsPerGiB": 6781,
+          "idleMs": 21.26,
+          "samples": 4,
+          "loadedMedianMs": 52.12,
+          "loadedMaxMs": 160.12,
+          "stage": "4000-6-0-up-1",
+          "thermal": 0,
+          "endFootprintBytes": 4966024,
+          "failedLatencyProbes": 0,
+          "recoveryFootprintBytes": [
+            4933256
+          ],
+          "series": [
+            {
+              "at": 0.301198041648604,
+              "latency": 0.05984074994921684,
+              "footprint": 4867720,
+              "dropped": 0
+            },
+            {
+              "at": 0.7194417082937434,
+              "latency": 0.1601203333120793,
+              "footprint": 4916872,
+              "dropped": 0
+            },
+            {
+              "at": 1.2358624583575875,
+              "latency": 0.04440908331889659,
+              "footprint": 4916872,
+              "dropped": 0
+            },
+            {
+              "at": 1.6351574166910723,
+              "latency": 0.037729583331383765,
+              "footprint": 4966024,
+              "dropped": 0
+            }
+          ]
+        },
+        {
+          "direction": "up",
+          "flows": 64,
+          "bytes": 33554432,
+          "seconds": 1.5800024583004415,
+          "mibPerSecond": 20.253,
+          "cpuMsPerGiB": 9070,
+          "idleMs": 19.06,
+          "samples": 3,
+          "loadedMedianMs": 91.13,
+          "loadedMaxMs": 121.39,
+          "stage": "4000-6-1-up-64",
+          "thermal": 0,
+          "endFootprintBytes": 6293152,
+          "failedLatencyProbes": 0,
+          "recoveryFootprintBytes": [
+            5310112
+          ],
+          "series": [
+            {
+              "at": 0.3127343750093132,
+              "latency": 0.09113216667901725,
+              "footprint": 19433120,
+              "dropped": 0
+            },
+            {
+              "at": 0.7600519167026505,
+              "latency": 0.12138687493279576,
+              "footprint": 11126432,
+              "dropped": 0
+            },
+            {
+              "at": 1.2378220832906663,
+              "latency": 0.0768983333837241,
+              "footprint": 7718560,
+              "dropped": 0
+            }
+          ]
+        },
+        {
+          "direction": "down",
+          "flows": 8,
+          "bytes": 33554432,
+          "seconds": 1.1921127500245348,
+          "mibPerSecond": 26.843,
+          "cpuMsPerGiB": 8243,
+          "idleMs": 26.79,
+          "samples": 2,
+          "loadedMedianMs": 114.26,
+          "loadedMaxMs": 143.85,
+          "stage": "4000-6-2-down-8",
+          "thermal": 0,
+          "endFootprintBytes": 5293728,
+          "failedLatencyProbes": 0,
+          "recoveryFootprintBytes": [
+            5293728
+          ],
+          "series": [
+            {
+              "at": 0.31864487507846206,
+              "latency": 0.0846670416649431,
+              "footprint": 5310112,
+              "dropped": 0
+            },
+            {
+              "at": 0.7551631666719913,
+              "latency": 0.14385120838414878,
+              "footprint": 5293728,
+              "dropped": 0
+            }
+          ]
+        },
+        {
+          "direction": "down",
+          "flows": 8,
+          "bytes": 33554432,
+          "seconds": 2.054801083402708,
+          "mibPerSecond": 15.573,
+          "cpuMsPerGiB": 8343,
+          "idleMs": 15.02,
+          "samples": 4,
+          "loadedMedianMs": 18.57,
+          "loadedMaxMs": 259.82,
+          "stage": "4000-6-3-down-8",
+          "thermal": 0,
+          "endFootprintBytes": 5277344,
+          "failedLatencyProbes": 0,
+          "recoveryFootprintBytes": [
+            5277344
+          ],
+          "series": [
+            {
+              "at": 0.3011389583116397,
+              "latency": 0.2598224167013541,
+              "footprint": 5277344,
+              "dropped": 0
+            },
+            {
+              "at": 0.915202833362855,
+              "latency": 0.015789791708812118,
+              "footprint": 5277344,
+              "dropped": 0
+            },
+            {
+              "at": 1.2838980833766982,
+              "latency": 0.013841291656717658,
+              "footprint": 5277344,
+              "dropped": 0
+            },
+            {
+              "at": 1.6680656250100583,
+              "latency": 0.021341166691854596,
+              "footprint": 5277344,
+              "dropped": 0
+            }
+          ]
+        },
+        {
+          "direction": "down",
+          "flows": 8,
+          "bytes": 33554432,
+          "seconds": 1.5668938332237303,
+          "mibPerSecond": 20.423,
+          "cpuMsPerGiB": 7524,
+          "idleMs": 18.38,
+          "samples": 3,
+          "loadedMedianMs": 55.0,
+          "loadedMaxMs": 57.96,
+          "stage": "4000-6-4-down-8",
+          "thermal": 0,
+          "endFootprintBytes": 5293728,
+          "failedLatencyProbes": 0,
+          "recoveryFootprintBytes": [
+            5293728
+          ],
+          "series": [
+            {
+              "at": 0.3011389583116397,
+              "latency": 0.05500308331102133,
+              "footprint": 5293728,
+              "dropped": 0
+            },
+            {
+              "at": 0.7082147082546726,
+              "latency": 0.02420179173350334,
+              "footprint": 5293728,
+              "dropped": 0
+            },
+            {
+              "at": 1.0843352499650791,
+              "latency": 0.057962708291597664,
+              "footprint": 5293728,
+              "dropped": 0
+            }
+          ]
+        }
+      ],
+      "session": "trial-tls-4000-6/attempt-1",
+      "profile": "VLESS TLS XHTTP H2 stream-up",
+      "sameRuntime": true
+    },
+    {
+      "platform": "ios",
+      "backend": "file-descriptor",
+      "mtu": 1500,
+      "workers": 6,
+      "sampledPeakFootprintBytes": 13616776,
+      "lifetimePeakFootprintBytes": 14648968,
+      "pingFailures": 0,
+      "dropped": 0,
+      "rows": [
+        {
+          "direction": "down",
+          "flows": 96,
+          "bytes": 100663296,
+          "seconds": 5.581135791609995,
+          "mibPerSecond": 17.201,
+          "cpuMsPerGiB": 16738,
+          "idleMs": 11.69,
+          "samples": 9,
+          "loadedMedianMs": 69.12,
+          "loadedMaxMs": 1487.51,
+          "stage": "1500-6-0-down-96",
+          "thermal": 0,
+          "endFootprintBytes": 4982408,
+          "failedLatencyProbes": 0,
+          "recoveryFootprintBytes": [
+            4982408
+          ],
+          "series": [
+            {
+              "at": 0.30254791665356606,
+              "latency": 0.1659636249532923,
+              "footprint": 11830920,
+              "dropped": 0
+            },
+            {
+              "at": 0.8408384165959433,
+              "latency": 0.33819045836571604,
+              "footprint": 13616776,
+              "dropped": 0
+            },
+            {
+              "at": 1.5317603750154376,
+              "latency": 1.487506749923341,
+              "footprint": 11781768,
+              "dropped": 0
+            },
+            {
+              "at": 3.3851038332795724,
+              "latency": 0.13633241667412221,
+              "footprint": 10290824,
+              "dropped": 0
+            },
+            {
+              "at": 3.882126749958843,
+              "latency": 0.06911912502255291,
+              "footprint": 9537160,
+              "dropped": 0
+            },
+            {
+              "at": 4.306191791663878,
+              "latency": 0.01957137498538941,
+              "footprint": 8160904,
+              "dropped": 0
+            },
+            {
+              "at": 4.69409512495622,
+              "latency": 0.014852791675366461,
+              "footprint": 6309512,
+              "dropped": 0
+            },
+            {
+              "at": 5.079531249939464,
+              "latency": 0.01816537498962134,
+              "footprint": 6309512,
+              "dropped": 0
+            },
+            {
+              "at": 5.461409708252177,
+              "latency": 0.06631537503562868,
+              "footprint": 5097096,
+              "dropped": 0
+            }
+          ]
+        },
+        {
+          "direction": "down",
+          "flows": 96,
+          "bytes": 100663296,
+          "seconds": 5.708297291654162,
+          "mibPerSecond": 16.818,
+          "cpuMsPerGiB": 16208,
+          "idleMs": 23.8,
+          "samples": 8,
+          "loadedMedianMs": 139.21,
+          "loadedMaxMs": 1385.28,
+          "stage": "1500-6-1-down-96",
+          "thermal": 0,
+          "endFootprintBytes": 4916872,
+          "failedLatencyProbes": 0,
+          "recoveryFootprintBytes": [
+            4900488
+          ],
+          "series": [
+            {
+              "at": 0.30582762497942895,
+              "latency": 0.24453416664619,
+              "footprint": 4982408,
+              "dropped": 0
+            },
+            {
+              "at": 0.910800916608423,
+              "latency": 1.3852772917598486,
+              "footprint": 5097096,
+              "dropped": 0
+            },
+            {
+              "at": 2.6504703332902864,
+              "latency": 0.4867590416688472,
+              "footprint": 5031560,
+              "dropped": 0
+            },
+            {
+              "at": 3.498964500031434,
+              "latency": 0.34018412500154227,
+              "footprint": 5162632,
+              "dropped": 0
+            },
+            {
+              "at": 4.214666833286174,
+              "latency": 0.03389233339112252,
+              "footprint": 5162632,
+              "dropped": 0
+            },
+            {
+              "at": 4.622584333294071,
+              "latency": 0.022086124983616173,
+              "footprint": 5162632,
+              "dropped": 0
+            },
+            {
+              "at": 5.017799583263695,
+              "latency": 0.017578833387233317,
+              "footprint": 4998792,
+              "dropped": 0
+            },
+            {
+              "at": 5.410289541701786,
+              "latency": 0.02456341660581529,
+              "footprint": 4998792,
+              "dropped": 0
+            }
+          ]
+        },
+        {
+          "direction": "down",
+          "flows": 96,
+          "bytes": 100663296,
+          "seconds": 4.4702915833331645,
+          "mibPerSecond": 21.475,
+          "cpuMsPerGiB": 13276,
+          "idleMs": 17.45,
+          "samples": 7,
+          "loadedMedianMs": 144.93,
+          "loadedMaxMs": 1233.62,
+          "stage": "1500-6-2-down-96",
+          "thermal": 0,
+          "endFootprintBytes": 4900488,
+          "failedLatencyProbes": 0,
+          "recoveryFootprintBytes": [
+            4900488
+          ],
+          "series": [
+            {
+              "at": 0.30091258336324245,
+              "latency": 0.23120708332862705,
+              "footprint": 4900488,
+              "dropped": 0
+            },
+            {
+              "at": 0.8896303749643266,
+              "latency": 1.2336242083692923,
+              "footprint": 4900488,
+              "dropped": 0
+            },
+            {
+              "at": 2.4750944583211094,
+              "latency": 0.1449347500456497,
+              "footprint": 4900488,
+              "dropped": 0
+            },
+            {
+              "at": 2.9879885833943263,
+              "latency": 0.1451957916142419,
+              "footprint": 4900488,
+              "dropped": 0
+            },
+            {
+              "at": 3.4873899166705087,
+              "latency": 0.1400191249558702,
+              "footprint": 4900488,
+              "dropped": 0
+            },
+            {
+              "at": 3.9992117499932647,
+              "latency": 0.014503000071272254,
+              "footprint": 4900488,
+              "dropped": 0
+            },
+            {
+              "at": 4.3857058333233,
+              "latency": 0.032729916740208864,
+              "footprint": 4900488,
+              "dropped": 0
+            }
+          ]
+        }
+      ],
+      "session": "trial-tls-fanout-1500-6/attempt-2",
+      "profile": "VLESS TLS XHTTP H2 stream-one",
+      "sameRuntime": true
+    },
+    {
+      "platform": "ios",
+      "backend": "file-descriptor",
+      "mtu": 1500,
+      "workers": 6,
+      "sampledPeakFootprintBytes": 13846152,
+      "lifetimePeakFootprintBytes": 14976648,
+      "pingFailures": 0,
+      "dropped": 0,
+      "rows": [
+        {
+          "direction": "down",
+          "flows": 96,
+          "bytes": 100663296,
+          "seconds": 6.867992375046015,
+          "mibPerSecond": 13.978,
+          "cpuMsPerGiB": 17110,
+          "idleMs": 20.23,
+          "samples": 13,
+          "loadedMedianMs": 37.19,
+          "loadedMaxMs": 828.81,
+          "stage": "1500-6-0-down-96",
+          "thermal": 0,
+          "endFootprintBytes": 4949640,
+          "failedLatencyProbes": 0,
+          "recoveryFootprintBytes": [
+            4982408
+          ],
+          "series": [
+            {
+              "at": 0.3025652084033936,
+              "latency": 0.22919104166794568,
+              "footprint": 11847280,
+              "dropped": 0
+            },
+            {
+              "at": 0.906512291636318,
+              "latency": 0.35045087500475347,
+              "footprint": 11716208,
+              "dropped": 0
+            },
+            {
+              "at": 1.6170880832942203,
+              "latency": 0.8288124167593196,
+              "footprint": 11748976,
+              "dropped": 0
+            },
+            {
+              "at": 2.799089958309196,
+              "latency": 0.32248841668479145,
+              "footprint": 12945008,
+              "dropped": 0
+            },
+            {
+              "at": 3.475600083358586,
+              "latency": 0.17678850004449487,
+              "footprint": 13846152,
+              "dropped": 0
+            },
+            {
+              "at": 4.0106453750049695,
+              "latency": 0.05507004167884588,
+              "footprint": 10815112,
+              "dropped": 0
+            },
+            {
+              "at": 4.427763708401471,
+              "latency": 0.017959958291612566,
+              "footprint": 9897608,
+              "dropped": 0
+            },
+            {
+              "at": 4.811239958391525,
+              "latency": 0.01729233330115676,
+              "footprint": 9897608,
+              "dropped": 0
+            },
+            {
+              "at": 5.191937291645445,
+              "latency": 0.0264689166797325,
+              "footprint": 8111752,
+              "dropped": 0
+            },
+            {
+              "at": 5.593249208293855,
+              "latency": 0.037192083429545164,
+              "footprint": 8111752,
+              "dropped": 0
+            },
+            {
+              "at": 5.994256375008263,
+              "latency": 0.021762500051409006,
+              "footprint": 7046792,
+              "dropped": 0
+            },
+            {
+              "at": 6.3899575000396,
+              "latency": 0.019401666591875255,
+              "footprint": 7046792,
+              "dropped": 0
+            },
+            {
+              "at": 6.776877333293669,
+              "latency": 0.013529750052839518,
+              "footprint": 7046792,
+              "dropped": 0
+            }
+          ]
+        },
+        {
+          "direction": "down",
+          "flows": 96,
+          "bytes": 100663296,
+          "seconds": 12.194926083320752,
+          "mibPerSecond": 7.872,
+          "cpuMsPerGiB": 16163,
+          "idleMs": 20.47,
+          "samples": 18,
+          "loadedMedianMs": 40.05,
+          "loadedMaxMs": 2264.33,
+          "stage": "1500-6-1-down-96",
+          "thermal": 0,
+          "endFootprintBytes": 4998792,
+          "failedLatencyProbes": 0,
+          "recoveryFootprintBytes": [
+            4982408
+          ],
+          "series": [
+            {
+              "at": 0.31766008341219276,
+              "latency": 0.26047070825006813,
+              "footprint": 4966024,
+              "dropped": 0
+            },
+            {
+              "at": 0.9411311249714345,
+              "latency": 0.8273303334135562,
+              "footprint": 4982408,
+              "dropped": 0
+            },
+            {
+              "at": 2.1240646250080317,
+              "latency": 0.34086395835038275,
+              "footprint": 4982408,
+              "dropped": 0
+            },
+            {
+              "at": 2.834743875078857,
+              "latency": 2.264327874989249,
+              "footprint": 5195400,
+              "dropped": 0
+            },
+            {
+              "at": 5.468344333348796,
+              "latency": 0.6356303750071675,
+              "footprint": 5129864,
+              "dropped": 0
+            },
+            {
+              "at": 6.475591541733593,
+              "latency": 0.6622162082931027,
+              "footprint": 5179016,
+              "dropped": 0
+            },
+            {
+              "at": 7.507549916743301,
+              "latency": 0.14234820823185146,
+              "footprint": 5179016,
+              "dropped": 0
+            },
+            {
+              "at": 8.025452250032686,
+              "latency": 0.09850341663695872,
+              "footprint": 5179016,
+              "dropped": 0
+            },
+            {
+              "at": 8.499310458311811,
+              "latency": 0.026594000053592026,
+              "footprint": 5146248,
+              "dropped": 0
+            },
+            {
+              "at": 8.882438500062563,
+              "latency": 0.022311583277769387,
+              "footprint": 5146248,
+              "dropped": 0
+            },
+            {
+              "at": 9.258890416705981,
+              "latency": 0.031367499963380396,
+              "footprint": 5080712,
+              "dropped": 0
+            },
+            {
+              "at": 9.664797916659154,
+              "latency": 0.03836991672869772,
+              "footprint": 5080712,
+              "dropped": 0
+            },
+            {
+              "at": 10.07796529168263,
+              "latency": 0.025421791709959507,
+              "footprint": 5080712,
+              "dropped": 0
+            },
+            {
+              "at": 10.476379250059836,
+              "latency": 0.015228208270855248,
+              "footprint": 5162632,
+              "dropped": 0
+            },
+            {
+              "at": 10.852200499968603,
+              "latency": 0.0188882501097396,
+              "footprint": 5162632,
+              "dropped": 0
+            },
+            {
+              "at": 11.238069041632116,
+              "latency": 0.04173916671425104,
+              "footprint": 5146248,
+              "dropped": 0
+            },
+            {
+              "at": 11.632858833298087,
+              "latency": 0.024768125033006072,
+              "footprint": 5146248,
+              "dropped": 0
+            },
+            {
+              "at": 12.03257604164537,
+              "latency": 0.02450095838867128,
+              "footprint": 5146248,
+              "dropped": 0
+            }
+          ]
+        },
+        {
+          "direction": "down",
+          "flows": 96,
+          "bytes": 100663296,
+          "seconds": 9.442087124916725,
+          "mibPerSecond": 10.167,
+          "cpuMsPerGiB": 16378,
+          "idleMs": 68.44,
+          "samples": 17,
+          "loadedMedianMs": 29.19,
+          "loadedMaxMs": 1344.87,
+          "stage": "1500-6-2-down-96",
+          "thermal": 0,
+          "endFootprintBytes": 4982408,
+          "failedLatencyProbes": 0,
+          "recoveryFootprintBytes": [
+            4982408
+          ],
+          "series": [
+            {
+              "at": 0.3011420415714383,
+              "latency": 0.9864912084303796,
+              "footprint": 4982408,
+              "dropped": 0
+            },
+            {
+              "at": 1.6428398332791403,
+              "latency": 0.3253002082929015,
+              "footprint": 4982408,
+              "dropped": 0
+            },
+            {
+              "at": 2.3222112499643117,
+              "latency": 1.3448652916122228,
+              "footprint": 4998792,
+              "dropped": 0
+            },
+            {
+              "at": 4.021803374984302,
+              "latency": 0.029193458263762295,
+              "footprint": 4998792,
+              "dropped": 0
+            },
+            {
+              "at": 4.423850749968551,
+              "latency": 0.021687083295546472,
+              "footprint": 5015176,
+              "dropped": 0
+            },
+            {
+              "at": 4.809324041591026,
+              "latency": 0.020913291722536087,
+              "footprint": 5015176,
+              "dropped": 0
+            },
+            {
+              "at": 5.2031484165927395,
+              "latency": 0.03785566671285778,
+              "footprint": 5015176,
+              "dropped": 0
+            },
+            {
+              "at": 5.605945041636005,
+              "latency": 0.020752124954015017,
+              "footprint": 4998792,
+              "dropped": 0
+            },
+            {
+              "at": 5.999680583248846,
+              "latency": 0.029286208329722285,
+              "footprint": 4998792,
+              "dropped": 0
+            },
+            {
+              "at": 6.383066708338447,
+              "latency": 0.029101999942213297,
+              "footprint": 5195400,
+              "dropped": 0
+            },
+            {
+              "at": 6.772368999896571,
+              "latency": 0.0397440834203735,
+              "footprint": 5195400,
+              "dropped": 0
+            },
+            {
+              "at": 7.174941208329983,
+              "latency": 0.03378900000825524,
+              "footprint": 5195400,
+              "dropped": 0
+            },
+            {
+              "at": 7.582022749935277,
+              "latency": 0.017236500047147274,
+              "footprint": 5129864,
+              "dropped": 0
+            },
+            {
+              "at": 7.970302999950945,
+              "latency": 0.02535749995149672,
+              "footprint": 5129864,
+              "dropped": 0
+            },
+            {
+              "at": 8.369779541622847,
+              "latency": 0.03917979169636965,
+              "footprint": 5113480,
+              "dropped": 0
+            },
+            {
+              "at": 8.780588958295994,
+              "latency": 0.028384124976582825,
+              "footprint": 5113480,
+              "dropped": 0
+            },
+            {
+              "at": 9.176990333246067,
+              "latency": 0.025151333422400057,
+              "footprint": 5113480,
+              "dropped": 0
+            }
+          ]
+        }
+      ],
+      "session": "trial-tls-fanout-1500-6/attempt-3",
+      "profile": "VLESS TLS XHTTP H2 stream-one",
+      "sameRuntime": true
+    },
+    {
+      "platform": "ios",
+      "backend": "file-descriptor",
+      "mtu": 4000,
+      "workers": 2,
+      "sampledPeakFootprintBytes": 12289672,
+      "lifetimePeakFootprintBytes": 17761952,
+      "pingFailures": 0,
+      "dropped": 0,
+      "rows": [
+        {
+          "direction": "down",
+          "flows": 96,
+          "bytes": 100663296,
+          "seconds": 5.395011583343148,
+          "mibPerSecond": 17.794,
+          "cpuMsPerGiB": 13574,
+          "idleMs": 16.54,
+          "samples": 7,
+          "loadedMedianMs": 272.7,
+          "loadedMaxMs": 1017.7,
+          "stage": "4000-2-0-down-96",
+          "thermal": 0,
+          "endFootprintBytes": 4540064,
+          "failedLatencyProbes": 0,
+          "recoveryFootprintBytes": [
+            4490912
+          ],
+          "series": [
+            {
+              "at": 0.3138013749849051,
+              "latency": 0.18534829164855182,
+              "footprint": 11306632,
+              "dropped": 0
+            },
+            {
+              "at": 0.8605351250153035,
+              "latency": 0.272695624968037,
+              "footprint": 11175560,
+              "dropped": 0
+            },
+            {
+              "at": 1.488816999946721,
+              "latency": 0.8695740416878834,
+              "footprint": 12289672,
+              "dropped": 0
+            },
+            {
+              "at": 2.713920541689731,
+              "latency": 0.47613079159054905,
+              "footprint": 11880096,
+              "dropped": 0
+            },
+            {
+              "at": 3.5447082499740645,
+              "latency": 1.0177045833552256,
+              "footprint": 7505568,
+              "dropped": 0
+            },
+            {
+              "at": 4.935586541658267,
+              "latency": 0.021106833359226584,
+              "footprint": 4900512,
+              "dropped": 0
+            },
+            {
+              "at": 5.314043541671708,
+              "latency": 0.026199999963864684,
+              "footprint": 4654752,
+              "dropped": 0
+            }
+          ]
+        },
+        {
+          "direction": "down",
+          "flows": 96,
+          "bytes": 100663296,
+          "seconds": 4.855052333325148,
+          "mibPerSecond": 19.773,
+          "cpuMsPerGiB": 13276,
+          "idleMs": 24.93,
+          "samples": 8,
+          "loadedMedianMs": 128.36,
+          "loadedMaxMs": 656.04,
+          "stage": "4000-2-1-down-96",
+          "thermal": 0,
+          "endFootprintBytes": 4425376,
+          "failedLatencyProbes": 0,
+          "recoveryFootprintBytes": [
+            4425376
+          ],
+          "series": [
+            {
+              "at": 0.32110016664955765,
+              "latency": 0.21303704159799963,
+              "footprint": 4490912,
+              "dropped": 0
+            },
+            {
+              "at": 0.8889714166289195,
+              "latency": 0.4508909583091736,
+              "footprint": 4523680,
+              "dropped": 0
+            },
+            {
+              "at": 1.6965054583270103,
+              "latency": 0.6560382082825527,
+              "footprint": 4490912,
+              "dropped": 0
+            },
+            {
+              "at": 2.701520000002347,
+              "latency": 0.1764919999986887,
+              "footprint": 5228192,
+              "dropped": 0
+            },
+            {
+              "at": 3.2318209166405722,
+              "latency": 0.07743499998468906,
+              "footprint": 5195424,
+              "dropped": 0
+            },
+            {
+              "at": 3.68610591662582,
+              "latency": 0.021298666717484593,
+              "footprint": 5129888,
+              "dropped": 0
+            },
+            {
+              "at": 4.070348875015043,
+              "latency": 0.017478124937042594,
+              "footprint": 4425376,
+              "dropped": 0
+            },
+            {
+              "at": 4.460984416655265,
+              "latency": 0.0802257499890402,
+              "footprint": 4425376,
+              "dropped": 0
+            }
+          ]
+        },
+        {
+          "direction": "down",
+          "flows": 96,
+          "bytes": 100663296,
+          "seconds": 3.566020291647874,
+          "mibPerSecond": 26.921,
+          "cpuMsPerGiB": 13423,
+          "idleMs": 18.73,
+          "samples": 5,
+          "loadedMedianMs": 198.22,
+          "loadedMaxMs": 571.79,
+          "stage": "4000-2-2-down-96",
+          "thermal": 0,
+          "endFootprintBytes": 4408992,
+          "failedLatencyProbes": 0,
+          "recoveryFootprintBytes": [
+            4408992
+          ],
+          "series": [
+            {
+              "at": 0.32094029162544757,
+              "latency": 0.17880666675046086,
+              "footprint": 4408992,
+              "dropped": 0
+            },
+            {
+              "at": 0.8551749583566561,
+              "latency": 0.5011277500307187,
+              "footprint": 4408992,
+              "dropped": 0
+            },
+            {
+              "at": 1.7267447500489652,
+              "latency": 0.5717924583004788,
+              "footprint": 4408992,
+              "dropped": 0
+            },
+            {
+              "at": 2.6608095000265166,
+              "latency": 0.17559345834888518,
+              "footprint": 4408992,
+              "dropped": 0
+            },
+            {
+              "at": 3.1920552500523627,
+              "latency": 0.19821879162918776,
+              "footprint": 4408992,
+              "dropped": 0
+            }
+          ]
+        }
+      ],
+      "session": "trial-tls-fanout-4000-2/attempt-1",
+      "profile": "VLESS TLS XHTTP H2 stream-one",
+      "sameRuntime": true
+    },
+    {
+      "platform": "android",
+      "backend": "file-descriptor",
+      "mtu": 1500,
+      "workers": 2,
+      "sampledPeakRssBytes": 165031936,
+      "dropped": 0,
+      "rows": [
+        {
+          "direction": "up",
+          "flows": 1,
+          "bytes": 33554432,
+          "seconds": 2.042,
+          "mibPerSecond": 15.671,
+          "cpuMsPerGiB": 43316
+        },
+        {
+          "direction": "up",
+          "flows": 64,
+          "bytes": 33554432,
+          "seconds": 4.002,
+          "mibPerSecond": 7.996,
+          "cpuMsPerGiB": 58816
+        },
+        {
+          "direction": "down",
+          "flows": 8,
+          "bytes": 33554432,
+          "seconds": 2.434,
+          "mibPerSecond": 13.147,
+          "cpuMsPerGiB": 69224
+        }
+      ],
+      "session": "trial-tls/attempt-1/file-descriptor-1500-2",
+      "profile": "VLESS TLS XHTTP H2 stream-up"
+    },
+    {
+      "platform": "android",
+      "backend": "file-descriptor",
+      "mtu": 1500,
+      "workers": 6,
+      "sampledPeakRssBytes": 167223296,
+      "dropped": 0,
+      "rows": [
+        {
+          "direction": "up",
+          "flows": 1,
+          "bytes": 33554432,
+          "seconds": 2.125,
+          "mibPerSecond": 15.059,
+          "cpuMsPerGiB": 51661
+        },
+        {
+          "direction": "up",
+          "flows": 64,
+          "bytes": 33554432,
+          "seconds": 2.324,
+          "mibPerSecond": 13.769,
+          "cpuMsPerGiB": 68595
+        },
+        {
+          "direction": "down",
+          "flows": 8,
+          "bytes": 33554432,
+          "seconds": 1.928,
+          "mibPerSecond": 16.598,
+          "cpuMsPerGiB": 90442
+        }
+      ],
+      "session": "trial-tls/attempt-1/file-descriptor-1500-6",
+      "profile": "VLESS TLS XHTTP H2 stream-up"
+    },
+    {
+      "platform": "android",
+      "backend": "file-descriptor",
+      "mtu": 4000,
+      "workers": 2,
+      "sampledPeakRssBytes": 162684928,
+      "dropped": 0,
+      "rows": [
+        {
+          "direction": "up",
+          "flows": 1,
+          "bytes": 33554432,
+          "seconds": 2.203,
+          "mibPerSecond": 14.526,
+          "cpuMsPerGiB": 42579
+        },
+        {
+          "direction": "up",
+          "flows": 64,
+          "bytes": 33554432,
+          "seconds": 2.141,
+          "mibPerSecond": 14.946,
+          "cpuMsPerGiB": 42514
+        },
+        {
+          "direction": "down",
+          "flows": 8,
+          "bytes": 33554432,
+          "seconds": 1.744,
+          "mibPerSecond": 18.349,
+          "cpuMsPerGiB": 52517
+        }
+      ],
+      "session": "trial-tls/attempt-1/file-descriptor-4000-2",
+      "profile": "VLESS TLS XHTTP H2 stream-up"
+    },
+    {
+      "platform": "android",
+      "backend": "file-descriptor",
+      "mtu": 4000,
+      "workers": 6,
+      "sampledPeakRssBytes": 167460864,
+      "dropped": 0,
+      "rows": [
+        {
+          "direction": "up",
+          "flows": 1,
+          "bytes": 33554432,
+          "seconds": 2.514,
+          "mibPerSecond": 12.729,
+          "cpuMsPerGiB": 56077
+        },
+        {
+          "direction": "up",
+          "flows": 64,
+          "bytes": 33554432,
+          "seconds": 2.541,
+          "mibPerSecond": 12.593,
+          "cpuMsPerGiB": 53543
+        },
+        {
+          "direction": "down",
+          "flows": 8,
+          "bytes": 33554432,
+          "seconds": 2.025,
+          "mibPerSecond": 15.802,
+          "cpuMsPerGiB": 73197
+        }
+      ],
+      "session": "trial-tls/attempt-1/file-descriptor-4000-6",
+      "profile": "VLESS TLS XHTTP H2 stream-up"
+    },
+    {
+      "platform": "android",
+      "backend": "packet-pump",
+      "mtu": 1500,
+      "workers": 2,
+      "sampledPeakRssBytes": 156692480,
+      "dropped": 0,
+      "rows": [
+        {
+          "direction": "up",
+          "flows": 1,
+          "bytes": 33554432,
+          "seconds": 2.134,
+          "mibPerSecond": 14.995,
+          "cpuMsPerGiB": 135489
+        },
+        {
+          "direction": "up",
+          "flows": 64,
+          "bytes": 33554432,
+          "seconds": 2.843,
+          "mibPerSecond": 11.256,
+          "cpuMsPerGiB": 117993
+        },
+        {
+          "direction": "down",
+          "flows": 8,
+          "bytes": 33554432,
+          "seconds": 8.73,
+          "mibPerSecond": 3.666,
+          "cpuMsPerGiB": 414829
+        }
+      ],
+      "session": "trial-tls/attempt-1/packet-pump-1500-2",
+      "profile": "VLESS TLS XHTTP H2 stream-up"
+    },
+    {
+      "platform": "android",
+      "backend": "packet-pump",
+      "mtu": 1500,
+      "workers": 6,
+      "sampledPeakRssBytes": 165343232,
+      "dropped": 0,
+      "rows": [
+        {
+          "direction": "up",
+          "flows": 1,
+          "bytes": 33554432,
+          "seconds": 2.764,
+          "mibPerSecond": 11.577,
+          "cpuMsPerGiB": 165954
+        },
+        {
+          "direction": "up",
+          "flows": 64,
+          "bytes": 33554432,
+          "seconds": 2.644,
+          "mibPerSecond": 12.103,
+          "cpuMsPerGiB": 140086
+        },
+        {
+          "direction": "down",
+          "flows": 8,
+          "bytes": 33554432,
+          "seconds": 8.517,
+          "mibPerSecond": 3.757,
+          "cpuMsPerGiB": 417514
+        }
+      ],
+      "session": "trial-tls/attempt-1/packet-pump-1500-6",
+      "profile": "VLESS TLS XHTTP H2 stream-up"
+    },
+    {
+      "platform": "android",
+      "backend": "packet-pump",
+      "mtu": 4000,
+      "workers": 2,
+      "sampledPeakRssBytes": 157249536,
+      "dropped": 0,
+      "rows": [
+        {
+          "direction": "up",
+          "flows": 1,
+          "bytes": 33554432,
+          "seconds": 1.977,
+          "mibPerSecond": 16.186,
+          "cpuMsPerGiB": 98288
+        },
+        {
+          "direction": "up",
+          "flows": 64,
+          "bytes": 33554432,
+          "seconds": 2.006,
+          "mibPerSecond": 15.952,
+          "cpuMsPerGiB": 76076
+        },
+        {
+          "direction": "down",
+          "flows": 8,
+          "bytes": 33554432,
+          "seconds": 1.893,
+          "mibPerSecond": 16.904,
+          "cpuMsPerGiB": 114692
+        }
+      ],
+      "session": "trial-tls/attempt-1/packet-pump-4000-2",
+      "profile": "VLESS TLS XHTTP H2 stream-up"
+    },
+    {
+      "platform": "android",
+      "backend": "packet-pump",
+      "mtu": 4000,
+      "workers": 6,
+      "sampledPeakRssBytes": 164184064,
+      "dropped": 0,
+      "rows": [
+        {
+          "direction": "up",
+          "flows": 1,
+          "bytes": 33554432,
+          "seconds": 2.12,
+          "mibPerSecond": 15.094,
+          "cpuMsPerGiB": 97239
+        },
+        {
+          "direction": "up",
+          "flows": 64,
+          "bytes": 33554432,
+          "seconds": 2.111,
+          "mibPerSecond": 15.159,
+          "cpuMsPerGiB": 90748
+        },
+        {
+          "direction": "down",
+          "flows": 8,
+          "bytes": 33554432,
+          "seconds": 1.683,
+          "mibPerSecond": 19.014,
+          "cpuMsPerGiB": 105166
+        }
+      ],
+      "session": "trial-tls/attempt-1/packet-pump-4000-6",
+      "profile": "VLESS TLS XHTTP H2 stream-up"
+    }
+  ],
+  "incomplete": [
+    {
+      "session": "trial-tls-4000-2/attempt-1",
+      "events": [
+        {
+          "event": "tun-ready",
+          "time": "2026-12-17T01:54:53Z",
+          "footprint": 3720840
+        },
+        {
+          "event": "failure",
+          "time": "2026-12-17T01:55:03Z",
+          "code": 1,
+          "domain": "XrayProtocolDeviceProbe.Network"
+        },
+        {
+          "event": "sample",
+          "stage": "failure",
+          "time": "2026-12-17T01:55:03Z",
+          "footprint": 3688072,
+          "droppedPackets": 0
+        },
+        {
+          "event": "complete",
+          "time": "2026-12-17T01:55:04Z",
+          "result": "failed"
+        }
+      ]
+    },
+    {
+      "session": "trial-tls-fanout-1500-6/attempt-1",
+      "events": [
+        {
+          "event": "tun-ready",
+          "time": "2026-12-17T01:57:58Z",
+          "footprint": 4163208
+        },
+        {
+          "event": "tun-sample",
+          "stage": "1500-6-0-down-96",
+          "time": "2026-12-17T01:57:59Z",
+          "footprint": 11716232,
+          "at": 0.3021784583106637,
+          "latency": 0.2879164166515693,
+          "dropped": 0
+        },
+        {
+          "event": "tun-sample",
+          "stage": "1500-6-0-down-96",
+          "time": "2026-12-17T01:58:00Z",
+          "footprint": 11716232,
+          "at": 0.953561875037849,
+          "latency": 0.3692735416116193,
+          "dropped": 0
+        },
+        {
+          "event": "tun-sample",
+          "stage": "1500-6-0-down-96",
+          "time": "2026-12-17T01:58:07Z",
+          "footprint": 13665952,
+          "at": 1.6861455832840875,
+          "latency": 7.087607958354056,
+          "dropped": 0
+        },
+        {
+          "event": "tun-sample",
+          "stage": "1500-6-0-down-96",
+          "time": "2026-12-17T01:58:08Z",
+          "footprint": 12764832,
+          "at": 9.145747083355673,
+          "latency": 0.653147125034593,
+          "dropped": 0
+        },
+        {
+          "event": "tun-sample",
+          "stage": "1500-6-0-down-96",
+          "time": "2026-12-17T01:58:09Z",
+          "footprint": 12289696,
+          "at": 10.153709208359942,
+          "latency": 0.628631041618064,
+          "dropped": 0
+        },
+        {
+          "event": "tun-sample",
+          "stage": "1500-6-0-down-96",
+          "time": "2026-12-17T01:58:10Z",
+          "footprint": 10454688,
+          "at": 11.155504249967635,
+          "latency": 0.09400258341338485,
+          "dropped": 0
+        },
+        {
+          "event": "tun-sample",
+          "stage": "1500-6-0-down-96",
+          "time": "2026-12-17T01:58:10Z",
+          "footprint": 10454688,
+          "at": 11.620566749945283,
+          "latency": 0.023847625008784235,
+          "dropped": 0
+        },
+        {
+          "event": "tun-sample",
+          "stage": "1500-6-0-down-96",
+          "time": "2026-12-17T01:58:10Z",
+          "footprint": 8636064,
+          "at": 12.016981375054456,
+          "latency": 0.018824583268724382,
+          "dropped": 0
+        },
+        {
+          "event": "tun-sample",
+          "stage": "1500-6-0-down-96",
+          "time": "2026-12-17T01:58:11Z",
+          "footprint": 8636064,
+          "at": 12.409673499991186,
+          "latency": 0.02571962506044656,
+          "dropped": 0
+        },
+        {
+          "event": "tun-sample",
+          "stage": "1500-6-0-down-96",
+          "time": "2026-12-17T01:58:11Z",
+          "footprint": 7833248,
+          "at": 12.79685608332511,
+          "latency": 0.02267279173247516,
+          "dropped": 0
+        },
+        {
+          "event": "tun-sample",
+          "stage": "1500-6-0-down-96",
+          "time": "2026-12-17T01:58:12Z",
+          "footprint": 7702176,
+          "at": 13.190807166625746,
+          "latency": 0.02397495834156871,
+          "dropped": 0
+        },
+        {
+          "event": "tun-sample",
+          "stage": "1500-6-0-down-96",
+          "time": "2026-12-17T01:58:12Z",
+          "footprint": 7702176,
+          "at": 13.573340833303519,
+          "latency": 0.023688166751526296,
+          "dropped": 0
+        },
+        {
+          "event": "tun-sample",
+          "stage": "1500-6-0-down-96",
+          "time": "2026-12-17T01:58:12Z",
+          "footprint": 7702176,
+          "at": 13.968057708349079,
+          "latency": 0.02474074997007847,
+          "dropped": 0
+        },
+        {
+          "event": "tun-sample",
+          "stage": "1500-6-0-down-96",
+          "time": "2026-12-17T01:58:13Z",
+          "footprint": 7702176,
+          "at": 14.356866458314471,
+          "latency": 0.02637741668149829,
+          "dropped": 0
+        },
+        {
+          "event": "tun-sample",
+          "stage": "1500-6-0-down-96",
+          "time": "2026-12-17T01:58:13Z",
+          "footprint": 7702176,
+          "at": 14.756997208343819,
+          "latency": 0.02257541660219431,
+          "dropped": 0
+        },
+        {
+          "event": "tun-sample",
+          "stage": "1500-6-0-down-96",
+          "time": "2026-12-17T01:58:13Z",
+          "footprint": 7702176,
+          "at": 15.143434916622937,
+          "latency": 0.024588875006884336,
+          "dropped": 0
+        },
+        {
+          "event": "tun-sample",
+          "stage": "1500-6-0-down-96",
+          "time": "2026-12-17T01:58:14Z",
+          "footprint": 7702176,
+          "at": 15.529036583378911,
+          "latency": 0.023180208285339177,
+          "dropped": 0
+        },
+        {
+          "event": "tun-sample",
+          "stage": "1500-6-0-down-96",
+          "time": "2026-12-17T01:58:14Z",
+          "footprint": 7702176,
+          "at": 15.926461208378896,
+          "latency": 0.022982541588135064,
+          "dropped": 0
+        },
+        {
+          "event": "tun-sample",
+          "stage": "1500-6-0-down-96",
+          "time": "2026-12-17T01:58:15Z",
+          "footprint": 7702176,
+          "at": 16.318197999964468,
+          "latency": 0.0217440000269562,
+          "dropped": 0
+        },
+        {
+          "event": "tun-sample",
+          "stage": "1500-6-0-down-96",
+          "time": "2026-12-17T01:58:15Z",
+          "footprint": 7767712,
+          "at": 16.705676666693762,
+          "latency": 0.02142849995288998,
+          "dropped": 0
+        },
+        {
+          "event": "tun-sample",
+          "stage": "1500-6-0-down-96",
+          "time": "2026-12-17T01:58:15Z",
+          "footprint": 7767712,
+          "at": 17.10075991670601,
+          "latency": 0.026679166592657566,
+          "dropped": 0
+        },
+        {
+          "event": "tun-sample",
+          "stage": "1500-6-0-down-96",
+          "time": "2026-12-17T01:58:16Z",
+          "footprint": 7767712,
+          "at": 17.501806000014767,
+          "latency": 0.02276445832103491,
+          "dropped": 0
+        },
+        {
+          "event": "tun-sample",
+          "stage": "1500-6-0-down-96",
+          "time": "2026-12-17T01:58:16Z",
+          "footprint": 6997664,
+          "at": 17.887159458361566,
+          "latency": 0.01292045833542943,
+          "dropped": 0
+        },
+        {
+          "event": "tun-sample",
+          "stage": "1500-6-0-down-96",
+          "time": "2026-12-17T01:58:17Z",
+          "footprint": 6997664,
+          "at": 18.273315041675232,
+          "latency": 0.022572583286091685,
+          "dropped": 0
+        },
+        {
+          "event": "tun-sample",
+          "stage": "1500-6-0-down-96",
+          "time": "2026-12-17T01:58:17Z",
+          "footprint": 6997664,
+          "at": 18.670125750009902,
+          "latency": 0.019664791645482183,
+          "dropped": 0
+        },
+        {
+          "event": "tun-sample",
+          "stage": "1500-6-0-down-96",
+          "time": "2026-12-17T01:58:17Z",
+          "footprint": 5293728,
+          "at": 19.05513770831749,
+          "latency": 0.029076625010930002,
+          "dropped": 0
+        },
+        {
+          "event": "tun-sample",
+          "stage": "1500-6-0-down-96",
+          "time": "2026-12-17T01:58:18Z",
+          "footprint": 5293728,
+          "at": 19.45400449994486,
+          "latency": 0.020215708413161337,
+          "dropped": 0
+        },
+        {
+          "event": "tun-sample",
+          "stage": "1500-6-0-down-96",
+          "time": "2026-12-17T01:58:18Z",
+          "footprint": 5293728,
+          "at": 19.84857154171914,
+          "latency": 0.02375762490555644,
+          "dropped": 0
+        },
+        {
+          "event": "tun-sample",
+          "stage": "1500-6-0-down-96",
+          "time": "2026-12-17T01:58:19Z",
+          "footprint": 5293728,
+          "at": 20.246980041614734,
+          "latency": 0.022889583371579647,
+          "dropped": 0
+        },
+        {
+          "event": "tun-sample",
+          "stage": "1500-6-0-down-96",
+          "time": "2026-12-17T01:58:19Z",
+          "footprint": 5293728,
+          "at": 20.637183791724965,
+          "latency": 0.02094895823393017,
+          "dropped": 0
+        },
+        {
+          "event": "tun-sample",
+          "stage": "1500-6-0-down-96",
+          "time": "2026-12-17T01:58:19Z",
+          "footprint": 5293728,
+          "at": 21.032544624991715,
+          "latency": 0.02599908330012113,
+          "dropped": 0
+        },
+        {
+          "event": "tun-sample",
+          "stage": "1500-6-0-down-96",
+          "time": "2026-12-17T01:58:20Z",
+          "footprint": 5293728,
+          "at": 21.432985999970697,
+          "latency": 0.019871541648171842,
+          "dropped": 0
+        },
+        {
+          "event": "tun-sample",
+          "stage": "1500-6-0-down-96",
+          "time": "2026-12-17T01:58:20Z",
+          "footprint": 5293728,
+          "at": 21.817325833369978,
+          "latency": 0.018766083288937807,
+          "dropped": 0
+        },
+        {
+          "event": "tun-sample",
+          "stage": "1500-6-0-down-96",
+          "time": "2026-12-17T01:58:21Z",
+          "footprint": 5293728,
+          "at": 22.210573083371855,
+          "latency": 0.01987270824611187,
+          "dropped": 0
+        },
+        {
+          "event": "tun-sample",
+          "stage": "1500-6-0-down-96",
+          "time": "2026-12-17T01:58:21Z",
+          "footprint": 5293728,
+          "at": 22.6041174166603,
+          "latency": 0.024419166729785502,
+          "dropped": 0
+        },
+        {
+          "event": "tun-sample",
+          "stage": "1500-6-0-down-96",
+          "time": "2026-12-17T01:58:21Z",
+          "footprint": 5293728,
+          "at": 22.985936416662298,
+          "latency": 0.02269895828794688,
+          "dropped": 0
+        },
+        {
+          "event": "tun-sample",
+          "stage": "1500-6-0-down-96",
+          "time": "2026-12-17T01:58:22Z",
+          "footprint": 5293728,
+          "at": 23.38360508333426,
+          "latency": 0.01863454165868461,
+          "dropped": 0
+        },
+        {
+          "event": "tun-sample",
+          "stage": "1500-6-0-down-96",
+          "time": "2026-12-17T01:58:22Z",
+          "footprint": 5293728,
+          "at": 23.777043833280914,
+          "latency": 0.028740375069901347,
+          "dropped": 0
+        },
+        {
+          "event": "tun-sample",
+          "stage": "1500-6-0-down-96",
+          "time": "2026-12-17T01:58:23Z",
+          "footprint": 5293728,
+          "at": 24.179720374988392,
+          "latency": 0.022276250063441694,
+          "dropped": 0
+        },
+        {
+          "event": "tun-sample",
+          "stage": "1500-6-0-down-96",
+          "time": "2026-12-17T01:58:23Z",
+          "footprint": 5293728,
+          "at": 24.568189083365723,
+          "latency": 0.025158083299174905,
+          "dropped": 0
+        },
+        {
+          "event": "tun-sample",
+          "stage": "1500-6-0-down-96",
+          "time": "2026-12-17T01:58:23Z",
+          "footprint": 5293728,
+          "at": 24.96744000003673,
+          "latency": 0.021402833284810185,
+          "dropped": 0
+        },
+        {
+          "event": "tun-sample",
+          "stage": "1500-6-0-down-96",
+          "time": "2026-12-17T01:58:24Z",
+          "footprint": 5293728,
+          "at": 25.344622166710906,
+          "latency": 0.03634866664651781,
+          "dropped": 0
+        },
+        {
+          "event": "tun-sample",
+          "stage": "1500-6-0-down-96",
+          "time": "2026-12-17T01:58:24Z",
+          "footprint": 5293728,
+          "at": 25.756389958318323,
+          "latency": 0.021149666630662978,
+          "dropped": 0
+        },
+        {
+          "event": "tun-sample",
+          "stage": "1500-6-0-down-96",
+          "time": "2026-12-17T01:58:24Z",
+          "footprint": 5277344,
+          "at": 26.147843416663818,
+          "latency": 0.016811666660942137,
+          "dropped": 0
+        },
+        {
+          "event": "tun-sample",
+          "stage": "1500-6-0-down-96",
+          "time": "2026-12-17T01:58:25Z",
+          "footprint": 5277344,
+          "at": 26.538544791634195,
+          "latency": 0.024778208346106112,
+          "dropped": 0
+        },
+        {
+          "event": "tun-sample",
+          "stage": "1500-6-0-down-96",
+          "time": "2026-12-17T01:58:25Z",
+          "footprint": 5277344,
+          "at": 26.937856624950655,
+          "latency": 0.02268554177135229,
+          "dropped": 0
+        },
+        {
+          "event": "tun-sample",
+          "stage": "1500-6-0-down-96",
+          "time": "2026-12-17T01:58:26Z",
+          "footprint": 5277344,
+          "at": 27.336004000040703,
+          "latency": 0.024593124981038272,
+          "dropped": 0
+        },
+        {
+          "event": "tun-sample",
+          "stage": "1500-6-0-down-96",
+          "time": "2026-12-17T01:58:26Z",
+          "footprint": 5277344,
+          "at": 27.72883891663514,
+          "latency": 0.024571125046350062,
+          "dropped": 0
+        },
+        {
+          "event": "tun-sample",
+          "stage": "1500-6-0-down-96",
+          "time": "2026-12-17T01:58:26Z",
+          "footprint": 5277344,
+          "at": 28.116194333299063,
+          "latency": 0.01692620839457959,
+          "dropped": 0
+        },
+        {
+          "event": "tun-sample",
+          "stage": "1500-6-0-down-96",
+          "time": "2026-12-17T01:58:27Z",
+          "footprint": 5277344,
+          "at": 28.507558749988675,
+          "latency": 0.022402083384804428,
+          "dropped": 0
+        },
+        {
+          "event": "tun-sample",
+          "stage": "1500-6-0-down-96",
+          "time": "2026-12-17T01:58:27Z",
+          "footprint": 5277344,
+          "at": 28.886690083309077,
+          "latency": 0.024488041643053293,
+          "dropped": 0
+        },
+        {
+          "event": "tun-sample",
+          "stage": "1500-6-0-down-96",
+          "time": "2026-12-17T01:58:28Z",
+          "footprint": 5277344,
+          "at": 29.28611433331389,
+          "latency": 0.02121425000950694,
+          "dropped": 0
+        },
+        {
+          "event": "tun-sample",
+          "stage": "1500-6-0-down-96",
+          "time": "2026-12-17T01:58:28Z",
+          "footprint": 5277344,
+          "at": 29.66657333332114,
+          "latency": 0.02045187505427748,
+          "dropped": 0
+        },
+        {
+          "event": "tun-sample",
+          "stage": "1500-6-0-down-96",
+          "time": "2026-12-17T01:58:28Z",
+          "footprint": 5277344,
+          "at": 30.062226291629486,
+          "latency": 0.040377375087700784,
+          "dropped": 0
+        },
+        {
+          "event": "tun-sample",
+          "stage": "1500-6-0-down-96",
+          "time": "2026-12-17T01:58:29Z",
+          "footprint": 5277344,
+          "at": 30.464084583334625,
+          "latency": 0.01888887502718717,
+          "dropped": 0
+        },
+        {
+          "event": "tun-sample",
+          "stage": "1500-6-0-down-96",
+          "time": "2026-12-17T01:58:29Z",
+          "footprint": 5277344,
+          "at": 30.839884666725993,
+          "latency": 0.02014745830092579,
+          "dropped": 0
+        },
+        {
+          "event": "tun-sample",
+          "stage": "1500-6-0-down-96",
+          "time": "2026-12-17T01:58:30Z",
+          "footprint": 5277344,
+          "at": 31.234858666663058,
+          "latency": 0.02481670829001814,
+          "dropped": 0
+        },
+        {
+          "event": "tun-sample",
+          "stage": "1500-6-0-down-96",
+          "time": "2026-12-17T01:58:30Z",
+          "footprint": 5277344,
+          "at": 31.63397275004536,
+          "latency": 0.03885808330960572,
+          "dropped": 0
+        },
+        {
+          "event": "tun-sample",
+          "stage": "1500-6-0-down-96",
+          "time": "2026-12-17T01:58:30Z",
+          "footprint": 5277344,
+          "at": 32.04816112504341,
+          "latency": 0.017097333329729736,
+          "dropped": 0
+        },
+        {
+          "event": "tun-sample",
+          "stage": "1500-6-0-down-96",
+          "time": "2026-12-17T01:58:31Z",
+          "footprint": 5277344,
+          "at": 32.44119091669563,
+          "latency": 0.01959066663403064,
+          "dropped": 0
+        },
+        {
+          "event": "tun-sample",
+          "stage": "1500-6-0-down-96",
+          "time": "2026-12-17T01:58:31Z",
+          "footprint": 5277344,
+          "at": 32.83558933332097,
+          "latency": 0.022589958389289677,
+          "dropped": 0
+        },
+        {
+          "event": "tun-sample",
+          "stage": "1500-6-0-down-96",
+          "time": "2026-12-17T01:58:32Z",
+          "footprint": 5277344,
+          "at": 33.232850333326496,
+          "latency": 0.01734875002875924,
+          "dropped": 0
+        },
+        {
+          "event": "tun-sample",
+          "stage": "1500-6-0-down-96",
+          "time": "2026-12-17T01:58:32Z",
+          "footprint": 5277344,
+          "at": 33.615806583315134,
+          "latency": 0.023841541726142168,
+          "dropped": 0
+        },
+        {
+          "event": "failure",
+          "time": "2026-12-17T01:58:32Z",
+          "code": 3,
+          "domain": "XrayProtocolDeviceProbe.Network"
+        },
+        {
+          "event": "sample",
+          "stage": "failure",
+          "time": "2026-12-17T01:58:32Z",
+          "footprint": 4966048,
+          "droppedPackets": 0
+        },
+        {
+          "event": "complete",
+          "time": "2026-12-17T01:58:33Z",
+          "result": "failed"
+        }
+      ]
+    }
+  ],
+  "routerControl": [
+    {
+      "run": "trial-reality-1500-6-ping-015025",
+      "replies": 724,
+      "timeouts": 1,
+      "medianMs": 4.4955,
+      "maxMs": 135.448
+    },
+    {
+      "run": "trial-reality-1500-6-ping-015141",
+      "replies": 621,
+      "timeouts": 3,
+      "medianMs": 4.306,
+      "maxMs": 184.346
+    },
+    {
+      "run": "trial-reality-1500-6-ping-015246",
+      "replies": 621,
+      "timeouts": 1,
+      "medianMs": 4.377,
+      "maxMs": 110.118
+    },
+    {
+      "run": "trial-tls-1500-2-ping-015611",
+      "replies": 423,
+      "timeouts": 1,
+      "medianMs": 4.425,
+      "maxMs": 75.11
+    },
+    {
+      "run": "trial-tls-1500-6-ping-015350",
+      "replies": 425,
+      "timeouts": 1,
+      "medianMs": 4.686,
+      "maxMs": 132.679
+    },
+    {
+      "run": "trial-tls-4000-2-ping-015434",
+      "replies": 325,
+      "timeouts": 0,
+      "medianMs": 4.069,
+      "maxMs": 75.606
+    },
+    {
+      "run": "trial-tls-4000-2-ping-015527",
+      "replies": 426,
+      "timeouts": 0,
+      "medianMs": 4.2475000000000005,
+      "maxMs": 101.584
+    },
+    {
+      "run": "trial-tls-4000-6-ping-015655",
+      "replies": 425,
+      "timeouts": 1,
+      "medianMs": 4.278,
+      "maxMs": 107.087
+    },
+    {
+      "run": "trial-tls-fanout-1500-6-ping-015739",
+      "replies": 524,
+      "timeouts": 1,
+      "medianMs": 4.167999999999999,
+      "maxMs": 125.199
+    },
+    {
+      "run": "trial-tls-fanout-1500-6-ping-015854",
+      "replies": 426,
+      "timeouts": 1,
+      "medianMs": 4.6005,
+      "maxMs": 120.009
+    },
+    {
+      "run": "trial-tls-fanout-1500-6-ping-015938",
+      "replies": 623,
+      "timeouts": 1,
+      "medianMs": 4.365,
+      "maxMs": 122.56
+    },
+    {
+      "run": "trial-tls-fanout-4000-2-ping-020043",
+      "replies": 426,
+      "timeouts": 1,
+      "medianMs": 4.468999999999999,
+      "maxMs": 135.461
+    }
+  ]
+}
