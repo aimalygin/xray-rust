@@ -23,6 +23,13 @@ data class XrayNetworkRebindResult(
 internal interface XrayNetworkRebindTarget {
     fun rebindHysteria(): Long
     fun rebindWireGuard(): Long
+
+    /**
+     * Both requests in the core's one call for a changed network (ABI 1.20), which also retires
+     * its pooled connections and cached DNS answers; null where the core has no such call, and
+     * the two requests above are made instead.
+     */
+    fun networkChanged(): XrayNetworkChangeResult? = null
 }
 
 internal data class XrayNetworkObservation<N, C, P>(
@@ -229,6 +236,20 @@ internal class XrayNetworkChangeState<N : Any, C : Any, P : Any>(
                     session.everSelected = true
                     if (initial || selected == previous) return@withLock
 
+                    // One native call where the core has it: both protocols then share its outcome.
+                    val combined = try {
+                        session.target.networkChanged()?.let {
+                            XrayRebindRequestResult.Accepted(it.quicAccepted) to
+                                XrayRebindRequestResult.Accepted(it.wireGuardAccepted)
+                        }
+                    } catch (error: Exception) {
+                        XrayRebindRequestResult.Failed(error) to XrayRebindRequestResult.Failed(error)
+                    }
+                    if (active !== session) return@withLock
+                    if (combined != null) {
+                        onResult(XrayNetworkRebindResult(session.generation, combined.first, combined.second))
+                        return@withLock
+                    }
                     val hysteria = request { session.target.rebindHysteria() }
                     if (active !== session) return@withLock
                     val wireGuard = request { session.target.rebindWireGuard() }

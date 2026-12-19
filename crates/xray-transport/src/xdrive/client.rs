@@ -340,6 +340,9 @@ impl std::fmt::Debug for ServiceClient {
 
 /// One host's connections.
 struct HostConnections {
+    /// The network generation the host's HTTP/1.1 and HTTP/2 connections
+    /// were dialed in.
+    generation: u64,
     /// The host's HTTP/3 connection, over `alpn` `["h3"]`.
     h3: tokio::sync::Mutex<Option<Arc<crate::stream::xhttp::H3Client>>>,
     /// Held while the host's one HTTP/2 connection is dialed, so the
@@ -375,16 +378,30 @@ impl ServiceClient {
         self.hosts.lock().unwrap().clear();
     }
 
+    /// The host's connections. Those over HTTP/1.1 and HTTP/2 stay on the
+    /// network they were dialed on: once the host reports that it changed,
+    /// the next request starts over with none, and the requests still
+    /// running keep the old ones until they end. An HTTP/3 connection moves
+    /// with the QUIC rebind and is kept.
     fn host(&self, url: &ServiceUrl) -> Arc<HostConnections> {
+        let over_quic = self.dialer.h3.is_some() && url.secure;
         let mut hosts = self.hosts.lock().unwrap();
-        Arc::clone(hosts.entry(url.pool_key()).or_insert_with(|| {
-            Arc::new(HostConnections {
-                h3: tokio::sync::Mutex::new(None),
-                h2: tokio::sync::Mutex::new(None),
-                idle: Mutex::new(Vec::new()),
-                h1_slots: Arc::new(Semaphore::new(self.max_conns)),
-            })
-        }))
+        let generation = self.dialer.dialer.network_changes().pooled_generation();
+        let key = url.pool_key();
+        if let Some(host) = hosts.get(&key) {
+            if over_quic || host.generation == generation {
+                return Arc::clone(host);
+            }
+        }
+        let host = Arc::new(HostConnections {
+            generation,
+            h3: tokio::sync::Mutex::new(None),
+            h2: tokio::sync::Mutex::new(None),
+            idle: Mutex::new(Vec::new()),
+            h1_slots: Arc::new(Semaphore::new(self.max_conns)),
+        });
+        hosts.insert(key, Arc::clone(&host));
+        host
     }
 
     /// Sends `request` and reads its answer, ending it once it makes no
@@ -933,5 +950,105 @@ mod tests {
             dialer(None).destination(&ip),
             (TargetAddr::Ip("::1".parse().unwrap()), 9000)
         );
+    }
+
+    /// A keep-alive connection to the storage is one of the network it was
+    /// dialed on: after a network change the next request dials, and the
+    /// idle connection left behind closes. A QUIC socket move alone keeps
+    /// it.
+    #[tokio::test]
+    async fn a_network_change_ends_the_reuse_of_a_hosts_connections() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (accepted, closed) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+        tokio::spawn({
+            let (accepted, closed) = (Arc::clone(&accepted), Arc::clone(&closed));
+            async move {
+                while let Ok((mut socket, _)) = listener.accept().await {
+                    accepted.fetch_add(1, Ordering::SeqCst);
+                    let closed = Arc::clone(&closed);
+                    tokio::spawn(async move {
+                        let (mut head, mut chunk) = (Vec::new(), [0; 1024]);
+                        loop {
+                            match socket.read(&mut chunk).await {
+                                Ok(0) | Err(_) => break,
+                                Ok(read) => head.extend_from_slice(&chunk[..read]),
+                            }
+                            if head.ends_with(b"\r\n\r\n") {
+                                head.clear();
+                                let answer = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok";
+                                if socket.write_all(answer).await.is_err() {
+                                    break;
+                                }
+                            }
+                        }
+                        closed.fetch_add(1, Ordering::SeqCst);
+                    });
+                }
+            }
+        });
+
+        let transport_dialer = TransportDialer::system().unwrap();
+        let changes = transport_dialer.network_changes().clone();
+        let client = ServiceClient::new(
+            Arc::new(ServiceDialer {
+                dialer: transport_dialer,
+                resolver: Arc::new(crate::SystemDnsResolver),
+                tls: TlsClientConfig {
+                    server_name: String::new(),
+                    allow_insecure: false,
+                    pinned_peer_cert_sha256: Vec::new(),
+                    verify_peer_cert_by_name: Vec::new(),
+                    alpn: Vec::new(),
+                    fingerprint: None,
+                },
+                fronting: None,
+                keep_alive: None,
+                h3: None,
+            }),
+            Arc::new(Mutex::new(Default::default())),
+            1,
+        );
+        let request = ServiceRequest {
+            method: Method::GET,
+            url: ServiceUrl::parse(&format!("http://{addr}/object")).unwrap(),
+            headers: Vec::new(),
+            body: Bytes::new(),
+            max_body: 1 << 10,
+        };
+        let send = || async {
+            let answer = tokio::time::timeout(Duration::from_secs(10), client.send(&request))
+                .await
+                .expect("the storage answers")
+                .unwrap();
+            assert_eq!(answer.body, "ok");
+        };
+
+        send().await;
+        changes.notify();
+        send().await;
+        assert_eq!(accepted.load(Ordering::SeqCst), 1);
+        assert_eq!(closed.load(Ordering::SeqCst), 0);
+
+        changes.retire_pooled();
+        send().await;
+        assert_eq!(
+            accepted.load(Ordering::SeqCst),
+            2,
+            "a request after the change went out on the old network's connection"
+        );
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        while closed.load(Ordering::SeqCst) == 0 && tokio::time::Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert_eq!(closed.load(Ordering::SeqCst), 1);
+        // The new network's connection is kept as the old one was.
+        send().await;
+        assert_eq!(accepted.load(Ordering::SeqCst), 2);
     }
 }

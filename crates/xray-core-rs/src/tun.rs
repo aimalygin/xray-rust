@@ -1277,9 +1277,10 @@ pub(crate) async fn serve_tun_endpoint(
     let dns_tcp_flow_permits = Arc::new(Semaphore::new(dns_tcp_flow_limit(
         runtime_policy.flows.tcp.max_active_flows,
     )));
-    let dns_tcp_connection_pool = Arc::new(dns_proxy::DnsTcpConnectionPool::new(
-        tun_runtime_options.profile,
-    ));
+    let dns_tcp_connection_pool = Arc::new(
+        dns_proxy::DnsTcpConnectionPool::new(tun_runtime_options.profile)
+            .following_network_changes(transport_dialer.network_changes()),
+    );
     let tcp_flow_generation = Arc::new(AtomicU64::new(0));
     let udp_task_limit = runtime_policy.flows.udp.max_active_flows;
     let udp_task_permits = Arc::new(Semaphore::new(udp_task_pool_size(udp_task_limit)));

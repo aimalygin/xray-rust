@@ -31,6 +31,12 @@ class XrayNetworkChangeStateTest {
         override fun rebindWireGuard(): Long {
             check(!closed) { "closed core" }; calls += "wireguard"; return wireGuard()
         }
+        /** Set for a core that has the one call (ABI 1.20). */
+        var combined: (() -> XrayNetworkChangeResult)? = null
+        override fun networkChanged(): XrayNetworkChangeResult? {
+            val combined = combined ?: return null
+            check(!closed) { "closed core" }; calls += "networkChanged"; return combined()
+        }
     }
     private class Fixture(
         waitForBlocked: Boolean = false,
@@ -225,6 +231,29 @@ class XrayNetworkChangeStateTest {
         f.migrate()
         assertEquals(XrayRebindRequestResult.Accepted(0), f.results.single().hysteria)
         assertEquals(XrayRebindRequestResult.Accepted(0), f.results.single().wireGuard)
+    }
+
+    @Test fun coreWithTheOneCallGetsItInsteadOfBothRebindRequests() {
+        val f = Fixture(); f.baseline()
+        f.target.combined = {
+            assertEquals("cellular", f.applied.last())
+            XrayNetworkChangeResult(wireGuardAccepted = 2, quicAccepted = 3)
+        }
+        f.migrate()
+        assertEquals(listOf("networkChanged"), f.target.calls)
+        assertEquals(XrayRebindRequestResult.Accepted(3), f.results.single().hysteria)
+        assertEquals(XrayRebindRequestResult.Accepted(2), f.results.single().wireGuard)
+    }
+
+    @Test fun failureOfTheOneCallIsBothProtocolsOutcome() {
+        val f = Fixture(); f.baseline()
+        val failure = IllegalStateException("synthetic closed core")
+        f.target.combined = { throw failure }
+        f.migrate()
+        assertEquals(listOf("networkChanged"), f.target.calls)
+        assertEquals(XrayRebindRequestResult.Failed(failure), f.results.single().hysteria)
+        assertEquals(XrayRebindRequestResult.Failed(failure), f.results.single().wireGuard)
+        assertTrue(f.errors.isEmpty())
     }
 
     @Test fun losingUnrelatedNetworkDoesNotChangeSelectedCarrier() {

@@ -21,6 +21,14 @@
 //! reset when the last call closes, and retirement drops the pooled
 //! `SendRequest` without disturbing any stream that was already opened.
 //!
+//! A connection also belongs to the network it was dialed on. The slot
+//! records [`NetworkChanges::pooled_generation`](crate::NetworkChanges::pooled_generation)
+//! as its dial starts and is emptied once the host reports that the network
+//! changed: at once by the task that watches the connection's idleness, and
+//! at the latest by the next flow, which never takes a connection, or joins
+//! a dial, of an earlier generation. Calls already open keep the connection
+//! until they end.
+//!
 //! **What the pool holding a connection between flows does change is the
 //! keepalive**, and that half is not deferred: "no call open" is this
 //! transport's steady state rather than an edge case, so grpc-go's dormancy is
@@ -132,7 +140,7 @@ impl GrpcTransport {
     #[doc(hidden)]
     pub async fn holds_a_live_connection(&self) -> bool {
         match &*self.pool.state.lock().await {
-            PoolState::Ready(connection) => connection.is_live(),
+            PoolState::Ready(connection, _) => connection.is_live(),
             PoolState::Empty | PoolState::Dialing(_) => false,
         }
     }
@@ -183,9 +191,14 @@ impl GrpcTransport {
 
         loop {
             let mut state = self.pool.state.lock().await;
+            // Read under the lock that retirement takes too: a flow that
+            // finds the slot emptied by a network change dials in the
+            // generation that began with it.
+            let generation = dialer.network_changes().pooled_generation();
             match &mut *state {
-                PoolState::Ready(connection) => {
-                    if !connection.is_live()
+                PoolState::Ready(connection, dialed) => {
+                    if *dialed != generation
+                        || !connection.is_live()
                         || connection.has_been_idle_for(self.pool.connection_idle_timeout)
                     {
                         *state = PoolState::Empty;
@@ -207,16 +220,25 @@ impl GrpcTransport {
                         }
                     }
                 }
+                PoolState::Dialing(attempt) if attempt.generation != generation => {
+                    // Dialed towards the network the host has left. Its
+                    // waiters look at the slot again and join the dial that
+                    // replaces it.
+                    attempt.complete(DialOutcome::Superseded);
+                    *state = PoolState::Empty;
+                }
                 PoolState::Dialing(attempt) => {
                     let attempt = Arc::clone(attempt);
                     drop(state);
-                    attempt.wait().await?;
-                    // The connection this attempt produced is already the
-                    // replacement. If it refuses a call, surface that error.
-                    may_replace_refusing_connection = false;
+                    if attempt.wait().await? {
+                        // The connection this attempt produced is already
+                        // the replacement. If it refuses a call, surface
+                        // that error.
+                        may_replace_refusing_connection = false;
+                    }
                 }
                 PoolState::Empty => {
-                    let attempt = Arc::new(DialAttempt::new());
+                    let attempt = Arc::new(DialAttempt::new(generation));
                     *state = PoolState::Dialing(Arc::clone(&attempt));
                     self.pool.spawn_dial(
                         dialer.clone(),
@@ -228,8 +250,9 @@ impl GrpcTransport {
                         Arc::clone(&attempt),
                     );
                     drop(state);
-                    attempt.wait().await?;
-                    may_replace_refusing_connection = false;
+                    if attempt.wait().await? {
+                        may_replace_refusing_connection = false;
+                    }
                 }
             }
         }
@@ -253,7 +276,8 @@ struct GrpcConnectionPool {
 enum PoolState {
     Empty,
     Dialing(Arc<DialAttempt>),
-    Ready(H2Connection),
+    /// The connection and the network generation its dial started in.
+    Ready(H2Connection, u64),
 }
 
 #[derive(Clone)]
@@ -261,28 +285,46 @@ enum DialOutcome {
     Pending,
     Ready,
     Failed(Arc<str>),
+    /// The network changed under the dial: the slot is another attempt's,
+    /// or empty for the next flow to fill.
+    Superseded,
 }
 
 struct DialAttempt {
     outcome: watch::Sender<DialOutcome>,
+    /// The network generation the dial started in.
+    generation: u64,
 }
 
 impl DialAttempt {
-    fn new() -> Self {
+    fn new(generation: u64) -> Self {
         let (outcome, _) = watch::channel(DialOutcome::Pending);
-        Self { outcome }
+        Self {
+            outcome,
+            generation,
+        }
     }
 
+    /// Settles the attempt once: what its waiters were first told stands.
     fn complete(&self, outcome: DialOutcome) {
-        self.outcome.send_replace(outcome);
+        self.outcome.send_if_modified(|current| {
+            let pending = matches!(current, DialOutcome::Pending);
+            if pending {
+                *current = outcome;
+            }
+            pending
+        });
     }
 
-    async fn wait(&self) -> Result<(), TransportError> {
+    /// Whether the attempt filled the slot. `Ok(false)` sends the waiter
+    /// back to the slot: the network changed under the dial.
+    async fn wait(&self) -> Result<bool, TransportError> {
         let mut outcome = self.outcome.subscribe();
         loop {
             match outcome.borrow().clone() {
                 DialOutcome::Pending => {}
-                DialOutcome::Ready => return Ok(()),
+                DialOutcome::Ready => return Ok(true),
+                DialOutcome::Superseded => return Ok(false),
                 DialOutcome::Failed(reason) => {
                     return Err(TransportError::Grpc(reason.to_string()))
                 }
@@ -319,9 +361,13 @@ impl GrpcConnectionPool {
         attempt: Arc<DialAttempt>,
     ) {
         let pool = Arc::clone(self);
+        let network_changes = dialer.network_changes().clone();
         tokio::spawn(async move {
             let timeout = pool.cold_dial_timeout;
-            let dialled = tokio::time::timeout(timeout, async {
+            // Followed from before the dial, so no change is missed between
+            // it and the task that retires the connection.
+            let mut pooled = network_changes.follow_pooled();
+            let dial = tokio::time::timeout(timeout, async {
                 let io = dialer
                     .connect_resolved_with_alpn_policy(
                         &connector,
@@ -332,8 +378,27 @@ impl GrpcConnectionPool {
                     )
                     .await?;
                 h2_handshake(io, &config).await
-            })
-            .await;
+            });
+            let dialled = tokio::select! {
+                dialled = dial => dialled,
+                // The network the dial left on is gone: its flows do not
+                // wait out the timeout of a connection they would not keep.
+                true = crate::network_change::pooled_generation_ended(
+                    &mut pooled,
+                    attempt.generation,
+                ) => {
+                    let mut state = pool.state.lock().await;
+                    if matches!(
+                        &*state,
+                        PoolState::Dialing(current) if Arc::ptr_eq(current, &attempt)
+                    ) {
+                        *state = PoolState::Empty;
+                    }
+                    drop(state);
+                    attempt.complete(DialOutcome::Superseded);
+                    return;
+                }
+            };
 
             match dialled {
                 Ok(Ok(connection)) => {
@@ -344,19 +409,23 @@ impl GrpcConnectionPool {
                             &*state,
                             PoolState::Dialing(current) if Arc::ptr_eq(current, &attempt)
                         );
-                        if current {
-                            *state = PoolState::Ready(connection);
+                        // A connection whose dial the network changed under
+                        // may sit on either network: it is not kept.
+                        let installed =
+                            current && network_changes.pooled_generation() == attempt.generation;
+                        if installed {
+                            *state = PoolState::Ready(connection, attempt.generation);
+                        } else if current {
+                            *state = PoolState::Empty;
                         }
-                        current
+                        installed
                     };
 
                     if installed {
                         attempt.complete(DialOutcome::Ready);
-                        pool.spawn_idle_retirement(idle_watch);
+                        pool.spawn_retirement(idle_watch, pooled, attempt.generation);
                     } else {
-                        attempt.complete(DialOutcome::Failed(Arc::from(
-                            "shared gRPC connection attempt was superseded",
-                        )));
+                        attempt.complete(DialOutcome::Superseded);
                     }
                 }
                 Ok(Err(error)) => {
@@ -387,19 +456,39 @@ impl GrpcConnectionPool {
         attempt.complete(DialOutcome::Failed(reason));
     }
 
-    fn spawn_idle_retirement(self: &Arc<Self>, idle: H2ConnectionIdleWatch) {
+    /// Empties the slot of the connection `idle` watches once it has had no
+    /// call for the idle timeout, or at once when the network generation it
+    /// was dialed in ends, whether calls are open on it or not: they keep
+    /// their own handles on it.
+    fn spawn_retirement(
+        self: &Arc<Self>,
+        idle: H2ConnectionIdleWatch,
+        mut pooled: watch::Receiver<u64>,
+        generation: u64,
+    ) {
         let pool = Arc::downgrade(self);
         let timeout = self.connection_idle_timeout;
         tokio::spawn(async move {
+            let mut following = true;
             loop {
-                idle.wait_until_idle_for(timeout).await;
+                let network_changed = tokio::select! {
+                    () = idle.wait_until_idle_for(timeout) => false,
+                    ended = crate::network_change::pooled_generation_ended(
+                        &mut pooled,
+                        generation,
+                    ), if following => {
+                        // Without its core's signal only idleness is left.
+                        following = ended;
+                        ended
+                    }
+                };
                 let Some(pool) = pool.upgrade() else {
                     return;
                 };
                 let mut state = pool.state.lock().await;
                 let current = matches!(
                     &*state,
-                    PoolState::Ready(connection) if idle.watches(connection)
+                    PoolState::Ready(connection, _) if idle.watches(connection)
                 );
                 if !current {
                     return;
@@ -407,7 +496,7 @@ impl GrpcConnectionPool {
                 // A call may have opened between the timer firing and this
                 // task acquiring the pool lock. Recheck under the same lock
                 // every call opening uses before retiring the slot.
-                if idle.has_been_idle_for(timeout) {
+                if network_changed || idle.has_been_idle_for(timeout) {
                     *state = PoolState::Empty;
                     return;
                 }
@@ -425,7 +514,7 @@ impl fmt::Debug for GrpcConnectionPool {
             Ok(state) => match &*state {
                 PoolState::Empty => ("empty", None),
                 PoolState::Dialing(_) => ("dialing", None),
-                PoolState::Ready(connection) => ("ready", Some(connection.is_live())),
+                PoolState::Ready(connection, _) => ("ready", Some(connection.is_live())),
             },
             Err(_) => ("locked", None),
         };

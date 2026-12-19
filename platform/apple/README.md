@@ -93,7 +93,9 @@ owns input, profile storage and the existing DNS bootstrap/startup path.
   cancellation (ABI 1.15), TUN MTU (ABI 1.16, `tunMtu()` override of the
   provider), the runtime's worker threads (ABI 1.18, `runtimeWorkerThreads`
   of the `XrayCore` initializers, `runtimeWorkerThreads()` override of the
-  provider), and optional
+  provider), the network-change report (ABI 1.20, `networkChanged()`, which
+  the provider calls on a path change; see
+  [network changes](../../docs/ffi.md#network-changes)), and optional
   Darwin-utun fd discovery.
 - `XrayAppleShared`: profile/config models, secure config storage, sanitized
   logging, and app-to-extension message keys.

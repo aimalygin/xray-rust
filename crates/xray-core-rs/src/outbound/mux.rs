@@ -4,6 +4,13 @@
 //! receive queue is full pauses the parent's reader until the child drains or
 //! goes away, instead of resetting the child. Like Xray-core, a stalled child
 //! therefore delays its siblings' downlink frames (head-of-line blocking).
+//!
+//! A network change ([`Pool::retire`]) takes every parent out of service for
+//! new children. A parent no flow holds closes at once. One that carries
+//! flows keeps them until they end or its connection fails, and closes when
+//! the last one lets go, without waiting out the idle time. A parent whose
+//! cold connect straddled the change is admitted already retired, for the
+//! one flow that dialed it.
 use super::*;
 use bytes::Bytes;
 use std::{
@@ -114,6 +121,15 @@ impl Runtime {
             p.close();
         }
     }
+    /// The network changed under both pools; see [`Pool::retire`].
+    pub(super) fn retire(&self) {
+        if let Some(p) = &self.tcp {
+            p.retire();
+        }
+        if let Some(p) = &self.udp {
+            p.retire();
+        }
+    }
     pub(super) async fn join(&self) {
         if let Some(p) = &self.tcp {
             p.join().await;
@@ -136,6 +152,9 @@ pub(super) struct Pool {
     concurrency: u16,
     flow_ids: wire::FlowIds,
     parents: Mutex<Vec<Arc<Parent>>>,
+    /// Network changes seen so far. Written and read only under `parents`,
+    /// so a parent is admitted against the count its connect started under.
+    epoch: std::sync::atomic::AtomicU64,
     connecting: AsyncMutex<()>,
     closed: std::sync::atomic::AtomicBool,
     shutdown: tokio::sync::watch::Sender<bool>,
@@ -146,6 +165,7 @@ impl Pool {
             concurrency,
             flow_ids: wire::FlowIds::default(),
             parents: Mutex::new(Vec::new()),
+            epoch: std::sync::atomic::AtomicU64::new(0),
             connecting: AsyncMutex::new(()),
             closed: std::sync::atomic::AtomicBool::new(false),
             shutdown: tokio::sync::watch::channel(false).0,
@@ -194,34 +214,43 @@ impl Pool {
         if let Some(child) = self.allocate_existing(target, global_id) {
             return Ok(child);
         }
-        let retired = {
+        let (finished, epoch) = {
             let mut parents = lock(&self.parents);
-            let mut retired = Vec::new();
+            let mut finished = Vec::new();
             parents.retain(|p| {
-                let retire = {
+                let finish = {
                     let state = lock(&p.shared.state);
                     state.closed || state.exhausted() && state.children.is_empty()
                 };
-                if retire {
+                if finish {
                     p.close();
-                    retired.push(p.clone());
+                    finished.push(p.clone());
                     false
                 } else {
                     true
                 }
             });
             // An exhausted parent only finishes its remaining children, so a
-            // long-lived child must not block new parents.
-            let open = parents
-                .iter()
-                .filter(|p| !lock(&p.shared.state).exhausted())
-                .count();
-            if open >= MAX_PARENTS || parents.len() >= MAX_LIVE_PARENTS {
+            // long-lived child must not block new parents. Neither does one
+            // a network change retired: it costs no more than the flows it
+            // still carries, which the inbound already bounds.
+            let (mut open, mut live) = (0, 0);
+            for parent in parents.iter() {
+                let state = lock(&parent.shared.state);
+                if state.retired {
+                    continue;
+                }
+                live += 1;
+                if !state.exhausted() {
+                    open += 1;
+                }
+            }
+            if open >= MAX_PARENTS || live >= MAX_LIVE_PARENTS {
                 return Err(full().into());
             }
-            retired
+            (finished, self.epoch.load(Ordering::Acquire))
         };
-        for parent in retired {
+        for parent in finished {
             parent.join().await;
         }
         let stream =
@@ -231,6 +260,11 @@ impl Pool {
         let admitted = {
             let mut parents = lock(&self.parents);
             if child.is_some() && !self.closed.load(Ordering::Acquire) {
+                // The network changed while this parent was connecting: it
+                // serves the flow that dialed it and no other.
+                if self.epoch.load(Ordering::Acquire) != epoch {
+                    lock(&parent.shared.state).retired = true;
+                }
                 parents.push(parent.clone());
                 true
             } else {
@@ -254,6 +288,16 @@ impl Pool {
         self.shutdown.send_replace(true);
         for parent in lock(&self.parents).iter() {
             parent.close();
+        }
+    }
+    /// The network changed: no parent connected before now takes another
+    /// child. Parents no flow holds close here. The others keep their flows
+    /// and close when the last one lets go. Needs no async context.
+    pub(super) fn retire(&self) {
+        let parents = lock(&self.parents);
+        self.epoch.fetch_add(1, Ordering::AcqRel);
+        for parent in parents.iter() {
+            parent.retire();
         }
     }
     pub(super) async fn join(&self) {
@@ -298,11 +342,20 @@ struct State {
     next: u16,
     cursor: u16,
     closed: bool,
+    /// A network change took the parent out of service: it opens no more
+    /// children and closes with its last one.
+    retired: bool,
 }
 impl State {
     /// Session IDs are never recycled, so the parent opens no more children.
     fn exhausted(&self) -> bool {
         self.next >= MAX_CHILDREN_EVER
+    }
+    /// A retired parent no flow holds any more has nothing left to carry.
+    /// Children still waiting to send their End do not keep it: closing the
+    /// connection ends them on the server too.
+    fn finished(&self) -> bool {
+        self.retired && self.children.values().all(|entry| entry.dropped)
     }
 }
 #[derive(Debug)]
@@ -366,7 +419,11 @@ impl Parent {
         global_id: [u8; 8],
     ) -> Option<Child> {
         let mut state = lock(&self.shared.state);
-        if state.closed || state.children.len() >= usize::from(concurrency) || state.exhausted() {
+        if state.closed
+            || state.retired
+            || state.children.len() >= usize::from(concurrency)
+            || state.exhausted()
+        {
             return None;
         }
         state.next += 1;
@@ -405,6 +462,19 @@ impl Parent {
         self.shared.close();
         if let Some(task) = lock(&self.task).as_ref() {
             task.abort();
+        }
+    }
+    /// Takes the parent out of service for new children; when no flow holds
+    /// one, closes it. `allocate` refuses a retired parent, so none can join
+    /// in between.
+    fn retire(&self) {
+        let finished = {
+            let mut state = lock(&self.shared.state);
+            state.retired = true;
+            state.finished()
+        };
+        if finished {
+            self.close();
         }
     }
     async fn join(&self) {
@@ -453,7 +523,14 @@ impl Drop for Token {
                 entry.tx.clear();
             }
         }
+        // The last flow of a retired parent takes the connection with it,
+        // even while the writer is stuck on the network that went away.
+        let finished = state.finished();
         drop(state);
+        if finished {
+            self.parent.close();
+            return;
+        }
         shared.changed.notify_one();
         shared.drained.notify_one();
     }
@@ -1398,5 +1475,164 @@ mod tests {
         assert!(lock(&parent.shared.state).closed);
         pool.close();
         pool.join().await;
+    }
+
+    /// Reads `peer` to its end: true once the parent's side is closed.
+    async fn closes(peer: &mut DuplexStream) -> bool {
+        let mut sink = [0; 4096];
+        timeout(Duration::from_secs(5), async {
+            while !matches!(peer.read(&mut sink).await, Ok(0) | Err(_)) {}
+        })
+        .await
+        .is_ok()
+    }
+
+    /// Reads `peer` until `payload` came through it.
+    async fn carries(peer: &mut DuplexStream, payload: &[u8]) -> bool {
+        let mut seen = Vec::new();
+        let mut chunk = [0; 4096];
+        timeout(Duration::from_secs(5), async {
+            while !seen.windows(payload.len()).any(|w| w == payload) {
+                match peer.read(&mut chunk).await {
+                    Ok(0) | Err(_) => return false,
+                    Ok(n) => seen.extend_from_slice(&chunk[..n]),
+                }
+            }
+            true
+        })
+        .await
+        .unwrap_or(false)
+    }
+
+    /// A network change: the parent no flow holds closes at once, the one
+    /// with a flow keeps it and takes no other, and closes when the flow
+    /// lets go, well inside the idle time.
+    #[tokio::test]
+    async fn mux_network_change_retires_parents_and_keeps_their_flows() {
+        let pool = Pool::new(2);
+        let target = destination(RoutingNetwork::Tcp);
+        let (stream, mut busy_peer) = pair();
+        let mut flow = pool.open(&target, async { Ok(stream) }).await.unwrap();
+        let sibling = pool.open(&target, unused()).await.unwrap();
+        let (stream, mut idle_peer) = pair();
+        drop(pool.open(&target, async { Ok(stream) }).await.unwrap());
+
+        pool.retire();
+        assert!(closes(&mut idle_peer).await, "the idle parent stays open");
+
+        // The flow of the old network runs on.
+        flow.write_all(b"still here").await.unwrap();
+        flow.flush().await.unwrap();
+        assert!(carries(&mut busy_peer, b"still here").await);
+
+        // A new flow dials: the parent of the old network does not take it,
+        // though it has room again.
+        drop(sibling);
+        let (stream, mut new_peer) = pair();
+        let dialed = std::sync::atomic::AtomicBool::new(false);
+        let mut new = pool
+            .open(&target, async {
+                dialed.store(true, Ordering::Release);
+                Ok(stream)
+            })
+            .await
+            .unwrap();
+        assert!(dialed.load(Ordering::Acquire));
+        new.write_all(b"new network").await.unwrap();
+        new.flush().await.unwrap();
+        assert!(carries(&mut new_peer, b"new network").await);
+        // The parents of the new network pool as before.
+        let pooled = pool.open(&target, unused()).await.unwrap();
+        assert!(Arc::ptr_eq(&new.token.parent, &pooled.token.parent));
+
+        drop(flow);
+        assert!(
+            closes(&mut busy_peer).await,
+            "a retired parent outlives its last flow"
+        );
+        pool.close();
+        pool.join().await;
+    }
+
+    /// A parent whose connect ran across the change serves the flow that
+    /// dialed it and no other.
+    #[tokio::test]
+    async fn mux_parent_connecting_across_a_network_change_is_not_shared() {
+        let pool = Pool::new(8);
+        let target = destination(RoutingNetwork::Tcp);
+        let (stream, mut straddling_peer) = pair();
+        let (release, released) = tokio::sync::oneshot::channel::<()>();
+        let opening = pool.open(&target, async {
+            let _ = released.await;
+            Ok(stream)
+        });
+        tokio::pin!(opening);
+        std::future::poll_fn(|cx| {
+            assert!(opening.as_mut().poll(cx).is_pending());
+            Poll::Ready(())
+        })
+        .await;
+        pool.retire();
+        release.send(()).unwrap();
+        let mut straddling = opening.await.unwrap();
+        straddling.write_all(b"in flight").await.unwrap();
+        straddling.flush().await.unwrap();
+        assert!(carries(&mut straddling_peer, b"in flight").await);
+
+        let (stream, _new_peer) = pair();
+        let dialed = std::sync::atomic::AtomicBool::new(false);
+        let new = pool
+            .open(&target, async {
+                dialed.store(true, Ordering::Release);
+                Ok(stream)
+            })
+            .await
+            .unwrap();
+        assert!(
+            dialed.load(Ordering::Acquire),
+            "a parent of the old network took a new flow"
+        );
+        assert!(!Arc::ptr_eq(&straddling.token.parent, &new.token.parent));
+        drop(straddling);
+        assert!(closes(&mut straddling_peer).await);
+        pool.close();
+        pool.join().await;
+    }
+
+    /// Flows left on parents of the old network do not take the room of new
+    /// parents, and repeated changes are cheap and harmless, also on a
+    /// closed pool.
+    #[tokio::test]
+    async fn mux_retired_parents_leave_room_and_repeats_are_harmless() {
+        let pool = Pool::new(1);
+        let target = destination(RoutingNetwork::Tcp);
+        pool.retire();
+        let mut peers = Vec::new();
+        let mut old = Vec::new();
+        for _ in 0..MAX_PARENTS {
+            let (stream, peer) = pair();
+            peers.push(peer);
+            old.push(pool.open(&target, async { Ok(stream) }).await.unwrap());
+        }
+        for _ in 0..8 {
+            pool.retire();
+        }
+        let mut new = Vec::new();
+        for _ in 0..MAX_PARENTS {
+            let (stream, peer) = pair();
+            peers.push(peer);
+            new.push(pool.open(&target, async { Ok(stream) }).await.unwrap());
+        }
+        assert!(matches!(
+            pool.open(&target, unused()).await,
+            Err(CoreError::Io(e)) if e.kind() == io::ErrorKind::WouldBlock
+        ));
+        for child in &mut old {
+            child.write_all(b"old").await.unwrap();
+        }
+        pool.close();
+        pool.join().await;
+        pool.retire();
+        assert!(pool.open(&target, unused()).await.is_err());
     }
 }
