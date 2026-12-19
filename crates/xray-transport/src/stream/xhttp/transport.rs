@@ -387,6 +387,14 @@ impl XhttpTransport {
         Arc::ptr_eq(&self.xmux, &other.xmux)
     }
 
+    /// Follows `changes` as the first dial through a
+    /// [`TransportDialer`](crate::TransportDialer) does: a seam for the
+    /// integration tests, which dial through closures of their own.
+    #[doc(hidden)]
+    pub fn follow_network_changes(&self, changes: &crate::NetworkChanges) {
+        self.xmux.follow(changes);
+    }
+
     #[doc(hidden)]
     pub async fn xmux_client_count(&self) -> usize {
         self.xmux.clients.lock().await.len()
@@ -541,6 +549,9 @@ impl XhttpTransport {
             return Ok(XhttpModeDial::Http3(dial));
         }
 
+        // Over HTTP/1.1 and HTTP/2 a connection stays on the network it was
+        // dialed on; over HTTP/3 its socket moves with the QUIC rebind.
+        self.xmux.follow(dialer.network_changes());
         let dialer = dialer.clone();
         let connector = connector.clone();
         let original_target = original_target.clone();
@@ -2257,6 +2268,11 @@ impl AsyncRead for DeferredReader {
 /// HTTP/2 connection pool and HTTP/1.1 raw upload pool; moving either pool to
 /// the transport would collapse distinct XMUX client slots into one shared
 /// pool, bypassing limits such as the v26.7.28 default `maxConnections == 3`.
+///
+/// A slot also belongs to the network it was made on: once the host reports
+/// that the network changed, no new flow takes a slot made before. The flows
+/// a slot already carries keep it, and its connections, until they end; one
+/// that carries none closes its connections as it leaves the manager.
 struct XmuxManager {
     policy: XhttpXmuxPolicy,
     h2_window: H2ReceiveWindow,
@@ -2268,6 +2284,10 @@ struct XmuxManager {
     rng: Arc<StdMutex<Box<dyn RngCore + Send>>>,
     clock: XhttpClock,
     clients: AsyncMutex<Vec<Arc<XmuxClient>>>,
+    /// The network changes of the core whose dialer opened the first flow.
+    /// Unset for a transport over HTTP/3 and for one dialed by a test's own
+    /// closure, whose slots then belong to generation 0 for good.
+    network_changes: std::sync::OnceLock<crate::NetworkChanges>,
 }
 
 impl XmuxManager {
@@ -2318,7 +2338,37 @@ impl XmuxManager {
             rng,
             clock,
             clients: AsyncMutex::new(Vec::new()),
+            network_changes: std::sync::OnceLock::new(),
         })
+    }
+
+    /// Follows `changes` from the first call on: a slot made before the
+    /// network changed is taken by no later flow, and leaves the manager at
+    /// once instead of at the next flow.
+    fn follow(self: &Arc<Self>, changes: &crate::NetworkChanges) {
+        if self.network_changes.set(changes.clone()).is_err() {
+            return;
+        }
+        let manager = Arc::downgrade(self);
+        let mut pooled = changes.follow_pooled();
+        tokio::spawn(async move {
+            // Ends with the core, whose signal closes, or at the first
+            // change after the transport is gone.
+            while pooled.changed().await.is_ok() {
+                let Some(manager) = manager.upgrade() else {
+                    return;
+                };
+                let mut clients = manager.clients.lock().await;
+                let generation = manager.pooled_generation();
+                clients.retain(|client| client.generation == generation);
+            }
+        });
+    }
+
+    fn pooled_generation(&self) -> u64 {
+        self.network_changes
+            .get()
+            .map_or(0, crate::NetworkChanges::pooled_generation)
     }
 
     async fn select_client(
@@ -2326,11 +2376,15 @@ impl XmuxManager {
     ) -> Result<(Arc<XmuxClient>, XmuxUsageLease), XhttpTransportError> {
         let now = (self.clock)();
         let mut clients = self.clients.lock().await;
-        clients.retain(|client| client.is_reusable(now));
+        // Read under the lock the follower takes too: a flow that finds the
+        // slots gone with a network change makes one in the generation that
+        // began with it.
+        let generation = self.pooled_generation();
+        clients.retain(|client| client.generation == generation && client.is_reusable(now));
 
         if clients.is_empty() || (self.connections > 0 && clients.len() < self.connections as usize)
         {
-            let client = self.new_client(&mut clients, now)?;
+            let client = self.new_client(&mut clients, now, generation)?;
             let usage = XmuxUsageLease::new(Arc::clone(&client));
             drop(clients);
             return Ok((client, usage));
@@ -2348,7 +2402,7 @@ impl XmuxManager {
             (0..clients.len()).collect()
         };
         if eligible.is_empty() {
-            let client = self.new_client(&mut clients, now)?;
+            let client = self.new_client(&mut clients, now, generation)?;
             let usage = XmuxUsageLease::new(Arc::clone(&client));
             drop(clients);
             return Ok((client, usage));
@@ -2378,6 +2432,7 @@ impl XmuxManager {
         &self,
         clients: &mut Vec<Arc<XmuxClient>>,
         now: Instant,
+        generation: u64,
     ) -> Result<Arc<XmuxClient>, XhttpTransportError> {
         let (reuse_times, request_times, reusable_secs) = {
             let mut rng = self
@@ -2418,6 +2473,7 @@ impl XmuxManager {
             left_requests: AtomicI32::new(left_requests),
             unreusable_at,
             closed: AtomicBool::new(false),
+            generation,
         });
         clients.push(Arc::clone(&client));
         Ok(client)
@@ -2433,6 +2489,8 @@ struct XmuxClient {
     left_requests: AtomicI32,
     unreusable_at: Option<Instant>,
     closed: AtomicBool,
+    /// The network generation the slot was made in.
+    generation: u64,
 }
 
 impl XmuxClient {

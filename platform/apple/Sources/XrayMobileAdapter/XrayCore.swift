@@ -173,6 +173,26 @@ public struct XrayFFICapabilities: OptionSet, Equatable, Sendable {
     public static let runtimeWorkerThreads = Self(
         rawValue: UInt64(XRAY_FFI_CAPABILITY_RUNTIME_WORKER_THREADS)
     )
+    /// Bit 32, `XrayCore.networkChanged()` (ABI 1.20).
+    public static let networkChange = Self(
+        rawValue: UInt64(XRAY_FFI_CAPABILITY_NETWORK_CHANGE)
+    )
+}
+
+/// What `XrayCore.networkChanged()` asked to move to the new network: requests
+/// accepted, not sockets bound, handshakes completed or connections that
+/// survive.
+public struct XrayNetworkChangeResult: Equatable, Sendable {
+    /// What `XrayCore.rebindWireGuard()` would have returned.
+    public let wireGuardAccepted: UInt64
+    /// What `XrayCore.rebindHysteria()` would have returned: Hysteria and
+    /// every other QUIC carrier, and the mKCP connections told.
+    public let quicAccepted: UInt64
+
+    public init(wireGuardAccepted: UInt64, quicAccepted: UInt64) {
+        self.wireGuardAccepted = wireGuardAccepted
+        self.quicAccepted = quicAccepted
+    }
 }
 
 /// MTU of the host's TUN interface (ABI 1.16). Give the interface and the core
@@ -1420,6 +1440,41 @@ public final class XrayCore: @unchecked Sendable {
             var accepted: UInt64 = 0
             try check(xray_core_rebind_hysteria(handle, &accepted, &error), error: error)
             return accepted
+        }
+    }
+
+    /// Tells the core that the OS network changed, Wi-Fi to cellular or back:
+    /// the one call to make for the event. Connections the core keeps between
+    /// flows are retired (Mux.Cool and XUDP, gRPC, XHTTP over HTTP/1.1 and
+    /// HTTP/2, an HTTP outbound's HTTP/2 connection, MASQUE over HTTP/2,
+    /// XDRIVE storages, DNS over TCP and TLS): the idle ones close, and those
+    /// carrying flows close once the flows end or fail. Cached DNS answers and
+    /// the kept DNS-over-HTTPS and DNS-over-QUIC connections are dropped. The
+    /// carriers that can move get fresh protected sockets, as
+    /// `rebindWireGuard()` and `rebindHysteria()` request, so neither needs
+    /// calling as well; the result carries their counts.
+    ///
+    /// No flow is closed and no connection is started. Thread-safe, does not
+    /// block, and is safe to repeat for every path update. Requires ABI 1.20.
+    @discardableResult
+    public func networkChanged() throws -> XrayNetworkChangeResult {
+        let version = Self.ffiInfo.version
+        guard version.minor >= 20 else {
+            throw XrayCoreError.incompatibleFFIMinorVersion(required: 20, actual: version.minor)
+        }
+        try requireCapability(.networkChange)
+        return try withSharedHandle { handle in
+            var error: OpaquePointer?
+            var wireGuardAccepted: UInt64 = 0
+            var quicAccepted: UInt64 = 0
+            try check(
+                xray_core_network_changed(handle, &wireGuardAccepted, &quicAccepted, &error),
+                error: error
+            )
+            return XrayNetworkChangeResult(
+                wireGuardAccepted: wireGuardAccepted,
+                quicAccepted: quicAccepted
+            )
         }
     }
 

@@ -68,7 +68,8 @@ artifact directory.
   startup probe with a pre-start preflight (ABI 1.12), blocking on-demand
   outbound probe (ABI 1.9) with in-flight cancellation (ABI 1.15), TUN MTU (ABI 1.16), runtime profiles,
   the runtime's worker threads (ABI 1.18, `runtimeWorkerThreads` of `XrayCore.create`,
-  `runtimeWorkerThreads()` override of `XrayVpnService`), DNS bootstrap
+  `runtimeWorkerThreads()` override of `XrayVpnService`), the network-change
+  report (ABI 1.20, `networkChanged()`), DNS bootstrap
   policy, and socket protection.
 - `XrayVlessUrlImporter`: fail-closed VLESS share-link conversion into a
   self-contained mobile TUN profile.
@@ -76,8 +77,10 @@ artifact directory.
 - `XrayTunInterface` and `VpnService.Builder.applyXrayTunInterface(dnsAnchor)`:
   the interface addresses, MTU and DNS anchor that `XrayVpnService` uses, for
   hosts that run their own `VpnService`.
-- `XrayNetworkChangeCoordinator`: opt-in underlying-network observation and
-  Hysteria2/WireGuard rebind requests with application-owned selection/binding.
+- `XrayNetworkChangeCoordinator`: opt-in underlying-network observation that
+  reports each change to the core (one `networkChanged()` call from ABI 1.20,
+  the Hysteria2/WireGuard rebind requests before it) with application-owned
+  selection/binding.
 - `XrayTunBackend.FileDescriptor`: default direct borrowed raw-IP fd path.
 - `XrayTunBackend.PacketPump`: fallback with reusable direct buffers and
   batched blocking poll.
@@ -349,6 +352,15 @@ is unchanged.
 
 ### Network changes and Hysteria limits
 
+`XrayCore.networkChanged()` (ABI >=1.20, `XrayFfiCapability.NetworkChange`)
+is the one call for a network change. It makes both rebind requests below and
+returns their counts as `XrayNetworkChangeResult`, and it also retires what
+the core kept of the old network and cannot move: pooled Mux, gRPC, XHTTP and
+HTTP/2 connections, the VLESS `testpre` connections, cached DNS answers and
+persistent DNS connections. It closes no flow and dials nothing; see
+[network changes](../../docs/ffi.md#network-changes). Before the first
+configuration is loaded, before start and after stop it returns zero counts.
+
 `XrayCore.rebindHysteria()` (ABI >=1.7) and `rebindWireGuard()` (ABI >=1.6)
 request fresh protected carrier sockets while retaining live inner flows and
 current endpoints. Each returns accepted/coalesced requests, not completed
@@ -406,12 +418,16 @@ Duplicate observations and bursts share one pending task and use the latest
 snapshot. Without an initial network, the first usable selection establishes a
 baseline without rebind; pass the actual already-applied network to `start` if
 it is known. Losing the selected network with no replacement records an offline
-state without rebind. A replacement or later online recovery requests both
-protocols independently; losing an unrelated network does not change the
+state without rebind. A replacement or later online recovery reports the
+change to the core: with one `networkChanged()` call when the loaded library
+has it (ABI >=1.20 and the capability), and otherwise by requesting both
+protocols independently. Losing an unrelated network does not change the
 carrier. Metadata updates on the same selected network do not request rebind.
 
 `XrayNetworkRebindResult` contains the session generation and an independent
-`Accepted(requests)` or `Failed(error)` for each protocol. Zero is normal for
+`Accepted(requests)` or `Failed(error)` for each protocol. With the one call
+the two outcomes come from it: `hysteria` carries its QUIC count, `wireGuard`
+its WireGuard count, and a failure of the call is the outcome of both. Zero is normal for
 idle/unconfigured outbounds, which remain lazy. Existing ABI/capability and
 closed-core guards are preserved. Acceptance is not evidence of a completed
 handshake or recovered TCP/UDP traffic. Callbacks should not throw or log
@@ -476,8 +492,11 @@ interface change, Android observation is opt-in and ignores metadata-only
 updates of the selected network.
 
 Version 1 changes no C ABI, wire format, fd ownership, defaults or coroutine
-dependencies. It retains endpoints; DNS/NAT64 refresh and protocols without
-rebind need a separate host restart policy. Unit and host JNI tests establish
+dependencies. It retains endpoints. Against a library before ABI 1.20,
+DNS/NAT64 refresh and protocols without rebind need a separate host restart
+policy; from ABI 1.20 the one call drops the cached DNS answers and retires
+the pooled connections of those protocols, so their next flow dials on the
+new network. Unit and host JNI tests establish
 event/lifecycle/request behavior, not physical Wi-Fi/cellular recovery. That
 requires a device campaign with active TCP/UDP, both transition directions,
 offline/recovery and rapid stop/restart, recording API level, configuration,

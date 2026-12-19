@@ -1,5 +1,6 @@
 //! The OS network changed under live connections on UDP sockets of their
-//! own: QUIC carriers and mKCP.
+//! own, QUIC carriers and mKCP, and under what a core keeps between flows:
+//! pooled stream connections and cached DNS answers.
 
 use std::sync::Arc;
 
@@ -13,6 +14,10 @@ use tokio::sync::watch;
 /// knows a session by the client's address. It fails at once if its
 /// datagrams leave from another address now; otherwise it waits a short
 /// while for its peer, and fails if the peer is not heard.
+///
+/// A stream connection cannot move at all: what is kept of them between
+/// flows, and the DNS answers cached beside them, belong to a generation
+/// that [`NetworkChanges::retire_pooled`] ends.
 #[derive(Clone, Debug)]
 pub struct NetworkChanges(Arc<Signals>);
 
@@ -22,6 +27,8 @@ struct Signals {
     connections: watch::Sender<u64>,
     /// Followed by whoever only needs to know, and is not counted.
     observers: watch::Sender<u64>,
+    /// The generation of what is kept between flows over streams.
+    pooled: watch::Sender<u64>,
 }
 
 impl Default for NetworkChanges {
@@ -29,6 +36,7 @@ impl Default for NetworkChanges {
         Self(Arc::new(Signals {
             connections: watch::channel(0).0,
             observers: watch::channel(0).0,
+            pooled: watch::channel(0).0,
         }))
     }
 }
@@ -62,6 +70,52 @@ impl NetworkChanges {
     pub fn observe(&self) -> watch::Receiver<u64> {
         self.0.observers.subscribe()
     }
+
+    /// Ends the generation of what is kept between flows over streams, which
+    /// no socket of the new network can carry: the pooled connections of
+    /// gRPC, of XHTTP over HTTP/1.1 and HTTP/2, of an XDRIVE storage and of
+    /// DNS over TCP and TLS, and the answers a DNS cache holds. Whoever keeps
+    /// one stamps it with [`NetworkChanges::pooled_generation`], read before
+    /// the dial or the lookup, and hands nothing of an older generation to a
+    /// new flow; what a flow already runs on is left to end with it.
+    ///
+    /// Apart from [`NetworkChanges::notify`], which a host's request to
+    /// rebind its QUIC carriers makes too: that one moves sockets and keeps
+    /// what they carry. Nonblocking and without a runtime; the kept
+    /// connections close on their pools' own tasks or at their next use.
+    /// Returns the generation that begins.
+    pub fn retire_pooled(&self) -> u64 {
+        let mut started = 0;
+        self.0.pooled.send_modify(|generation| {
+            *generation = generation.wrapping_add(1);
+            started = *generation;
+        });
+        started
+    }
+
+    /// The generation of what is kept between flows over streams: 0 until
+    /// the first [`NetworkChanges::retire_pooled`].
+    pub fn pooled_generation(&self) -> u64 {
+        *self.0.pooled.borrow()
+    }
+
+    /// Sees every later [`NetworkChanges::retire_pooled`]: for a pool that
+    /// lets go of its idle connections at once instead of at their next use.
+    pub fn follow_pooled(&self) -> watch::Receiver<u64> {
+        self.0.pooled.subscribe()
+    }
+}
+
+/// Returns once `pooled` has left `generation`, at once if it already has.
+/// False when the signal is gone with its core, and no generation can end.
+pub(crate) async fn pooled_generation_ended(
+    pooled: &mut watch::Receiver<u64>,
+    generation: u64,
+) -> bool {
+    pooled
+        .wait_for(|current| *current != generation)
+        .await
+        .is_ok()
 }
 
 #[cfg(test)]
@@ -95,6 +149,43 @@ mod tests {
         let other = crate::TransportDialer::system().unwrap();
         let _stranger = other.network_changes().follow();
         assert_eq!(base.network_changes().notify(), 0);
+    }
+
+    /// The pooled generation is the core's too, apart from the signal that
+    /// moves QUIC sockets: neither moves the other, and a follower wakes for
+    /// a generation that ended before it waited.
+    #[tokio::test]
+    async fn the_pooled_generation_is_shared_and_apart_from_socket_moves() {
+        let base = crate::TransportDialer::system().unwrap();
+        let derived = base
+            .clone()
+            .with_socket_options(Arc::new(crate::SocketOptions::default()));
+        let changes = derived.network_changes().clone();
+        assert_eq!(changes.pooled_generation(), 0);
+
+        base.network_changes().notify();
+        assert_eq!(changes.pooled_generation(), 0, "a rebind retires no pool");
+
+        let before = changes.generation();
+        let mut follower = changes.follow_pooled();
+        assert_eq!(base.network_changes().retire_pooled(), 1);
+        assert_eq!(changes.pooled_generation(), 1);
+        assert_eq!(changes.generation(), before, "retiring moves no socket");
+        assert!(pooled_generation_ended(&mut follower, 0).await);
+        tokio::time::timeout(
+            std::time::Duration::from_millis(50),
+            pooled_generation_ended(&mut follower, 1),
+        )
+        .await
+        .expect_err("the generation that began has not ended");
+
+        let other = crate::TransportDialer::system().unwrap();
+        assert_eq!(other.network_changes().pooled_generation(), 0);
+
+        // With its core gone, no generation ends.
+        let mut orphan = changes.follow_pooled();
+        drop((base, derived, changes));
+        assert!(!pooled_generation_ended(&mut orphan, 1).await);
     }
 
     /// The two networks of [`TwoPathRelay`]: how long a datagram takes to

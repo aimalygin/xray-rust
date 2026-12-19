@@ -19,7 +19,7 @@ use tokio::{
     net::{TcpListener, TcpStream, UdpSocket},
     time::timeout,
 };
-use xray_core_rs::{Core, OutboundProbeOutcome, StartupProbeOptions};
+use xray_core_rs::{Core, NetworkChangeReport, OutboundProbeOutcome, StartupProbeOptions};
 use xray_proxy::inbound::encode_socks5_udp_datagram;
 use xray_proxy::outbound::{encode_connect_request, HttpAccount};
 use xray_routing::{Network, Target, TargetAddr};
@@ -456,6 +456,92 @@ async fn http_runtime_tunnels_share_one_http2_connection() {
         // The proxy was resolved and dialed once, through the protector.
         assert_eq!(bootstrap.0.load(Ordering::SeqCst), 1);
         assert_eq!(protector.0.load(Ordering::SeqCst), 1);
+    })
+    .await
+    .unwrap();
+}
+
+/// Reports a network change as a host does: from a thread of its own, with
+/// no Tokio context.
+fn report_network_change(core: &Core) -> NetworkChangeReport {
+    std::thread::scope(|scope| scope.spawn(|| core.network_changed()).join().unwrap())
+}
+
+/// The host changes network under a running core. The tunnel that runs
+/// across the change keeps its connection; every tunnel opened after it goes
+/// out on a connection dialed after it, to an address resolved for that
+/// dial; the connection of the old network closes with its last tunnel. A report on a
+/// core that is not running finds nothing, and repeated reports cost one
+/// dial each at most.
+#[tokio::test]
+async fn http_runtime_network_change_moves_new_tunnels_to_a_fresh_connection() {
+    timeout(DEADLINE, async {
+        let (echo, _echo) = tcp_echo().await;
+        let identity = tls_identity();
+        let proxy =
+            ScriptedProxy::start(Reply::Tunnel(b""), Some(identity.acceptor), echo.ip()).await;
+        let settings = outbound_settings(Form::Flat, proxy.address.port(), None);
+        let (mut core, protector, bootstrap) = core(profile(settings, Some((&identity.pin, None))));
+        assert_eq!(report_network_change(&core), NetworkChangeReport::default());
+        assert_eq!(bootstrap.0.load(Ordering::SeqCst), 0);
+        core.start().await.unwrap();
+        let socks = core.inbound_addr(Some("socks-in")).unwrap();
+
+        let mut across = open_echo(socks, echo).await;
+        drop(open_echo(socks, echo).await);
+        assert_eq!(bootstrap.0.load(Ordering::SeqCst), 1);
+
+        // Nothing here moves with a rebind: neither count is anything but 0.
+        assert_eq!(report_network_change(&core), NetworkChangeReport::default());
+        echo_round_trip(&mut across, PAYLOAD_LEN).await;
+        let mut after = open_echo(socks, echo).await;
+        drop(open_echo(socks, echo).await);
+        assert_eq!(
+            bootstrap.0.load(Ordering::SeqCst),
+            2,
+            "the connection after the change was not dialed to a newly resolved address"
+        );
+        assert_eq!(
+            proxy.http2_ended(),
+            0,
+            "the change closed a connection under its tunnel"
+        );
+        let (a, b) = tokio::join!(
+            echo_round_trip(&mut across, PAYLOAD_LEN),
+            echo_round_trip(&mut after, PAYLOAD_LEN)
+        );
+        let ((), ()) = (a, b);
+
+        drop(across);
+        for _ in 0..200 {
+            if proxy.http2_ended() == 1 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(
+            proxy.http2_ended(),
+            1,
+            "the old network's connection outlived its last tunnel"
+        );
+
+        for _ in 0..32 {
+            assert_eq!(report_network_change(&core), NetworkChangeReport::default());
+        }
+        echo_round_trip(&mut after, 1024).await;
+        drop(open_echo(socks, echo).await);
+        drop(after);
+
+        core.stop().await.unwrap();
+        assert_eq!(report_network_change(&core), NetworkChangeReport::default());
+        let connections: Vec<_> = proxy
+            .captured()
+            .iter()
+            .map(|request| request.connection)
+            .collect();
+        assert_eq!(connections, [0, 0, 1, 1, 2]);
+        assert_eq!(bootstrap.0.load(Ordering::SeqCst), 3);
+        assert_eq!(protector.0.load(Ordering::SeqCst), 3);
     })
     .await
     .unwrap();

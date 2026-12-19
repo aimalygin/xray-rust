@@ -8,7 +8,7 @@ source of truth for declarations and enum values.
 ## ABI version
 
 Call `xray_ffi_version_major()` and `xray_ffi_version_minor()` before creating a
-handle. The current ABI version is `1.19`. The checked-in Swift and JNI adapters
+handle. The current ABI version is `1.20`. The checked-in Swift and JNI adapters
 reject any major other than `1` and require minor `1` or newer. Their selector
 and health methods require the corresponding ABI 1.2 capability bits; their
 connection-management methods require the ABI 1.3 capability bit, and routing
@@ -34,6 +34,8 @@ Setting the runtime's worker threads requires minor >=18 and
 `RUNTIME_WORKER_THREADS` (bit 31); see [runtime worker threads](#runtime-worker-threads).
 The TUN path counters at the end of `XrayTunStats` are filled from minor >=19;
 see [TUN path counters](#tun-path-counters).
+Reporting a network change with one call requires minor >=20 and
+`NETWORK_CHANGE` (bit 32); see [network changes](#network-changes).
 
 An incompatible function signature, enum representation, ownership rule, or
 required struct layout requires a major version change. Consumers should
@@ -50,8 +52,9 @@ from the header and preserve/ignore unknown bits. A capability bit is added in
 the same change as its optional API; it does not override major/minor
 compatibility checks. Bits 0 to 30 are constants of the `XrayFfiCapability`
 enum. A C enum constant is an `int`, so bits from 31 on are 64-bit macros
-instead (`#define XRAY_FFI_CAPABILITY_RUNTIME_WORKER_THREADS 0x80000000ULL`),
-which Swift imports as `UInt64`.
+instead (`#define XRAY_FFI_CAPABILITY_RUNTIME_WORKER_THREADS 0x80000000ULL`,
+`#define XRAY_FFI_CAPABILITY_NETWORK_CHANGE 0x100000000ULL`), which Swift
+imports as `UInt64`.
 
 ## Offline profile import
 
@@ -67,6 +70,65 @@ option coverage or device acceptance.
 
 ## Recommended lifecycle
 
+### Network changes
+
+ABI 1.20 adds `xray_core_network_changed(handle, wireguard_accepted,
+quic_accepted, error)` and capability bit 32, `NETWORK_CHANGE`: the host's one
+report that the OS network changed, Wi-Fi to cellular or back. It makes the
+two rebind requests described below and returns their counts, so a host that
+calls it needs neither `xray_core_rebind_wireguard` nor
+`xray_core_rebind_hysteria`. The counts keep their meaning: requests accepted
+and coalesced, not sockets bound, paths validated or connections that survive.
+
+A rebind moves what can move, a QUIC connection or a WireGuard session. A TCP
+connection cannot, and one whose interface is gone reports nothing: kept for
+the next flow, it would be handed over and fail there after a timeout. So the
+call also retires everything the core keeps of the old network between flows:
+
+- Pooled connections: Mux.Cool and XUDP, gRPC, XHTTP over HTTP/1.1 and HTTP/2
+  (its xmux slots), an HTTP outbound's shared HTTP/2 connection, MASQUE
+  tunnels over HTTP/2, and an XDRIVE storage's HTTP/1.1 and HTTP/2
+  connections. One that carries no flow closes. One that carries flows takes
+  no new flow, keeps the ones it has until they end or fail on the dead
+  network, and then closes. A connection being dialed across the call is not
+  kept either: it serves the flow that asked for it and no other, and a gRPC
+  dial is abandoned for one on the new network.
+- The connections VLESS `testpre` opened ahead close, and none is opened until
+  the next flow asks, towards the addresses resolved for that flow.
+- Cached DNS answers for destinations and servers are dropped, name errors and
+  the stale answers of `serveStale` included; a lookup in flight across the
+  call still answers its caller and is not cached.
+- Persistent DNS connections: DNS over HTTPS and DNS over QUIC are dropped;
+  DNS over TCP and TLS is closed when the next query or the idle sweep finds
+  it, and no query is sent on a connection of the old network.
+
+No flow is closed, and nothing is dialed, probed or warmed up: when and
+whether to do that after a change is the host's decision. Not touched: FakeDNS
+mappings, the answers a WireGuard or MASQUE tunnel resolved through itself,
+routing, and the tunnels of a VLESS reverse bridge, which notice the loss as
+before. A flow on a stream transport that was in progress ends on its own, by
+its idle timeout or when the dead socket reports.
+
+The call is nonblocking, needs no Tokio context, and is cheap to repeat for
+every path update: a second call finds nothing kept and coalesces its rebinds.
+Both outputs are required. A null handle or a null output returns
+`XRAY_STATUS_NULL_ARGUMENT`, with the output that was given set to zero.
+Unlike the rebind calls, a handle without a loaded configuration returns
+`XRAY_STATUS_OK` with zero counts rather than `XRAY_STATUS_CORE_NOT_LOADED`,
+and so does a core that is not started or was stopped: a network monitor
+outlives configurations, and a report with nothing to act on is not an error.
+Calls may run with data-path and snapshot operations but not with core
+lifecycle or free operations.
+
+Swift `XrayCore.networkChanged()` and Kotlin `XrayCore.networkChanged()`
+return `XrayNetworkChangeResult` (`wireGuardAccepted`, `quicAccepted`) and
+require minor >=20 and the capability. The Apple packet-tunnel runtime and
+Android's `XrayNetworkChangeCoordinator` make this one call when the loaded
+library has it, and the two rebind calls otherwise; their observation,
+coalescing and teardown are unchanged. Each pool, the DNS cache, a running
+core and both wrappers are tested on hosts; Wi-Fi/cellular transitions on a
+device are not yet recorded.
+
 ### WireGuard network changes
 
 ABI 1.6 adds `xray_core_rebind_wireguard(handle, accepted, error)` and Swift
@@ -81,7 +143,9 @@ unprotected socket. Calls may run with data-path/snapshot operations but not
 core lifecycle/free operations.
 
 The Apple packet-tunnel runtime observes `NWPathMonitor` changes, coalesces
-bursts for 500 ms, and requests rebinding when the path becomes usable. Stopping
+bursts for 500 ms, and reports the change when the path becomes usable: with
+`xray_core_network_changed` from ABI 1.20, with this call and the Hysteria
+one before it. Stopping
 that runtime cancels the monitor and fences queued callbacks. JNI/Android
 network callback wiring is not added by this Apple-specific increment.
 

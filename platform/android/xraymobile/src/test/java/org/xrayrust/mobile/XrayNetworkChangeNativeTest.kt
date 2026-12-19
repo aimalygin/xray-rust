@@ -37,7 +37,7 @@ class XrayNetworkChangeNativeTest {
         return XrayCore.create(config.toString())
     }
 
-    private class Session(core: XrayCore) : Closeable {
+    private class Session(core: XrayCore, oneCall: Boolean = false) : Closeable {
         val tasks = ArrayDeque<Runnable>()
         lateinit var events: XrayNetworkEvents<String, Boolean, Int>
         val results = mutableListOf<XrayNetworkRebindResult>()
@@ -54,6 +54,7 @@ class XrayNetworkChangeNativeTest {
             state.start(object : XrayNetworkRebindTarget {
                 override fun rebindHysteria() = core.rebindHysteria()
                 override fun rebindWireGuard() = core.rebindWireGuard()
+                override fun networkChanged() = if (oneCall) core.networkChanged() else null
             })
         }
         fun available(network: String) {
@@ -77,6 +78,31 @@ class XrayNetworkChangeNativeTest {
             }
             core.stop()
         }
+    }
+
+    /** ABI 1.20: the one call, in every lifecycle state and through the coordinator's state. */
+    @Test fun networkChangedMovesNothingOnIdleProtocolsThroughActualJni() {
+        val nothing = XrayNetworkChangeResult(wireGuardAccepted = 0, quicAccepted = 0)
+        val core = core()
+        core.use {
+            assertTrue(XrayCore.ffiInfo().supports(XrayFfiCapability.NetworkChange))
+            assertEquals(1L shl 32, XrayFfiCapability.NetworkChange.mask)
+            assertEquals(nothing, core.networkChanged())
+            core.start()
+            repeat(16) { assertEquals(nothing, core.networkChanged()) }
+            Session(core, oneCall = true).use { session ->
+                session.available("wifi"); session.drain(); assertTrue(session.results.isEmpty())
+                repeat(8) { index -> session.available("carrier-$index"); session.drain() }
+                assertEquals(8, session.results.size)
+                session.results.forEach {
+                    assertEquals(XrayRebindRequestResult.Accepted(0), it.hysteria)
+                    assertEquals(XrayRebindRequestResult.Accepted(0), it.wireGuard)
+                }
+            }
+            core.stop()
+            assertEquals(nothing, core.networkChanged())
+        }
+        assertThrows(IllegalStateException::class.java) { core.networkChanged() }
     }
 
     @Test fun closingObserverFencesQueuedJniCallsBeforeCoreClose() {
