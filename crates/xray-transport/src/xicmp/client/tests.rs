@@ -64,6 +64,53 @@ impl XicmpClient {
 }
 
 #[test]
+fn a_spares_failure_is_not_reported_as_the_drawn_sockets() {
+    use io::ErrorKind::{ConnectionRefused, WouldBlock};
+    // A socket here is what its send returns: `None` sends the packet.
+    let run = |drawn: Option<io::ErrorKind>, spares: &[Option<io::ErrorKind>], can_wait| {
+        let mut tried = 0;
+        let result = send_on_drawn_or_spare(&drawn, spares.iter(), can_wait, |socket| {
+            tried += 1;
+            socket.map_or(Ok(()), |kind| Err(kind.into()))
+        });
+        (result.map_err(|error| error.kind()), tried)
+    };
+
+    // The drawn socket's own result is the caller's, and ends the send.
+    assert_eq!(run(None, &[Some(ConnectionRefused)], true), (Ok(()), 1));
+    assert_eq!(
+        run(Some(ConnectionRefused), &[None], true),
+        (Err(ConnectionRefused), 1)
+    );
+    // mKCP cannot wait, so it never tries a spare.
+    assert_eq!(run(Some(WouldBlock), &[None], false), (Err(WouldBlock), 1));
+    // A full drawn socket lets the first spare with room carry the packet.
+    assert_eq!(
+        run(Some(WouldBlock), &[Some(WouldBlock), None], true),
+        (Ok(()), 3)
+    );
+    // The carrier waits only when every socket is full.
+    assert_eq!(
+        run(
+            Some(WouldBlock),
+            &[Some(WouldBlock), Some(WouldBlock)],
+            true
+        ),
+        (Err(WouldBlock), 3)
+    );
+    // A spare that fails outright loses the packet. It must not end the
+    // QUIC connection, and it stays writable, so it must not start a wait.
+    assert_eq!(
+        run(
+            Some(WouldBlock),
+            &[Some(ConnectionRefused), Some(WouldBlock)],
+            true
+        ),
+        (Ok(()), 3)
+    );
+}
+
+#[test]
 fn readers_keep_echo_replies_that_are_not_the_systems_own() {
     let reply = message::echo(message::ECHO_REPLY_V4, 7, 1, b"packet");
     assert_eq!(

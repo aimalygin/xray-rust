@@ -1104,7 +1104,10 @@ Deliberate differences:
   address, as on a raw socket. Xray-core's datagram sockets there also read
   the replies meant for other connections.
 - If the chosen echo socket is full, QUIC and masked UDP try the other
-  configured addresses and wait for writable space if all are full.
+  configured addresses and wait for writable space if all are full. If one
+  of those other addresses fails outright instead, the packet is lost and
+  the error is not reported: only the chosen socket's own error reaches the
+  carrier, where it ends a QUIC connection.
   mKCP keeps its nonblocking write and handles a full socket as packet loss.
 
 Evidence: `tools/xicmp-oracle` records `Xicmp.Build`'s verdicts on 36

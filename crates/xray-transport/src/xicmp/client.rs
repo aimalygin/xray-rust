@@ -106,6 +106,42 @@ impl Socket {
     }
 }
 
+/// Sends on the drawn socket, and on the others only while it has no room
+/// and the caller can wait for some.
+///
+/// The drawn socket's result is the caller's, as it is when there is one
+/// address. A spare is only a way around the wait, so its failure is not
+/// reported as the drawn socket's: quinn ends a connection on any send error
+/// but `WouldBlock`. The packet is then lost, as every packet that met a full
+/// socket was before sends could wait. It cannot wait here: a spare that
+/// fails outright stays writable to Tokio, so [`XicmpClient::writable`] would
+/// return at once and the carrier would retry without yielding. `WouldBlock`
+/// is therefore reported only when every socket reported it.
+fn send_on_drawn_or_spare<'a, S: 'a>(
+    drawn: &'a S,
+    spares: impl Iterator<Item = &'a S>,
+    can_wait: bool,
+    mut send: impl FnMut(&'a S) -> io::Result<()>,
+) -> io::Result<()> {
+    match send(drawn) {
+        Err(error) if can_wait && error.kind() == io::ErrorKind::WouldBlock => {}
+        result => return result,
+    }
+    let mut every_socket_is_full = true;
+    for spare in spares {
+        match send(spare) {
+            Ok(()) => return Ok(()),
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
+            Err(_) => every_socket_is_full = false,
+        }
+    }
+    if every_socket_is_full {
+        Err(io::ErrorKind::WouldBlock.into())
+    } else {
+        Ok(())
+    }
+}
+
 impl XicmpClient {
     /// Opens a socket to every address `config` lists, or to `destination`
     /// when it lists none, each protected before it connects.
@@ -193,7 +229,7 @@ impl XicmpClient {
         let mut data = Vec::with_capacity(8 + packet.len());
         data.extend_from_slice(&self.shared.client_id);
         data.extend_from_slice(packet);
-        for socket in std::iter::once(chosen).chain(alternatives) {
+        send_on_drawn_or_spare(chosen, alternatives, retry, |socket| {
             socket.scope.refresh(
                 &socket.socket,
                 socket.address,
@@ -205,14 +241,11 @@ impl XicmpClient {
                 message::ECHO_REQUEST_V6
             };
             let echo = message::echo(kind, self.shared.id, seq, &data);
-            match socket.send_echo(&echo, retry) {
-                Ok(sent) if sent == echo.len() => return Ok(()),
-                Ok(_) => return Err(io::ErrorKind::WriteZero.into()),
-                Err(error) if retry && error.kind() == io::ErrorKind::WouldBlock => {}
-                Err(error) => return Err(error),
+            match socket.send_echo(&echo, retry)? {
+                sent if sent == echo.len() => Ok(()),
+                _ => Err(io::ErrorKind::WriteZero.into()),
             }
-        }
-        Err(io::ErrorKind::WouldBlock.into())
+        })
     }
 
     /// Waits on Tokio's per-future registrations so simultaneous pollers
