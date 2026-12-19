@@ -4147,22 +4147,40 @@ fn read_snapshot_json(
         "snapshot size error: {}",
         error_message(*error)
     );
-    let mut buffer = vec![0 as libc::c_char; required + 1];
-    let mut written = 0;
-    assert_eq!(
-        unsafe { snapshot(core, buffer.as_mut_ptr(), buffer.len(), &mut written, error,) },
-        XrayStatus::Ok,
-        "snapshot read error: {}",
-        error_message(*error)
-    );
-    assert_eq!(written, required);
-    serde_json::from_slice(
-        &buffer[..written]
-            .iter()
-            .map(|byte| byte.to_ne_bytes()[0])
-            .collect::<Vec<_>>(),
-    )
-    .expect("valid snapshot JSON")
+    // A running core's snapshot can grow between the call that sizes it and
+    // the call that reads it, a counter gaining a digit: the refusal reports
+    // the size to come back with, as it does to a host.
+    for _ in 0..64 {
+        let mut buffer = vec![0 as libc::c_char; required + 1];
+        let mut written = 0;
+        let status =
+            unsafe { snapshot(core, buffer.as_mut_ptr(), buffer.len(), &mut written, error) };
+        if status == XrayStatus::BufferTooSmall {
+            assert!(written > required, "refused {required} bytes for {written}");
+            unsafe { xray_error_free(*error) };
+            *error = std::ptr::null_mut();
+            required = written;
+            continue;
+        }
+        assert_eq!(
+            status,
+            XrayStatus::Ok,
+            "snapshot read error: {}",
+            error_message(*error)
+        );
+        assert!(
+            written <= required,
+            "{written} bytes in room for {required}"
+        );
+        return serde_json::from_slice(
+            &buffer[..written]
+                .iter()
+                .map(|byte| byte.to_ne_bytes()[0])
+                .collect::<Vec<_>>(),
+        )
+        .expect("valid snapshot JSON");
+    }
+    panic!("snapshot kept growing past {required} bytes");
 }
 
 fn config_with_wildcard_listen_warning() -> String {
