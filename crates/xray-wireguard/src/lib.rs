@@ -9,6 +9,6 @@ mod stack;
 #[cfg(test)]
 mod test_wire;
 
-pub use client::{Client, Error, TcpSlot, TcpStream, UdpSession};
+pub use client::{Client, Error, TcpSlot, TcpStream, UdpSendOutcome, UdpSession};
 pub use config::{Config, FlowLimits, PeerConfig};
 pub use netstack::{Netstack, NetstackPackets};

@@ -211,6 +211,9 @@ pub struct DnsConfig {
     /// Xray-core's `fakedns` servers when they fake only some names: kept
     /// in place among `servers`, which then lists the other servers only.
     pub fake_dns_split: Option<DnsFakeSplitConfig>,
+    /// The plain first `fakedns` and its domain overrides for application
+    /// queries. Destination lookups keep using the real servers alone.
+    pub fake_dns_overrides: Vec<DnsFakeServerConfig>,
     pub servers: Vec<DnsServerConfig>,
     /// `dns.hosts` entries, keyed by DNS-normalized `full:` names with the
     /// remaining matchers scanned in config order.

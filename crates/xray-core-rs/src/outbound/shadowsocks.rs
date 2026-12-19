@@ -1,6 +1,7 @@
 use super::server_udp::DatagramPath;
 use super::*;
 use xray_proxy::shadowsocks::{self as wire, Method};
+use xray_wireguard::UdpSendOutcome;
 
 #[derive(Debug, Clone)]
 pub struct Shadowsocks2022Outbound(Arc<Payload>);
@@ -250,7 +251,11 @@ impl NativeUdpSession {
                 limit.saturating_sub(overhead)
             })
     }
-    pub(super) async fn send(&self, target: &Target, payload: &[u8]) -> Result<(), CoreError> {
+    pub(super) async fn send(
+        &self,
+        target: &Target,
+        payload: &[u8],
+    ) -> Result<UdpSendOutcome, CoreError> {
         let bytes = self
             .codec
             .lock()
@@ -273,7 +278,7 @@ impl NativeUdpSession {
                 io::Error::new(io::ErrorKind::WriteZero, "partial Shadowsocks datagram").into(),
             );
         }
-        Ok(())
+        Ok(UdpSendOutcome::Accepted)
     }
     pub(super) async fn recv(&self) -> Result<datagram::Datagram, CoreError> {
         let socket = match &self.path {
@@ -328,10 +333,17 @@ impl UdpSession {
             Self::Mux(_) => xray_proxy::mux::MAX_PAYLOAD,
         }
     }
-    pub(super) async fn send(&self, target: &Target, payload: &[u8]) -> Result<(), CoreError> {
+    pub(super) async fn send(
+        &self,
+        target: &Target,
+        payload: &[u8],
+    ) -> Result<UdpSendOutcome, CoreError> {
         match self {
             Self::Native(s) => s.send(target, payload).await,
-            Self::Mux(s) => s.send(target, payload).await,
+            Self::Mux(s) => s
+                .send(target, payload)
+                .await
+                .map(|()| UdpSendOutcome::Accepted),
         }
     }
     pub(super) async fn recv(&self) -> Result<datagram::Datagram, CoreError> {

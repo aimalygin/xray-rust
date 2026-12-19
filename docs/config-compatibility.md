@@ -4656,10 +4656,14 @@ dropped when a query fails on it, when the server closes it, after 300 seconds
 without a query for HTTP/2 (with Xray-core's 45-second PING while nothing is
 read) and 30 seconds for DoQ, and when the host reports an OS network change
 with `rebind_quic`; the next query dials a new one. A query that a kept
-connection drops before answering goes once more on a fresh one, and one it
-leaves unanswered for 2 seconds goes on a fresh one as well, the first answer
-taken. A Core keeps at most 8 connections of each kind and closes the least
-recently used to make room; first queries at the same time wait for one dial.
+connection drops before answering goes once more on a fresh one. After 2
+seconds without a reply, the query also goes on a fresh connection. A late
+answer from the old connection can still win, including NXDOMAIN or NODATA.
+A malformed, truncated or failed reply from that connection lets the fresh
+query continue within the original deadline. A reply from the fresh connection
+returns immediately, even on a server error.
+A Core keeps at most 8 connections of each kind and closes the least recently
+used to make room. Concurrent first queries wait for one dial.
 The differences from Xray-core are listed in
 [xray-core-differences.md](xray-core-differences.md#dns-over-https-and-quic-connection-reuse).
 TCP/TLS/DoQ URLs are authority-only.
@@ -4705,14 +4709,17 @@ object's `address`, in any case) with the pools of root `fakeDns`:
   servers after the entry: a real IPv6 address would take the flow around
   the fake address and the domain routing it carries.
 - Answers carry a 60-second TTL, not Xray-core's 1 second.
-- An entry Xray-core's server plan reaches first for every name turns on
-  `dns.fakeIp`, described [below](#dns-outbound), and leaves the servers: it
-  is the first entry, it has no `domains`, `skipFallback`, `expectIPs`,
-  `unexpectedIPs` or `queryStrategy` other than `UseIP`, and no other server
-  lists `domains` or is `localhost`, which takes Xray-core's local names
-  first. A `fakedns` entry later in such a list changes nothing. Without an
-  IPv4 pool (a `fakeDns` with none, or `UseIPv6` without `fakeDns`) it stays
-  off with a warning.
+- A plain first `fakedns` enables [`dns.fakeIp`](#dns-outbound) when no real
+  server lists `domains` or is `localhost`, which takes local names first.
+  Plain means it has no `domains`, `skipFallback`, `expectIPs`, `unexpectedIPs`
+  or `queryStrategy` other than `UseIP`. Without an IPv4 pool (a `fakeDns`
+  with none, or `UseIPv6` without `fakeDns`) it stays off with a warning.
+  For application A queries, a later `fakedns` matching the name applies its
+  address family and IP filters before fallback. If `finalQuery`,
+  `disableFallback` or `disableFallbackIfMatch` cuts off the plain client and
+  no selected client accepts the address, the answer is empty and no lease
+  is created or renewed. The core's own lookups still use the real servers
+  or, when there are none, the platform resolver.
 - Any other `fakedns` entry stays a server in its place, as in Xray-core
   (`app/dns/dns.go`). Each A query the TUN DNS anchor or a DNS outbound
   answers walks the name's plan, built from `domains`, `skipFallback`,
@@ -4733,7 +4740,7 @@ object's `address`, in any case) with the pools of root `fakeDns`:
 - With such entries, the TUN DNS anchor forwards as it does without fake
   addresses and fakes only what the plan fakes, over UDP and TCP; queries to
   another resolver's address on port 53 pass through as they do without
-  fake addresses, where the every-name mode answers them too.
+  fake addresses, where the plain first mode answers them too.
 - Such an entry fails parsing beside an explicit `dns.fakeIp`, which fakes
   every name; with `enableParallelQuery`, as Xray-core races it against the
   other servers of its group, an outcome that cannot be reproduced; without
@@ -4742,7 +4749,7 @@ object's `address`, in any case) with the pools of root `fakeDns`:
   fails with a core that takes an injected resolver instead of `dns.servers`.
 - `fakeDns` without a `fakedns` server is ignored with a warning, as it hands
   out nothing in Xray-core either. An explicit `dns.fakeIp` wins over the
-  every-name mapping, with a warning.
+  plain first client and its domain matches, with a warning.
 
 `localhost`, as a string entry or an object's `address` and in any case, is
 Xray-core's system-resolver client. It sends nothing on the wire: it asks the

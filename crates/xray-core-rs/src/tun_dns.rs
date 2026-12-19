@@ -4067,7 +4067,11 @@ async fn exchange_udp_candidate(
             .await?;
             context.tun.record_udp_remote_open(false);
             *failure_phase = DnsUdpFailurePhase::Write;
-            session.send(target, query).await?;
+            if session.send(target, query).await? == xray_wireguard::UdpSendOutcome::DroppedFull {
+                // A one-shot DNS attempt cannot receive a reply to a dropped
+                // query. Leave it in the write phase for the caller's counter.
+                return Err(std::io::Error::from(std::io::ErrorKind::WouldBlock).into());
+            }
             context.tun.record_udp_remote_written(query.len());
             *failure_phase = DnsUdpFailurePhase::Read;
             let reply = loop {

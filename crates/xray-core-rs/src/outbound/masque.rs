@@ -1030,8 +1030,15 @@ impl MasqueUdpSession {
     pub(crate) fn max_payload(&self) -> usize {
         self.session.max_payload()
     }
-    pub(crate) async fn send(&self, payload: &[u8]) -> Result<(), CoreError> {
-        Ok(self.session.send(payload).await.map_err(stack_error)?)
+    pub(crate) async fn send(
+        &self,
+        payload: &[u8],
+    ) -> Result<xray_wireguard::UdpSendOutcome, CoreError> {
+        Ok(self
+            .session
+            .send_with_outcome(payload)
+            .await
+            .map_err(stack_error)?)
     }
     pub(crate) async fn recv(&self) -> Result<bytes::Bytes, CoreError> {
         Ok(self.session.recv().await.map_err(stack_error)?)
