@@ -8,7 +8,10 @@
 //! and its buffers, and the outbound stream. One test exchanges a few bytes
 //! on each flow, so its socket buffers have grown; another sends nothing
 //! either way, so they have not; a third exchanges bytes and then waits until
-//! the runtime has given back the send buffers of the quiet flows. One more
+//! the runtime has given back the send buffers of the quiet flows. Two more
+//! have the server finish its response on every flow while the application
+//! keeps its side open, and measure the flows while the runtime still relays
+//! their uploads and after `uplinkOnly` has ended them. One more
 //! opens UDP flows through the same TUN to a loopback echo server and keeps
 //! them open. The tests measure one at a time.
 //!
@@ -335,6 +338,51 @@ fn quiet_tun_tcp_flow_heap() {
     assert!(
         per_flow <= QUIET_TCP_FLOW_HEAP_LIMIT,
         "a TUN TCP flow quiet for {QUIET_WAIT:?} holds {per_flow} bytes of heap"
+    );
+}
+
+/// Upper bound for a flow whose server has finished its response while the
+/// application has not closed its side: the relay and the outbound connection
+/// stay for the rest of the upload, so the flow holds what an idle one does.
+/// It measures 72.5 KiB, 4.1 KiB more than the 68.4 KiB the flow held while
+/// the server's FIN ended the relay at once.
+const HALF_CLOSED_TCP_FLOW_HEAP_LIMIT: isize = 76 * 1024;
+
+/// Upper bound for the same flow once `uplinkOnly` has ended it: the relay
+/// and the outbound connection are gone, and the socket stays, as it did
+/// from the server's FIN on before the upload outlived it, until the
+/// application closes or the linger resets it. It measures 67.9 KiB.
+const ENDED_HALF_CLOSED_TCP_FLOW_HEAP_LIMIT: isize = 71 * 1024;
+
+#[test]
+fn half_closed_tun_tcp_flow_heap() {
+    // Long enough that no flow's upload ends while the others get there.
+    let measured = measure_half_closed_flows(Some(30), Duration::ZERO, "half-closed");
+    assert_eq!(
+        (measured.relays, measured.closed_outbounds),
+        (measured.flows, 0),
+        "the flows are not relaying their uploads"
+    );
+    assert!(
+        measured.per_flow <= HALF_CLOSED_TCP_FLOW_HEAP_LIMIT,
+        "a half-closed TUN TCP flow holds {} bytes of heap",
+        measured.per_flow
+    );
+}
+
+#[test]
+fn half_closed_tun_tcp_flow_heap_after_uplink_only() {
+    // The default `uplinkOnly` is one second.
+    let measured = measure_half_closed_flows(None, Duration::from_secs(3), "ended half-closed");
+    assert_eq!(
+        (measured.relays, measured.closed_outbounds),
+        (0, measured.flows),
+        "uplinkOnly did not end the flows"
+    );
+    assert!(
+        measured.per_flow <= ENDED_HALF_CLOSED_TCP_FLOW_HEAP_LIMIT,
+        "a TUN TCP flow that uplinkOnly ended holds {} bytes of heap",
+        measured.per_flow
     );
 }
 
@@ -845,6 +893,171 @@ async fn settle(client: &mut Client, tun: &TunEndpoint) {
     for _ in 0..50 {
         client.pump(tun).await;
         sleep(Duration::from_millis(2)).await;
+    }
+}
+
+/// What [`measure_half_closed_flows`] found.
+struct HalfClosed {
+    flows: usize,
+    /// Heap the runtime gained per flow.
+    per_flow: isize,
+    /// Connections the runtime still relays.
+    relays: usize,
+    /// Outbound connections the runtime has closed.
+    closed_outbounds: usize,
+}
+
+/// Accepts every flow, answers its request, finishes its own side and keeps
+/// the connection until the runtime ends its side, which `closed` counts.
+async fn spawn_finishing_server(closed: Arc<AtomicUsize>) -> SocketAddr {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut stream, _)) = listener.accept().await else {
+                return;
+            };
+            let closed = Arc::clone(&closed);
+            tokio::spawn(async move {
+                let mut request = [0; 4];
+                if stream.read_exact(&mut request).await.is_err() {
+                    return;
+                }
+                let _ = stream.write_all(b"pong").await;
+                let _ = stream.shutdown().await;
+                let mut upload = [0; 16];
+                while matches!(stream.read(&mut upload).await, Ok(read) if read > 0) {}
+                closed.fetch_add(1, Ordering::SeqCst);
+            });
+        }
+    });
+    addr
+}
+
+/// Heap the runtime holds per flow whose server has finished its response
+/// and whose application keeps its side open, `wait` after the flows got
+/// there, under the inbound's `uplink_only` seconds or the default.
+fn measure_half_closed_flows(uplink_only: Option<u64>, wait: Duration, label: &str) -> HalfClosed {
+    let _measuring = MEASURING.lock().unwrap_or_else(PoisonError::into_inner);
+    let flows: usize = std::env::var("TUN_MEMORY_FLOWS")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(64);
+    let (profile, profile_name) = profile_from_env();
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let measured = runtime.block_on(async move {
+        let closed = Arc::new(AtomicUsize::new(0));
+        let server = spawn_finishing_server(Arc::clone(&closed)).await;
+        let policy = uplink_only
+            .map(|seconds| format!(r#""policy":{{"levels":{{"0":{{"uplinkOnly":{seconds}}}}}}},"#))
+            .unwrap_or_default();
+        let config = parse_xray_json(&format!(
+            r#"{{{policy}"inbounds":[{{"protocol":"tun"}}],"outbounds":[{{"protocol":"freedom"}}]}}"#
+        ))
+        .unwrap();
+        let mut core = Core::with_tun_runtime_options(
+            config.config,
+            TunRuntimeOptions {
+                profile,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        core.start().await.unwrap();
+        let mut client = Client::new(flows, 4096);
+        let SocketAddr::V4(target) = server else {
+            unreachable!()
+        };
+
+        // One flow first, as in `measure_idle_flows`, taken as far as the
+        // others will be before the baseline.
+        let tun = core.tun();
+        half_close_flows(&mut client, tun, target, 0..1).await;
+        settle_for(&mut client, tun, wait).await;
+
+        let before = live_bytes();
+        for start in (1..flows).step_by(16) {
+            let batch = start..(start + 16).min(flows);
+            half_close_flows(&mut client, tun, target, batch).await;
+        }
+        settle_for(&mut client, tun, wait).await;
+        let after = live_bytes();
+        let measured = HalfClosed {
+            flows,
+            per_flow: (after - before) / (flows as isize - 1),
+            relays: core.connection_snapshot().connections.len(),
+            closed_outbounds: closed.load(Ordering::SeqCst),
+        };
+
+        core.stop().await.unwrap();
+        measured
+    });
+    println!(
+        "profile {profile_name}: {flows} {label} TUN TCP flows, {:.1} KiB of heap per flow, \
+         {} still relayed, {} outbound connections closed",
+        measured.per_flow as f64 / 1024.0,
+        measured.relays,
+        measured.closed_outbounds,
+    );
+    measured
+}
+
+/// Opens `flows`, exchanges a request and a reply on each and waits for the
+/// server's FIN. The client's side of every flow stays open.
+async fn half_close_flows(
+    client: &mut Client,
+    tun: &TunEndpoint,
+    target: SocketAddrV4,
+    flows: std::ops::Range<usize>,
+) {
+    for index in flows.clone() {
+        let context = client.iface.context();
+        let handle = client.flows[index];
+        client
+            .sockets
+            .get_mut::<tcp::Socket>(handle)
+            .connect(context, (*target.ip(), target.port()), 40000 + index as u16)
+            .unwrap();
+    }
+    let deadline = TokioInstant::now() + Duration::from_secs(10);
+    let mut sent = vec![false; flows.len()];
+    let mut replied = vec![false; flows.len()];
+    let mut finished = vec![false; flows.len()];
+    while finished.iter().any(|done| !done) {
+        client.pump(tun).await;
+        for (slot, index) in flows.clone().enumerate() {
+            let socket = client.socket(index);
+            if !sent[slot] && socket.may_send() {
+                socket.send_slice(b"ping").unwrap();
+                sent[slot] = true;
+            }
+            if socket.can_recv() {
+                let mut reply = [0; 4];
+                let read = socket.recv_slice(&mut reply).unwrap();
+                assert_eq!(&reply[..read], &b"pong"[..read]);
+                replied[slot] = true;
+            }
+            finished[slot] = replied[slot] && socket.state() == tcp::State::CloseWait;
+        }
+        assert!(
+            TokioInstant::now() < deadline,
+            "flows did not get their server's FIN"
+        );
+        sleep(Duration::from_millis(1)).await;
+    }
+}
+
+/// Lets the acknowledgements and the runtime's bookkeeping finish, for at
+/// least `wait`.
+async fn settle_for(client: &mut Client, tun: &TunEndpoint, wait: Duration) {
+    let until = TokioInstant::now() + wait;
+    settle(client, tun).await;
+    while TokioInstant::now() < until {
+        settle(client, tun).await;
     }
 }
 
