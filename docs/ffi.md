@@ -591,7 +591,12 @@ idempotent only while that entry remains registered; callers should refresh the
 snapshot rather than retrying a disappeared ID. The current registry covers
 routed SOCKS TCP/UDP, HTTP TCP, and TUN TCP/UDP sessions. Each SOCKS UDP
 `(client, target)` flow owns a separate ID; closing the TCP `UDP ASSOCIATE`
-control connection still removes all of its child flows.
+control connection still removes all of its child flows. A UDP DNS query
+that the TUN routes to a `dns` outbound is an entry of its own while it is in
+flight, not a flow: every query opens and completes one connection of that
+outbound, with the query's and the answer's bytes, and closing it cancels the
+query. A DNS-over-TCP flow of the TUN and a query the TUN answers without a
+`dns` outbound have no entry.
 
 ## Threading
 

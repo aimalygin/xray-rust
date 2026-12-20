@@ -544,6 +544,46 @@ fn dns_query(id: u16, name: &str) -> Vec<u8> {
     query
 }
 
+/// A query routed to a DNS outbound leaves its route choice for the tuple's
+/// next query. A resolver that takes a new port for each query never comes
+/// back for it, and forgetting it is not worth waking the loop.
+#[tokio::test(start_paused = true)]
+async fn kept_dns_route_choice_sets_no_timer() {
+    let config = xray_config::parse_xray_json(
+        r#"{
+        "inbounds":[{"tag":"tun-in","protocol":"tun"}],
+        "outbounds":[
+            {"protocol":"blackhole","tag":"block"},
+            {"protocol":"dns","tag":"dns-out",
+                "settings":{"rules":[{"action":"return","rCode":3}]}}
+        ],
+        "routing":{"rules":[{"port":53,"outboundTag":"dns-out"}]}
+    }"#,
+    )
+    .expect("TUN config parses")
+    .config;
+    let mut core = crate::Core::new(config).expect("core builds");
+    core.start().await.expect("core starts");
+
+    let query = dns_query(0x5252, "choice.example");
+    let resolver = Ipv4Addr::new(192, 0, 2, 53);
+    let packet = build_ipv4_udp_packet(CLIENT, CLIENT_PORT, resolver, 53, &query).unwrap();
+    core.tun().push_inbound(packet).await.unwrap();
+    let reply = core.tun().poll_outbound().await.unwrap();
+    assert_eq!(reply.get(28..30), Some(&query[..2]), "not the DNS answer");
+    assert_eq!(reply[31] & 0x0f, 3, "not the DNS outbound's answer");
+
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let settled = loop_turns();
+    tokio::time::sleep(Duration::from_secs(600)).await;
+    assert_eq!(
+        loop_turns() - settled,
+        0,
+        "the loop woke for the kept choice"
+    );
+    core.stop().await.unwrap();
+}
+
 /// A DNS-over-TCP connection the pool keeps idle has nothing but its expiry
 /// to close it: with no other input, the loop sleeps until then.
 #[tokio::test(start_paused = true)]

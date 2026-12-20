@@ -151,8 +151,28 @@ pub(super) struct DnsRoutes {
 }
 
 impl DnsRoutes {
-    pub(super) fn prune(&mut self, now: TokioInstant) -> Option<TokioInstant> {
-        self.choices.prune(now)
+    /// Forgets the choices that have expired, on a housekeeping turn that
+    /// runs for another reason. No timer is set for the next expiry: a choice
+    /// is checked against the clock where it is taken, so one left past its
+    /// time costs only its memory, within the limit on kept choices, until
+    /// the loop next wakes. A resolver that takes a new port for each query
+    /// never comes back for its choice, and a timer would wake an idle TUN
+    /// once for every such query.
+    pub(super) fn prune(&mut self, now: TokioInstant) {
+        self.choices.prune(now);
+    }
+
+    /// Keeps `choice` for its tuple's next datagram within `idle`. With no
+    /// timer to forget the expired ones, a full map is pruned first: the
+    /// choice that makes room is then an expired one, or else the one that
+    /// ends first, by where its query has moved its end and not by the end
+    /// it was kept with.
+    fn keep(&mut self, key: UdpFlowKey, choice: Choice, idle: Duration, limit: usize) {
+        let now = TokioInstant::now();
+        if self.choices.entries.len() >= limit {
+            self.choices.prune(now);
+        }
+        self.choices.keep(key, choice, now + idle, limit);
     }
 
     pub(super) fn failed(&mut self, error: &JoinError) {
@@ -225,8 +245,12 @@ pub(super) async fn process(
                 }
             } else if budget.dns_routes.pending.len() >= dns_udp_task_limit(budget.udp_flow_limit())
             {
-                budget.record_udp_budget_drop();
-                Route::Failed
+                // Where a loopback or the default outbound lets every tuple
+                // reach DNS, each new QUIC flow waits here for its sniff. A
+                // burst of them is not refused for the DNS routes' limit: the
+                // tuple gets an ordinary relay, which sniffs and selects in
+                // its own task and ends if that selects a DNS outbound.
+                Route::Ordinary(policy)
             } else {
                 let (tx, rx) = mpsc::channel::<QueuedDatagram>(UDP_BRIDGE_CHANNEL_DEPTH);
                 let queued = budget.udp_queued_bytes_for_new_flow();
@@ -458,12 +482,9 @@ async fn dispatch(
             query = Some((target, lease, activity));
         }
         if cacheable {
-            budget.dns_routes.choices.keep(
-                key,
-                choice,
-                TokioInstant::now() + idle,
-                budget.udp_flow_limit(),
-            );
+            budget
+                .dns_routes
+                .keep(key, choice, idle, budget.udp_flow_limit());
         }
     }
     let reply = match action {
@@ -568,5 +589,129 @@ mod tests {
         choices.keep(tuple(4), Choice::ip(node), last, 2);
         assert!(choices.take(tuple(4), last).is_none());
         assert!(choices.expiry.is_empty());
+    }
+
+    /// A query still in flight moves its choice's end past the one the
+    /// choice was kept with. With no timer to forget expired choices, a full
+    /// map must still give up an expired one before that live one.
+    #[tokio::test(start_paused = true)]
+    async fn full_map_gives_up_an_expired_choice_before_a_live_one() {
+        let config = xray_config::parse_xray_json(r#"{"outbounds":[{"protocol":"dns"}]}"#)
+            .unwrap()
+            .config;
+        let router = OutboundRouter::new(Arc::new(config));
+        let node = router.graph().default_node().unwrap();
+        let tuple = |port| {
+            UdpFlowKey::new(
+                IpEndpoint::new(IpAddress::v4(10, 0, 0, 2), port),
+                IpEndpoint::new(IpAddress::v4(198, 18, 0, 1), 53),
+            )
+        };
+        let idle = Duration::from_secs(60);
+        let mut routes = DnsRoutes::default();
+        let start = TokioInstant::now();
+
+        // Kept first, so the map lists it as the first to end, and its query
+        // then runs two seconds longer.
+        let mut live = Choice::ip(node);
+        let activity = Arc::new(QueryActivity(Mutex::new(Some(start + idle))));
+        live.activity = Some(Arc::clone(&activity));
+        routes.keep(tuple(1), live, idle, 2);
+        tokio::time::advance(Duration::from_secs(1)).await;
+        routes.keep(tuple(2), Choice::ip(node), idle, 2);
+        activity.complete(Some(start + idle + Duration::from_secs(2)));
+
+        // The second has ended and the first has not.
+        tokio::time::advance(idle + Duration::from_millis(500)).await;
+        routes.keep(tuple(3), Choice::ip(node), idle, 2);
+        let now = TokioInstant::now();
+        assert!(routes.choices.take(tuple(2), now).is_none());
+        assert!(routes.choices.take(tuple(1), now).is_some());
+        assert!(routes.choices.take(tuple(3), now).is_some());
+    }
+
+    /// A loopback beside a DNS outbound lets every tuple reach DNS, so each
+    /// new QUIC flow is a pending route while its ClientHello is sniffed. A
+    /// burst past the limit on those must not cost the flows their relays.
+    #[tokio::test(start_paused = true)]
+    async fn burst_past_the_pending_routes_opens_ordinary_relays() {
+        let config = xray_config::parse_xray_json(
+            r#"{
+            "inbounds":[{"tag":"tun-in","protocol":"tun",
+                "sniffing":{"enabled":true,"destOverride":["quic"],"routeOnly":true}}],
+            "outbounds":[
+                {"tag":"block","protocol":"blackhole"},
+                {"tag":"lb","protocol":"loopback","settings":{"inboundTag":"again"}},
+                {"tag":"dns-out","protocol":"dns"}
+            ],
+            "routing":{"rules":[
+                {"inboundTag":["tun-in"],"outboundTag":"lb"},
+                {"inboundTag":["again"],"port":53,"outboundTag":"dns-out"}
+            ]}
+        }"#,
+        )
+        .unwrap()
+        .config;
+        let mut core = crate::Core::with_tun_runtime_options(
+            config,
+            TunRuntimeOptions::with_profile(TunRuntimeProfile::LowMemory),
+        )
+        .unwrap();
+        core.start().await.unwrap();
+        let pending = dns_udp_task_limit(LOW_MEMORY_FLOW_BUDGET_POLICY.udp.max_active_flows);
+        assert_eq!(pending, 32);
+
+        // The first of the two datagrams of one ClientHello: its sniff waits
+        // for the second, which never comes.
+        let initial: Vec<u8> =
+            include_str!("../../../../tests/fixtures/quic/xray-chrome-parrot-client-initials.hex")
+                .lines()
+                .next()
+                .map(|line| {
+                    (0..line.len())
+                        .step_by(2)
+                        .map(|i| u8::from_str_radix(&line[i..i + 2], 16).unwrap())
+                        .collect()
+                })
+                .unwrap();
+        let send = |client_port: u16, port: u16| {
+            let packet = build_ipv4_udp_packet(
+                Ipv4Addr::new(10, 10, 0, 2),
+                client_port,
+                Ipv4Addr::new(192, 0, 2, 10),
+                port,
+                &initial,
+            )
+            .unwrap();
+            let tun = core.tun();
+            async move {
+                tun.push_inbound(packet).await.unwrap();
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        };
+        for tuple in 0..pending as u16 {
+            send(50_000 + tuple, 443).await;
+        }
+        assert_eq!(core.tun().stats().await.active_udp_flows, 0);
+
+        // Past the limit: one tuple the rules send to the DNS outbound, which
+        // a relay cannot serve, and one they send to an ordinary outbound.
+        send(51_000, 53).await;
+        send(51_001, 443).await;
+        let stats = core.tun().stats().await;
+        assert_eq!(
+            stats.udp_budget_drops, 0,
+            "a flow was refused for the limit"
+        );
+        assert_eq!(stats.active_udp_flows, 2);
+
+        // Every sniff gives up. The relay that selected the DNS outbound ends
+        // and all the other tuples have theirs.
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let stats = core.tun().stats().await;
+        assert_eq!(stats.udp_open_errors, 1);
+        assert_eq!(stats.active_udp_flows, pending as u64 + 1);
+        assert_eq!(stats.udp_budget_drops, 0);
+        core.stop().await.unwrap();
     }
 }
