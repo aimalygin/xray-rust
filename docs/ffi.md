@@ -457,6 +457,13 @@ datagrams. Others may fragment their next IPv4 datagrams locally, and the TUN
 stack drops those fragments. Before ABI 1.16, an oversize datagram could end
 the flow or reach the target split in two over length-prefixed VLESS UDP.
 
+When the inner UDP socket's send queue fills in WireGuard or MASQUE, the
+relay drops that datagram and keeps the flow open. TUN counts each drop in
+`udp_remote_write_errors` and excludes its bytes from
+`udp_remote_written_bytes`. TUN and SOCKS both exclude dropped bytes from
+outbound uplink totals. A successful write means the inner socket accepted
+the datagram. Delivery to the peer remains best effort.
+
 The inbound and outbound packet queues do not grow: they keep their packet
 depth and also hold at most `depth × 1500` bytes (at least one MTU), so a jumbo
 MTU does not multiply their worst case. At 1500 or less the packet count binds
