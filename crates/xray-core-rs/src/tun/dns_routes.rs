@@ -2,7 +2,7 @@
 //! keeps a bounded routing decision for each active DNS tuple. Connections,
 //! task permits and packet buffers belong only to work still in progress.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::*;
 
@@ -82,9 +82,13 @@ fn raw_target(key: UdpFlowKey) -> Target {
     )
 }
 
+/// Both halves are trees, so the heap follows the choices kept now. A hash
+/// table never gives its buckets back, and one that takes a choice out and
+/// puts one in at its limit, as every query here does, grows to four buckets
+/// for each choice.
 #[derive(Debug, Default)]
 struct Choices {
-    entries: HashMap<UdpFlowKey, (TokioInstant, Choice)>,
+    entries: BTreeMap<UdpFlowKey, (TokioInstant, Choice)>,
     expiry: BTreeSet<(TokioInstant, UdpFlowKey)>,
 }
 

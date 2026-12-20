@@ -13,7 +13,9 @@
 //! keeps its side open, and measure the flows while the runtime still relays
 //! their uploads and after `uplinkOnly` has ended them. One more
 //! opens UDP flows through the same TUN to a loopback echo server and keeps
-//! them open. The tests measure one at a time.
+//! them open, and another sends DNS queries the TUN routes to a `dns`
+//! outbound and measures the route choices the runtime keeps for them. The
+//! tests measure one at a time.
 //!
 //! The measurement is printed with `--nocapture`:
 //!
@@ -416,6 +418,125 @@ fn open_tun_udp_flow_heap_through_shadowsocks() {
         per_flow <= OPEN_SHADOWSOCKS_UDP_FLOW_HEAP_LIMIT,
         "an open TUN UDP flow through Shadowsocks holds {per_flow} bytes of heap"
     );
+}
+
+/// Upper bound for the heap one kept DNS route choice holds. For the tuple of
+/// each UDP DNS query it routed to a `dns` outbound, the runtime remembers
+/// which outbound that was until the tuple has been idle for the outbound's
+/// `connIdle`, for as many tuples as the profile's UDP flow limit. A choice
+/// measured 460 bytes in a hash table, which grows to four buckets a choice
+/// while every query takes one out and puts one in, and 270 bytes in a tree.
+const KEPT_DNS_ROUTE_CHOICE_HEAP_LIMIT: isize = 352;
+
+/// Upper bound for what the choices leave once all have expired and a later
+/// packet has had the loop forget them. It measured 2.6 KiB, as before the
+/// first of them; the hash table kept its buckets for the life of the tunnel,
+/// up to 47 KiB on `LowMemory` and 180 KiB on `Mobile`.
+const EXPIRED_DNS_ROUTE_CHOICES_HEAP_LIMIT: isize = 8 * 1024;
+
+#[test]
+fn kept_tun_dns_route_choices_heap() {
+    let (per_choice, expired) = measure_kept_dns_route_choices();
+    assert!(
+        per_choice <= KEPT_DNS_ROUTE_CHOICE_HEAP_LIMIT,
+        "a kept DNS route choice holds {per_choice} bytes of heap"
+    );
+    assert!(
+        expired <= EXPIRED_DNS_ROUTE_CHOICES_HEAP_LIMIT,
+        "expired DNS route choices left {expired} bytes of heap"
+    );
+}
+
+/// Heap the runtime gains per kept DNS route choice, with as many kept as the
+/// profile admits, and the heap left of them after `connIdle` and one more
+/// query. Four queries for each place in the table come from ports of their
+/// own, so the table has filled and given up its earliest choices.
+fn measure_kept_dns_route_choices() -> (isize, isize) {
+    const CONN_IDLE: Duration = Duration::from_secs(2);
+    let _measuring = MEASURING.lock().unwrap_or_else(PoisonError::into_inner);
+    let (profile, profile_name) = profile_from_env();
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let (kept, per_choice, expired) = runtime.block_on(async move {
+        let config = parse_xray_json(&format!(
+            r#"{{
+                "policy":{{"levels":{{"0":{{"connIdle":{}}}}}}},
+                "inbounds":[{{"protocol":"tun"}}],
+                "outbounds":[
+                    {{"protocol":"freedom"}},
+                    {{"protocol":"dns","tag":"dns-out",
+                        "settings":{{"rules":[{{"action":"return","rCode":3}}]}}}}
+                ],
+                "routing":{{"rules":[{{"port":53,"outboundTag":"dns-out"}}]}}
+            }}"#,
+            CONN_IDLE.as_secs()
+        ))
+        .unwrap();
+        let mut core = Core::with_tun_runtime_options(
+            config.config,
+            TunRuntimeOptions {
+                profile,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        core.start().await.unwrap();
+        let tun = core.tun();
+        let resolver = SocketAddrV4::new(Ipv4Addr::new(192, 0, 2, 53), 53);
+
+        // One query first, so lazily created runtime state is in place
+        // before the baseline.
+        dns_round_trip(tun, 19999, resolver, 0).await;
+        settle_udp(tun).await;
+
+        let before = live_bytes();
+        let kept = usize::try_from(tun.stats().await.udp_flow_limit).unwrap();
+        for query in 0..4 * kept {
+            dns_round_trip(tun, 20000 + query as u16, resolver, query as u16).await;
+        }
+        settle_udp(tun).await;
+        let held = live_bytes() - before;
+
+        // Nothing wakes the loop for the choices' end: the next packet does.
+        sleep(CONN_IDLE + Duration::from_secs(1)).await;
+        dns_round_trip(tun, 19999, resolver, 1).await;
+        settle_udp(tun).await;
+        let expired = live_bytes() - before;
+
+        core.stop().await.unwrap();
+        (kept, held / kept as isize, expired)
+    });
+    println!(
+        "profile {profile_name}: {kept} kept DNS route choices, {per_choice} bytes of heap per choice; \
+         {:.1} KiB ({expired} bytes) left once they expired",
+        expired as f64 / 1024.0
+    );
+    (per_choice, expired)
+}
+
+/// Sends an A query for `tun.test` from the app's `port` to `resolver` and
+/// waits for its answer.
+async fn dns_round_trip(tun: &TunEndpoint, port: u16, resolver: SocketAddrV4, id: u16) {
+    let mut query = id.to_be_bytes().to_vec();
+    query.extend_from_slice(&[0x01, 0x00, 0, 1, 0, 0, 0, 0, 0, 0]);
+    query.extend_from_slice(b"\x03tun\x04test\x00\x00\x01\x00\x01");
+    tun.push_inbound(udp_packet(port, resolver, &query))
+        .await
+        .unwrap();
+    loop {
+        let packet = tokio::time::timeout(Duration::from_secs(10), tun.poll_outbound())
+            .await
+            .expect("the DNS query was not answered")
+            .unwrap();
+        let ip = Ipv4Packet::new_checked(&packet[..]).unwrap();
+        if ip.next_header() == IpProtocol::Udp {
+            assert_eq!(ip.payload().get(8..10), Some(&id.to_be_bytes()[..]));
+            return;
+        }
+    }
 }
 
 /// Upper bound for the heap one app port holds while it talks to 64
