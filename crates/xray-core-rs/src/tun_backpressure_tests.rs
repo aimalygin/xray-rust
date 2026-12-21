@@ -153,6 +153,155 @@ fn add_flow(
     handle
 }
 
+#[tokio::test]
+async fn remote_read_error_ends_the_flow_without_a_half_close() {
+    let (stack_tx, mut events) = mpsc::channel(1);
+    let (_client, mut upload) = mpsc::channel(1);
+    let (_stop, mut shutdown) = watch::channel(false);
+    let (_host, mut close) = watch::channel(false);
+    let runtime = TcpBridgeRuntime {
+        tun: Arc::new(TunEndpoint::new(xray_tun::TunConfig {
+            mtu: 1500,
+            queue_depth: 1,
+        })),
+        stack_tx,
+        download_serial: Arc::default(),
+        upload_policy: LOW_MEMORY_TCP_UPLOAD_BRIDGE_POLICY.batch,
+        first_download_read: TCP_DOWNLOAD_MIN_GRANT,
+        downlink_only_secs: 30,
+        uplink_only_secs: 30,
+    };
+    let mut reader = FramedReader(VecDeque::from([ReadStep::End(RemoteReadEnd::Failed)]));
+    let target = Target::new(
+        RoutingTargetAddr::Domain("test.example".to_owned()),
+        443,
+        RoutingNetwork::Tcp,
+    );
+    let handle = add_flow(&mut SocketSet::new(Vec::new()), &mut HashMap::new());
+    let termination = tokio::time::timeout(
+        Duration::from_secs(1),
+        bridge_tcp_flow_loop(
+            handle,
+            1,
+            &target,
+            &runtime,
+            &mut upload,
+            &mut shutdown,
+            &mut reader,
+            &mut tokio::io::sink(),
+            None,
+            &mut TcpFirstByteTimingDisabled,
+            Duration::from_secs(300),
+            None,
+            true,
+            &mut close,
+            &ConnectionTraffic::default(),
+        ),
+    )
+    .await
+    .expect("failed read must end the flow with the upload still open");
+    assert_eq!(termination, TcpBridgeTermination::Graceful);
+    assert!(matches!(
+        events.try_recv(),
+        Err(mpsc::error::TryRecvError::Empty)
+    ));
+    let stats = runtime.tun.stats().await;
+    assert_eq!(stats.tcp_remote_read_errors, 1);
+    assert_eq!(stats.tcp_remote_closed_events, 0);
+}
+
+#[tokio::test]
+async fn remote_half_close_releases_next_read_grant_and_keeps_queued_download() {
+    let mut sockets = SocketSet::new(Vec::new());
+    let mut flows = HashMap::new();
+    let handle = add_flow(&mut sockets, &mut flows);
+    flows.get_mut(&handle).unwrap().remote_read_limit = TCP_DOWNLOAD_MIN_GRANT as u32;
+    let mut budget = FlowBudgetState::new(MOBILE_FLOW_BUDGET_POLICY);
+    let mut udp = HashMap::new();
+    let mut device = PacketDevice::new(1500);
+    let (stack_tx, mut events) = mpsc::channel(1);
+    let (client, mut upload) = mpsc::channel(1);
+    let (_stop, mut shutdown) = watch::channel(false);
+    let (_host, mut close) = watch::channel(false);
+    let runtime = TcpBridgeRuntime {
+        tun: Arc::new(TunEndpoint::new(xray_tun::TunConfig {
+            mtu: 1500,
+            queue_depth: 1,
+        })),
+        stack_tx,
+        download_serial: Arc::default(),
+        upload_policy: MOBILE_TCP_UPLOAD_BRIDGE_POLICY.batch,
+        first_download_read: TCP_DOWNLOAD_MIN_GRANT,
+        downlink_only_secs: 30,
+        uplink_only_secs: 30,
+    };
+    let mut reader = FramedReader(VecDeque::from([
+        ReadStep::Data(Bytes::from(vec![0xa5; TCP_DOWNLOAD_MIN_GRANT])),
+        ReadStep::End(RemoteReadEnd::Closed),
+    ]));
+    let target = Target::new(
+        RoutingTargetAddr::Domain("test.example".to_owned()),
+        443,
+        RoutingNetwork::Tcp,
+    );
+    let mut writer = tokio::io::sink();
+    let mut timing = TcpFirstByteTimingDisabled;
+    let traffic = ConnectionTraffic::default();
+    let mut bridge = Box::pin(bridge_tcp_flow_loop(
+        handle,
+        1,
+        &target,
+        &runtime,
+        &mut upload,
+        &mut shutdown,
+        &mut reader,
+        &mut writer,
+        None,
+        &mut timing,
+        Duration::from_secs(300),
+        None,
+        true,
+        &mut close,
+        &traffic,
+    ));
+    let mut cx = Context::from_waker(Waker::noop());
+
+    assert!(bridge.as_mut().poll(&mut cx).is_pending());
+    try_apply_stack_event(
+        events.try_recv().unwrap(),
+        &mut flows,
+        &mut budget,
+        &mut udp,
+        &mut device,
+    )
+    .unwrap();
+    assert!(flows[&handle].remote_granted_bytes > 0);
+    assert_eq!(
+        budget.tcp_remote.granted_total_bytes,
+        flows[&handle].remote_granted_bytes as usize
+    );
+
+    assert!(bridge.as_mut().poll(&mut cx).is_pending());
+    let fin = events.try_recv().unwrap();
+    assert!(matches!(fin, StackEvent::RemoteHalfClosed { .. }));
+    try_apply_stack_event(fin, &mut flows, &mut budget, &mut udp, &mut device).unwrap();
+    assert!(budget.tcp_half_closed.contains_key(&handle));
+    assert_eq!(flows[&handle].remote_granted_bytes, 0);
+    assert_eq!(budget.tcp_remote.granted_total_bytes, 0);
+    assert_eq!(
+        budget.tcp_remote.download_held_bytes(),
+        TCP_DOWNLOAD_MIN_GRANT
+    );
+    assert_eq!(budget.tcp_remote.download_flow_count, 1);
+    assert!(bridge.as_mut().poll(&mut cx).is_pending());
+
+    drop(client);
+    assert_eq!(
+        bridge.as_mut().poll(&mut cx),
+        Poll::Ready(TcpBridgeTermination::Graceful)
+    );
+}
+
 fn data_event(handle: SocketHandle, data: &'static [u8]) -> StackEvent {
     StackEvent::RemoteData {
         handle,

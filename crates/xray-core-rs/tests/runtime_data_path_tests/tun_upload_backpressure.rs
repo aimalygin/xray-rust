@@ -224,6 +224,128 @@ async fn client_fin_bounds_an_idle_download_without_remote_eof() {
     .unwrap();
 }
 
+#[tokio::test]
+async fn remote_clean_fin_delivers_download_and_keeps_the_upload() {
+    timeout(Duration::from_secs(5), async {
+        let (mut core, mut client, mut peer) = blocked_upload().await;
+        // The server finishes its response while 8 KiB minus the first 32
+        // bytes is still uploading through the stalled duplex.
+        let server = tokio::spawn(async move {
+            peer.write_all(b"response after server FIN").await.unwrap();
+            peer.shutdown().await.unwrap();
+            let mut tail = Vec::new();
+            peer.read_to_end(&mut tail).await.unwrap();
+            tail
+        });
+        let mut received = Vec::new();
+        pump_tun_until_with_timeout(&mut client, core.tun(), Duration::from_secs(2), |client| {
+            received.extend(client.recv_available());
+            received.len() == b"response after server FIN".len()
+                && !client.may_recv()
+                && client.may_send()
+        })
+        .await;
+        assert_eq!(received, b"response after server FIN");
+        assert!(
+            client.may_send(),
+            "server FIN must leave the client able to upload"
+        );
+        let socket = client.sockets.get_mut::<smol_tcp::Socket>(client.tcp);
+        assert_eq!(socket.send_slice(b"after FIN").unwrap(), 9);
+        socket.close();
+        let tail = timeout(Duration::from_secs(3), async {
+            loop {
+                pump_tun_once(&mut client, core.tun()).await;
+                if server.is_finished() {
+                    break;
+                }
+            }
+            server.await.unwrap()
+        })
+        .await
+        .expect("upload must drain after the server FIN");
+        assert_eq!(tail.len(), 8192 - 32 + 9);
+        assert!(tail[..8192 - 32].iter().all(|&byte| byte == 0x51));
+        assert_eq!(&tail[8192 - 32..], b"after FIN");
+        timeout(Duration::from_secs(1), async {
+            while !core.connection_snapshot().connections.is_empty() {
+                pump_tun_once(&mut client, core.tun()).await;
+            }
+        })
+        .await
+        .expect("client FIN after the server FIN must remove the connection");
+        let stats = core.tun().stats().await;
+        assert!(stats.tcp_remote_closed_events >= 1);
+        assert_eq!(stats.tcp_remote_read_errors, 0);
+        assert_eq!(stats.tcp_pending_upload_bytes, 0);
+        core.stop().await.unwrap();
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn remote_clean_fin_ends_an_idle_upload_at_uplink_only() {
+    timeout(Duration::from_secs(5), async {
+        let (mut core, mut client, mut peer) = blocked_upload().await;
+        let server = tokio::spawn(async move {
+            peer.write_all(b"response after server FIN").await.unwrap();
+            peer.shutdown().await.unwrap();
+            // Leave the upload direction unread so the bridge stays blocked
+            // after the server FIN, the way an idle half-closed request does.
+            std::future::pending::<()>().await;
+            drop(peer);
+        });
+        let mut received = Vec::new();
+        pump_tun_until_with_timeout(&mut client, core.tun(), Duration::from_secs(2), |client| {
+            received.extend(client.recv_available());
+            received.len() == b"response after server FIN".len()
+                && !client.may_recv()
+                && client.may_send()
+        })
+        .await;
+        assert_eq!(received, b"response after server FIN");
+        timeout(Duration::from_secs(3), async {
+            while !core.connection_snapshot().connections.is_empty() {
+                pump_tun_once(&mut client, core.tun()).await;
+            }
+        })
+        .await
+        .expect("half-close must use uplinkOnly, not 300-second connIdle");
+        let stats = core.tun().stats().await;
+        assert!(stats.tcp_remote_closed_events >= 1);
+        assert_eq!(stats.tcp_remote_read_errors, 0);
+        server.abort();
+        core.stop().await.unwrap();
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn remote_clean_fin_leaves_a_blocked_upload_cancellable_by_host() {
+    timeout(Duration::from_secs(4), async {
+        let (mut core, mut client, mut peer) = blocked_upload().await;
+        peer.shutdown().await.unwrap();
+        pump_tun_until(&mut client, core.tun(), |client| !client.may_recv()).await;
+        let connections = core.connection_snapshot().connections;
+        assert_eq!(connections.len(), 1);
+        core.close_connection(connections[0].id).unwrap();
+        timeout(Duration::from_millis(500), async {
+            while !core.connection_snapshot().connections.is_empty()
+                || core.tun().stats().await.tcp_pending_upload_bytes != 0
+            {
+                pump_tun_once(&mut client, core.tun()).await;
+            }
+        })
+        .await
+        .expect("host close must interrupt the blocked writer before uplinkOnly");
+        core.stop().await.unwrap();
+    })
+    .await
+    .unwrap();
+}
+
 const RAW_CLIENT: Ipv4Addr = Ipv4Addr::new(10, 10, 0, 3);
 const RAW_SERVER: Ipv4Addr = Ipv4Addr::new(198, 51, 100, 7);
 const RAW_CLIENT_PORT: u16 = 49_300;

@@ -5294,8 +5294,10 @@ timeouts and relay buffer size use the applicable inbound/VLESS user level.
 SOCKS and HTTP relays follow Xray-core's half-close timer: `connIdle` while
 both directions are open, `downlinkOnly` once the client finished sending, and
 `uplinkOnly` once the server finished sending. Each phase uses the shorter of
-the inbound and outbound level values. TUN TCP applies `downlinkOnly` after
-the app finished sending and closes the flow when the server finished sending.
+the inbound and outbound level values. TUN TCP applies the inbound
+`downlinkOnly` after the app finishes sending and `uplinkOnly` after a clean
+server EOF, each capped by the connection idle timeout. A server read error
+ends both directions immediately.
 Missing values default to Xray-core's `connIdle` 300 s and `uplinkOnly` and
 `downlinkOnly` 1 s.
 

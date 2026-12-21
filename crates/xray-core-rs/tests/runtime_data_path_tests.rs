@@ -8163,6 +8163,44 @@ async fn send_tun_dns_udp_query(
     ipv4_udp_payload(&reply).unwrap().to_vec()
 }
 
+#[tokio::test]
+async fn tun_dns_policy_replacement_only_changes_new_udp_flows() {
+    let config = r#"{
+        "inbounds":[{"protocol":"tun","tag":"tun-in"}],
+        "outbounds":[
+            {"protocol":"blackhole","tag":"block"},
+            {"protocol":"dns","tag":"dns-out","settings":{"rules":[{"action":"return","rCode":3}]}}
+        ],
+        "routing":{"rules":[{"port":53,"outboundTag":"dns-out"}]}
+    }"#;
+    let mut core = Core::new(parse_xray_json(config).unwrap().config).unwrap();
+    core.start().await.unwrap();
+
+    let client = Ipv4Addr::new(10, 10, 0, 2);
+    let anchor = Ipv4Addr::new(198, 18, 0, 1);
+    // Removing the DNS rule also clears the router's DNS prefilter. The
+    // existing socket must still reach dns-out (NXDOMAIN). A new socket
+    // reaches the unconfigured local DNS anchor (SERVFAIL).
+    for (id, port, rcode) in [(1, 49_371, 3), (2, 49_371, 3), (3, 49_372, 2)] {
+        if id == 2 {
+            core.replace_routing_policy(Default::default()).unwrap();
+        }
+        let query = build_dns_a_query(id, "policy.example");
+        core.tun()
+            .push_inbound(Bytes::from(ipv4_udp_packet(
+                client, port, anchor, 53, &query,
+            )))
+            .await
+            .unwrap();
+        let reply = poll_tun_outbound_until(core.tun(), |p| ipv4_udp_payload(p).is_some()).await;
+        let payload = ipv4_udp_payload(&reply).unwrap();
+        assert_ipv4_udp_packet(&reply, anchor, 53, client, port, payload);
+        assert_eq!(payload[..2], id.to_be_bytes());
+        assert_eq!(payload[3] & 15, rcode, "query {id}");
+    }
+    core.stop().await.unwrap();
+}
+
 async fn run_tun_dns_proxy_udp_to_routed_tcp_scenario() {
     let upstream = SocketAddr::from((Ipv4Addr::new(192, 0, 2, 53), 5_353));
     let client_addr = Ipv4Addr::new(10, 10, 0, 2);

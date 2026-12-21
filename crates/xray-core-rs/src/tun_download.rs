@@ -57,8 +57,8 @@ pub(super) struct DownloadDelivery {
 
 impl DownloadDelivery {
     /// Lets the producer read again, at most `grant` bytes.
-    pub(super) fn complete(self, grant: usize) {
-        let _ = self.accepted.send(grant);
+    pub(super) fn complete(self, grant: usize) -> bool {
+        self.accepted.send(grant).is_ok()
     }
 
     #[cfg(test)]
@@ -131,5 +131,11 @@ pub(super) async fn send_remote_data_granted(
     Ok(grant)
 }
 
-pub(super) type PendingDownload<'a> =
-    std::pin::Pin<Box<dyn std::future::Future<Output = Option<Result<usize, ()>>> + Send + 'a>>;
+pub(super) enum DownloadCompletion {
+    ReadGrant(usize),
+    FinSent,
+}
+
+pub(super) type PendingDownload<'a> = std::pin::Pin<
+    Box<dyn std::future::Future<Output = Option<Result<DownloadCompletion, ()>>> + Send + 'a>,
+>;
