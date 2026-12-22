@@ -791,9 +791,13 @@ async fn run_burst_round(
     };
     // A round ending drops in-flight tasks; keep their failure reports alive
     // for the next round instead of losing the requested re-probe.
-    for subject in 0..runtime.nodes.len() {
-        if reprobe_running[subject] {
-            runtime.reprobe_pending[subject] = true;
+    for (pending, running) in runtime
+        .reprobe_pending
+        .iter_mut()
+        .zip(reprobe_running.iter().copied())
+    {
+        if running {
+            *pending = true;
         }
     }
     end

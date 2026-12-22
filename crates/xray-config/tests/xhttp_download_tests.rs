@@ -56,6 +56,11 @@ fn pinned_download_configuration_contract_and_fail_closed_boundaries() {
             expected["host"].as_str().unwrap(),
             "{name}"
         );
+        assert_eq!(
+            down.proxy_settings.as_ref().map(|proxy| proxy.tag.as_str()),
+            expected.get("dialerProxy").and_then(Value::as_str),
+            "{name}: download dialerProxy"
+        );
         assert!(settings.download.is_none(), "{name}");
     }
 }

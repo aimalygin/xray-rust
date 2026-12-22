@@ -4416,6 +4416,19 @@
       "accepted": true
     },
     {
+      "name": "download-sockopt-penetrate-ignores-dialerProxy-contract",
+      "base": "xhttp-download",
+      "set": {
+        "/outbounds/0/streamSettings/sockopt": {"penetrate": true},
+        "/outbounds/0/streamSettings/xhttpSettings/downloadSettings/sockopt": {
+          "dialerProxy": "missing",
+          "domainStrategy": "UseIPv6",
+          "addressPortStrategy": "TxtPortOnly"
+        }
+      },
+      "accepted": true
+    },
+    {
       "name": "download-sockopt-dialerProxy",
       "base": "xhttp-download",
       "set": {
@@ -4423,8 +4436,42 @@
           "dialerProxy": "proxy"
         }
       },
+      "accepted": true
+    },
+    {
+      "name": "download-sockopt-dialerProxy-number",
+      "base": "xhttp-download",
+      "set": {
+        "/outbounds/0/streamSettings/xhttpSettings/downloadSettings/sockopt": {
+          "dialerProxy": 7
+        }
+      },
       "accepted": false,
       "errorPath": "$.outbounds[0].streamSettings.xhttpSettings.downloadSettings.sockopt.dialerProxy"
+    },
+    {
+      "name": "download-sockopt-dialerProxy-domainStrategy",
+      "base": "xhttp-download",
+      "set": {
+        "/outbounds/0/streamSettings/xhttpSettings/downloadSettings/sockopt": {
+          "dialerProxy": "proxy",
+          "domainStrategy": "UseIPv6"
+        }
+      },
+      "accepted": false,
+      "errorPath": "$.outbounds[0].streamSettings.xhttpSettings.downloadSettings.sockopt.domainStrategy"
+    },
+    {
+      "name": "download-sockopt-dialerProxy-addressPortStrategy",
+      "base": "xhttp-download",
+      "set": {
+        "/outbounds/0/streamSettings/xhttpSettings/downloadSettings/sockopt": {
+          "dialerProxy": "proxy",
+          "addressPortStrategy": "TxtPortOnly"
+        }
+      },
+      "accepted": false,
+      "errorPath": "$.outbounds[0].streamSettings.xhttpSettings.downloadSettings.sockopt.addressPortStrategy"
     },
     {
       "name": "download-sockopt-domainStrategy",
