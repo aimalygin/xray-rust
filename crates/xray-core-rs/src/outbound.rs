@@ -1548,6 +1548,7 @@ impl TcpOutbound {
 struct OutboundProxyTcpConnector {
     outbound: TcpOutbound,
     server_candidates: Box<[SocketAddr]>,
+    download_candidates: Box<[SocketAddr]>,
     transport_dialer: TransportDialer,
     /// The client of the connection the chain carries.
     source: Option<InboundSource>,
@@ -1680,7 +1681,7 @@ impl ResolvedTcpConnector for OutboundProxyTcpConnector {
                 outbound,
                 original_target,
                 &self.server_candidates,
-                &[],
+                &self.download_candidates,
                 &self.transport_dialer,
             )
             .await
@@ -1774,17 +1775,47 @@ fn prepare_outbound_proxy_dialer<'a>(
                 unreachable!("a compiled chain wrapper has one plain primary outbound")
             }
         };
+        let download_candidates = match outbound.primary() {
+            TcpOutbound::Vless(vless) => resolved_download_for_chain(
+                vless,
+                dns_resolver,
+                &transport_dialer,
+                requires_local_resolution,
+            )
+            .await?
+            .into_boxed_slice(),
+            _ => Box::default(),
+        };
         let connector_dialer = transport_dialer.clone();
         Ok(
             transport_dialer.with_resolved_tcp_connector(Arc::new(OutboundProxyTcpConnector {
                 outbound: outbound.clone(),
                 server_candidates,
+                download_candidates,
                 transport_dialer: connector_dialer,
                 source,
                 resolves_server_names: !proxy_chain_requires_local_resolution(proxy),
             })),
         )
     })
+}
+
+/// The XHTTP download leg's local candidates when it dials directly, or when
+/// the enclosing hop has no chain of its own to resolve them through.
+async fn resolved_download_for_chain(
+    vless: &VlessTcpOutbound,
+    resolver: &dyn DnsResolver,
+    dialer: &TransportDialer,
+    requires_local_resolution: bool,
+) -> Result<Vec<SocketAddr>, CoreError> {
+    let Some(download) = vless.carrier().download.as_ref() else {
+        return Ok(Vec::new());
+    };
+    if requires_local_resolution || download.dials_directly() {
+        vless.carrier().resolve_download(resolver, dialer).await
+    } else {
+        Ok(Vec::new())
+    }
 }
 
 fn proxy_chain_requires_local_resolution(proxy: &TcpOutbound) -> bool {
@@ -2361,16 +2392,23 @@ fn build_outbound_proxy_edges(
             continue;
         }
         let reason = match (&outbound.settings, &outbound.stream) {
+            (OutboundSettings::Dns(_), _) => Some("DNS outbounds are not TCP carriers"),
             (
                 _,
                 StreamSettings {
                     transport: StreamTransport::Xhttp(xhttp),
+                    socket_options,
                     ..
                 },
-            ) if xhttp.download.is_some() => {
-                Some("XHTTP downloadSettings with outbound chaining is unsupported")
+            ) if socket_options
+                .as_ref()
+                .is_some_and(|options| options.penetrate)
+                && xhttp.download.as_ref().is_some_and(|download| {
+                    matches!(&download.stream.security, StreamSecurity::Tls(tls) if matches!(tls.alpn.as_slice(), [only] if only == "h3"))
+                }) =>
+            {
+                Some("XHTTP downloadSettings HTTP/3 uses QUIC rather than a TCP carrier")
             }
-            (OutboundSettings::Dns(_), _) => Some("DNS outbounds are not TCP carriers"),
             (OutboundSettings::Blackhole(_), _) => Some("blackhole outbounds are not TCP carriers"),
             (OutboundSettings::Loopback(_), _) => Some("loopback outbounds are not TCP carriers"),
             (OutboundSettings::Hysteria(_), _) => Some("Hysteria chaining is unsupported"),
@@ -3140,11 +3178,57 @@ impl OutboundSelectionOverlay {
     /// Tells the observatory that a flow could not open through leaf `node`.
     /// Unless the observatory watches `node`, which it does only for an
     /// outbound with a server of its own, this is one atomic load, and it
-    /// never changes health by itself: the observatory probes `node` again.
+    /// never changes health by itself under the classic observatory: that
+    /// observatory probes `node` again. Under a burst observatory it also
+    /// records the failed open as a failure sample of the burst window.
     pub(crate) fn report_dial_failure(&self, node: OutboundNodeId) {
         if let Some(index) = self.leaf_index(node) {
+            if self.failure_reports.is_watched(index) {
+                self.record_burst_traffic_failure(index);
+            }
             self.failure_reports.report(index);
         }
+    }
+
+    /// Records a real traffic failure as a failed sample of a burst
+    /// observatory's window, if one is running. The report carries no typed
+    /// probe error, so the snapshot names the generic transport category and
+    /// keeps the window's average delay from its successful samples.
+    fn record_burst_traffic_failure(&self, index: usize) {
+        let Some(burst) = self.burst_health.get().copied() else {
+            return;
+        };
+        let Some(health) = self.health.get(index) else {
+            return;
+        };
+        let _update = self
+            .update_lock
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let now = Instant::now();
+        let mut history = health
+            .history
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        history.record(
+            OutboundHealthSample {
+                delay_ms: None,
+                at: now,
+            },
+            burst.sampling,
+            self.health_epoch.load(Ordering::Acquire),
+        );
+        let metrics = history.metrics(Some(burst), now);
+        drop(history);
+        health.store_window_health(metrics);
+        health
+            .last_try_unix_ms
+            .store(crate::health::unix_ms_now(), Ordering::Release);
+        health.consecutive_failures.fetch_add(1, Ordering::AcqRel);
+        health
+            .last_failure
+            .store(OutboundHealthFailure::Transport.encode(), Ordering::Release);
+        self.revision.fetch_add(1, Ordering::AcqRel);
     }
 
     fn is_eligible(&self, node: OutboundNodeId) -> bool {
@@ -5624,11 +5708,14 @@ async fn open_plain_tcp_stream_with_resolvers_and_dialer(
             .await
         }
         TcpOutbound::Vless(outbound) => {
+            let download =
+                resolved_download_for_chain(outbound, bootstrap_resolver, transport_dialer, false)
+                    .await?;
             open_vless_tcp_stream_with_resolved_server_and_dialer(
                 outbound,
                 target,
                 &[],
-                &[],
+                &download,
                 transport_dialer,
             )
             .await
@@ -6070,20 +6157,18 @@ async fn open_reverse_carrier(
         _ => DomainStrategy::AsIs,
     };
     let bootstrap = DomainStrategyResolver::new(bootstrap_resolver, strategy);
-    let (server, download) = if proxy_chain_requires_local_resolution(proxy) {
-        (
-            // The chained dialer applies the freedom's strategy itself.
-            vless
-                .carrier()
-                .resolve_server(bootstrap_resolver, &proxy_dialer)
-                .await?,
-            vless
-                .carrier()
-                .resolve_download(&bootstrap, &proxy_dialer)
-                .await?,
-        )
+    let requires_local_resolution = proxy_chain_requires_local_resolution(proxy);
+    let download =
+        resolved_download_for_chain(vless, &bootstrap, &proxy_dialer, requires_local_resolution)
+            .await?;
+    let server = if requires_local_resolution {
+        // The chained dialer applies the freedom's strategy itself.
+        vless
+            .carrier()
+            .resolve_server(bootstrap_resolver, &proxy_dialer)
+            .await?
     } else {
-        (Vec::new(), Vec::new())
+        Vec::new()
     };
     vless.open_carrier(&server, &download, &proxy_dialer).await
 }
@@ -14442,10 +14527,6 @@ mod chain_udp_tests {
         let mut h3 = vless("entry", "127.0.0.1");
         h3["streamSettings"] = json!({"network": "xhttp", "security": "tls",
             "tlsSettings": {"serverName": "server.example", "alpn": ["h3"]}});
-        let mut download = vless("entry", "127.0.0.1");
-        download["streamSettings"] = json!({"network": "xhttp", "xhttpSettings": {
-            "mode": "packet-up", "downloadSettings": {"address": "127.0.0.1", "port": 443,
-                "network": "xhttp"}}});
         let entry = through(vless("entry", "127.0.0.1"), "target");
         let dns = json!({"tag": "target", "protocol": "dns"});
         let wg_target = wireguard("target");
@@ -14461,10 +14542,6 @@ mod chain_udp_tests {
             (
                 vec![through(h3, "hop"), hop.clone()],
                 "XHTTP HTTP/3 uses QUIC rather than a TCP carrier",
-            ),
-            (
-                vec![through(download, "hop"), hop.clone()],
-                "XHTTP downloadSettings with outbound chaining is unsupported",
             ),
             (
                 vec![entry.clone(), dns],

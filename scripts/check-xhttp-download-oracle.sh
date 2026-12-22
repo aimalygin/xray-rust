@@ -54,3 +54,10 @@ XRAY_VLESS_FULL_BINARY="$TEST_ROOT/xray" XRAY_CORE_CHECKOUT="$CHECKOUT" \
 XRAY_VLESS_FULL_BINARY="$TEST_ROOT/xray" XRAY_CORE_CHECKOUT="$CHECKOUT" \
   cargo test --locked -p xray-core-rs --test local_xray_interop_tests \
     xhttp_packet_up_uplink_in_headers_and_cookies_interop -- --ignored --nocapture
+
+# Real Xray split-download chaining through a local SOCKS hop: penetrated upload
+# and download, direct download beside a chained upload, and blocked-chain
+# checks requiring prompt failure without a direct fallback.
+XRAY_VLESS_FULL_BINARY="$TEST_ROOT/xray" XRAY_CORE_CHECKOUT="$CHECKOUT" \
+  cargo test --locked -p xray-core-rs --test local_xray_interop_tests \
+    split_download_chain_runs_through_hop_without_direct_bypass -- --ignored --nocapture

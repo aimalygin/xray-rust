@@ -836,7 +836,8 @@ UDP uses per-association XUDP except destinations on ports 53/443. Outer TLS
 verification cannot be disabled. Live tests cover REALITY over raw/gRPC/XHTTP,
 XHTTP H1/H2/H3 with independent downloads, and transport-layer chains among
 the three protocols, with REALITY on either end of a chain. Chained split
-downloads and QUIC chaining retain the existing explicit graph restrictions.
+downloads follow the outbound's `penetrate` rule; QUIC and XHTTP HTTP/3
+chaining retain the existing explicit graph restrictions.
 
 Both pinned SS2022 reference servers retain a UDP session's first return
 address. A network change that changes the client's external UDP port requires
@@ -2323,7 +2324,13 @@ TLS/REALITY identity, HTTP version, XHTTP settings, QUIC policy and XMUX pool.
 The download request uses the upload's session ID. Upload modes are `packet-up`
 and `stream-up`; REALITY `auto` becomes `stream-up` when downloadSettings exists.
 `stream-one`, effective nested downloads, protected-upload/plaintext-download
-combinations, and transport-layer chaining with downloads are refused. Without
+combinations remain refused. Transport-layer chaining with downloads follows
+the outbound's chain for the upload leg and `penetrate` for the download leg:
+with `sockopt.penetrate: true` both legs use the chain, otherwise the download
+leg dials directly. A split-download outbound is accepted as the chain entry
+or as a proxy target once its chain edges are cycle-free. A penetrated
+download leg whose download stream selects exact H3 ALPN is refused before
+dialing because QUIC cannot ride the TCP chain. Without
 VLESS encryption the independent plaintext destination must satisfy the same
 private/test address exemption as the upload. Unknown fields and `allowInsecure`
 remain errors. The endpoints must converge on the same server session namespace.
@@ -4400,8 +4407,13 @@ healthy, for `random` and `roundRobin` only when the selectors match no
 outbound. The core API can install or clear a validated
 per-group override atomically. An explicit override is authoritative even when
 that member is currently unhealthy. It affects only new flows, while already
-opened flows and lazy handler/transport pools remain intact. Non-empty strategy
-`settings` remain unsupported outside `leastLoad`.
+opened flows and lazy handler/transport pools remain intact. For `random`,
+`roundRobin` and `leastPing`, strategy `settings` accepts an object (including
+unknown fields) or `null` and is ignored, as Xray-core decodes it into an
+empty strategy config; any other JSON type is refused with its path. Only
+`leastLoad` interprets `settings`. `tests/fixtures/balancer/config-verdicts.json`
+records Xray-core's verdicts for these forms and is rechecked by
+`scripts/check-config-verdicts.py` from `scripts/check-xray-verdicts.sh`.
 
 ABI 1.4 can reparse and atomically publish a scoped top-level `routing` object
 for new flows. Ordered rules, `domainStrategy`, and their compiled
@@ -4539,6 +4551,14 @@ recorded for the outbound. xray-rust then holds the scheduled pings back and
 lets one through after 5 seconds, doubling up to `interval`, until a ping
 produces a sample again. A sample older than two periods no longer counts; an
 outbound whose samples have all expired is not alive until a ping succeeds.
+
+A real-traffic failure reported through an observed outbound is also recorded
+as one failed sample of that outbound's burst window and wakes the observer to
+re-probe it once a 10-second cooldown has passed since its last probe. A
+report arriving during a probe leaves a re-probe pending for the next
+cooldown; the re-probe result is another burst sample. Real failure reports
+use the generic `Transport` failure category in health snapshots. Xray-core's
+burst observer does not consume real-traffic failures.
 
 When the host reports a network change (`rebind_quic`), xray-rust starts a new
 period. Each subject gets a re-probe scheduled 1 to 3 seconds later. Its

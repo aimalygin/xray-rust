@@ -25,7 +25,7 @@ objects! {
         "Value types, bounds and activation rules are enforced by the executable parser."),
     BALANCER_STRATEGY: ("$.routing.balancers[].strategy",
         ["type", "settings"],
-        "random, roundRobin, leastPing and leastLoad only; settings are interpreted according to the selected strategy."),
+        "random, roundRobin, leastPing and leastLoad only; settings for random, roundRobin and leastPing must be an object or null and are ignored, while leastLoad interprets them."),
     LOOPBACK_SETTINGS: ("$.outbounds[].settings (loopback)",
         ["inboundTag", "sniffing"],
         "Absent or null settings, or a null inboundTag, mean the empty tag. The handler never dials: it routes the connection again as if it came from an inbound with that tag, keeping its source, local address and user but no sniffed protocol or attrs, by the address the connection goes to and without routing's DNS lookups. Up to 8 loopbacks in a row; a longer chain fails the connection, where Xray-core recurses until it crashes. sniffing reads as an inbound's; enabling it is refused for now."),

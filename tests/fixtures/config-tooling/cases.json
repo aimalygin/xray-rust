@@ -1465,6 +1465,68 @@
       }
     },
     {
+      "name": "balancer-ignores-object-settings",
+      "accepted": true,
+      "base": "balancer",
+      "set": {
+        "/routing/balancers/0/strategy/type": "leastPing",
+        "/routing/balancers/0/strategy/settings": {
+          "ignoredByXray": {
+            "nested": [1, true]
+          }
+        }
+      }
+    },
+    {
+      "name": "balancer-accepts-null-settings",
+      "accepted": true,
+      "base": "balancer",
+      "set": {
+        "/routing/balancers/0/strategy/type": "random",
+        "/routing/balancers/0/strategy/settings": null
+      }
+    },
+    {
+      "name": "balancer-rejects-array-settings",
+      "accepted": false,
+      "errorPath": "$.routing.balancers[0].strategy.settings",
+      "base": "balancer",
+      "set": {
+        "/routing/balancers/0/strategy/type": "roundRobin",
+        "/routing/balancers/0/strategy/settings": []
+      }
+    },
+    {
+      "name": "balancer-rejects-string-settings",
+      "accepted": false,
+      "errorPath": "$.routing.balancers[0].strategy.settings",
+      "base": "balancer",
+      "set": {
+        "/routing/balancers/0/strategy/type": "random",
+        "/routing/balancers/0/strategy/settings": "ignored"
+      }
+    },
+    {
+      "name": "balancer-rejects-number-settings",
+      "accepted": false,
+      "errorPath": "$.routing.balancers[0].strategy.settings",
+      "base": "balancer",
+      "set": {
+        "/routing/balancers/0/strategy/type": "roundRobin",
+        "/routing/balancers/0/strategy/settings": 1
+      }
+    },
+    {
+      "name": "balancer-rejects-boolean-settings",
+      "accepted": false,
+      "errorPath": "$.routing.balancers[0].strategy.settings",
+      "base": "balancer",
+      "set": {
+        "/routing/balancers/0/strategy/type": "leastPing",
+        "/routing/balancers/0/strategy/settings": false
+      }
+    },
+    {
       "name": "invalid-regex-balancer-cost",
       "accepted": false,
       "errorPath": "$.routing.balancers[0].strategy.settings.costs[0].match",

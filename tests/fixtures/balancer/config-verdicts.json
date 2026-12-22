@@ -1,0 +1,313 @@
+{
+ "comment": "Routing balancer strategy settings verdicts of `xray run -test` from Xray-core v26.11.9, rechecked by scripts/check-config-verdicts.py in scripts/check-xray-verdicts.sh. Each whole configuration includes an observatory so leastPing/leastLoad core dependencies resolve.",
+ "cases": [
+  {
+   "name": "leastload-regexp-and-automatic-costs",
+   "config": {
+    "observatory": {
+     "subjectSelector": [
+      "direct"
+     ]
+    },
+    "outbounds": [
+     {
+      "protocol": "freedom",
+      "tag": "direct"
+     }
+    ],
+    "routing": {
+     "balancers": [
+      {
+       "tag": "select",
+       "selector": [
+        "direct"
+       ],
+       "strategy": {
+        "type": "leastLoad",
+        "settings": {
+         "expected": 1,
+         "costs": [
+          {
+           "regexp": true,
+           "match": "direct-[0-9]+",
+           "value": 2.5
+          },
+          {
+           "match": "direct",
+           "value": 0
+          }
+         ]
+        }
+       }
+      }
+     ]
+    }
+   },
+   "xray": "ok"
+  },
+  {
+   "name": "random-ignores-object-settings",
+   "config": {
+    "observatory": {
+     "subjectSelector": [
+      "direct"
+     ]
+    },
+    "outbounds": [
+     {
+      "protocol": "freedom",
+      "tag": "direct"
+     }
+    ],
+    "routing": {
+     "balancers": [
+      {
+       "tag": "select",
+       "selector": [
+        "direct"
+       ],
+       "strategy": {
+        "type": "random",
+        "settings": {
+         "unknownField": {
+          "nested": [
+           1,
+           true
+          ]
+         }
+        }
+       }
+      }
+     ]
+    }
+   },
+   "xray": "ok"
+  },
+  {
+   "name": "roundrobin-accepts-null-settings",
+   "config": {
+    "observatory": {
+     "subjectSelector": [
+      "direct"
+     ]
+    },
+    "outbounds": [
+     {
+      "protocol": "freedom",
+      "tag": "direct"
+     }
+    ],
+    "routing": {
+     "balancers": [
+      {
+       "tag": "select",
+       "selector": [
+        "direct"
+       ],
+       "strategy": {
+        "type": "roundRobin",
+        "settings": null
+       }
+      }
+     ]
+    }
+   },
+   "xray": "ok"
+  },
+  {
+   "name": "leastping-ignores-leastload-shaped-settings",
+   "config": {
+    "observatory": {
+     "subjectSelector": [
+      "direct"
+     ]
+    },
+    "outbounds": [
+     {
+      "protocol": "freedom",
+      "tag": "direct"
+     }
+    ],
+    "routing": {
+     "balancers": [
+      {
+       "tag": "select",
+       "selector": [
+        "direct"
+       ],
+       "strategy": {
+        "type": "leastPing",
+        "settings": {
+         "expected": 999,
+         "maxRTT": "bad",
+         "costs": "not-array"
+        }
+       }
+      }
+     ]
+    }
+   },
+   "xray": "ok"
+  },
+  {
+   "name": "default-strategy-ignores-object-settings",
+   "config": {
+    "observatory": {
+     "subjectSelector": [
+      "direct"
+     ]
+    },
+    "outbounds": [
+     {
+      "protocol": "freedom",
+      "tag": "direct"
+     }
+    ],
+    "routing": {
+     "balancers": [
+      {
+       "tag": "select",
+       "selector": [
+        "direct"
+       ],
+       "strategy": {
+        "settings": {
+         "anything": true
+        }
+       }
+      }
+     ]
+    }
+   },
+   "xray": "ok"
+  },
+  {
+   "name": "random-rejects-array-settings",
+   "errorPath": "$.routing.balancers[0].strategy.settings",
+   "config": {
+    "observatory": {
+     "subjectSelector": [
+      "direct"
+     ]
+    },
+    "outbounds": [
+     {
+      "protocol": "freedom",
+      "tag": "direct"
+     }
+    ],
+    "routing": {
+     "balancers": [
+      {
+       "tag": "select",
+       "selector": [
+        "direct"
+       ],
+       "strategy": {
+        "type": "random",
+        "settings": []
+       }
+      }
+     ]
+    }
+   },
+   "xray": "cannot unmarshal array into Go value of type conf.strategyEmptyConfig"
+  },
+  {
+   "name": "roundrobin-rejects-string-settings",
+   "errorPath": "$.routing.balancers[0].strategy.settings",
+   "config": {
+    "observatory": {
+     "subjectSelector": [
+      "direct"
+     ]
+    },
+    "outbounds": [
+     {
+      "protocol": "freedom",
+      "tag": "direct"
+     }
+    ],
+    "routing": {
+     "balancers": [
+      {
+       "tag": "select",
+       "selector": [
+        "direct"
+       ],
+       "strategy": {
+        "type": "roundRobin",
+        "settings": "ignored"
+       }
+      }
+     ]
+    }
+   },
+   "xray": "cannot unmarshal string into Go value of type conf.strategyEmptyConfig"
+  },
+  {
+   "name": "leastping-rejects-number-settings",
+   "errorPath": "$.routing.balancers[0].strategy.settings",
+   "config": {
+    "observatory": {
+     "subjectSelector": [
+      "direct"
+     ]
+    },
+    "outbounds": [
+     {
+      "protocol": "freedom",
+      "tag": "direct"
+     }
+    ],
+    "routing": {
+     "balancers": [
+      {
+       "tag": "select",
+       "selector": [
+        "direct"
+       ],
+       "strategy": {
+        "type": "leastPing",
+        "settings": 7
+       }
+      }
+     ]
+    }
+   },
+   "xray": "cannot unmarshal number into Go value of type conf.strategyEmptyConfig"
+  },
+  {
+   "name": "random-rejects-boolean-settings",
+   "errorPath": "$.routing.balancers[0].strategy.settings",
+   "config": {
+    "observatory": {
+     "subjectSelector": [
+      "direct"
+     ]
+    },
+    "outbounds": [
+     {
+      "protocol": "freedom",
+      "tag": "direct"
+     }
+    ],
+    "routing": {
+     "balancers": [
+      {
+       "tag": "select",
+       "selector": [
+        "direct"
+       ],
+       "strategy": {
+        "type": "random",
+        "settings": false
+       }
+      }
+     ]
+    }
+   },
+   "xray": "cannot unmarshal bool into Go value of type conf.strategyEmptyConfig"
+  }
+ ]
+}
