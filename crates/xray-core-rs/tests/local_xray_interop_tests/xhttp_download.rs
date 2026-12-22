@@ -290,10 +290,52 @@ async fn serve_socks_hop(
     Ok(())
 }
 
+const SPLIT_REALITY_NAME: &str = "encryption-oracle.test";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SplitChainSecurity {
+    None,
+    TlsH1,
+    TlsH2,
+    Reality,
+}
+
+impl SplitChainSecurity {
+    fn apply(self, settings: &mut Value, pin: Option<&str>) {
+        match self {
+            Self::None => {}
+            Self::TlsH1 | Self::TlsH2 => {
+                let alpn = if self == Self::TlsH1 {
+                    "http/1.1"
+                } else {
+                    "h2"
+                };
+                settings["security"] = json!("tls");
+                settings["tlsSettings"] = json!({
+                    "serverName": TLS_SERVER_NAME,
+                    "alpn": [alpn],
+                    "pinnedPeerCertSha256": pin.expect("TLS split chain requires its pinned certificate")
+                });
+            }
+            Self::Reality => {
+                settings["security"] = json!("reality");
+                settings["realitySettings"] = json!({
+                    "serverName": SPLIT_REALITY_NAME,
+                    "fingerprint": "chrome",
+                    "publicKey": REALITY_PUBLIC_KEY_BASE64,
+                    "shortId": REALITY_SHORT_ID_HEX
+                });
+            }
+        }
+    }
+}
+
 fn split_download_chain_config(
     xray_port: u16,
     hop_port: u16,
     penetrate: bool,
+    security: SplitChainSecurity,
+    pin: Option<&str>,
 ) -> serde_json::Value {
     let xhttp = |mode: Option<&str>| {
         let mut settings = json!({
@@ -308,6 +350,26 @@ fn split_download_chain_config(
         }
         settings
     };
+    let mut upload = json!({
+        "network": "xhttp",
+        "sockopt": {"dialerProxy": "hop", "penetrate": penetrate},
+        "xhttpSettings": {
+            "mode": "packet-up",
+            "path": "/split/",
+            "xPaddingBytes": 64,
+            "scMaxEachPostBytes": 4096,
+            "scMinPostsIntervalMs": 1,
+            "xmux": {"maxConnections": 1},
+            "downloadSettings": {
+                "address": "download.test",
+                "port": xray_port,
+                "network": "xhttp",
+                "xhttpSettings": xhttp(None)
+            }
+        }
+    });
+    security.apply(&mut upload, pin);
+    security.apply(&mut upload["xhttpSettings"]["downloadSettings"], pin);
     json!({
         "outbounds": [
             {
@@ -318,26 +380,7 @@ fn split_download_chain_config(
                     "port": xray_port,
                     "users": [{"id": TEST_UUID, "encryption": "none"}]
                 }]},
-                "streamSettings": {
-                    "network": "xhttp",
-                    "security": "none",
-                    "sockopt": {"dialerProxy": "hop", "penetrate": penetrate},
-                    "xhttpSettings": {
-                        "mode": "packet-up",
-                        "path": "/split/",
-                        "xPaddingBytes": 64,
-                        "scMaxEachPostBytes": 4096,
-                        "scMinPostsIntervalMs": 1,
-                        "xmux": {"maxConnections": 1},
-                        "downloadSettings": {
-                            "address": "download.test",
-                            "port": xray_port,
-                            "network": "xhttp",
-                            "security": "none",
-                            "xhttpSettings": xhttp(None)
-                        }
-                    }
-                }
+                "streamSettings": upload
             },
             {
                 "tag": "hop",
@@ -348,12 +391,146 @@ fn split_download_chain_config(
     })
 }
 
+fn split_proxy_target_config(
+    xray_port: u16,
+    security: SplitChainSecurity,
+    pin: Option<&str>,
+) -> serde_json::Value {
+    let xhttp = |mode: Option<&str>| {
+        let mut settings = json!({
+            "path": "/split/",
+            "xPaddingBytes": 64,
+            "scMaxEachPostBytes": 4096,
+            "scMinPostsIntervalMs": 1,
+            "xmux": {"maxConnections": 1}
+        });
+        if let Some(mode) = mode {
+            settings["mode"] = json!(mode);
+        }
+        settings
+    };
+    let mut stream = json!({
+        "network": "xhttp",
+        "xhttpSettings": {
+            "mode": "packet-up",
+            "path": "/split/",
+            "xPaddingBytes": 64,
+            "scMaxEachPostBytes": 4096,
+            "scMinPostsIntervalMs": 1,
+            "xmux": {"maxConnections": 1},
+            "downloadSettings": {
+                "address": "download.test",
+                "port": xray_port,
+                "network": "xhttp",
+                "xhttpSettings": xhttp(None)
+            }
+        }
+    });
+    security.apply(&mut stream, pin);
+    security.apply(&mut stream["xhttpSettings"]["downloadSettings"], pin);
+    json!({
+        "outbounds": [
+            {
+                "tag": "entry",
+                "protocol": "freedom",
+                "settings": {},
+                "streamSettings": {"sockopt": {"dialerProxy": "split"}}
+            },
+            {
+                "tag": "split",
+                "protocol": "vless",
+                "settings": {"vnext": [{
+                    "address": "upload.test",
+                    "port": xray_port,
+                    "users": [{"id": TEST_UUID, "encryption": "none"}]
+                }]},
+                "streamSettings": stream
+            }
+        ]
+    })
+}
+
+async fn split_proxy_target_flow(
+    xray_port: u16,
+    security: SplitChainSecurity,
+    pin: Option<&str>,
+) -> (std::io::Result<()>, Vec<String>) {
+    let raw = split_proxy_target_config(xray_port, security, pin);
+    let parsed = parse_xray_json(&raw.to_string()).expect("split proxy target config parses");
+    let router = OutboundRouter::new(Arc::new(parsed.config));
+    let tcp = router
+        .select_tcp_outbound()
+        .expect("split proxy target chain compiles");
+    match &tcp {
+        TcpOutbound::Chained { outbound, proxy } => {
+            assert!(matches!(outbound.as_ref(), TcpOutbound::Freedom(_)));
+            assert!(matches!(proxy.as_ref(), TcpOutbound::Vless(_)));
+        }
+        _ => panic!("the first freedom outbound must target the split outbound"),
+    }
+    let resolver = Resolver::default();
+    let dialer = TransportDialer::system().unwrap();
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let echo_addr = listener.local_addr().unwrap();
+    let _echo = Task(tokio::spawn(async move {
+        let Ok((mut stream, _)) = listener.accept().await else {
+            return;
+        };
+        let mut buffer = [0u8; 4096];
+        loop {
+            let Ok(n) = stream.read(&mut buffer).await else {
+                return;
+            };
+            if n == 0 || stream.write_all(&buffer[..n]).await.is_err() {
+                return;
+            }
+        }
+    }));
+    let target = Target::new(
+        RouteAddr::Ip(echo_addr.ip()),
+        echo_addr.port(),
+        RouteNetwork::Tcp,
+    );
+    let result = timeout(Duration::from_secs(25), async {
+        let mut state = 0x9e3779b97f4a7c15u64;
+        let payload: Vec<u8> = (0..32768)
+            .map(|_| {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                (state >> 24) as u8
+            })
+            .collect();
+        let mut stream =
+            open_tcp_stream_with_resolver_and_dialer(&tcp, &target, &resolver, &dialer)
+                .await
+                .map_err(std::io::Error::other)?;
+        stream.write_all(&payload).await?;
+        stream.flush().await?;
+        let mut received = vec![0; payload.len()];
+        stream.read_exact(&mut received).await?;
+        assert_eq!(received, payload);
+        Ok::<(), std::io::Error>(())
+    })
+    .await
+    .unwrap_or_else(|_| {
+        Err(std::io::Error::new(
+            ErrorKind::TimedOut,
+            "split proxy target flow timed out",
+        ))
+    });
+    let queries = resolver.0.lock().unwrap().clone();
+    (result, queries)
+}
+
 async fn split_download_chain_flow(
     xray_port: u16,
     penetrate: bool,
     block_upload: bool,
     block_download: bool,
     block_download_after_first: bool,
+    security: SplitChainSecurity,
+    pin: Option<&str>,
     flows: usize,
 ) -> (
     std::io::Result<()>,
@@ -365,7 +542,7 @@ async fn split_download_chain_flow(
     let hop = SocksHop::start().await;
     hop.block_upload.store(block_upload, Ordering::SeqCst);
     hop.block_download.store(block_download, Ordering::SeqCst);
-    let raw = split_download_chain_config(xray_port, hop.addr.port(), penetrate);
+    let raw = split_download_chain_config(xray_port, hop.addr.port(), penetrate, security, pin);
     let parsed = parse_xray_json(&raw.to_string()).expect("split chain config parses");
     let router = OutboundRouter::new(Arc::new(parsed.config));
     let tcp = router.select_tcp_outbound().expect("split chain compiles");
@@ -513,8 +690,17 @@ async fn split_download_chain_runs_through_hop_without_direct_bypass() {
     .await;
 
     let start = tokio::time::Instant::now();
-    let (result, _first_flow_ok, targets, queries, _hop) =
-        split_download_chain_flow(xray.addr.port(), true, false, false, false, 2).await;
+    let (result, _first_flow_ok, targets, queries, _hop) = split_download_chain_flow(
+        xray.addr.port(),
+        true,
+        false,
+        false,
+        false,
+        SplitChainSecurity::None,
+        None,
+        2,
+    )
+    .await;
     assert!(
         result.is_ok(),
         "penetrated split chain should carry upload and download: {result:?}; {}",
@@ -535,8 +721,17 @@ async fn split_download_chain_runs_through_hop_without_direct_bypass() {
     assert!(start.elapsed() < Duration::from_secs(15));
 
     let start = tokio::time::Instant::now();
-    let (result, first_flow_ok, targets, queries, _hop) =
-        split_download_chain_flow(xray.addr.port(), true, false, false, true, 2).await;
+    let (result, first_flow_ok, targets, queries, _hop) = split_download_chain_flow(
+        xray.addr.port(),
+        true,
+        false,
+        false,
+        true,
+        SplitChainSecurity::None,
+        None,
+        2,
+    )
+    .await;
     assert_eq!(
         first_flow_ok,
         Some(true),
@@ -575,8 +770,17 @@ async fn split_download_chain_runs_through_hop_without_direct_bypass() {
     );
 
     let start = tokio::time::Instant::now();
-    let (result, _first_flow_ok, targets, queries, _hop) =
-        split_download_chain_flow(xray.addr.port(), true, false, true, false, 1).await;
+    let (result, _first_flow_ok, targets, queries, _hop) = split_download_chain_flow(
+        xray.addr.port(),
+        true,
+        false,
+        true,
+        false,
+        SplitChainSecurity::None,
+        None,
+        1,
+    )
+    .await;
     assert!(
         result.is_err(),
         "a blocked download chain must fail without a direct fallback"
@@ -598,8 +802,17 @@ async fn split_download_chain_runs_through_hop_without_direct_bypass() {
     assert!(queries.is_empty());
 
     let start = tokio::time::Instant::now();
-    let (result, _first_flow_ok, targets, queries, _hop) =
-        split_download_chain_flow(xray.addr.port(), false, false, false, false, 2).await;
+    let (result, _first_flow_ok, targets, queries, _hop) = split_download_chain_flow(
+        xray.addr.port(),
+        false,
+        false,
+        false,
+        false,
+        SplitChainSecurity::None,
+        None,
+        2,
+    )
+    .await;
     assert!(
         result.is_ok(),
         "direct download leg should work beside a chained upload: {result:?}; {}",
@@ -620,8 +833,17 @@ async fn split_download_chain_runs_through_hop_without_direct_bypass() {
     );
     assert!(start.elapsed() < Duration::from_secs(15));
 
-    let (result, _first_flow_ok, targets, queries, _hop) =
-        split_download_chain_flow(xray.addr.port(), false, false, true, false, 1).await;
+    let (result, _first_flow_ok, targets, queries, _hop) = split_download_chain_flow(
+        xray.addr.port(),
+        false,
+        false,
+        true,
+        false,
+        SplitChainSecurity::None,
+        None,
+        1,
+    )
+    .await;
     assert!(
         result.is_ok(),
         "direct download should not be affected by a blocked chain target: {result:?}; {}",
@@ -642,8 +864,17 @@ async fn split_download_chain_runs_through_hop_without_direct_bypass() {
     );
 
     let start = tokio::time::Instant::now();
-    let (result, _first_flow_ok, targets, queries, _hop) =
-        split_download_chain_flow(xray.addr.port(), false, true, false, false, 1).await;
+    let (result, _first_flow_ok, targets, queries, _hop) = split_download_chain_flow(
+        xray.addr.port(),
+        false,
+        true,
+        false,
+        false,
+        SplitChainSecurity::None,
+        None,
+        1,
+    )
+    .await;
     assert!(
         result.is_err(),
         "a blocked upload chain must fail without a direct fallback"
@@ -659,6 +890,198 @@ async fn split_download_chain_runs_through_hop_without_direct_bypass() {
         "direct download upload blocked",
     );
     assert!(!queries.iter().any(|query| query == "upload.test"));
+
+    let (result, queries) =
+        split_proxy_target_flow(xray.addr.port(), SplitChainSecurity::None, None).await;
+    assert!(
+        result.is_ok(),
+        "a freedom outbound must use the split outbound as its proxy target: {result:?}; {}",
+        xray.logs()
+    );
+    assert!(
+        queries.iter().any(|query| query == "upload.test")
+            && queries.iter().any(|query| query == "download.test"),
+        "split proxy target must resolve both carrier servers locally: {queries:?}"
+    );
+    assert!(
+        queries
+            .iter()
+            .all(|query| matches!(query.as_str(), "upload.test" | "download.test")),
+        "split proxy target resolved an unexpected name: {queries:?}"
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires guarded Xray, encryption oracle origin and pinned Xray-core checkout/binary; run scripts/check-xhttp-download-oracle.sh"]
+async fn split_download_chain_secured_profiles_and_proxy_target_against_real_xray() {
+    let checkout = resolve_xray_checkout();
+    let encryption_oracle =
+        env::var_os("XRAY_VLESS_ENCRYPTION_ORACLE").expect("guarded encryption oracle");
+    let (_origin, origin) = json_process(&encryption_oracle, &["origin"]);
+    for (security, server_security, tls_alpn) in [
+        (
+            SplitChainSecurity::TlsH1,
+            XrayInboundSecurity::Tls,
+            Some("http/1.1"),
+        ),
+        (
+            SplitChainSecurity::TlsH2,
+            XrayInboundSecurity::Tls,
+            Some("h2"),
+        ),
+        (
+            SplitChainSecurity::Reality,
+            XrayInboundSecurity::Reality,
+            None,
+        ),
+    ] {
+        let origin_address = origin["address"].clone();
+        let xray = start_xray_vless_server_customized(
+            &checkout,
+            XrayVlessServerConfig {
+                security: server_security,
+                transport: XrayInboundTransport::Xhttp {
+                    path: "/split/",
+                    mode: "auto",
+                    tls_alpn,
+                },
+                flow: None,
+            },
+            |config| {
+                if server_security == XrayInboundSecurity::Reality {
+                    let settings = &mut config["inbounds"][0]["streamSettings"]["realitySettings"];
+                    settings["dest"] = origin_address;
+                    settings["serverNames"] = json!([SPLIT_REALITY_NAME]);
+                    settings["show"] = false.into();
+                }
+            },
+        )
+        .await;
+        let pin = (server_security == XrayInboundSecurity::Tls)
+            .then(|| super::proxy_carriers::certificate_pin(&xray));
+        let pin = pin.as_deref();
+        if security == SplitChainSecurity::Reality {
+            // A fresh Go REALITY listener may consume its first connection in
+            // the cover-origin detector. This bounded warmup is not asserted;
+            // the measured flows below still have to succeed.
+            let _ = timeout(
+                Duration::from_secs(15),
+                split_download_chain_flow(
+                    xray.addr.port(),
+                    true,
+                    false,
+                    false,
+                    false,
+                    security,
+                    pin,
+                    1,
+                ),
+            )
+            .await;
+        }
+
+        let start = tokio::time::Instant::now();
+        let (result, _first_flow_ok, targets, queries, _hop) = split_download_chain_flow(
+            xray.addr.port(),
+            true,
+            false,
+            false,
+            false,
+            security,
+            pin,
+            2,
+        )
+        .await;
+        assert!(
+            result.is_ok(),
+            "{security:?} penetrated split chain should carry both legs over the hop: {result:?}; {}",
+            xray.logs()
+        );
+        assert_hop_targets(
+            &targets,
+            xray.addr.port(),
+            Some(true),
+            Some(true),
+            2,
+            &format!("{security:?} penetrated unblocked"),
+        );
+        assert!(
+            queries.is_empty(),
+            "{security:?} penetrated chain must not resolve locally: {queries:?}"
+        );
+        assert!(start.elapsed() < Duration::from_secs(15));
+
+        let start = tokio::time::Instant::now();
+        let (result, _first_flow_ok, targets, queries, _hop) =
+            split_download_chain_flow(xray.addr.port(), true, false, true, false, security, pin, 1)
+                .await;
+        assert!(
+            result.is_err(),
+            "{security:?} blocked penetrated download must fail without direct fallback"
+        );
+        assert_ne!(
+            result.as_ref().unwrap_err().kind(),
+            ErrorKind::TimedOut,
+            "{security:?} blocked download must fail promptly: {result:?}"
+        );
+        assert!(start.elapsed() < Duration::from_secs(5));
+        assert_hop_targets(
+            &targets,
+            xray.addr.port(),
+            None,
+            Some(true),
+            1,
+            &format!("{security:?} penetrated download blocked"),
+        );
+        assert!(queries.is_empty());
+
+        let (result, _first_flow_ok, targets, queries, _hop) = split_download_chain_flow(
+            xray.addr.port(),
+            false,
+            false,
+            false,
+            false,
+            security,
+            pin,
+            1,
+        )
+        .await;
+        assert!(
+            result.is_ok(),
+            "{security:?} direct download leg should work beside chained upload: {result:?}; {}",
+            xray.logs()
+        );
+        assert_hop_targets(
+            &targets,
+            xray.addr.port(),
+            Some(true),
+            Some(false),
+            1,
+            &format!("{security:?} direct download"),
+        );
+        assert!(
+            !queries.is_empty() && queries.iter().all(|query| query == "download.test"),
+            "{security:?} only the direct download leg resolves locally: {queries:?}"
+        );
+
+        let (result, queries) = split_proxy_target_flow(xray.addr.port(), security, pin).await;
+        assert!(
+            result.is_ok(),
+            "{security:?} split outbound as a freedom proxy target: {result:?}; {}",
+            xray.logs()
+        );
+        assert!(
+            queries.iter().any(|query| query == "upload.test")
+                && queries.iter().any(|query| query == "download.test"),
+            "{security:?} split proxy target must resolve both carrier servers: {queries:?}"
+        );
+        assert!(
+            queries
+                .iter()
+                .all(|query| matches!(query.as_str(), "upload.test" | "download.test")),
+            "{security:?} split proxy target resolved an unexpected name: {queries:?}"
+        );
+    }
 }
 
 #[tokio::test]

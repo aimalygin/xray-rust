@@ -109,6 +109,12 @@ entry point; no new share-link syntax is claimed by this increment.
   `penetrate: false` carries upload through the hop while the download leg
   dials directly and resolves locally. The test is part of
   `scripts/check-xhttp-download-oracle.sh`.
+- The real-Xray split-download chaining test is also exercised across TLS
+  HTTP/1.1, TLS HTTP/2 and REALITY, with penetrated upload/download blocked
+  and direct-download branches. The same test covers a freedom outbound using
+  the split-download outbound as its `dialerProxy` proxy target for plaintext,
+  TLS HTTP/1.1, TLS HTTP/2 and REALITY, resolving both carrier servers locally
+  and echoing application data through the real Xray server.
 
 These are local development results, not clean-candidate device or performance
 reports. No changes to cryptographic primitives, unsafe code or C ABI layouts
