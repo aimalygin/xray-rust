@@ -54,6 +54,13 @@ impl TrojanOutbound {
             m.close();
         }
     }
+    /// The network changed: Mux.Cool and XUDP connections take no more
+    /// flows.
+    pub(super) fn network_changed(&self) {
+        if let Some(m) = &self.0.mux {
+            m.retire();
+        }
+    }
     pub(super) async fn join(&self) {
         if let Some(m) = &self.0.mux {
             m.join().await;

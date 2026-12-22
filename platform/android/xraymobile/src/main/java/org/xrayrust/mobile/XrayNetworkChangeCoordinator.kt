@@ -26,9 +26,14 @@ data class XrayUnderlyingNetwork(
  * application-owned; this helper neither binds sockets nor calls bindProcessToNetwork.
  *
  * Without an initial network, the first usable selection establishes a baseline. Subsequent identity
- * changes or recovery after loss request Hysteria2 and WireGuard rebind independently. Metadata updates do not
- * request rebind. Counts describe accepted/coalesced requests, never successful migration. Existing
- * endpoints are retained: DNS/NAT64 refresh and protocols without rebind need a host restart policy.
+ * changes or recovery after loss report the change to the core. From ABI 1.20 that is one call,
+ * [XrayCore.networkChanged]: it requests Hysteria2 and WireGuard rebind, drops the core's cached DNS
+ * answers and retires the connections it keeps between flows, so the next flow dials on the selected
+ * network. An older library gets the two rebind requests, independently, and nothing else. Metadata
+ * updates do not report a change. Counts describe accepted/coalesced requests, never successful
+ * migration. A rebound carrier keeps its endpoint address, and a flow already running over a stream
+ * connection of the old network ends on its own: where that is not enough, a host restart policy
+ * still is.
  *
  * Call [close] before core.stop()/close() and before closing its borrowed TUN descriptor. It unregisters
  * observation, invalidates queued work and waits for in-flight policy/rebind work. Start a new session
@@ -107,6 +112,11 @@ class XrayNetworkChangeCoordinator(
     fun start(core: XrayCore, initialNetwork: Network? = null) = state.start(object : XrayNetworkRebindTarget {
         override fun rebindHysteria(): Long = core.rebindHysteria()
         override fun rebindWireGuard(): Long = core.rebindWireGuard()
+        override fun networkChanged(): XrayNetworkChangeResult? {
+            val info = XrayCore.ffiInfo()
+            if (info.version.minor < 20 || !info.supports(XrayFfiCapability.NetworkChange)) return null
+            return core.networkChanged()
+        }
     }, initialNetwork)
 
     override fun close() = state.close()

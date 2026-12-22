@@ -90,6 +90,73 @@ fn ffi_wireguard_rebind_validates_outputs_and_keeps_idle_outbounds_lazy() {
     }
 }
 
+/// The one call for a changed network checks its outputs like the rebinds do,
+/// and unlike them is a no-op on a handle without a config: a network monitor
+/// outlives configs. On a core with nothing live it reports nothing moved, as
+/// often as it is called and in every lifecycle state.
+#[test]
+fn ffi_network_change_validates_outputs_and_is_a_no_op_without_live_state() {
+    use xray_ffi::xray_core_network_changed;
+    unsafe {
+        let mut error = std::ptr::null_mut();
+        let (mut wireguard, mut quic) = (99, 99);
+        assert_eq!(
+            xray_core_network_changed(std::ptr::null_mut(), &mut wireguard, &mut quic, &mut error),
+            XrayStatus::NullArgument
+        );
+        assert_eq!((wireguard, quic), (0, 0));
+        xray_error_free(error);
+        error = std::ptr::null_mut();
+
+        let handle = xray_core_new(&mut error);
+        (wireguard, quic) = (99, 99);
+        assert_eq!(
+            xray_core_network_changed(handle, std::ptr::null_mut(), &mut quic, &mut error),
+            XrayStatus::NullArgument
+        );
+        assert_eq!(quic, 0);
+        xray_error_free(error);
+        error = std::ptr::null_mut();
+        assert_eq!(
+            xray_core_network_changed(handle, &mut wireguard, std::ptr::null_mut(), &mut error),
+            XrayStatus::NullArgument
+        );
+        assert_eq!(wireguard, 0);
+        xray_error_free(error);
+        error = std::ptr::null_mut();
+
+        let report = |when: &str| {
+            let (mut wireguard, mut quic) = (99, 99);
+            let mut error = std::ptr::null_mut();
+            assert_eq!(
+                xray_core_network_changed(handle, &mut wireguard, &mut quic, &mut error),
+                XrayStatus::Ok,
+                "{when}"
+            );
+            assert!(error.is_null(), "{when}");
+            assert_eq!((wireguard, quic), (0, 0), "{when}");
+        };
+        report("before a config is loaded");
+        let config = CString::new(client_config_with_ephemeral_socks_port()).unwrap();
+        assert_eq!(
+            xray_core_load_config_json(handle, config.as_ptr(), &mut error),
+            XrayStatus::Ok
+        );
+        for _ in 0..3 {
+            report("loaded");
+        }
+        assert_eq!(xray_core_start(handle, &mut error), XrayStatus::Ok);
+        for _ in 0..64 {
+            report("running");
+        }
+        assert_eq!(xray_core_stop(handle, &mut error), XrayStatus::Ok);
+        for _ in 0..3 {
+            report("stopped");
+        }
+        xray_core_free(handle);
+    }
+}
+
 #[test]
 fn ffi_hysteria_rebind_validates_outputs_and_keeps_idle_outbounds_lazy() {
     use xray_ffi::xray_core_rebind_hysteria;
@@ -737,8 +804,10 @@ fn ffi_reports_exact_current_capabilities() {
         | xray_ffi::XRAY_FFI_CAPABILITY_OUTBOUND_PROBE_CANCEL
         | xray_ffi::XRAY_FFI_CAPABILITY_TUN_MTU
         | xray_ffi::XRAY_FFI_CAPABILITY_VLESS_PROFILE_IMPORT
-        | xray_ffi::XRAY_FFI_CAPABILITY_RUNTIME_WORKER_THREADS;
+        | xray_ffi::XRAY_FFI_CAPABILITY_RUNTIME_WORKER_THREADS
+        | xray_ffi::XRAY_FFI_CAPABILITY_NETWORK_CHANGE;
 
+    assert_eq!(xray_ffi::XRAY_FFI_CAPABILITY_NETWORK_CHANGE, 1 << 32);
     assert_eq!(XRAY_FFI_CAPABILITIES, expected);
     assert_eq!(xray_ffi_capabilities(), expected);
     assert_eq!(xray_ffi_capabilities() & (1 << 63), 0);
@@ -4078,22 +4147,40 @@ fn read_snapshot_json(
         "snapshot size error: {}",
         error_message(*error)
     );
-    let mut buffer = vec![0 as libc::c_char; required + 1];
-    let mut written = 0;
-    assert_eq!(
-        unsafe { snapshot(core, buffer.as_mut_ptr(), buffer.len(), &mut written, error,) },
-        XrayStatus::Ok,
-        "snapshot read error: {}",
-        error_message(*error)
-    );
-    assert_eq!(written, required);
-    serde_json::from_slice(
-        &buffer[..written]
-            .iter()
-            .map(|byte| byte.to_ne_bytes()[0])
-            .collect::<Vec<_>>(),
-    )
-    .expect("valid snapshot JSON")
+    // A running core's snapshot can grow between the call that sizes it and
+    // the call that reads it, a counter gaining a digit: the refusal reports
+    // the size to come back with, as it does to a host.
+    for _ in 0..64 {
+        let mut buffer = vec![0 as libc::c_char; required + 1];
+        let mut written = 0;
+        let status =
+            unsafe { snapshot(core, buffer.as_mut_ptr(), buffer.len(), &mut written, error) };
+        if status == XrayStatus::BufferTooSmall {
+            assert!(written > required, "refused {required} bytes for {written}");
+            unsafe { xray_error_free(*error) };
+            *error = std::ptr::null_mut();
+            required = written;
+            continue;
+        }
+        assert_eq!(
+            status,
+            XrayStatus::Ok,
+            "snapshot read error: {}",
+            error_message(*error)
+        );
+        assert!(
+            written <= required,
+            "{written} bytes in room for {required}"
+        );
+        return serde_json::from_slice(
+            &buffer[..written]
+                .iter()
+                .map(|byte| byte.to_ne_bytes()[0])
+                .collect::<Vec<_>>(),
+        )
+        .expect("valid snapshot JSON");
+    }
+    panic!("snapshot kept growing past {required} bytes");
 }
 
 fn config_with_wildcard_listen_warning() -> String {

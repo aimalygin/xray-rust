@@ -924,6 +924,17 @@ impl VlessTcpOutbound {
         }
     }
 
+    /// The network changed: Mux.Cool and XUDP connections take no more
+    /// flows, and the `testpre` connections opened ahead are closed.
+    pub(crate) fn network_changed(&self) {
+        if let Some(mux) = &self.payload.mux {
+            mux.retire();
+        }
+        if let Some(pre_connections) = &self.payload.pre_connections {
+            pre_connections.network_changed();
+        }
+    }
+
     /// The carrier stream a request starts on: one opened ahead under
     /// `testpre`, else a new one. Taking one is boxed, so it adds a pointer
     /// and not its state to every open future.
@@ -1483,6 +1494,19 @@ impl TcpOutbound {
             Self::Chained { outbound, proxy } => {
                 outbound.close_shared_connections();
                 proxy.close_shared_connections();
+            }
+            _ => {}
+        }
+    }
+
+    /// The network changed: new tunnels no longer share an HTTP outbound's
+    /// HTTP/2 connection made before it.
+    pub(crate) fn network_changed(&self) {
+        match self {
+            Self::Http(http) => http.network_changed(),
+            Self::Chained { outbound, proxy } => {
+                outbound.network_changed();
+                proxy.network_changed();
             }
             _ => {}
         }
@@ -4634,6 +4658,38 @@ impl OutboundFactory {
             .parallel_vmess_relays
             .acquire_many(PARALLEL_VMESS_CONNECTIONS as u32)
             .await;
+    }
+
+    /// The network changed: what the outbounds keep between flows over
+    /// stream connections is taken out of service for new flows. Mux.Cool
+    /// and XUDP connections, an HTTP outbound's HTTP/2 connection and MASQUE
+    /// tunnels over HTTP/2 finish the flows they carry and close; the ones
+    /// carrying none, and the VLESS connections opened ahead, close here.
+    /// Nothing once the sessions are closed. Needs no async context.
+    pub(crate) fn network_changed(&self) {
+        if self.sessions_closed.load(Ordering::Acquire) {
+            return;
+        }
+        for entry in &self.entries {
+            if let Some(Ok(outbound)) = entry.tcp.get() {
+                outbound.network_changed();
+            }
+            if let Some(Ok(outbound)) = entry.vless.get() {
+                outbound.network_changed();
+            }
+            if let Some(Ok(outbound)) = entry.trojan.get() {
+                outbound.network_changed();
+            }
+            if let Some(Ok(outbound)) = entry.shadowsocks.get() {
+                outbound.network_changed();
+            }
+            if let Some(Ok(outbound)) = entry.vmess.get() {
+                outbound.network_changed();
+            }
+            if let Some(Ok(outbound)) = entry.masque.get() {
+                outbound.network_changed();
+            }
+        }
     }
 
     pub(crate) fn rebind_hysteria(&self) -> u64 {

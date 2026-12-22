@@ -69,7 +69,7 @@ fn spec(port: u16) -> DialSpec {
 
 async fn take(pool: &PreConnections, fake: &Arc<Fake>, port: u16) -> Result<u8, CoreError> {
     let opener = Arc::clone(fake) as Arc<dyn Opener>;
-    let mut stream = pool.take(spec(port), || opener).await?;
+    let mut stream = pool.take(spec(port), || Arc::clone(&opener)).await?;
     let mut number = [0];
     stream.read_exact(&mut number).await.unwrap();
     // Keep the stream open, as a request using it would. The fake holds it
@@ -274,4 +274,97 @@ async fn dropping_the_pool_closes_what_it_holds() {
         closed += usize::from(fake.closed(number).await);
     }
     assert_eq!(closed, 1);
+}
+
+/// A network change closes the connections held, also on a dialer pausing
+/// before its next dial, and opens nothing until a request asks: its
+/// addresses are the ones dialed then.
+#[tokio::test(start_paused = true)]
+async fn a_network_change_closes_what_is_held_and_waits_for_a_request() {
+    let fake = Arc::new(Fake::default());
+    let pool = PreConnections::new(2).unwrap();
+    // Nothing runs yet: nothing to close.
+    pool.network_changed();
+    let taken = usize::from(take(&pool, &fake, 443).await.unwrap());
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    settle().await;
+    assert_eq!(fake.opened(), 3);
+
+    pool.network_changed();
+    settle().await;
+    for number in 0..3 {
+        assert_eq!(fake.closed(number).await, number != taken, "{number}");
+    }
+    tokio::time::sleep(Duration::from_secs(30)).await;
+    settle().await;
+    assert_eq!(fake.opened(), 3);
+
+    // The next request starts the dialers again, with its own addresses.
+    let start = Instant::now();
+    assert!(take(&pool, &fake, 8443).await.unwrap() >= 3);
+    assert_eq!(start.elapsed(), Duration::ZERO);
+    settle().await;
+    assert_eq!(fake.opened(), 5);
+    assert!(fake.attempts.lock().unwrap()[3..]
+        .iter()
+        .all(|(_, server)| server == &[SocketAddr::from(([192, 0, 2, 1], 8443))]));
+
+    // Repeats find one connection held each time at most, and a closed
+    // outbound stays closed.
+    for _ in 0..4 {
+        pool.network_changed();
+    }
+    pool.close();
+    pool.network_changed();
+    pool.join().await;
+    let error = take(&pool, &fake, 443).await.unwrap_err();
+    assert!(matches!(&error, CoreError::Io(error) if error.kind() == io::ErrorKind::NotConnected));
+}
+
+/// Stalls its first dial for good, as a dial into a network that went away
+/// does, and opens the later ones.
+struct Stalling {
+    dials: AtomicUsize,
+    fake: Arc<Fake>,
+}
+
+#[async_trait]
+impl Opener for Stalling {
+    async fn open(&self, spec: &DialSpec) -> Option<Result<BoxedTransportStream, CoreError>> {
+        if self.dials.fetch_add(1, Ordering::SeqCst) == 0 {
+            std::future::pending::<()>().await;
+        }
+        self.fake.open(spec).await
+    }
+}
+
+/// A request waiting on a dial into the old network is not failed by the
+/// change: the dial is abandoned and the request takes a connection opened
+/// after it.
+#[tokio::test(start_paused = true)]
+async fn a_request_waiting_across_a_network_change_is_served_on_the_new_network() {
+    let fake = Arc::new(Fake::default());
+    let opener: Arc<dyn Opener> = Arc::new(Stalling {
+        dials: AtomicUsize::new(0),
+        fake: Arc::clone(&fake),
+    });
+    let pool = Arc::new(PreConnections::new(1).unwrap());
+    let request = tokio::spawn({
+        let pool = Arc::clone(&pool);
+        async move { pool.take(spec(443), || Arc::clone(&opener)).await }
+    });
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    settle().await;
+    assert!(!request.is_finished());
+    assert_eq!(fake.opened(), 0);
+
+    let changed = Instant::now();
+    pool.network_changed();
+    let mut stream = request.await.unwrap().unwrap();
+    assert_eq!(changed.elapsed(), Duration::ZERO);
+    let mut number = [9];
+    stream.read_exact(&mut number).await.unwrap();
+    assert_eq!(number, [0]);
+    pool.close();
+    pool.join().await;
 }

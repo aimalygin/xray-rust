@@ -27,6 +27,7 @@ fn pool(xmux: XhttpXmuxSettings) -> Pool<Fake> {
         connections: draw_range(xmux.max_connections, &mut rng),
         entries: Vec::new(),
         last_error: None,
+        epoch: 0,
     }
 }
 
@@ -446,4 +447,69 @@ fn xicmp_to_a_named_server_needs_its_ips() {
     ))
     .unwrap();
     MasqueOutbound::new(&masque_with_masks("192.0.2.1", json!([{"type": "xicmp"}]))).unwrap();
+}
+
+/// A network change: a tunnel dialed before it takes no more flows, closes
+/// at once when it carries none and with its last flow otherwise, and a
+/// dial that failed on the old network does not hold the next flow back.
+#[test]
+fn a_network_change_retires_the_tunnels_dialed_before_it() {
+    let mut pool = pool(XhttpXmuxSettings {
+        max_connections: range(2, 2),
+        ..zero()
+    });
+    let (busy, idle) = (Arc::new(Fake::default()), Arc::new(Fake::default()));
+    let mut dials = 0;
+    let held = flow(&mut pool, &mut dials, || Ok(Arc::clone(&busy))).unwrap();
+    drop(flow(&mut pool, &mut dials, || Ok(Arc::clone(&idle))).unwrap());
+    assert_eq!((dials, pool.entries.len()), (2, 2));
+    assert!(!idle.is_closed());
+
+    // The same epoch changes nothing.
+    pool.follow(0);
+    assert_eq!(pool.entries.len(), 2);
+
+    pool.last_error = Some(("refused on the old network".into(), Instant::now()));
+    pool.follow(1);
+    assert!(pool.entries.is_empty());
+    assert!(pool.last_error.is_none());
+    assert!(idle.is_closed(), "an idle tunnel outlived the change");
+    assert!(!busy.is_closed(), "a flow lost its tunnel to the change");
+
+    // The next flow dials, and pools again on the new network.
+    let fresh = Arc::new(Fake::default());
+    let first = flow(&mut pool, &mut dials, || Ok(Arc::clone(&fresh))).unwrap();
+    assert_eq!(dials, 3);
+    assert!(Arc::ptr_eq(&first.0.tunnel, &fresh));
+    assert_eq!(pool.entries.len(), 1);
+
+    drop(held);
+    assert!(busy.is_closed(), "a retired tunnel outlived its last flow");
+    assert!(!fresh.is_closed());
+
+    // Repeats are cheap: each retires what the last left pooled.
+    pool.follow(2);
+    pool.follow(2);
+    assert!(pool.entries.is_empty());
+    assert!(!fresh.is_closed());
+    drop(first);
+    assert!(fresh.is_closed());
+}
+
+/// A tunnel dialed across a network change belongs to the flow that asked
+/// for it: it is never pooled, and closes when that flow lets go.
+#[test]
+fn a_tunnel_dialed_across_a_network_change_is_held_apart() {
+    let mut pool = pool(zero());
+    let straddling = Arc::new(Fake::default());
+    let lease = Pool::apart(Arc::clone(&straddling));
+    let mut dials = 0;
+    let fresh = Arc::new(Fake::default());
+    let other = flow(&mut pool, &mut dials, || Ok(Arc::clone(&fresh))).unwrap();
+    assert_eq!(dials, 1);
+    assert!(Arc::ptr_eq(&other.0.tunnel, &fresh));
+    assert!(!straddling.is_closed());
+    drop(lease);
+    assert!(straddling.is_closed());
+    assert!(!fresh.is_closed());
 }

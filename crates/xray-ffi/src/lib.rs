@@ -30,7 +30,7 @@ use xray_tun::TunTcpSlowFlowKind;
 use zeroize::Zeroize;
 
 pub const XRAY_FFI_ABI_MAJOR: u32 = 1;
-pub const XRAY_FFI_ABI_MINOR: u32 = 19;
+pub const XRAY_FFI_ABI_MINOR: u32 = 20;
 
 pub const XRAY_FFI_CAPABILITY_CONFIG_WARNINGS: u64 = 1 << 0;
 pub const XRAY_FFI_CAPABILITY_GEODATA_SEARCH: u64 = 1 << 1;
@@ -66,6 +66,8 @@ pub const XRAY_FFI_CAPABILITY_TUN_MTU: u64 = 1 << 29;
 pub const XRAY_FFI_CAPABILITY_VLESS_PROFILE_IMPORT: u64 = 1 << 30;
 /// ABI 1.18: `xray_core_set_runtime_worker_threads`.
 pub const XRAY_FFI_CAPABILITY_RUNTIME_WORKER_THREADS: u64 = 1 << 31;
+/// ABI 1.20: `xray_core_network_changed`.
+pub const XRAY_FFI_CAPABILITY_NETWORK_CHANGE: u64 = 1 << 32;
 
 pub const XRAY_FFI_CAPABILITIES: u64 = XRAY_FFI_CAPABILITY_CONFIG_WARNINGS
     | XRAY_FFI_CAPABILITY_GEODATA_SEARCH
@@ -98,7 +100,8 @@ pub const XRAY_FFI_CAPABILITIES: u64 = XRAY_FFI_CAPABILITY_CONFIG_WARNINGS
     | XRAY_FFI_CAPABILITY_OUTBOUND_PROBE_CANCEL
     | XRAY_FFI_CAPABILITY_TUN_MTU
     | XRAY_FFI_CAPABILITY_VLESS_PROFILE_IMPORT
-    | XRAY_FFI_CAPABILITY_RUNTIME_WORKER_THREADS;
+    | XRAY_FFI_CAPABILITY_RUNTIME_WORKER_THREADS
+    | XRAY_FFI_CAPABILITY_NETWORK_CHANGE;
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1656,6 +1659,75 @@ pub unsafe extern "C" fn xray_core_rebind_hysteria(
             // carrier takes it; the name is from when Hysteria's was the
             // only one that could.
             *accepted = core.rebind_hysteria() + core.rebind_quic();
+            XrayStatus::Ok
+        })
+    }
+}
+
+/// Tells the core that the OS network changed, Wi-Fi to cellular or back
+/// (ABI 1.20, `NETWORK_CHANGE`). The one call a host makes for the event:
+/// nothing the core keeps of the old network serves a new flow.
+///
+/// - What is kept between flows over stream connections is retired: the
+///   pooled connections of Mux.Cool and XUDP, of gRPC, of XHTTP over
+///   HTTP/1.1 and HTTP/2, an HTTP outbound's shared HTTP/2 connection,
+///   MASQUE tunnels over HTTP/2, an XDRIVE storage's HTTP/1.1 and HTTP/2
+///   connections, and DNS over TCP and TLS. One that carries no flow is
+///   closed, as are the VLESS `testpre` connections opened ahead. One that
+///   carries flows keeps them until they end or fail on the old network and
+///   then closes. No flow is closed by this call, and a connection being
+///   dialed across it serves the flow that asked for it and is not kept.
+/// - The cached DNS answers are dropped, failures and `serveStale` answers
+///   included, and so are the kept DNS-over-HTTPS and DNS-over-QUIC
+///   connections. FakeDNS mappings stay.
+/// - What can move is moved, exactly as `xray_core_rebind_wireguard` and
+///   `xray_core_rebind_hysteria` would: `wireguard_accepted` and
+///   `quic_accepted` receive the counts those two calls return, with their
+///   meaning. A host that makes this call needs neither of them.
+///
+/// Nonblocking, and safe to repeat for every path update the OS delivers: a
+/// repeat finds nothing kept and coalesces its rebind requests. Both counts
+/// are zero, with `XRAY_STATUS_OK`, when no config is loaded, when nothing
+/// is live and once the core has stopped. The call makes no guess at when
+/// the new network is usable and starts no connection itself.
+///
+/// # Safety
+/// `handle` must be null or live; `wireguard_accepted` and `quic_accepted`
+/// must each be null or writable. May run with data-path/snapshot calls, but
+/// not lifecycle calls or `xray_core_free`.
+#[no_mangle]
+pub unsafe extern "C" fn xray_core_network_changed(
+    handle: *mut XrayCoreHandle,
+    wireguard_accepted: *mut u64,
+    quic_accepted: *mut u64,
+    error: *mut *mut XrayError,
+) -> XrayStatus {
+    unsafe {
+        ffi_status(error, || {
+            clear_error(error);
+            if wireguard_accepted.is_null() || quic_accepted.is_null() {
+                if !wireguard_accepted.is_null() {
+                    *wireguard_accepted = 0;
+                }
+                if !quic_accepted.is_null() {
+                    *quic_accepted = 0;
+                }
+                set_error(error, XrayStatus::NullArgument, "accepted count is null");
+                return XrayStatus::NullArgument;
+            }
+            *wireguard_accepted = 0;
+            *quic_accepted = 0;
+            let handle = match shared_handle(handle, error) {
+                Ok(handle) => handle,
+                Err(status) => return status,
+            };
+            // A network monitor outlives configs: before the first load
+            // there is nothing of any network to let go of.
+            if let Some(core) = handle.core.as_ref() {
+                let report = core.network_changed();
+                *wireguard_accepted = report.wireguard;
+                *quic_accepted = report.quic;
+            }
             XrayStatus::Ok
         })
     }

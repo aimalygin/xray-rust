@@ -1751,7 +1751,8 @@ Mobile platforms: the tunnel is a long-lived outbound connection.
   the outbound user's policy level: 300 seconds by default, while the portal
   sends a control message every 10 seconds. A `connIdle` of 30 seconds for
   that level brings the tunnel back sooner. The Hysteria and WireGuard rebind
-  calls do not touch it.
+  calls and the network-change report (`xray_core_network_changed`) do not
+  touch it.
 - While the portal is unreachable the bridge dials up to five times every two
   seconds or so, as Xray-core does, with no longer backoff.
 

@@ -60,6 +60,9 @@ struct Owner {
     address_port: xray_config::AddressPortStrategy,
     socket_dialer: Mutex<Option<(TransportDialer, TransportDialer)>>,
     pool: Arc<AsyncMutex<Pool>>,
+    /// Network changes this outbound's HTTP/2 tunnels saw. An HTTP/3 tunnel
+    /// moves its socket instead and never counts one.
+    network_epoch: std::sync::atomic::AtomicU64,
     /// The runtime profile's flow limits for each tunnel's stack.
     flow_limits: FlowLimits,
     /// Every live tunnel, for closing the outbound while a dial holds the
@@ -143,6 +146,8 @@ struct Pool<T: Pooled = Tunnel> {
     connections: i32,
     entries: Vec<Arc<Entry<T>>>,
     last_error: Option<(String, Instant)>,
+    /// The network epoch the entries were dialed under.
+    epoch: u64,
 }
 
 /// What the pool needs of a tunnel.
@@ -345,7 +350,9 @@ impl MasqueOutbound {
                 connections,
                 entries: Vec::new(),
                 last_error: None,
+                epoch: 0,
             })),
+            network_epoch: std::sync::atomic::AtomicU64::new(0),
             flow_limits,
             tunnels: Mutex::new(Vec::new()),
             shutdown: watch::channel(false).0,
@@ -394,6 +401,23 @@ impl MasqueOutbound {
         }
     }
 
+    /// The network changed. A tunnel over HTTP/2 rides a TCP connection of
+    /// the network that went away: it takes no more flows, closes with its
+    /// last one, or here when it has none, and a tunnel being dialed across
+    /// the change serves the flow that dialed it alone. A tunnel over HTTP/3
+    /// is left to the QUIC socket move. Needs no async context.
+    pub(super) fn network_changed(&self) {
+        if !matches!(self.0.dial, Dial::H2 { .. }) {
+            return;
+        }
+        let epoch = self.0.network_epoch.fetch_add(1, Ordering::AcqRel) + 1;
+        // A dial holds the pool for as long as it runs. It, or the next
+        // flow, brings the pool up to date then.
+        if let Ok(mut pool) = self.0.pool.try_lock() {
+            pool.follow(epoch);
+        }
+    }
+
     /// Xray's `getTunnel`: a pooled tunnel, or a new one, held for the flow.
     /// The pool stays locked while a tunnel is dialed, as Xray's `c.mu`, and
     /// the dial runs on without the flow that started it, as Xray detaches it
@@ -409,6 +433,8 @@ impl MasqueOutbound {
         if *self.0.shutdown.borrow() {
             return Err(MasqueError::Closed("the outbound is closed".into()).into());
         }
+        let epoch = self.0.network_epoch.load(Ordering::Acquire);
+        pool.follow(epoch);
         match pool.take() {
             Take::Lease(lease) => return Ok(lease),
             Take::Failed(error) => return Err(MasqueError::Dial(error).into()),
@@ -432,7 +458,14 @@ impl MasqueOutbound {
         let outbound = self.clone();
         let task = tokio::spawn(async move {
             let result = outbound.establish(endpoint, &dialer, &base).await;
-            pool.dialed(result)
+            let current = outbound.0.network_epoch.load(Ordering::Acquire);
+            if current == epoch {
+                return pool.dialed(result);
+            }
+            // The network changed under the dial: its tunnel, or its error,
+            // belongs to the flow that asked and to no later one.
+            pool.follow(current);
+            result.map(Pool::apart)
         });
         let lease = task.await.map_err(|_| {
             CoreError::from(MasqueError::Closed("the tunnel dial was cancelled".into()))
@@ -746,6 +779,35 @@ impl MasqueOutbound {
             })
         })
         .await
+    }
+}
+
+impl<T: Pooled> Pool<T> {
+    /// Brings the pool to network epoch `epoch`: tunnels dialed under an
+    /// earlier one take no more flows and close with their last, and a
+    /// failed dial on the old network no longer holds flows back.
+    fn follow(&mut self, epoch: u64) {
+        if self.epoch == epoch {
+            return;
+        }
+        self.epoch = epoch;
+        self.last_error = None;
+        for entry in self.entries.drain(..) {
+            entry.not_used.store(true, Ordering::Release);
+            entry.maybe_close();
+        }
+    }
+
+    /// A tunnel held for one flow outside the pool, closed when it lets go.
+    fn apart(tunnel: Arc<T>) -> Lease<T> {
+        Lease::new(Arc::new(Entry {
+            tunnel,
+            running: AtomicI32::new(0),
+            left_usage: AtomicI32::new(0),
+            unreusable_at: None,
+            not_used: AtomicBool::new(true),
+            established: Instant::now(),
+        }))
     }
 }
 

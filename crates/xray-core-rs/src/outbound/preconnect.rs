@@ -9,10 +9,20 @@
 //! once and lets a request wait for as long as it takes; here a failed dial
 //! waits before the next, doubling up to ten seconds, and a request gives up
 //! after sixteen seconds, the time Xray-core's system dialer allows a dial.
+//!
+//! A network change ([`PreConnections::network_changed`]) closes the
+//! connections held and stops the dialers, since both the connections and
+//! the addresses they were dialed to belong to the network that went away.
+//! The next request starts new dialers with its own addresses, as the first
+//! request did. A request waiting across the change takes a connection from
+//! those and never one opened before it.
 use std::{
     io,
     net::SocketAddr,
-    sync::{Arc, Mutex, PoisonError},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc, Mutex, PoisonError,
+    },
     time::Duration,
 };
 
@@ -71,7 +81,11 @@ enum State {
 pub(super) struct PreConnections {
     dialers: u32,
     state: Mutex<State>,
-    /// Dialers stopped by [`Self::close`], for [`Self::join`].
+    /// Network changes seen so far. Written and read only under `state`
+    /// where a request must not miss one.
+    epoch: AtomicU64,
+    /// Dialers stopped by [`Self::close`] or a network change, for
+    /// [`Self::join`].
     stopped: Mutex<Vec<JoinHandle<()>>>,
 }
 
@@ -89,73 +103,124 @@ impl PreConnections {
         (dialers > 0).then(|| Self {
             dialers,
             state: Mutex::new(State::Idle),
+            epoch: AtomicU64::new(0),
             stopped: Mutex::new(Vec::new()),
         })
     }
 
-    /// A connection opened ahead. The first call starts the dialers with
-    /// the opener `start` makes; every call hands them its `spec`.
+    /// A connection opened ahead. The first call, and the first after a
+    /// network change, starts the dialers with the opener `start` makes;
+    /// every call hands them its `spec`.
     pub(super) async fn take(
         &self,
         spec: DialSpec,
-        start: impl FnOnce() -> Arc<dyn Opener>,
+        start: impl Fn() -> Arc<dyn Opener>,
     ) -> Result<BoxedTransportStream, CoreError> {
-        let requests = {
-            let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-            match &mut *state {
-                State::Closed => return Err(closed()),
-                State::Running {
-                    spec: latest,
-                    requests,
-                    ..
-                } => {
-                    latest.send_replace(Arc::new(spec));
-                    requests.clone()
-                }
-                State::Idle => {
-                    let (latest, spec) = watch::channel(Arc::new(spec));
-                    let (requests, queue) = mpsc::unbounded_channel();
-                    let queue = Arc::new(tokio::sync::Mutex::new(queue));
-                    let opener = start();
-                    let dialers = (0..self.dialers)
-                        .map(|_| {
-                            tokio::spawn(dial(
-                                spec.clone(),
-                                Arc::clone(&queue),
-                                Arc::clone(&opener),
-                            ))
-                        })
-                        .collect();
-                    let sender = requests.clone();
-                    *state = State::Running {
-                        spec: latest,
-                        requests,
-                        dialers,
-                    };
-                    sender
-                }
-            }
-        };
+        let spec = Arc::new(spec);
         let deadline = Instant::now() + WAIT;
         loop {
-            let (request, response) = oneshot::channel();
-            requests.send(request).map_err(|_| closed())?;
-            let ready = match tokio::time::timeout_at(deadline, response).await {
-                Ok(Ok(ready)) => ready,
-                Ok(Err(_)) => return Err(closed()),
-                Err(_) => {
-                    return Err(io::Error::new(
-                        io::ErrorKind::TimedOut,
-                        "no VLESS testpre connection opened in time",
-                    )
-                    .into())
+            let (requests, epoch) = self.dialers(&spec, &start)?;
+            let stream = loop {
+                let (request, response) = oneshot::channel();
+                if requests.send(request).is_err() {
+                    break None;
+                }
+                match tokio::time::timeout_at(deadline, response).await {
+                    Ok(Ok(ready)) => {
+                        // Opened before a network change: it closes as it
+                        // drops, and the dialers that made it are gone.
+                        if self.epoch.load(Ordering::Acquire) != epoch {
+                            break None;
+                        }
+                        // An expired connection closes as it drops.
+                        if Instant::now() < ready.expires {
+                            break Some(ready.stream);
+                        }
+                    }
+                    Ok(Err(_)) => break None,
+                    Err(_) => {
+                        return Err(io::Error::new(
+                            io::ErrorKind::TimedOut,
+                            "no VLESS testpre connection opened in time",
+                        )
+                        .into())
+                    }
                 }
             };
-            // An expired connection closes as it drops.
-            if Instant::now() < ready.expires {
-                return Ok(ready.stream);
+            match stream {
+                Some(stream) => return Ok(stream),
+                // The dialers went away with the request. After a network
+                // change the next ones take it; otherwise the outbound is
+                // closed or gone.
+                None if self.epoch.load(Ordering::Acquire) != epoch => {}
+                None => return Err(closed()),
             }
         }
+    }
+
+    /// The running dialers' request queue and the network epoch they belong
+    /// to, starting them when there are none.
+    fn dialers(
+        &self,
+        spec: &Arc<DialSpec>,
+        start: &impl Fn() -> Arc<dyn Opener>,
+    ) -> Result<(mpsc::UnboundedSender<Request>, u64), CoreError> {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let epoch = self.epoch.load(Ordering::Acquire);
+        let requests = match &mut *state {
+            State::Closed => return Err(closed()),
+            State::Running {
+                spec: latest,
+                requests,
+                ..
+            } => {
+                latest.send_replace(Arc::clone(spec));
+                requests.clone()
+            }
+            State::Idle => {
+                let (latest, spec) = watch::channel(Arc::clone(spec));
+                let (requests, queue) = mpsc::unbounded_channel();
+                let queue = Arc::new(tokio::sync::Mutex::new(queue));
+                let opener = start();
+                let dialers = (0..self.dialers)
+                    .map(|_| {
+                        tokio::spawn(dial(spec.clone(), Arc::clone(&queue), Arc::clone(&opener)))
+                    })
+                    .collect();
+                let sender = requests.clone();
+                *state = State::Running {
+                    spec: latest,
+                    requests,
+                    dialers,
+                };
+                sender
+            }
+        };
+        Ok((requests, epoch))
+    }
+
+    /// The network changed: closes the connections held and stops the
+    /// dialers, also those in the middle of a dial. The next request starts
+    /// new ones. Needs no async context.
+    pub(super) fn network_changed(&self) {
+        let dialers = {
+            let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+            self.epoch.fetch_add(1, Ordering::AcqRel);
+            if !matches!(*state, State::Running { .. }) {
+                return;
+            }
+            match std::mem::replace(&mut *state, State::Idle) {
+                State::Running { dialers, .. } => dialers,
+                State::Idle | State::Closed => return,
+            }
+        };
+        for dialer in &dialers {
+            dialer.abort();
+        }
+        let mut stopped = self.stopped.lock().unwrap_or_else(PoisonError::into_inner);
+        // Repeated changes must not pile up handles of dialers long gone.
+        stopped.retain(|dialer| !dialer.is_finished());
+        stopped.extend(dialers);
     }
 
     /// Stops the dialers and closes the connections they hold.

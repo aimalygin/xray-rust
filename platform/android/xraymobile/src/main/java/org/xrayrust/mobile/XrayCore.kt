@@ -48,7 +48,22 @@ enum class XrayFfiCapability(val mask: Long) {
     TunMtu(1L shl 29),
     VlessProfileImport(1L shl 30),
     RuntimeWorkerThreads(1L shl 31),
+    NetworkChange(1L shl 32),
 }
+
+/**
+ * What [XrayCore.networkChanged] asked to move to the new network: requests accepted, never
+ * sockets bound, handshakes completed or connections that survive.
+ */
+data class XrayNetworkChangeResult(
+    /** What [XrayCore.rebindWireGuard] would have returned. */
+    val wireGuardAccepted: Long,
+    /**
+     * What [XrayCore.rebindHysteria] would have returned: Hysteria and every other QUIC carrier,
+     * and the mKCP connections told.
+     */
+    val quicAccepted: Long,
+)
 
 /**
  * Concurrent flows per Hysteria outbound; all inbounds share one bounded session.
@@ -839,6 +854,27 @@ class XrayCore private constructor(handle: Long) : Closeable {
     }
 
     /**
+     * Tells the core that the underlying network changed, Wi-Fi to cellular or back: the one call
+     * to make for the event, after the host has selected a usable underlying network.
+     *
+     * Connections the core keeps between flows are retired (Mux.Cool and XUDP, gRPC, XHTTP over
+     * HTTP/1.1 and HTTP/2, an HTTP outbound's HTTP/2 connection, MASQUE over HTTP/2, XDRIVE
+     * storages, DNS over TCP and TLS): the idle ones close, and those carrying flows close once
+     * the flows end or fail. Cached DNS answers and the kept DNS-over-HTTPS and DNS-over-QUIC
+     * connections are dropped. The carriers that can move get fresh protected sockets, as
+     * [rebindWireGuard] and [rebindHysteria] request, so neither needs calling as well; the result
+     * carries their counts.
+     *
+     * No flow is closed and no connection is started. Thread-safe, does not block, and is safe to
+     * repeat for every callback. Requires ABI 1.20 and [XrayFfiCapability.NetworkChange].
+     */
+    fun networkChanged(): XrayNetworkChangeResult {
+        requireFeature(20, XrayFfiCapability.NetworkChange)
+        val counts = withDataPathHandle { nativeNetworkChanged(it) }
+        return XrayNetworkChangeResult(wireGuardAccepted = counts[0], quicAccepted = counts[1])
+    }
+
+    /**
      * Sends one HTTP(S) GET through a leaf outbound of the running core and returns its latency
      * or typed failure. A null or empty [outboundTag] uses the default outbound; routing rules and
      * selector overrides are bypassed, and health snapshots are not updated.
@@ -1124,6 +1160,7 @@ class XrayCore private constructor(handle: Long) : Closeable {
     private external fun nativeCloseConnection(handle: Long, connectionId: Long)
     private external fun nativeRebindHysteria(handle: Long): Long
     private external fun nativeRebindWireGuard(handle: Long): Long
+    private external fun nativeNetworkChanged(handle: Long): LongArray
     private external fun nativeSetTunAdmission(handle: Long, callback: NativeTunAdmission, timeoutMs: Int, failOpen: Boolean)
 
     private external fun nativeSetTunMtu(handle: Long, mtu: Int)

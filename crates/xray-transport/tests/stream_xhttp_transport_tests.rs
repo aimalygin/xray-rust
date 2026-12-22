@@ -1977,6 +1977,173 @@ async fn default_xmux_fans_out_three_clients_then_reuses_a_released_slot() {
     assert_eq!(transport.xmux_open_usages().await, vec![0, 0, 0]);
 }
 
+/// An HTTP/2 peer whose streams return what they are sent; counts its
+/// connections as they are dialed and as the client closes them.
+fn echoing_h2_dial(dials: Arc<AtomicUsize>, closed: Arc<AtomicUsize>) -> XhttpDial {
+    Arc::new(move || {
+        dials.fetch_add(1, Ordering::AcqRel);
+        let closed = Arc::clone(&closed);
+        let (client, server_io) = tokio::io::duplex(1024 * 1024);
+        tokio::spawn(async move {
+            let mut connection = server::handshake::<_>(server_io).await.unwrap();
+            while let Some(Ok((request, mut respond))) = connection.accept().await {
+                tokio::spawn(async move {
+                    let Ok(mut send) = respond.send_response(ok_response(), false) else {
+                        return;
+                    };
+                    let mut body = request.into_body();
+                    while let Some(Ok(data)) = body.data().await {
+                        let _ = body.flow_control().release_capacity(data.len());
+                        if send.send_data(data, false).is_err() {
+                            return;
+                        }
+                    }
+                });
+            }
+            closed.fetch_add(1, Ordering::AcqRel);
+        });
+        Box::pin(async move { Ok(Box::new(client) as BoxedTransportStream) })
+    })
+}
+
+async fn echo(stream: &mut BoxedTransportStream, payload: &[u8]) {
+    stream.write_all(payload).await.unwrap();
+    stream.flush().await.unwrap();
+    let mut echoed = vec![0; payload.len()];
+    timeout(DEADLINE, stream.read_exact(&mut echoed))
+        .await
+        .expect("the flow reads its echo back")
+        .unwrap();
+    assert_eq!(echoed, payload);
+}
+
+/// A network change: an xmux slot made before it takes no new flow. The one
+/// no flow uses leaves at once and closes its HTTP/2 connection; the one in
+/// use keeps its flow, and its connection until that flow ends. A QUIC
+/// socket move alone retires nothing.
+#[tokio::test]
+async fn a_network_change_retires_h2_xmux_slots_and_keeps_their_flows() {
+    let dials = Arc::new(AtomicUsize::new(0));
+    let closed = Arc::new(AtomicUsize::new(0));
+    let dial = echoing_h2_dial(Arc::clone(&dials), Arc::clone(&closed));
+    let transport = transport(
+        XhttpModeSelection::StreamOne,
+        XhttpHttpVersion::Http2,
+        unlimited_xmux(),
+        4,
+    );
+    let changes = xray_transport::NetworkChanges::default();
+    transport.follow_network_changes(&changes);
+    let open = || transport.open_stream_with_dial(Arc::clone(&dial));
+
+    for _ in 0..2 {
+        let mut flow = open().await.unwrap();
+        echo(&mut flow, b"pooled").await;
+        drop(flow);
+        changes.notify();
+    }
+    assert_eq!(dials.load(Ordering::Acquire), 1);
+    assert_eq!(closed.load(Ordering::Acquire), 0);
+
+    changes.retire_pooled();
+    wait_until(|| closed.load(Ordering::Acquire) == 1).await;
+    assert_eq!(transport.xmux_client_count().await, 0);
+
+    let mut old = open().await.unwrap();
+    assert_eq!(dials.load(Ordering::Acquire), 2);
+    echo(&mut old, b"before the change").await;
+
+    changes.retire_pooled();
+    let mut new = open().await.unwrap();
+    assert_eq!(
+        dials.load(Ordering::Acquire),
+        3,
+        "a flow after the change joined a connection of the old network"
+    );
+    echo(&mut new, b"on the new network").await;
+    echo(&mut old, b"after the change").await;
+    assert_eq!(closed.load(Ordering::Acquire), 1);
+    assert_eq!(transport.xmux_open_usages().await, vec![1]);
+
+    drop(old);
+    wait_until(|| closed.load(Ordering::Acquire) == 2).await;
+    let mut pooled = open().await.unwrap();
+    echo(&mut pooled, b"pooled again").await;
+    assert_eq!(dials.load(Ordering::Acquire), 3);
+    assert_eq!(transport.xmux_open_usages().await, vec![2]);
+}
+
+/// Over HTTP/1.1 the slot keeps the upload socket of a finished POST for
+/// its next one; a network change closes it with the slot.
+#[tokio::test]
+async fn a_network_change_closes_the_idle_h1_upload_socket_of_its_slot() {
+    let (down_client, mut down_server) = tokio::io::duplex(64 * 1024);
+    let (up_client, mut up_server) = tokio::io::duplex(64 * 1024);
+    let down = tokio::spawn(async move {
+        let head = read_h1_head(&mut down_server).await?;
+        down_server
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
+            .await?;
+        Ok::<_, io::Error>(head)
+    });
+    let (uploaded, was_uploaded) = oneshot::channel();
+    let up = tokio::spawn(async move {
+        let head = read_h1_head(&mut up_server).await?;
+        let mut body = vec![0; h1_content_length(&head)?];
+        up_server.read_exact(&mut body).await?;
+        up_server
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
+            .await?;
+        let _ = uploaded.send(body);
+        // Kept alive for the slot's next POST, until the slot lets go.
+        let mut rest = Vec::new();
+        up_server.read_to_end(&mut rest).await?;
+        Ok::<_, io::Error>(rest)
+    });
+
+    let transport = transport(
+        XhttpModeSelection::PacketUp,
+        XhttpHttpVersion::Http1,
+        unlimited_xmux(),
+        4,
+    );
+    let changes = xray_transport::NetworkChanges::default();
+    transport.follow_network_changes(&changes);
+    let mut stream = transport
+        .open_stream_with_dial(queued_dial([down_client, up_client]))
+        .await
+        .unwrap();
+    stream.write_all(b"abcd").await.unwrap();
+    stream.shutdown().await.unwrap();
+    assert_eq!(
+        timeout(DEADLINE, was_uploaded).await.unwrap().unwrap(),
+        b"abcd"
+    );
+    let mut rest = Vec::new();
+    timeout(DEADLINE, stream.read_to_end(&mut rest))
+        .await
+        .unwrap()
+        .unwrap();
+    drop(stream);
+    down.await.unwrap().unwrap();
+
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(!up.is_finished(), "the slot did not keep its upload socket");
+    changes.notify();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(!up.is_finished(), "a QUIC socket move closed a TCP socket");
+    assert_eq!(transport.xmux_client_count().await, 1);
+
+    changes.retire_pooled();
+    let rest = timeout(DEADLINE, up)
+        .await
+        .expect("the upload socket of the old network stayed open")
+        .unwrap()
+        .unwrap();
+    assert!(rest.is_empty());
+    assert_eq!(transport.xmux_client_count().await, 0);
+}
+
 #[tokio::test]
 async fn max_connections_fans_out_before_reusing_an_eligible_client() {
     let dials = Arc::new(AtomicUsize::new(0));

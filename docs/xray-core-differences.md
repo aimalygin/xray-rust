@@ -2033,6 +2033,18 @@ again. Hysteria and WireGuard moved already, each through its own call; the
 others follow the request `xray_core_rebind_hysteria` carries, which the
 mobile wrappers make on every network change ([details](ffi.md#hysteria-network-changes)).
 
+From ABI 1.20 the wrappers make that request through
+`xray_core_network_changed`, which also lets go of what cannot move. A TCP
+connection of the network that went away reports nothing, and Xray-core, which
+is not told of the change, hands it to the next flow: a pooled Mux.Cool, gRPC
+or XHTTP connection, an HTTP/2 proxy connection, a connection `testpre` opened
+ahead, a cached DNS answer. That flow then waits out a timeout. Here the
+report retires them: an idle connection closes, one that carries flows takes
+no new flow and closes with its last one, cached DNS answers and persistent
+DNS connections are dropped, and no flow is closed
+([details](ffi.md#network-changes)). Without the report nothing changes from
+Xray-core's behaviour.
+
 Not moved: a connection behind a `realm` mask, whose socket was introduced
 to the server and would need a new introduction; one behind `xdns` or
 `xicmp`, which carry nothing over the UDP socket; and mKCP, whose server

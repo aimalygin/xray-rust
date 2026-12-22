@@ -328,6 +328,7 @@ pub struct CachingDnsResolver {
     stale_ttl: Option<Duration>,
     state: Arc<Mutex<DnsCacheState>>,
     refresh_shutdown: watch::Sender<()>,
+    network_changes: Option<NetworkChanges>,
 }
 
 #[derive(Default)]
@@ -335,6 +336,8 @@ struct DnsCacheState {
     resolved: HashMap<(String, u16, DnsQueryStrategy), CachedDnsOutcome>,
     in_flight: HashMap<(String, u16, DnsQueryStrategy), Arc<InFlightDnsLookup>>,
     access_sequence: u64,
+    /// The network generation the answers and lookups belong to.
+    network_generation: u64,
 }
 
 struct CachedDnsOutcome {
@@ -568,6 +571,7 @@ impl CachingDnsResolver {
             stale_ttl: None,
             state: Arc::new(Mutex::new(DnsCacheState::default())),
             refresh_shutdown: watch::channel(()).0,
+            network_changes: None,
         }
     }
 
@@ -580,6 +584,7 @@ impl CachingDnsResolver {
             stale_ttl: None,
             state: Arc::new(Mutex::new(DnsCacheState::default())),
             refresh_shutdown: watch::channel(()).0,
+            network_changes: None,
         }
     }
 
@@ -596,7 +601,24 @@ impl CachingDnsResolver {
             stale_ttl: (!stale_ttl.is_zero()).then_some(stale_ttl),
             state: Arc::new(Mutex::new(DnsCacheState::default())),
             refresh_shutdown: watch::channel(()).0,
+            network_changes: None,
         }
+    }
+
+    /// Forgets every answer, the negative ones and the stale ones too, once
+    /// `changes` end the generation they were cached in: an address of the
+    /// network the host has left, a NAT64 one for instance, or a failure
+    /// cached while it had none, would otherwise be served for the rest of
+    /// its TTL. The next lookup of a name asks again. A lookup in flight
+    /// across the change still answers the callers that wait for it and is
+    /// not kept.
+    pub fn following_network_changes(mut self, changes: &NetworkChanges) -> Self {
+        self.state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .network_generation = changes.pooled_generation();
+        self.network_changes = Some(changes.clone());
+        self
     }
 
     fn spawn_refresh(
@@ -698,6 +720,17 @@ impl DnsResolver for CachingDnsResolver {
                     .state
                     .lock()
                     .unwrap_or_else(|poisoned| poisoned.into_inner());
+                if let Some(generation) = self
+                    .network_changes
+                    .as_ref()
+                    .map(NetworkChanges::pooled_generation)
+                    .filter(|generation| *generation != state.network_generation)
+                {
+                    // A leader that is no longer listed does not store.
+                    state.network_generation = generation;
+                    state.resolved.clear();
+                    state.in_flight.clear();
+                }
                 let access_sequence = state.next_access_sequence();
                 let cached = state.resolved.get_mut(&key).and_then(|entry| {
                     if entry.expires_at > now {
@@ -7370,6 +7403,158 @@ mod tests {
         assert!(resolver.resolve("unavailable.example", 443).await.is_err());
 
         assert_eq!(inner.calls.load(Ordering::Relaxed), 2);
+    }
+
+    /// Answers with the address of the network the host is on now, or
+    /// with a name error while it has none, and can hold its first answer.
+    struct MovingNetworkResolver {
+        calls: AtomicUsize,
+        octet: std::sync::atomic::AtomicU8,
+        missing: std::sync::atomic::AtomicBool,
+        ttl: Duration,
+        hold_first: bool,
+        release_first: Notify,
+    }
+
+    impl MovingNetworkResolver {
+        fn new(ttl: Duration, hold_first: bool) -> Arc<Self> {
+            Arc::new(Self {
+                calls: AtomicUsize::new(0),
+                octet: std::sync::atomic::AtomicU8::new(10),
+                missing: std::sync::atomic::AtomicBool::new(false),
+                ttl,
+                hold_first,
+                release_first: Notify::new(),
+            })
+        }
+
+        fn calls(&self) -> usize {
+            self.calls.load(Ordering::Relaxed)
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl DnsResolver for MovingNetworkResolver {
+        async fn resolve(&self, domain: &str, port: u16) -> Result<SocketAddr, TransportError> {
+            self.resolve_all(domain, port)
+                .await?
+                .first_socket_addr(domain, port)
+        }
+
+        async fn resolve_all(&self, domain: &str, port: u16) -> Result<DnsLookup, TransportError> {
+            let call = self.calls.fetch_add(1, Ordering::Relaxed);
+            let octet = self.octet.load(Ordering::Relaxed);
+            let missing = self.missing.load(Ordering::Relaxed);
+            if call == 0 && self.hold_first {
+                self.release_first.notified().await;
+            }
+            if missing {
+                return Err(TransportError::DnsNameError(domain.to_owned(), port));
+            }
+            Ok(DnsLookup::single(
+                SocketAddr::from(([192, 0, 2, octet], port)),
+                Some(self.ttl),
+            ))
+        }
+    }
+
+    /// A network change forgets what the cache answered on the network the
+    /// host has left, the name errors included; a QUIC socket move alone
+    /// forgets nothing.
+    #[tokio::test]
+    async fn caching_dns_forgets_positive_and_negative_answers_on_a_network_change() {
+        let inner = MovingNetworkResolver::new(Duration::from_secs(300), false);
+        let changes = crate::NetworkChanges::default();
+        let resolver = CachingDnsResolver::new(inner.clone()).following_network_changes(&changes);
+        let old = SocketAddr::from(([192, 0, 2, 10], 443));
+        let new = SocketAddr::from(([192, 0, 2, 20], 443));
+
+        assert_eq!(resolver.resolve("moved.example", 443).await.unwrap(), old);
+        inner.missing.store(true, Ordering::Relaxed);
+        for _ in 0..2 {
+            assert!(matches!(
+                resolver.resolve("offline.example", 443).await,
+                Err(TransportError::DnsNameError(..))
+            ));
+        }
+        inner.missing.store(false, Ordering::Relaxed);
+        inner.octet.store(20, Ordering::Relaxed);
+        changes.notify();
+        assert_eq!(resolver.resolve("moved.example", 443).await.unwrap(), old);
+        assert!(resolver.resolve("offline.example", 443).await.is_err());
+        assert_eq!(inner.calls(), 2);
+
+        changes.retire_pooled();
+        assert_eq!(resolver.resolve("moved.example", 443).await.unwrap(), new);
+        assert_eq!(resolver.resolve("offline.example", 443).await.unwrap(), new);
+        assert_eq!(inner.calls(), 4);
+        // What the new network answered is cached as before.
+        assert_eq!(resolver.resolve("moved.example", 443).await.unwrap(), new);
+        assert_eq!(resolver.resolve("offline.example", 443).await.unwrap(), new);
+        assert_eq!(inner.calls(), 4);
+
+        // A change with nothing new to forget costs one comparison.
+        changes.retire_pooled();
+        changes.retire_pooled();
+        assert_eq!(resolver.resolve("moved.example", 443).await.unwrap(), new);
+        assert_eq!(inner.calls(), 5);
+    }
+
+    /// An answer past its TTL is served stale while it is refreshed, but
+    /// not across a network change: the caller waits for the new network's.
+    #[tokio::test]
+    async fn caching_dns_serves_no_stale_answer_across_a_network_change() {
+        let inner = MovingNetworkResolver::new(Duration::from_millis(20), false);
+        let changes = crate::NetworkChanges::default();
+        let resolver = CachingDnsResolver::with_stale_ttl(inner.clone(), Duration::from_secs(60))
+            .following_network_changes(&changes);
+        let old = SocketAddr::from(([192, 0, 2, 10], 443));
+        let new = SocketAddr::from(([192, 0, 2, 20], 443));
+
+        assert_eq!(resolver.resolve("stale.example", 443).await.unwrap(), old);
+        tokio::time::sleep(Duration::from_millis(40)).await;
+        inner.octet.store(20, Ordering::Relaxed);
+        changes.retire_pooled();
+        assert_eq!(resolver.resolve("stale.example", 443).await.unwrap(), new);
+        assert_eq!(inner.calls(), 2);
+    }
+
+    /// A lookup in flight across a network change answers its own caller
+    /// and is not kept: the next caller asks again, and that answer stays.
+    #[tokio::test]
+    async fn caching_dns_keeps_no_lookup_that_ran_across_a_network_change() {
+        let inner = MovingNetworkResolver::new(Duration::from_secs(300), true);
+        let changes = crate::NetworkChanges::default();
+        let resolver =
+            Arc::new(CachingDnsResolver::new(inner.clone()).following_network_changes(&changes));
+        let old = SocketAddr::from(([192, 0, 2, 10], 443));
+        let new = SocketAddr::from(([192, 0, 2, 20], 443));
+
+        let across = tokio::spawn({
+            let resolver = Arc::clone(&resolver);
+            async move { resolver.resolve("slow.example", 443).await }
+        });
+        while inner.calls() < 1 {
+            tokio::task::yield_now().await;
+        }
+        inner.octet.store(20, Ordering::Relaxed);
+        changes.retire_pooled();
+
+        // Not a waiter of the lookup that began on the old network.
+        assert_eq!(
+            tokio::time::timeout(
+                Duration::from_secs(5),
+                resolver.resolve("slow.example", 443)
+            )
+            .await
+            .expect("a lookup after the change waited for one before it")
+            .unwrap(),
+            new
+        );
+        inner.release_first.notify_one();
+        assert_eq!(across.await.unwrap().unwrap(), old);
+        assert_eq!(resolver.resolve("slow.example", 443).await.unwrap(), new);
+        assert_eq!(inner.calls(), 2);
     }
 
     struct RefreshingDnsResolver {

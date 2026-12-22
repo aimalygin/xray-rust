@@ -3219,6 +3219,24 @@ private final class XrayPacketTunnelRuntime: @unchecked Sendable {
 #if DEBUG
             self?.recordNetworkRebind()
 #endif
+            // One call from ABI 1.20: it also retires the pooled connections
+            // and cached DNS answers of the network that went away. An older
+            // library only moves the carriers that can move.
+            let ffi = XrayCore.ffiInfo
+            if ffi.version.minor >= 20, ffi.supports(.networkChange) {
+                do {
+                    let result = try core.networkChanged()
+                    if result.wireGuardAccepted > 0 {
+                        XrayAppleLog.info("PacketTunnelProvider", "Network change: requested WireGuard carrier rebind count=\(result.wireGuardAccepted)")
+                    }
+                    if result.quicAccepted > 0 {
+                        XrayAppleLog.info("PacketTunnelProvider", "Network change: requested Hysteria carrier rebind count=\(result.quicAccepted)")
+                    }
+                } catch {
+                    XrayAppleLog.error("PacketTunnelProvider", "Network change report failed")
+                }
+                return
+            }
             do {
                 let accepted = try core.rebindWireGuard()
                 if accepted > 0 {

@@ -96,6 +96,8 @@ mod http_inbound;
 mod loopback_outbound;
 #[path = "runtime_data_path_tests/masque_tun.rs"]
 mod masque_tun;
+#[path = "runtime_data_path_tests/network_change.rs"]
+mod network_change;
 #[path = "runtime_data_path_tests/routing_attributes.rs"]
 mod routing_attributes;
 #[path = "runtime_data_path_tests/routing_origin.rs"]
