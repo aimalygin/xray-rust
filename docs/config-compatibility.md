@@ -2325,12 +2325,19 @@ The download request uses the upload's session ID. Upload modes are `packet-up`
 and `stream-up`; REALITY `auto` becomes `stream-up` when downloadSettings exists.
 `stream-one`, effective nested downloads, protected-upload/plaintext-download
 combinations remain refused. Transport-layer chaining with downloads follows
-the outbound's chain for the upload leg and `penetrate` for the download leg:
-with `sockopt.penetrate: true` both legs use the chain, otherwise the download
-leg dials directly. A split-download outbound is accepted as the chain entry
-or as a proxy target once its chain edges are cycle-free. A penetrated
-download leg whose download stream selects exact H3 ALPN is refused before
-dialing because QUIC cannot ride the TCP chain. Without
+the outbound's own chain for the upload leg and `penetrate` or the download
+leg's `sockopt.dialerProxy` for the download leg: with
+`sockopt.penetrate: true` both legs use the upload outbound's chain and the
+download leg's own `sockopt` (including its `dialerProxy`) is replaced;
+otherwise the download leg dials with its own options and chains through its
+independent `downloadSettings.sockopt.dialerProxy` target. A split-download
+outbound is accepted as a chain entry or proxy target once all upload and
+download chain edges are cycle-free and targets exist. A download leg whose
+download stream selects exact H3 ALPN is refused before dialing when it has an
+effective chain because QUIC cannot ride a TCP carrier. `domainStrategy` and
+`addressPortStrategy` cannot be combined with `downloadSettings.sockopt.dialerProxy`
+yet (the chain receives the server's name instead of a resolved address).
+Without
 VLESS encryption the independent plaintext destination must satisfy the same
 private/test address exemption as the upload. Unknown fields and `allowInsecure`
 remain errors. The endpoints must converge on the same server session namespace.
@@ -4031,7 +4038,8 @@ replaced the server: the same families, order and `Use`/`Force` fallback as
 on freedom, through the bootstrap resolver that looks the server up without
 a strategy (`dns.hosts`, then the platform resolver or nothing more under
 `StaticOnly`). An XHTTP download leg takes the strategy of its own `sockopt`,
-or of the outbound's under `penetrate`. A server written as an IP address is
+or of the outbound's under `penetrate`; combining it with the download leg's
+own `dialerProxy` fails parsing yet. A server written as an IP address is
 dialed as it is. Such an outbound refuses a strategy beside `dialerProxy` or
 `proxySettings`: Xray-core resolves the server and hands the chain an
 address, while a chain here carries the server's name.
@@ -4160,10 +4168,15 @@ after it, as in Xray-core.
 - An empty `opt` or another `type` fails, which stops the options after it.
 
 **`penetrate`** makes an XHTTP `downloadSettings` leg dial with the
-outbound's own `sockopt`, chaining included. Without it, the download leg
-dials with its own `sockopt` and never chains. The outbound's `dialerProxy`
-carries only the upload leg, as in Xray-core. A `dialerProxy`, or a
-`domainStrategy` other than `AsIs`, inside `downloadSettings` fails parsing.
+outbound's own `sockopt`, chaining included, replacing the download leg's
+entire own `sockopt`. Without it, the download leg dials with its own
+`sockopt` and chains independently through its own `dialerProxy` when one is
+set; the outbound's top-level `dialerProxy` still carries only the upload
+leg, as in Xray-core. A `domainStrategy` other than `AsIs` or a non-`None`
+`addressPortStrategy` inside `downloadSettings` cannot be combined with its
+`dialerProxy` yet and fails parsing. Without its own `dialerProxy`, a
+`domainStrategy` other than `AsIs` inside `downloadSettings` applies to the
+download leg's own resolution.
 
 **`addressPortStrategy`** replaces a domain server's address, its port or
 both with what a DNS lookup of its name finds, before each dial, as

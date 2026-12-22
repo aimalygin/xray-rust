@@ -109,7 +109,7 @@ impl VmessOutbound {
         &self,
         target: &Target,
         candidates: &[SocketAddr],
-        download: &[SocketAddr],
+        download: &ResolvedDownload,
         dialer: &TransportDialer,
     ) -> Result<BoxedTransportStream, CoreError> {
         if target.network == RoutingNetwork::Tcp {
@@ -125,7 +125,7 @@ impl VmessOutbound {
     async fn open_parent(
         &self,
         candidates: &[SocketAddr],
-        download: &[SocketAddr],
+        download: &ResolvedDownload,
         dialer: &TransportDialer,
     ) -> Result<BoxedTransportStream, CoreError> {
         let mut inner = self.0.carrier.open(candidates, download, dialer).await?;
@@ -139,7 +139,7 @@ impl VmessOutbound {
         &self,
         target: &Target,
         candidates: &[SocketAddr],
-        download: &[SocketAddr],
+        download: &ResolvedDownload,
         dialer: &TransportDialer,
     ) -> Result<BoxedTransportStream, CoreError> {
         Account::validate_target(target)?;

@@ -47,7 +47,7 @@
         "address",
         "port"
       ],
-      "semantics": "Requires address, port 1..65535 and explicit XHTTP method/network. A separate bounded stream is parsed with paths remapped to downloadSettings; recursive downloads and stream-one remain unsupported, transport-layer chaining is validated by the core graph, and dialerProxy inside downloadSettings remains unsupported."
+      "semantics": "Requires address, port 1..65535 and explicit XHTTP method/network. A separate bounded stream is parsed with paths remapped to downloadSettings; recursive downloads and stream-one remain unsupported. `downloadSettings.sockopt.dialerProxy` is parsed as the download leg's independent proxy target (inert under upload `penetrate: true`) and its transport-layer chain is validated by the core graph; domainStrategy and addressPortStrategy cannot be combined with it yet."
     }
   ],
   "coreVersion": "0.12.0",

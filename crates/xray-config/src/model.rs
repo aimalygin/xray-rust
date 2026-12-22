@@ -2713,6 +2713,11 @@ pub struct XhttpDownloadSettings {
     pub address: TargetAddr,
     pub port: u16,
     pub stream: StreamSettings,
+    /// `downloadSettings.sockopt.dialerProxy`: the outbound whose carrier
+    /// carries the download leg's TCP dial. When the upload outbound's own
+    /// `sockopt.penetrate` is true, Xray-core replaces the download leg's
+    /// socket options with the upload's, so this tag is inert as well.
+    pub proxy_settings: Option<OutboundProxySettings>,
 }
 
 /// `grpcSettings`. Key spellings are Xray's, inconsistencies included: five of

@@ -154,12 +154,14 @@ async fn datagram(outbound: &VlessTcpOutbound, resolver: &Resolver, dialer: &Tra
     assert_eq!(received.as_ref(), payload);
 }
 
+type ActiveTunnels = Arc<Mutex<Vec<(String, tokio::sync::oneshot::Sender<()>)>>>;
+
 struct SocksHop {
     addr: SocketAddr,
     targets: Arc<Mutex<Vec<String>>>,
     block_upload: Arc<AtomicBool>,
     block_download: Arc<AtomicBool>,
-    active: Arc<Mutex<Vec<(String, tokio::sync::oneshot::Sender<()>)>>>,
+    active: ActiveTunnels,
     _task: Task,
 }
 
@@ -226,7 +228,7 @@ async fn serve_socks_hop(
     targets: Arc<Mutex<Vec<String>>>,
     block_upload: Arc<AtomicBool>,
     block_download: Arc<AtomicBool>,
-    active: Arc<Mutex<Vec<(String, tokio::sync::oneshot::Sender<()>)>>>,
+    active: ActiveTunnels,
 ) -> std::io::Result<()> {
     let mut head = [0u8; 2];
     stream.read_exact(&mut head).await?;
@@ -523,6 +525,7 @@ async fn split_proxy_target_flow(
     (result, queries)
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn split_download_chain_flow(
     xray_port: u16,
     penetrate: bool,
@@ -1082,6 +1085,298 @@ async fn split_download_chain_secured_profiles_and_proxy_target_against_real_xra
             "{security:?} split proxy target resolved an unexpected name: {queries:?}"
         );
     }
+}
+
+fn split_download_proxy_config(
+    xray_port: u16,
+    upload_hop_port: Option<u16>,
+    download_hop_port: Option<u16>,
+    penetrate: bool,
+    download_proxy_tag: Option<&str>,
+) -> Value {
+    let xhttp = json!({
+        "path": "/split/",
+        "xPaddingBytes": 64,
+        "scMaxEachPostBytes": 4096,
+        "scMinPostsIntervalMs": 1,
+        "xmux": {"maxConnections": 1}
+    });
+    let mut download = json!({
+        "address": "download.test",
+        "port": xray_port,
+        "network": "xhttp",
+        "xhttpSettings": xhttp
+    });
+    if let Some(tag) = download_proxy_tag {
+        download["sockopt"] = json!({"dialerProxy": tag});
+    }
+    let mut upload = json!({
+        "network": "xhttp",
+        "security": "none",
+        "xhttpSettings": {
+            "mode": "packet-up",
+            "path": "/split/",
+            "xPaddingBytes": 64,
+            "scMaxEachPostBytes": 4096,
+            "scMinPostsIntervalMs": 1,
+            "xmux": {"maxConnections": 1},
+            "downloadSettings": download
+        }
+    });
+    if penetrate {
+        upload["sockopt"] = json!({"dialerProxy": "A", "penetrate": true});
+    } else if upload_hop_port.is_some() {
+        upload["sockopt"] = json!({"dialerProxy": "A"});
+    }
+    let mut outbounds = vec![json!({
+        "tag": "split",
+        "protocol": "vless",
+        "settings": {"vnext": [{
+            "address": "upload.test",
+            "port": xray_port,
+            "users": [{"id": TEST_UUID, "encryption": "none"}]
+        }]},
+        "streamSettings": upload
+    })];
+    if let Some(port) = upload_hop_port {
+        outbounds.push(json!({
+            "tag": "A",
+            "protocol": "socks",
+            "settings": {"address": "127.0.0.1", "port": port}
+        }));
+    }
+    if let Some(port) = download_hop_port {
+        outbounds.push(json!({
+            "tag": "B",
+            "protocol": "socks",
+            "settings": {"address": "127.0.0.1", "port": port}
+        }));
+    }
+    json!({"outbounds": outbounds})
+}
+
+async fn split_download_proxy_flow(
+    xray_port: u16,
+    upload_chained: bool,
+    download_chained: bool,
+    penetrate: bool,
+    missing_download_proxy: bool,
+    block_download: bool,
+) -> (std::io::Result<()>, Vec<String>, Vec<String>, Vec<String>) {
+    let up_hop = SocksHop::start().await;
+    let down_hop = SocksHop::start().await;
+    down_hop
+        .block_download
+        .store(block_download, Ordering::SeqCst);
+    let download_proxy_tag = if penetrate && missing_download_proxy {
+        Some("missing")
+    } else if download_chained {
+        Some("B")
+    } else {
+        None
+    };
+    let raw = split_download_proxy_config(
+        xray_port,
+        (upload_chained || penetrate).then(|| up_hop.addr.port()),
+        download_chained.then(|| down_hop.addr.port()),
+        penetrate,
+        download_proxy_tag,
+    );
+    let parsed = parse_xray_json(&raw.to_string()).expect("split download proxy config parses");
+    let router = OutboundRouter::new(Arc::new(parsed.config));
+    let tcp = router
+        .select_tcp_outbound()
+        .expect("split download proxy compiles");
+    let resolver = Resolver::default();
+    let dialer = TransportDialer::system().unwrap();
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let echo_addr = listener.local_addr().unwrap();
+    let _echo = Task(tokio::spawn(async move {
+        let Ok((mut stream, _)) = listener.accept().await else {
+            return;
+        };
+        let mut buffer = [0u8; 4096];
+        loop {
+            let Ok(n) = stream.read(&mut buffer).await else {
+                return;
+            };
+            if n == 0 || stream.write_all(&buffer[..n]).await.is_err() {
+                return;
+            }
+        }
+    }));
+    let target = Target::new(
+        RouteAddr::Ip(echo_addr.ip()),
+        echo_addr.port(),
+        RouteNetwork::Tcp,
+    );
+    let result = timeout(Duration::from_secs(25), async {
+        let mut state = 0x9e3779b97f4a7c15u64;
+        let payload: Vec<u8> = (0..32768)
+            .map(|_| {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                (state >> 24) as u8
+            })
+            .collect();
+        let mut stream =
+            open_tcp_stream_with_resolver_and_dialer(&tcp, &target, &resolver, &dialer)
+                .await
+                .map_err(std::io::Error::other)?;
+        stream.write_all(&payload).await?;
+        stream.flush().await?;
+        let mut received = vec![0; payload.len()];
+        stream.read_exact(&mut received).await?;
+        assert_eq!(received, payload);
+        Ok::<(), std::io::Error>(())
+    })
+    .await
+    .unwrap_or_else(|_| {
+        Err(std::io::Error::new(
+            ErrorKind::TimedOut,
+            "split download proxy flow timed out",
+        ))
+    });
+    let queries = resolver.0.lock().unwrap().clone();
+    (result, up_hop.targets(), down_hop.targets(), queries)
+}
+
+#[tokio::test]
+#[ignore = "requires pinned Xray-core checkout/binary and loopback process execution"]
+async fn split_download_dialer_proxy_routes_only_download_and_respects_penetrate() {
+    let checkout = resolve_xray_checkout();
+    let xray = start_xray_vless_server(
+        &checkout,
+        XrayVlessServerConfig {
+            security: XrayInboundSecurity::None,
+            transport: XrayInboundTransport::Xhttp {
+                path: "/split/",
+                mode: "auto",
+                tls_alpn: None,
+            },
+            flow: None,
+        },
+    )
+    .await;
+
+    let start = tokio::time::Instant::now();
+    let (result, up_targets, down_targets, queries) =
+        split_download_proxy_flow(xray.addr.port(), false, true, false, false, false).await;
+    assert!(
+        result.is_ok(),
+        "download-only dialerProxy must carry the download leg through the hop: {result:?}; {}",
+        xray.logs()
+    );
+    assert!(up_targets.is_empty());
+    assert_hop_targets(
+        &down_targets,
+        xray.addr.port(),
+        Some(false),
+        Some(true),
+        1,
+        "download-only dialerProxy",
+    );
+    assert!(
+        !queries.is_empty() && queries.iter().all(|query| query == "upload.test"),
+        "only the direct upload leg resolves locally: {queries:?}"
+    );
+    assert!(start.elapsed() < Duration::from_secs(15));
+
+    let (result, up_targets, down_targets, queries) =
+        split_download_proxy_flow(xray.addr.port(), true, true, false, false, false).await;
+    assert!(
+        result.is_ok(),
+        "separate upload and download dialerProxy tags must stay independent: {result:?}; {}",
+        xray.logs()
+    );
+    assert_hop_targets(
+        &up_targets,
+        xray.addr.port(),
+        Some(true),
+        Some(false),
+        1,
+        "A: upload chain beside download dialerProxy B",
+    );
+    assert_hop_targets(
+        &down_targets,
+        xray.addr.port(),
+        Some(false),
+        Some(true),
+        1,
+        "B: download dialerProxy beside upload chain A",
+    );
+    let upload_only = format!("upload.test:{}", xray.addr.port());
+    let download_only = format!("download.test:{}", xray.addr.port());
+    assert_eq!(
+        up_targets,
+        vec![upload_only.clone()],
+        "penetrate=false: SocksHop A must see only the upload leg"
+    );
+    assert_eq!(
+        down_targets,
+        vec![download_only.clone()],
+        "penetrate=false: SocksHop B must see only the download leg"
+    );
+    assert!(queries.is_empty());
+
+    let start = tokio::time::Instant::now();
+    let (result, up_targets, down_targets, queries) =
+        split_download_proxy_flow(xray.addr.port(), true, true, false, false, true).await;
+    assert!(
+        result.is_err(),
+        "a blocked download hop must fail without a direct fallback"
+    );
+    assert_ne!(
+        result.as_ref().unwrap_err().kind(),
+        ErrorKind::TimedOut,
+        "blocked download hop must fail promptly: {result:?}"
+    );
+    assert!(start.elapsed() < Duration::from_secs(5));
+    assert!(
+        up_targets
+            .iter()
+            .all(|target| target == &format!("upload.test:{}", xray.addr.port())),
+        "the upload chain may only reach upload.test: {up_targets:?}"
+    );
+    assert_hop_targets(
+        &down_targets,
+        xray.addr.port(),
+        Some(false),
+        Some(true),
+        1,
+        "blocked download hop",
+    );
+    assert!(queries.is_empty());
+
+    let (result, up_targets, down_targets, queries) =
+        split_download_proxy_flow(xray.addr.port(), true, false, true, true, false).await;
+    assert!(
+        result.is_ok(),
+        "penetrate=true must ignore the download leg's own dialerProxy tag: {result:?}; {}",
+        xray.logs()
+    );
+    assert_hop_targets(
+        &up_targets,
+        xray.addr.port(),
+        Some(true),
+        Some(true),
+        1,
+        "penetrated upload chain A for both legs",
+    );
+    let mut expected_penetrated = vec![upload_only, download_only];
+    expected_penetrated.sort();
+    let mut penetrated_targets = up_targets;
+    penetrated_targets.sort();
+    assert_eq!(
+        penetrated_targets, expected_penetrated,
+        "penetrate=true: SocksHop A must see upload and download legs"
+    );
+    assert!(
+        down_targets.is_empty(),
+        "penetrate=true: SocksHop B must stay unused"
+    );
+    assert!(queries.is_empty());
 }
 
 #[tokio::test]

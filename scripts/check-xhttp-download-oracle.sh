@@ -56,11 +56,11 @@ XRAY_VLESS_FULL_BINARY="$TEST_ROOT/xray" XRAY_CORE_CHECKOUT="$CHECKOUT" \
     xhttp_packet_up_uplink_in_headers_and_cookies_interop -- --ignored --nocapture
 
 # Real Xray split-download chaining through a local SOCKS hop across plain,
-# TLS H1/H2 and REALITY, plus a freedom outbound using the split outbound as
-# its proxy target. Covers penetrated upload/download, direct download beside
-# a chained upload, and blocked-chain checks requiring prompt failure without
-# a direct fallback.
+# TLS H1/H2 and REALITY, including independent downloadSettings dialerProxy
+# chains and penetrate overriding them. Covers penetrated upload/download,
+# direct download beside a chained upload, and blocked-chain checks requiring
+# prompt failure without a direct fallback.
 XRAY_VLESS_ENCRYPTION_ORACLE="$TEST_ROOT/encryption-oracle" \
 XRAY_VLESS_FULL_BINARY="$TEST_ROOT/xray" XRAY_CORE_CHECKOUT="$CHECKOUT" \
   cargo test --locked -p xray-core-rs --test local_xray_interop_tests \
-    split_download_chain -- --ignored --nocapture
+    split_download -- --ignored --nocapture

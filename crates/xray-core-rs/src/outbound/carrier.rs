@@ -18,6 +18,12 @@ pub(super) const TROJAN_PATHS: ServerConfigPaths = ServerConfigPaths {
     endpoint: "settings.address/port or settings.servers[0].address/port",
 };
 
+#[derive(Debug, Clone, Default)]
+pub(super) struct ResolvedDownload {
+    pub(super) candidates: Vec<SocketAddr>,
+    pub(super) proxy_dialer: Option<TransportDialer>,
+}
+
 #[derive(Debug)]
 pub(super) struct StreamCarrier {
     pub(super) server: Target,
@@ -172,27 +178,79 @@ impl StreamCarrier {
         address_port::resolve_server(&self.server, self.address_port, &resolver, dialer).await
     }
 
-    /// The XHTTP download server's candidates, after its leg's
-    /// `addressPortStrategy`.
+    /// The XHTTP download server's candidates and any independently prepared
+    /// `dialerProxy` dialer, after its leg's `addressPortStrategy`.
     pub(super) async fn resolve_download(
         &self,
         resolver: &dyn DnsResolver,
         dialer: &TransportDialer,
-    ) -> Result<Vec<SocketAddr>, CoreError> {
-        match &self.download {
-            Some(down) => {
-                let resolver = DomainStrategyResolver::new(resolver, down.domain_strategy);
-                address_port::resolve_server(&down.server, down.address_port, &resolver, dialer)
-                    .await
-            }
-            None => Ok(Vec::new()),
+    ) -> Result<ResolvedDownload, CoreError> {
+        let Some(down) = &self.download else {
+            return Ok(ResolvedDownload::default());
+        };
+        if let Some(proxy) = down.proxy.get() {
+            let raw_dialer = if dialer.carries_tcp_through_outbound() {
+                dialer.clone().without_resolved_tcp_connector()
+            } else {
+                dialer.clone()
+            };
+            let proxy_dialer =
+                prepare_outbound_proxy_dialer(proxy, resolver, &raw_dialer, None).await?;
+            let candidates = match &down.server.addr {
+                RoutingTargetAddr::Ip(ip) => vec![SocketAddr::new(*ip, down.server.port)],
+                RoutingTargetAddr::Domain(domain) => {
+                    if let Some(found) = proxy_dialer
+                        .lookup_chained_server(domain, down.server.port, resolver)
+                        .await
+                    {
+                        found.map_err(CoreError::from)?
+                    } else {
+                        let resolver = DomainStrategyResolver::new(resolver, down.domain_strategy);
+                        address_port::resolve_server(
+                            &down.server,
+                            down.address_port,
+                            &resolver,
+                            &proxy_dialer,
+                        )
+                        .await?
+                    }
+                }
+            };
+            return Ok(ResolvedDownload {
+                candidates,
+                proxy_dialer: Some(proxy_dialer),
+            });
         }
+        let resolver = DomainStrategyResolver::new(resolver, down.domain_strategy);
+        let candidates =
+            address_port::resolve_server(&down.server, down.address_port, &resolver, dialer)
+                .await?;
+        Ok(ResolvedDownload {
+            candidates,
+            proxy_dialer: None,
+        })
+    }
+
+    pub(super) fn set_download_proxy(&self, proxy: TcpOutbound) -> Result<(), CoreError> {
+        let Some(down) = &self.download else {
+            return Err(invalid_xhttp_configuration(
+                "downloadSettings proxy requires an XHTTP download leg",
+            ));
+        };
+        let _ = down.proxy.set(Box::new(proxy));
+        Ok(())
+    }
+
+    pub(super) fn download_dials_directly(&self) -> bool {
+        self.download
+            .as_ref()
+            .is_some_and(|download| download.dials_directly())
     }
 
     pub(super) async fn open(
         &self,
         candidates: &[SocketAddr],
-        download_candidates: &[SocketAddr],
+        download: &ResolvedDownload,
         dialer: &TransportDialer,
     ) -> Result<BoxedTransportStream, CoreError> {
         let base = dialer;
@@ -213,7 +271,7 @@ impl StreamCarrier {
                     "split download requires XHTTP upload",
                 ));
             };
-            let down_dialer = down.dialer(base, dialer);
+            let down_dialer = down.dialer(base, dialer, download.proxy_dialer.as_ref());
             return up
                 .open_split_stream(
                     dialer,
@@ -228,7 +286,7 @@ impl StreamCarrier {
                     XhttpConnectTarget {
                         connector: &down.connector,
                         target: &down.server,
-                        candidates: download_candidates,
+                        candidates: &download.candidates,
                         happy_eyeballs: down.happy_eyeballs.as_ref(),
                     },
                 )
