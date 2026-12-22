@@ -21,7 +21,7 @@ use crate::model::domain_matcher_set_error;
 use crate::{ConfigModelError, DomainMatcher, IpCidr, RegexMatcher};
 
 const MAX_GEODATA_FILE_SIZE: u64 = 128 * 1024 * 1024;
-const MAX_GEODATA_ENTRY_SIZE: usize = 32 * 1024 * 1024;
+const MAX_GEODATA_ENTRY_SIZE: usize = 64 * 1024 * 1024;
 const MAX_GEODATA_INDEX_ENTRIES: usize = 65_536;
 const MAX_GEODATA_INDEX_CODE_BYTES: usize = 8 * 1024 * 1024;
 const MAX_GEODATA_CODE_SIZE: usize = 256;
@@ -1603,7 +1603,34 @@ mod tests {
     }
 
     #[test]
+    fn geodata_reader_finds_a_small_entry_after_a_large_one() {
+        use std::io::{Seek, SeekFrom, Write};
+
+        let root = unique_temp_dir("large-entry");
+        let path = root.join("entry.dat");
+        for body_len in [32 * 1024 * 1024 + 1, 64 * 1024 * 1024] {
+            let mut file = fs::File::create(&path).unwrap();
+            let mut header = vec![0x0a];
+            encode_varint(body_len, &mut header);
+            let end = header.len() as u64 + body_len;
+            // Pad the entry with an unknown field without buffering its payload.
+            header.extend_from_slice(b"\x0a\x05LARGE\x1a");
+            let payload_len = end - header.len() as u64 - 4; // Four-byte length varint.
+            encode_varint(payload_len, &mut header);
+            file.write_all(&header).unwrap();
+            file.seek(SeekFrom::Start(end)).unwrap();
+            file.write_all(b"\x0a\x06\x0a\x04TEST").unwrap();
+            drop(file);
+
+            let found = find_entry_body(fs::File::open(&path).unwrap(), &path, "TEST").unwrap();
+            assert_eq!(found.unwrap(), b"\x0a\x04TEST");
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn geodata_reader_rejects_oversized_entry_before_allocation() {
+        assert_eq!(MAX_GEODATA_ENTRY_SIZE, 64 * 1024 * 1024);
         let root = unique_temp_dir("oversized-entry");
         let path = root.join("entry.dat");
         let mut bytes = vec![0];
@@ -1612,12 +1639,14 @@ mod tests {
 
         let error = find_entry_body(fs::File::open(&path).unwrap(), &path, "TEST").unwrap_err();
 
-        assert!(matches!(error, GeodataError::InvalidFile { .. }));
+        assert!(matches!(error, GeodataError::InvalidFile { message, .. }
+            if message.contains("entry body") && message.contains("maximum supported size")));
         fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
     fn geodata_reader_rejects_oversized_file() {
+        assert_eq!(MAX_GEODATA_FILE_SIZE, 128 * 1024 * 1024);
         let root = unique_temp_dir("oversized-file");
         let path = root.join("large.dat");
         let file = fs::File::create(&path).unwrap();
@@ -1625,7 +1654,8 @@ mod tests {
 
         let error = find_entry_body(fs::File::open(&path).unwrap(), &path, "TEST").unwrap_err();
 
-        assert!(matches!(error, GeodataError::InvalidFile { .. }));
+        assert!(matches!(error, GeodataError::InvalidFile { message, .. }
+            if message.starts_with("file is") && message.contains("maximum supported size")));
         fs::remove_dir_all(root).unwrap();
     }
 
