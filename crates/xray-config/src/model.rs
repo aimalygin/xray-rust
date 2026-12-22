@@ -199,10 +199,21 @@ pub struct RoutingLeastLoadSettings {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RoutingLeastLoadCost {
-    /// Literal substring matched against an outbound tag.
-    pub tag_substring: String,
-    /// Positive cost multiplier normalized to millionths.
-    pub value_millionths: u64,
+    /// How the cost is matched against an outbound tag.
+    pub pattern: RoutingLeastLoadCostPattern,
+    /// Explicit positive cost multiplier normalized to millionths. `None`
+    /// selects Xray's automatic weight from the first decimal number in the
+    /// matched text.
+    pub value_millionths: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RoutingLeastLoadCostPattern {
+    /// Literal substring matched against the outbound tag.
+    Substring(String),
+    /// Regular expression matched against the outbound tag with Rust's
+    /// bounded `regex` engine, as Go's `regexp.FindString` matches it.
+    Regex(RegexMatcher),
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

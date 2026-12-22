@@ -68,8 +68,9 @@ use xray_config::{
     CoreConfig, DnsOutboundSettings, DomainStrategy, FreedomFinalRule, FreedomOutboundSettings,
     FreedomRedirect, Network, OutboundConfig, OutboundSettings, ProxyProtocolVersion,
     QuicParamsSettings, RouteContext, RoutingBalancerStrategy, RoutingConfig,
-    RoutingDomainStrategy, RoutingLeastLoadSettings, RoutingRule, RoutingRuleTarget,
-    StreamSecurity, StreamSettings, StreamTransport, TargetAddr, VlessUser, XhttpSettings,
+    RoutingDomainStrategy, RoutingLeastLoadCostPattern, RoutingLeastLoadSettings, RoutingRule,
+    RoutingRuleTarget, StreamSecurity, StreamSettings, StreamTransport, TargetAddr, VlessUser,
+    XhttpSettings,
 };
 use xray_proxy::vless::{
     encode_request_header, VisionStream, VisionStreamIo, VlessCommand, VlessRequest,
@@ -2450,11 +2451,62 @@ fn outbound_node_label(nodes: &[OutboundNode], index: usize) -> String {
 }
 
 fn least_load_cost_millionths(settings: &RoutingLeastLoadSettings, tag: &str) -> u64 {
-    settings
-        .costs
-        .iter()
-        .find(|cost| tag.contains(&cost.tag_substring))
-        .map_or(COST_MILLIONTHS_ONE, |cost| cost.value_millionths)
+    for cost in &settings.costs {
+        let matched = match &cost.pattern {
+            RoutingLeastLoadCostPattern::Substring(pattern) => {
+                tag.contains(pattern).then_some(pattern.as_str())
+            }
+            RoutingLeastLoadCostPattern::Regex(pattern) => pattern.find(tag),
+        };
+        let Some(matched) = matched else {
+            continue;
+        };
+        return cost
+            .value_millionths
+            .unwrap_or_else(|| automatic_least_load_cost_millionths(matched));
+    }
+    COST_MILLIONTHS_ONE
+}
+
+/// Xray's `WeightManager.findValue`: a non-positive cost takes the first
+/// decimal number in the matched text as its multiplier, or the default one
+/// when none parses. The first matching cost always decides.
+fn automatic_least_load_cost_millionths(matched: &str) -> u64 {
+    let Some(number) = first_decimal_number(matched) else {
+        return COST_MILLIONTHS_ONE;
+    };
+    let Ok(value) = number.parse::<f64>() else {
+        return COST_MILLIONTHS_ONE;
+    };
+    if !value.is_finite() {
+        return COST_MILLIONTHS_ONE;
+    }
+    if value == 0.0 {
+        return 0;
+    }
+    (value * 1_000_000.0).round() as u64
+}
+
+/// Go's `numberFinder` (`\d+(\.\d+)?`) on ASCII digits.
+fn first_decimal_number(text: &str) -> Option<&str> {
+    let bytes = text.as_bytes();
+    for start in 0..bytes.len() {
+        if !bytes[start].is_ascii_digit() {
+            continue;
+        }
+        let mut end = start + 1;
+        while end < bytes.len() && bytes[end].is_ascii_digit() {
+            end += 1;
+        }
+        if end + 1 < bytes.len() && bytes[end] == b'.' && bytes[end + 1].is_ascii_digit() {
+            end += 2;
+            while end < bytes.len() && bytes[end].is_ascii_digit() {
+                end += 1;
+            }
+        }
+        return Some(&text[start..end]);
+    }
+    None
 }
 
 #[derive(Debug)]
@@ -9065,8 +9117,8 @@ mod tests {
     fn least_load_applies_literal_tag_cost_before_average_tiebreak() {
         let settings = RoutingLeastLoadSettings {
             costs: vec![xray_config::RoutingLeastLoadCost {
-                tag_substring: "proxy-a".to_owned(),
-                value_millionths: 25_000_000,
+                pattern: RoutingLeastLoadCostPattern::Substring("proxy-a".to_owned()),
+                value_millionths: Some(25_000_000),
             }],
             ..Default::default()
         };
@@ -9095,6 +9147,96 @@ mod tests {
             )
             .unwrap();
         assert_eq!(selected.tag.as_deref(), Some("proxy-b"));
+    }
+
+    #[test]
+    fn least_load_applies_regexp_tag_cost_before_average_tiebreak() {
+        let settings = RoutingLeastLoadSettings {
+            costs: vec![xray_config::RoutingLeastLoadCost {
+                pattern: RoutingLeastLoadCostPattern::Regex(
+                    xray_config::RegexMatcher::new(r"^proxy-a(?:-\d+)?$").unwrap(),
+                ),
+                value_millionths: Some(25_000_000),
+            }],
+            ..Default::default()
+        };
+        let graph = Arc::new(OutboundGraph::new(Arc::new(selector_group_config(
+            RoutingBalancerStrategy::LeastLoad(settings),
+        ))));
+        let proxy_a = graph.node_for_tag("proxy-a").unwrap();
+        let proxy_b = graph.node_for_tag("proxy-b").unwrap();
+        let router = OutboundRouter::from_factory(Arc::new(OutboundFactory::new(graph)));
+        let target = domain_tcp_target("example.test");
+
+        for (node, first, second) in [(proxy_a, 10, 12), (proxy_b, 100, 104)] {
+            router
+                .selection()
+                .record_health_success(node, Duration::from_millis(first), 1_000);
+            router
+                .selection()
+                .record_health_success(node, Duration::from_millis(second), 2_000);
+        }
+
+        let selected = router
+            .select_tcp_outbound_for_session_with_tag(
+                &xray_config::RouteContext::default(),
+                &target,
+                true,
+            )
+            .unwrap();
+        assert_eq!(selected.tag.as_deref(), Some("proxy-b"));
+    }
+
+    #[test]
+    fn least_load_automatic_regexp_cost_reads_the_matched_number() {
+        let settings = RoutingLeastLoadSettings {
+            costs: vec![xray_config::RoutingLeastLoadCost {
+                pattern: RoutingLeastLoadCostPattern::Regex(
+                    xray_config::RegexMatcher::new(r"proxy-[ab]-[0-9]+(?:\.[0-9]+)?").unwrap(),
+                ),
+                value_millionths: None,
+            }],
+            ..Default::default()
+        };
+        let mut config = selector_group_config(RoutingBalancerStrategy::LeastLoad(settings));
+        config.outbounds = vec![
+            direct_selection_vless("proxy-a-25"),
+            direct_selection_vless("proxy-b-4"),
+            direct_selection_freedom("direct"),
+        ];
+        let graph = Arc::new(OutboundGraph::new(Arc::new(config)));
+        let proxy_a = graph.node_for_tag("proxy-a-25").unwrap();
+        let proxy_b = graph.node_for_tag("proxy-b-4").unwrap();
+        let router = OutboundRouter::from_factory(Arc::new(OutboundFactory::new(graph)));
+
+        for (node, first, second) in [(proxy_a, 90, 110), (proxy_b, 10, 50)] {
+            router
+                .selection()
+                .record_health_success(node, Duration::from_millis(first), 1_000);
+            router
+                .selection()
+                .record_health_success(node, Duration::from_millis(second), 2_000);
+        }
+
+        // 25 * 10ms deviation squared is 2500; 4 * 20ms squared is 1600.
+        // With the default weight 1, proxy-a's 100 would beat proxy-b's 400.
+        assert_eq!(selected_tag(&router).as_deref(), Some("proxy-b-4"));
+    }
+
+    #[test]
+    fn automatic_cost_reads_the_first_decimal_number_or_defaults_to_one() {
+        assert_eq!(
+            automatic_least_load_cost_millionths("proxy-x10.5"),
+            10_500_000
+        );
+        assert_eq!(automatic_least_load_cost_millionths("x0"), 0);
+        assert_eq!(
+            automatic_least_load_cost_millionths("no-number"),
+            COST_MILLIONTHS_ONE
+        );
+        assert_eq!(first_decimal_number("node-12.34.56"), Some("12.34"));
+        assert_eq!(first_decimal_number("node-12."), Some("12"));
+        assert_eq!(first_decimal_number("node-x.5"), Some("5"));
     }
 
     #[test]
@@ -9138,8 +9280,8 @@ mod tests {
             let settings = RoutingLeastLoadSettings {
                 baselines: vec![Duration::from_nanos(baseline_ns)],
                 costs: vec![xray_config::RoutingLeastLoadCost {
-                    tag_substring: "proxy-a".to_owned(),
-                    value_millionths: cost_millionths,
+                    pattern: RoutingLeastLoadCostPattern::Substring("proxy-a".to_owned()),
+                    value_millionths: Some(cost_millionths),
                 }],
                 ..Default::default()
             };

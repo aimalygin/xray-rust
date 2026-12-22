@@ -190,7 +190,7 @@ objects! {
         "Value types, bounds and activation rules are enforced by the executable parser."),
     LEAST_LOAD_COST: ("$.routing.balancers[].strategy.settings.costs[]",
         ["regexp", "match", "value"],
-        "Literal substring costs only; regexp=true is unsupported."),
+        "Literal substrings or regexps matched against the outbound tag; the first matching cost decides. A positive value is at most 1000; absent, null or non-positive selects Xray's automatic weight from the first decimal number in the matched text, or 1 when none parses. Invalid regexps fail closed."),
     MUX: ("$.outbounds[].mux",
         ["enabled", "concurrency", "xudpConcurrency", "xudpProxyUDP443"],
         "Enabled Mux supports VLESS, Trojan, Shadowsocks (2022 and AEAD) and VMess. Both concurrencies are int16. TCP concurrency 0 to 128 becomes 128, as in Xray-core v26.11.9, a larger one stays; negative disables TCP. XHTTP and VLESS Vision require negative TCP concurrency because the pinned server accepts only UDP children there. XUDP concurrency 0 shares TCP, negative uses native UDP, positive is taken as it is. UDP/443: reject (default), allow, skip. Each pool opens children on four parents with 1024 lifetime children each; exhausted parents finish their children, up to 16 parents in all."),
