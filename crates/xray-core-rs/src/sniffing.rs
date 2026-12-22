@@ -395,6 +395,12 @@ fn override_target(
         .flatten()
 }
 
+/// A datagram without a QUIC long header or a uTP SYN cannot start
+/// either UDP sniffer. Leave any decryption to the flow's task.
+pub(crate) fn may_sniff_udp_payload(datagram: &[u8]) -> bool {
+    is_utp_syn(datagram) || parse_quic_long_header(datagram).is_some()
+}
+
 /// What sniffing the first datagrams of a UDP flow has established.
 #[derive(Debug)]
 pub(crate) enum UdpSniffProgress {

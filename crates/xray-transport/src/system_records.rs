@@ -866,6 +866,11 @@ fn check_response(response: &[u8], qtype: u16) -> Checked {
     }
 }
 
+/// Check SRV or TXT RDATA before a pooled exchange cancels a competing reply.
+pub(crate) fn validate_answer_records(response: &[u8], qtype: u16) -> io::Result<()> {
+    parse_answers(response, read_u16(response, 6)?, qtype).map(|_| ())
+}
+
 /// The answer section's records of `qtype`, skipping the others.
 fn parse_answers(response: &[u8], answers: u16, qtype: u16) -> io::Result<Answers> {
     let mut offset = 12;

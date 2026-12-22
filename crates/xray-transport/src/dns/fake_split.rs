@@ -163,6 +163,28 @@ impl FakeDnsSplit {
         }
         selected
     }
+
+    /// For an imported plain first FakeDNS with no matching real clients,
+    /// real servers can only follow that first client in fallback. Only the
+    /// fake clients in this plan can supply an application's IPv4 address.
+    pub fn plain_first_ipv4_clients(
+        &self,
+        domain: &str,
+        disable_fallback: bool,
+        disable_fallback_if_match: bool,
+    ) -> impl Iterator<Item = &FakeDnsPolicy> {
+        self.select(
+            &CompiledNameServerPolicies::default(),
+            domain,
+            disable_fallback,
+            disable_fallback_if_match,
+        )
+        .into_iter()
+        .filter_map(move |entry| match entry {
+            Entry::Fake(index) => self.fakes.get(index),
+            Entry::Real(_) => None,
+        })
+    }
 }
 
 /// A resolver over the configured servers that counts the `fakedns`

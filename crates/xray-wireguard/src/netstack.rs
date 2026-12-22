@@ -226,6 +226,57 @@ mod tests {
         .unwrap();
     }
 
+    #[tokio::test]
+    async fn udp_send_reports_full_queue_and_recovers_after_drain() {
+        use crate::{client::PACKET_QUEUE, UdpSendOutcome};
+
+        tokio::time::timeout(Duration::from_secs(3), async {
+            let (stack, mut packets) =
+                Netstack::start(vec!["10.66.0.2".parse().unwrap()], 1280).unwrap();
+            let session = stack
+                .open_udp("192.0.2.10:5353".parse().unwrap())
+                .await
+                .unwrap();
+
+            // Leave both the outgoing IP channel and the socket's queue full.
+            let capacity = IP_PACKET_QUEUE + PACKET_QUEUE;
+            for id in 0..capacity {
+                assert_eq!(
+                    session.send_with_outcome(&id.to_be_bytes()).await.unwrap(),
+                    UdpSendOutcome::Accepted
+                );
+            }
+            for _ in 0..8 {
+                assert_eq!(
+                    session.send_with_outcome(b"lost").await.unwrap(),
+                    UdpSendOutcome::DroppedFull
+                );
+            }
+            // The original best-effort API still succeeds on a full socket.
+            session.send(b"best effort").await.unwrap();
+
+            for id in 0..capacity {
+                let packet = packets.outgoing.recv().await.unwrap();
+                let ip = Ipv4Packet::new_checked(&packet[..]).unwrap();
+                let udp = UdpPacket::new_checked(ip.payload()).unwrap();
+                assert_eq!(udp.payload(), id.to_be_bytes());
+            }
+            assert_eq!(
+                session.send_with_outcome(b"next").await.unwrap(),
+                UdpSendOutcome::Accepted
+            );
+            let packet = packets.outgoing.recv().await.unwrap();
+            let ip = Ipv4Packet::new_checked(&packet[..]).unwrap();
+            assert_eq!(
+                UdpPacket::new_checked(ip.payload()).unwrap().payload(),
+                b"next"
+            );
+            stack.shutdown().await;
+        })
+        .await
+        .unwrap();
+    }
+
     /// The reader of `outgoing` is a plain channel receiver that tells the
     /// stack nothing. A stack that filled the queue, and holds an incoming
     /// packet it could not take a reply slot for, has to notice the drain

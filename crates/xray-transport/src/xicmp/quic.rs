@@ -9,22 +9,33 @@ use super::XicmpClient;
 use quinn::{udp, AsyncUdpSocket, UdpPoller};
 use std::{
     fmt,
+    future::Future,
     io::{self, IoSliceMut},
     net::{Ipv4Addr, Ipv6Addr, SocketAddr},
     pin::Pin,
-    sync::Arc,
-    task::{Context, Poll},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
+    task::{ready, Context, Poll},
 };
 
 /// A socket over `client` whose packets report `peer` as their source, the
 /// address the carrier above it expects.
 pub(crate) fn socket(client: Arc<XicmpClient>, peer: SocketAddr) -> Arc<dyn AsyncUdpSocket> {
-    Arc::new(XicmpSocket { client, peer })
+    Arc::new(XicmpSocket {
+        client,
+        peer,
+        blocked: AtomicBool::new(false),
+    })
 }
 
 struct XicmpSocket {
     client: Arc<XicmpClient>,
     peer: SocketAddr,
+    /// Only a readiness hint. A racing sender can always fill the socket
+    /// again between a ready poll and the next send.
+    blocked: AtomicBool,
 }
 
 impl fmt::Debug for XicmpSocket {
@@ -35,19 +46,45 @@ impl fmt::Debug for XicmpSocket {
     }
 }
 
-/// Echoes never wait: a socket that cannot take one drops it.
-#[derive(Debug)]
-struct Ready;
+type WriteReady = Pin<Box<dyn Future<Output = io::Result<()>> + Send + Sync>>;
 
-impl UdpPoller for Ready {
-    fn poll_writable(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
-        Poll::Ready(Ok(()))
+struct Writable {
+    socket: Arc<XicmpSocket>,
+    pending: Option<WriteReady>,
+}
+
+impl fmt::Debug for Writable {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("XicmpWritable").finish_non_exhaustive()
+    }
+}
+
+impl UdpPoller for Writable {
+    fn poll_writable(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        let this = self.get_mut();
+        // Quinn polls before every transmit. Until a send actually blocks,
+        // allow it through without creating a future or cloning an Arc.
+        if !this.socket.blocked.load(Ordering::Relaxed) {
+            this.pending = None;
+            return Poll::Ready(Ok(()));
+        }
+        let pending = this.pending.get_or_insert_with(|| {
+            let client = this.socket.client.clone();
+            Box::pin(async move { client.writable().await })
+        });
+        let result = ready!(pending.as_mut().poll(cx));
+        this.pending = None;
+        this.socket.blocked.store(false, Ordering::Relaxed);
+        Poll::Ready(result)
     }
 }
 
 impl AsyncUdpSocket for XicmpSocket {
     fn create_io_poller(self: Arc<Self>) -> Pin<Box<dyn UdpPoller>> {
-        Box::pin(Ready)
+        Box::pin(Writable {
+            socket: self,
+            pending: None,
+        })
     }
 
     fn try_send(&self, transmit: &udp::Transmit) -> io::Result<()> {
@@ -60,7 +97,13 @@ impl AsyncUdpSocket for XicmpSocket {
                 "xicmp sends one packet at a time",
             ));
         }
-        self.client.send(transmit.contents)
+        self.client
+            .try_send(transmit.contents)
+            .inspect_err(|error| {
+                if error.kind() == io::ErrorKind::WouldBlock {
+                    self.blocked.store(true, Ordering::Relaxed);
+                }
+            })
     }
 
     fn poll_recv(

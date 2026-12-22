@@ -743,7 +743,7 @@ pub(crate) enum Command {
     Send {
         id: u64,
         payload: Bytes,
-        reply: oneshot::Sender<Result<(), Error>>,
+        reply: oneshot::Sender<Result<UdpSendOutcome, Error>>,
     },
 }
 
@@ -805,6 +805,15 @@ impl TransportStream for TcpStream {
     }
 }
 
+/// What the inner UDP socket did with a datagram.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UdpSendOutcome {
+    /// Accepted by the socket. Delivery to the peer is still best effort.
+    Accepted,
+    /// The socket's send queue was full. The datagram will never be sent.
+    DroppedFull,
+}
+
 pub struct UdpSession {
     remote: SocketAddr,
     flow: Arc<Flow>,
@@ -823,7 +832,14 @@ impl UdpSession {
     pub fn max_payload(&self) -> usize {
         self.max_payload
     }
+    /// Best-effort send. Use [`Self::send_with_outcome`] to account for local queue drops.
     pub async fn send(&self, payload: &[u8]) -> Result<(), Error> {
+        self.send_with_outcome(payload).await.map(|_| ())
+    }
+
+    /// Like [`Self::send`], but reports a full UDP socket queue separately.
+    /// The session remains open and does not wait for the queue to drain.
+    pub async fn send_with_outcome(&self, payload: &[u8]) -> Result<UdpSendOutcome, Error> {
         if payload.len() > self.max_payload {
             return Err(Error::PacketTooLarge);
         }

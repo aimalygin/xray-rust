@@ -1,6 +1,114 @@
 use super::*;
+#[cfg(target_os = "linux")]
+use std::os::{fd::OwnedFd, unix::net::UnixDatagram};
 
 const ID: [u8; 8] = *b"clientid";
+
+#[cfg(target_os = "linux")]
+impl XicmpClient {
+    /// Two Linux Unix datagram pairs model writable ICMP sockets without
+    /// privileges. Neither pair is used for IP address queries.
+    pub(in super::super) async fn with_full_test_sockets() -> (Self, Vec<UnixDatagram>) {
+        let addresses = vec!["127.0.0.1".parse().unwrap(), "127.0.0.2".parse().unwrap()];
+        let (sockets, peers): (Vec<_>, Vec<_>) = addresses
+            .iter()
+            .map(|&address| {
+                let (local, peer) = UnixDatagram::pair().unwrap();
+                local.set_nonblocking(true).unwrap();
+                peer.set_nonblocking(true).unwrap();
+                socket2::SockRef::from(&local)
+                    .set_send_buffer_size(4096)
+                    .unwrap();
+                let socket = std::net::UdpSocket::from(OwnedFd::from(local));
+                let io = UdpSocket::from_std(socket.try_clone().unwrap()).unwrap();
+                (
+                    Socket {
+                        address,
+                        socket,
+                        io,
+                        connected: true,
+                        scope: scope::Scope::KEPT,
+                    },
+                    peer,
+                )
+            })
+            .unzip();
+        for socket in &sockets {
+            // Prime Tokio's readiness, then fill the kernel buffer without
+            // clearing that readiness. The next tracked send must clear it.
+            socket.io.writable().await.unwrap();
+            let blocked = (0..256).any(|_| match socket.socket.send(&[0; 1024]) {
+                Ok(_) => false,
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => true,
+                Err(error) => panic!("filling test socket failed: {error}"),
+            });
+            assert!(blocked, "test socket did not fill");
+        }
+        let (inject, received) = mpsc::channel(RECEIVE_QUEUE);
+        let client = Self {
+            shared: Arc::new(Shared {
+                addresses,
+                sockets,
+                protector: None,
+                client_id: ID,
+                id: 7,
+                seq: Mutex::new(1),
+                dgram: true,
+            }),
+            received: Mutex::new(received),
+            tasks: Vec::new(),
+            inject,
+        };
+        (client, peers)
+    }
+}
+
+#[test]
+fn a_spares_failure_is_not_reported_as_the_drawn_sockets() {
+    use io::ErrorKind::{ConnectionRefused, WouldBlock};
+    // A socket here is what its send returns: `None` sends the packet.
+    let run = |drawn: Option<io::ErrorKind>, spares: &[Option<io::ErrorKind>], can_wait| {
+        let mut tried = 0;
+        let result = send_on_drawn_or_spare(&drawn, spares.iter(), can_wait, |socket| {
+            tried += 1;
+            socket.map_or(Ok(()), |kind| Err(kind.into()))
+        });
+        (result.map_err(|error| error.kind()), tried)
+    };
+
+    // The drawn socket's own result is the caller's, and ends the send.
+    assert_eq!(run(None, &[Some(ConnectionRefused)], true), (Ok(()), 1));
+    assert_eq!(
+        run(Some(ConnectionRefused), &[None], true),
+        (Err(ConnectionRefused), 1)
+    );
+    // mKCP cannot wait, so it never tries a spare.
+    assert_eq!(run(Some(WouldBlock), &[None], false), (Err(WouldBlock), 1));
+    // A full drawn socket lets the first spare with room carry the packet.
+    assert_eq!(
+        run(Some(WouldBlock), &[Some(WouldBlock), None], true),
+        (Ok(()), 3)
+    );
+    // The carrier waits only when every socket is full.
+    assert_eq!(
+        run(
+            Some(WouldBlock),
+            &[Some(WouldBlock), Some(WouldBlock)],
+            true
+        ),
+        (Err(WouldBlock), 3)
+    );
+    // A spare that fails outright loses the packet. It must not end the
+    // QUIC connection, and it stays writable, so it must not start a wait.
+    assert_eq!(
+        run(
+            Some(WouldBlock),
+            &[Some(ConnectionRefused), Some(WouldBlock)],
+            true
+        ),
+        (Ok(()), 3)
+    );
+}
 
 #[test]
 fn readers_keep_echo_replies_that_are_not_the_systems_own() {
@@ -125,7 +233,28 @@ fn elsewhere_a_socket_is_connected_to_its_address() {
         return;
     };
     assert!(connected);
-    assert_eq!(socket.peer_addr().unwrap().ip(), address);
+    match socket.peer_addr() {
+        // Linux may report ENOTCONN for a ping socket connected to port
+        // zero. Verify its actual peer with a destination-free send and a
+        // matching echo reply. Linux assigns the identifier itself.
+        #[cfg(target_os = "linux")]
+        Err(error) if error.kind() == io::ErrorKind::NotConnected => {
+            socket.set_nonblocking(false).unwrap();
+            socket
+                .set_read_timeout(Some(std::time::Duration::from_secs(2)))
+                .unwrap();
+            let request = message::echo(message::ECHO_REQUEST_V4, 7, 1, b"loopback");
+            assert_eq!(socket.send(&request).unwrap(), request.len());
+            let mut buffer = [0; 64];
+            let (len, from) = socket.recv_from(&mut buffer).unwrap();
+            assert_eq!(from.ip(), address);
+            let echo = message::parse_echo(&buffer[..len], false).unwrap();
+            assert_eq!(echo.kind, message::ECHO_REPLY_V4);
+            assert_eq!(echo.seq, 1);
+            assert_eq!(echo.data, b"loopback");
+        }
+        peer => assert_eq!(peer.unwrap().ip(), address),
+    }
 }
 
 /// An unconnected socket reads every echo reply the system gets. A reply

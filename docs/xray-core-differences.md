@@ -1103,8 +1103,12 @@ Deliberate differences:
   reply the system gets, so replies are told apart by identifier and
   address, as on a raw socket. Xray-core's datagram sockets there also read
   the replies meant for other connections.
-- An echo the socket has no room for is dropped, as a datagram would be;
-  Xray-core's writer waits.
+- If the chosen echo socket is full, QUIC and masked UDP try the other
+  configured addresses and wait for writable space if all are full. If one
+  of those other addresses fails outright instead, the packet is lost and
+  the error is not reported: only the chosen socket's own error reaches the
+  carrier, where it ends a QUIC connection.
+  mKCP keeps its nonblocking write and handles a full socket as packet loss.
 
 Evidence: `tools/xicmp-oracle` records `Xicmp.Build`'s verdicts on 36
 addresses and 13 settings, 44 echoes from Xray-core's `marshal`, 32
@@ -1412,10 +1416,15 @@ Deliberate differences:
   request the server did not process; Xray-core's DoQ client reports the
   error.
 - A query that a kept connection leaves unanswered for 2 seconds takes it
-  out of the pool and goes on a fresh connection as well; whichever answers
-  first is its answer. A kept connection can die without a word, as when a
-  phone slept through its server's idle timeout while the clocks that would
-  retire it stood still, and its first query would otherwise wait out its
+  out of the pool and goes on a fresh connection as well. A complete answer
+  from the old connection, including NXDOMAIN or NODATA, can still win.
+  A late server error, truncated reply or malformed response leaves the
+  fresh query running until it finishes or the caller's deadline expires.
+  A fresh reply, even an error, returns without waiting for the old connection.
+  If the fresh dial fails, the old connection can still answer.
+  A kept connection can die without a word, as when a phone slept through
+  its server's idle timeout while the clocks that would retire it stood
+  still, and its first query would otherwise wait out its
   deadline and fail. A query given up after 2 seconds without a response
   takes its connection out of the pool too, so the next one does not wait on
   it as well. Xray-core leaves both to the 45-second PING, and to the idle
@@ -1498,11 +1507,11 @@ profile behaves the same on a phone and on a computer.
 
 ## Xray-core's FakeDNS
 
-A `fakedns` DNS server with root `fakeDns` pools runs as `dns.fakeIp` when
-Xray-core's plan (`sortClients` in `app/dns/dns.go`) reaches it first for
-every name, and otherwise as a server in its place that fakes the names
-whose plan reaches it ([details](config-compatibility.md#dns)),
-source-derived from `infra/conf/fakedns.go`, `app/dns/dns.go`,
+A plain first `fakedns` uses `dns.fakeIp` when no real server can take
+priority by domain. Matching `fakedns` entries can still restrict which
+names get IPv4 answers. Other configurations keep each `fakedns` in
+Xray-core's server order ([details](config-compatibility.md#dns)).
+The selection and filters follow `infra/conf/fakedns.go`, `app/dns/dns.go`,
 `app/dns/nameserver.go` and `app/dns/nameserver_fakedns.go`. Covered by
 parser tests, resolver unit tests of the plan and the answers, and TUN DNS
 tests over UDP and TCP; not by interop. Deliberate differences:
@@ -1514,7 +1523,10 @@ tests over UDP and TCP; not by interop. Deliberate differences:
 - The answer TTL is 60 seconds where Xray-core's is 1, so applications do not
   ask again for every connection; addresses stay stable across restarts as
   described below.
-- A `fakedns` that fakes some names only fails beside `enableParallelQuery`,
+- With a plain first `fakedns` and no real servers, the core still uses the
+  platform resolver for its own destination lookups, where Xray-core's
+  internal lookups skip the fake clients and find no server.
+- A split `fakedns` fails beside `enableParallelQuery`,
   where Xray-core races it against the servers of its group; beside an
   explicit `dns.fakeIp`; without another server; and without an IPv4 pool.
 - When the servers ahead of a `fakedns` entry all fail, the answer is the

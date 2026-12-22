@@ -23,7 +23,7 @@ const XUDP_CMD_DISCARD: u8 = 4;
 const XUDP_OPT_DATA: u8 = 1;
 const DNS_PROXY_FREEDOM_ATTEMPT_TIMEOUT: Duration = Duration::from_millis(750);
 const DNS_PROXY_VLESS_ATTEMPT_TIMEOUT: Duration = Duration::from_secs(2);
-const DNS_PROXY_TOTAL_TIMEOUT: Duration = Duration::from_secs(5);
+pub(super) const DNS_PROXY_TOTAL_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_DNS_TCP_WIRE_MESSAGE_SIZE: usize = u16::MAX as usize;
 const MAX_RAW_DNS_TCP_HIJACK_LOOKUPS: usize = 16;
 const MAX_RAW_DNS_TCP_PENDING_QUERIES: usize = 16;
@@ -42,6 +42,11 @@ pub(super) enum TunDnsMode {
 }
 
 impl TunDnsMode {
+    pub(super) fn handles_endpoint(&self, endpoint: IpEndpoint) -> bool {
+        endpoint.port == DNS_PORT
+            && (is_dns_anchor_endpoint(endpoint) || matches!(self, Self::FakeIp(_)))
+    }
+
     pub(super) fn from_config(
         config: &CoreConfig,
         fake_ip_mapper: Option<Arc<Mutex<FakeIpMapper>>>,
@@ -1010,6 +1015,7 @@ pub(super) async fn bridge_dns_outbound_udp_query(
     outbound: DnsOutbound,
     _decision: crate::DnsOutboundDecision,
     client_target: Target,
+    traffic: Arc<crate::connection::ConnectionTraffic>,
     packet: UdpTunPacket,
     context: TunRuntimeContext,
     mut shutdown: watch::Receiver<bool>,
@@ -1033,6 +1039,7 @@ pub(super) async fn bridge_dns_outbound_udp_query(
     let Some(reply) = build_udp_packet(packet.target, packet.client, &response) else {
         return;
     };
+    traffic.record_downlink(response.len() as u64);
     let _ = context.tun.push_outbound(reply).await;
 }
 
@@ -1104,6 +1111,10 @@ pub(super) async fn bridge_udp_query(
     let _ = context.tun.push_outbound(reply).await;
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "fake DNS can inherit a flow already opened and read for sniffing"
+)]
 pub(super) async fn bridge_fake_ip_tcp_flow(
     handle: SocketHandle,
     generation: u64,
@@ -1112,15 +1123,18 @@ pub(super) async fn bridge_fake_ip_tcp_flow(
     mut from_stack: mpsc::Receiver<StackToRemoteData>,
     mut shutdown: watch::Receiver<bool>,
     _flow_permit: OwnedSemaphorePermit,
+    client_already_opened: bool,
+    mut initial_upload: VecDeque<StackToRemoteData>,
 ) {
     let mut close_guard = TcpBridgeCloseGuard::new(handle, generation, context.stack_tx.clone());
-    let opened = tokio::select! {
-        biased;
-        () = wait_for_tun_shutdown(&mut shutdown) => false,
-        result = context.stack_tx.send(StackEvent::RemoteOpened { handle, generation, upload_queue_packets: None }) => {
-            result.is_ok()
-        }
-    };
+    let opened = client_already_opened
+        || tokio::select! {
+            biased;
+            () = wait_for_tun_shutdown(&mut shutdown) => false,
+            result = context.stack_tx.send(StackEvent::RemoteOpened { handle, generation, upload_queue_packets: None }) => {
+                result.is_ok()
+            }
+        };
     if !opened {
         return;
     }
@@ -1141,7 +1155,12 @@ pub(super) async fn bridge_fake_ip_tcp_flow(
                 close_guard.abort().await;
                 return;
             }
-            data = from_stack.recv() => data,
+            data = async {
+                match initial_upload.pop_front() {
+                    Some(data) => Some(data),
+                    None => from_stack.recv().await,
+                }
+            } => data,
         };
         let Some(data) = data else {
             close_guard.close().await;
@@ -2227,6 +2246,8 @@ pub(super) async fn bridge_raw_dns_tcp_flow(
     mut shutdown: watch::Receiver<bool>,
     pending_open: OwnedSemaphorePermit,
     dns_flow_permit: Option<OwnedSemaphorePermit>,
+    client_already_opened: bool,
+    mut initial_upload: VecDeque<StackToRemoteData>,
 ) {
     drop(pending_open);
     let (hijack_cancel_tx, hijack_cancel) = watch::channel(false);
@@ -2234,14 +2255,15 @@ pub(super) async fn bridge_raw_dns_tcp_flow(
         TcpBridgeCloseGuard::new(handle, generation, context.stack_tx.clone()),
         hijack_cancel_tx,
     );
-    let opened = tokio::select! {
-        biased;
-        () = wait_for_tun_shutdown(&mut shutdown) => false,
-        result = timeout(
-            DNS_TCP_PROXY_ATTEMPT_TIMEOUT,
-            context.stack_tx.send(StackEvent::RemoteOpened { handle, generation, upload_queue_packets: None }),
-        ) => matches!(result, Ok(Ok(()))),
-    };
+    let opened = client_already_opened
+        || tokio::select! {
+            biased;
+            () = wait_for_tun_shutdown(&mut shutdown) => false,
+            result = timeout(
+                DNS_TCP_PROXY_ATTEMPT_TIMEOUT,
+                context.stack_tx.send(StackEvent::RemoteOpened { handle, generation, upload_queue_packets: None }),
+            ) => matches!(result, Ok(Ok(()))),
+        };
     if !opened {
         return;
     }
@@ -2250,8 +2272,26 @@ pub(super) async fn bridge_raw_dns_tcp_flow(
     let idle_sleep = tokio::time::sleep(idle_timeout);
     tokio::pin!(idle_sleep);
     let mut client_decoder = DnsTcpFrameDecoder::default();
-    let mut initial_upload = VecDeque::new();
+    for data in &initial_upload {
+        if client_decoder
+            .buffered_len()
+            .saturating_add(data.data.len())
+            > MAX_RAW_DNS_TCP_PENDING_BYTES
+        {
+            bounded_raw_dns_tcp_close(&mut close_guard, true).await;
+            return;
+        }
+        client_decoder.push(&data.data);
+    }
     let first_frame = loop {
+        match client_decoder.next_frame() {
+            Ok(Some(frame)) => break frame,
+            Ok(None) => {}
+            Err(_) => {
+                bounded_raw_dns_tcp_close(&mut close_guard, true).await;
+                return;
+            }
+        }
         let event = tokio::select! {
             biased;
             () = wait_for_tun_shutdown(&mut shutdown) => RawDnsTcpLoopEvent::Shutdown,
@@ -2278,14 +2318,6 @@ pub(super) async fn bridge_raw_dns_tcp_flow(
         idle_sleep
             .as_mut()
             .reset(TokioInstant::now() + idle_timeout);
-        match client_decoder.next_frame() {
-            Ok(Some(frame)) => break frame,
-            Ok(None) => {}
-            Err(_) => {
-                bounded_raw_dns_tcp_close(&mut close_guard, true).await;
-                return;
-            }
-        }
     };
 
     if raw_dns_tcp_client_frame_kind(&first_frame[2..]) == RawDnsTcpClientFrameKind::Transparent {
@@ -4116,7 +4148,11 @@ async fn exchange_udp_candidate(
             .await?;
             context.tun.record_udp_remote_open(false);
             *failure_phase = DnsUdpFailurePhase::Write;
-            session.send(target, query).await?;
+            if session.send(target, query).await? == xray_wireguard::UdpSendOutcome::DroppedFull {
+                // A one-shot DNS attempt cannot receive a reply to a dropped
+                // query. Leave it in the write phase for the caller's counter.
+                return Err(std::io::Error::from(std::io::ErrorKind::WouldBlock).into());
+            }
             context.tun.record_udp_remote_written(query.len());
             *failure_phase = DnsUdpFailurePhase::Read;
             let reply = loop {

@@ -4,6 +4,7 @@ mod datagram;
 
 use std::collections::{HashMap, VecDeque};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::num::NonZeroUsize;
 use std::panic::AssertUnwindSafe;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -47,9 +48,9 @@ use crate::fake_dns::FakeIpMapper;
 use crate::outbound::{
     absorb_udp_datagrams_until, final_rules, open_tcp_stream_with_resolvers_and_dialer,
     open_vless_udp_stream_with_resolver_dialer_and_options, proxy_protocol, DnsOutbound,
-    DomainStrategyResolver, FreedomOutbound, InboundSource, OutboundNodeId, TcpOutbound,
-    TcpSessionOutbound, UdpOutbound, UdpSessionOutbound, VlessTcpOutbound, VlessUdpFraming,
-    VlessUdpOpenOptions,
+    DomainStrategyResolver, FreedomOutbound, InboundSource, OutboundNodeId, OutboundNodeKind,
+    RoutingPolicyState, TcpOutbound, TcpSessionOutbound, UdpOutbound, UdpSessionOutbound,
+    VlessTcpOutbound, VlessUdpFraming, VlessUdpOpenOptions,
 };
 use crate::policy::{await_with_optional_timeout, tcp_outbound_policy};
 use crate::policy::{effective_policy_for_level, EffectivePolicy};
@@ -87,7 +88,7 @@ const STACK_EVENT_CHANNEL_DEPTH: usize = 64;
 const TCP_BRIDGE_CHANNEL_DEPTH: usize = 256;
 const MOBILE_TCP_BRIDGE_CHANNEL_DEPTH: usize = 128;
 const LOW_MEMORY_TCP_BRIDGE_CHANNEL_DEPTH: usize = 64;
-const PACKET_TRANSPORT_UPLOAD_QUEUE_PACKETS: usize = 8;
+const PACKET_TRANSPORT_UPLOAD_QUEUE_PACKETS: NonZeroUsize = NonZeroUsize::new(8).unwrap();
 const PACKET_TRANSPORT_UPLOAD_BATCH_BYTES: usize = 64 * 1024;
 // Burst-heavy UDP (DNS fan-out, QUIC fallback retries) overflows a 64-deep
 // channel and surfaces as udp_channel_dropped_packets. The profile's byte
@@ -184,12 +185,13 @@ mod idle_tests;
 #[path = "tun_download.rs"]
 mod download;
 use download::{
-    read_remote_batch, send_remote_data, send_remote_data_granted, DownloadDelivery,
-    PendingDownload, RemoteReadEnd,
+    read_remote_batch, send_remote_data, send_remote_data_granted, DownloadCompletion,
+    DownloadDelivery, PendingDownload, RemoteReadEnd,
 };
 
 #[path = "tun_dns.rs"]
 mod dns_proxy;
+mod dns_routes;
 use dns_proxy::{DnsTcpAction, DnsUdpAction, TunDnsMode};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -273,9 +275,14 @@ struct FlowBudgetPolicy {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct TcpUploadBridgePolicy {
     channel_depth: usize,
+    batch: TcpUploadBatchPolicy,
+    max_flow_bytes: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct TcpUploadBatchPolicy {
     max_batch_messages: usize,
     max_batch_bytes: usize,
-    max_flow_bytes: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -364,22 +371,28 @@ const THROUGHPUT_FLOW_BUDGET_POLICY: FlowBudgetPolicy = FlowBudgetPolicy {
 
 const DEFAULT_TCP_UPLOAD_BRIDGE_POLICY: TcpUploadBridgePolicy = TcpUploadBridgePolicy {
     channel_depth: TCP_BRIDGE_CHANNEL_DEPTH,
-    max_batch_messages: TCP_BRIDGE_WRITE_BATCH_MAX_MESSAGES,
-    max_batch_bytes: TCP_BRIDGE_WRITE_BATCH_MAX_BYTES,
+    batch: TcpUploadBatchPolicy {
+        max_batch_messages: TCP_BRIDGE_WRITE_BATCH_MAX_MESSAGES,
+        max_batch_bytes: TCP_BRIDGE_WRITE_BATCH_MAX_BYTES,
+    },
     max_flow_bytes: TCP_BRIDGE_FLOW_MAX_BYTES,
 };
 
 const MOBILE_TCP_UPLOAD_BRIDGE_POLICY: TcpUploadBridgePolicy = TcpUploadBridgePolicy {
     channel_depth: MOBILE_TCP_BRIDGE_CHANNEL_DEPTH,
-    max_batch_messages: MOBILE_TCP_BRIDGE_WRITE_BATCH_MAX_MESSAGES,
-    max_batch_bytes: MOBILE_TCP_BRIDGE_WRITE_BATCH_MAX_BYTES,
+    batch: TcpUploadBatchPolicy {
+        max_batch_messages: MOBILE_TCP_BRIDGE_WRITE_BATCH_MAX_MESSAGES,
+        max_batch_bytes: MOBILE_TCP_BRIDGE_WRITE_BATCH_MAX_BYTES,
+    },
     max_flow_bytes: MOBILE_TCP_BRIDGE_FLOW_MAX_BYTES,
 };
 
 const LOW_MEMORY_TCP_UPLOAD_BRIDGE_POLICY: TcpUploadBridgePolicy = TcpUploadBridgePolicy {
     channel_depth: LOW_MEMORY_TCP_BRIDGE_CHANNEL_DEPTH,
-    max_batch_messages: LOW_MEMORY_TCP_BRIDGE_WRITE_BATCH_MAX_MESSAGES,
-    max_batch_bytes: LOW_MEMORY_TCP_BRIDGE_WRITE_BATCH_MAX_BYTES,
+    batch: TcpUploadBatchPolicy {
+        max_batch_messages: LOW_MEMORY_TCP_BRIDGE_WRITE_BATCH_MAX_MESSAGES,
+        max_batch_bytes: LOW_MEMORY_TCP_BRIDGE_WRITE_BATCH_MAX_BYTES,
+    },
     max_flow_bytes: LOW_MEMORY_TCP_BRIDGE_FLOW_MAX_BYTES,
 };
 
@@ -738,6 +751,7 @@ struct FlowBudgetState {
     tcp_remote: TcpRemoteBufferState,
     tcp_upload: Arc<TcpUploadBufferState>,
     udp_sequence: u64,
+    dns_routes: dns_routes::DnsRoutes,
     udp_budget_drops: u64,
     /// UDP flows evicted for new ones, destinations joined to a full-cone
     /// leg among them.
@@ -759,6 +773,10 @@ struct FlowBudgetState {
     /// Set by the latest remote write pass when a closed remote's FIN waits
     /// for the client's handshake ACK.
     tcp_fin_waits_for_handshake: bool,
+    /// Only bridges still uploading after a server FIN. If both FINs
+    /// arrived with an unread tail, keep the original receive ring here
+    /// beyond smoltcp's TIME-WAIT expiry, until upload has room again.
+    tcp_half_closed: HashMap<SocketHandle, Option<Box<tcp::Socket<'static>>>>,
 }
 
 impl FakeIpMapper {
@@ -787,22 +805,12 @@ impl FakeIpMapper {
                     DNS_RCODE_NOERROR,
                 ));
             }
-            let Some(ip) = self.allocate_ipv4(&question.domain) else {
-                return Some(build_dns_response(
-                    query,
-                    &question,
-                    None,
-                    self.ttl(),
-                    DNS_RCODE_SERVFAIL,
-                ));
+            let (ip, rcode) = match self.answer_ipv4(&question.domain) {
+                Ok(ip) => (Some(ip), DNS_RCODE_NOERROR),
+                Err(crate::fake_dns::FakeIpv4Error::NoData) => (None, DNS_RCODE_NOERROR),
+                Err(crate::fake_dns::FakeIpv4Error::Unavailable) => (None, DNS_RCODE_SERVFAIL),
             };
-            return Some(build_dns_response(
-                query,
-                &question,
-                Some(ip),
-                self.ttl(),
-                DNS_RCODE_NOERROR,
-            ));
+            return Some(build_dns_response(query, &question, ip, self.ttl(), rcode));
         }
 
         if matches!(question.qtype, DNS_TYPE_A | DNS_TYPE_AAAA) || respond_nodata_for_unsupported {
@@ -961,6 +969,7 @@ impl FlowBudgetState {
             tcp_remote: TcpRemoteBufferState::new(policy.tcp_remote),
             tcp_upload: Arc::new(TcpUploadBufferState::default()),
             udp_sequence: 0,
+            dns_routes: dns_routes::DnsRoutes::default(),
             udp_budget_drops: 0,
             udp_evicted_flows: 0,
             udp_channel_dropped_packets: 0,
@@ -969,6 +978,7 @@ impl FlowBudgetState {
             udp_idle_sweep: (TokioInstant::now(), 0),
             udp_queued_bytes: Arc::new(AtomicUsize::new(0)),
             tcp_fin_waits_for_handshake: false,
+            tcp_half_closed: HashMap::new(),
         }
     }
 
@@ -1408,6 +1418,29 @@ pub(crate) async fn serve_tun_endpoint(
                     state.complete(completion);
                 }
             }
+            result = flow_budget_state.dns_routes.tasks.join_next(), if !flow_budget_state.dns_routes.tasks.is_empty() => {
+                match result {
+                    Some(Ok(completion)) => {
+                        let outcome = dns_routes::complete(
+                            completion,
+                            &mut udp_flows,
+                            &mut udp_admission,
+                            &mut flow_budget_state,
+                            &runtime_context,
+                            &shutdown,
+                            &mut udp_tasks,
+                        ).await;
+                        if matches!(outcome, TunPacketOutcome::QueueClosed) {
+                            break;
+                        }
+                    }
+                    Some(Err(error)) => {
+                        flow_budget_state.dns_routes.failed(&error);
+                        log_bridge_task_result(Err(error), &runtime_context.runtime_logger);
+                    }
+                    None => {}
+                }
+            }
             () = upload_capacity.capacity_available.notified() => {
                 tcp_stack_dirty = true;
             }
@@ -1575,6 +1608,7 @@ pub(crate) async fn serve_tun_endpoint(
                 &tcp_flows,
                 active_udp_tasks,
             );
+            flow_budget_state.dns_routes.prune(housekeeping_now);
             let deadline = [
                 close_wait_deadline(&tcp_close_waits),
                 pool.next_expiry(),
@@ -1602,6 +1636,7 @@ pub(crate) async fn serve_tun_endpoint(
 
     bridge_tasks.abort_all();
     udp_tasks.abort_all();
+    flow_budget_state.dns_routes.tasks.shutdown().await;
     while bridge_tasks.join_next().await.is_some() {}
     while udp_tasks.join_next().await.is_some() {}
 }
@@ -1749,122 +1784,17 @@ async fn process_tun_packet(
                 };
             }
         }
-        let dns_selection = match context
-            .selected_dns_outbound_with_resolver(
-                udp_packet.target,
-                RoutingNetwork::Udp,
-                Some(endpoint_socket_addr(udp_packet.client)),
-            )
-            .await
-        {
-            Ok(outbound) => outbound,
-            Err(_) => {
-                if let Some(reply) =
-                    dns_proxy::dns_error_reply_packet(&udp_packet, DNS_RCODE_SERVFAIL)
-                {
-                    let _ = tun.push_outbound(reply).await;
-                }
-                return TunPacketOutcome::Continue {
-                    tcp_stack_dirty: false,
-                };
-            }
-        };
-        let dns_outbound = dns_selection.as_ref().map(|(outbound, _)| outbound.clone());
-        match dns_proxy::udp_action(&context.dns_mode, &udp_packet, dns_outbound) {
-            DnsUdpAction::Drop => {
-                return TunPacketOutcome::Continue {
-                    tcp_stack_dirty: false,
-                };
-            }
-            DnsUdpAction::Reply(reply) => {
-                return match tun.push_outbound(reply).await {
-                    Err(TunError::QueueClosed) => TunPacketOutcome::QueueClosed,
-                    Ok(()) | Err(TunError::QueueFull | TunError::PacketTooLarge { .. }) => {
-                        TunPacketOutcome::Continue {
-                            tcp_stack_dirty: false,
-                        }
-                    }
-                };
-            }
-            DnsUdpAction::Proxy(plan) => {
-                let Some((dns_permit, global_permit)) = try_acquire_dns_udp_task_permits(
-                    &context.dns_udp_task_permits,
-                    &context.udp_task_permits,
-                ) else {
-                    flow_budget_state.record_udp_budget_drop();
-                    if let Some(reply) =
-                        dns_proxy::dns_error_reply_packet(&udp_packet, DNS_RCODE_SERVFAIL)
-                    {
-                        let _ = tun.push_outbound(reply).await;
-                    }
-                    return TunPacketOutcome::Continue {
-                        tcp_stack_dirty: false,
-                    };
-                };
-                udp_tasks.spawn(dns_proxy::bridge_udp_query(
-                    plan,
-                    udp_packet.detached(),
-                    context.clone(),
-                    shutdown,
-                    global_permit,
-                    dns_permit,
-                ));
-                return TunPacketOutcome::Continue {
-                    tcp_stack_dirty: false,
-                };
-            }
-            DnsUdpAction::Outbound { outbound, decision } => {
-                let Some((_, client_target)) = dns_selection else {
-                    return TunPacketOutcome::Continue {
-                        tcp_stack_dirty: false,
-                    };
-                };
-                let Some((dns_permit, global_permit)) = try_acquire_dns_udp_task_permits(
-                    &context.dns_udp_task_permits,
-                    &context.udp_task_permits,
-                ) else {
-                    flow_budget_state.record_udp_budget_drop();
-                    if let Some(reply) =
-                        dns_proxy::dns_error_reply_packet(&udp_packet, DNS_RCODE_SERVFAIL)
-                    {
-                        let _ = tun.push_outbound(reply).await;
-                    }
-                    return TunPacketOutcome::Continue {
-                        tcp_stack_dirty: false,
-                    };
-                };
-                udp_tasks.spawn(dns_proxy::bridge_dns_outbound_udp_query(
-                    outbound,
-                    decision,
-                    client_target,
-                    udp_packet.detached(),
-                    context.clone(),
-                    shutdown,
-                    global_permit,
-                    dns_permit,
-                ));
-                return TunPacketOutcome::Continue {
-                    tcp_stack_dirty: false,
-                };
-            }
-            DnsUdpAction::Pass => {}
-        }
-        let admission_key = UdpFlowKey::new(udp_packet.client, udp_packet.target);
-        handle_udp_packet(
+        return dns_routes::process(
             udp_packet,
             packet,
             udp_flows,
+            udp_admission,
             flow_budget_state,
             context,
             shutdown,
             udp_tasks,
-        );
-        if let Some(state) = udp_admission.as_mut() {
-            state.bind(admission_key, udp_flows);
-        }
-        return TunPacketOutcome::Continue {
-            tcp_stack_dirty: false,
-        };
+        )
+        .await;
     }
     if let Some(endpoint) = tcp_syn_destination(&packet) {
         admit_tcp_listener(sockets, tcp_listeners, tcp_flows.len(), endpoint, context);
@@ -2027,40 +1957,6 @@ impl TunRuntimeContext {
             ..xray_config::RouteContext::inbound(self.inbound_tag.as_deref())
         }
     }
-
-    fn selected_dns_outbound(
-        &self,
-        endpoint: IpEndpoint,
-        network: RoutingNetwork,
-        client: Option<SocketAddr>,
-    ) -> Result<Option<(DnsOutbound, Target)>, crate::CoreError> {
-        let Some(target) = self.target_from_endpoint(endpoint, network) else {
-            return Ok(None);
-        };
-        self.outbound_router
-            .select_dns_outbound_for_route(&self.app_route(client), &target)
-            .map(|outbound| outbound.map(|outbound| (outbound, target)))
-    }
-
-    async fn selected_dns_outbound_with_resolver(
-        &self,
-        endpoint: IpEndpoint,
-        network: RoutingNetwork,
-        client: Option<SocketAddr>,
-    ) -> Result<Option<(DnsOutbound, Target)>, crate::CoreError> {
-        let Some(target) = self.target_from_endpoint(endpoint, network) else {
-            return Ok(None);
-        };
-        self.outbound_router
-            .select_dns_outbound_for_route_with_resolver(
-                &self.app_route(client),
-                &target,
-                &target,
-                self.dns_resolver.as_ref(),
-            )
-            .await
-            .map(|outbound| outbound.map(|outbound| (outbound, target)))
-    }
 }
 
 #[derive(Debug)]
@@ -2069,7 +1965,7 @@ struct TcpFlow {
     to_remote: Option<mpsc::Sender<StackToRemoteData>>,
     task: Option<AbortHandle>,
     remote_open: bool,
-    upload_queue_packets: Option<usize>,
+    upload_queue_packets: Option<NonZeroUsize>,
     /// Bytes read from smoltcp whose upload reservation is still live.
     upload_pending: Arc<AtomicUsize>,
     upload_max_bytes: usize,
@@ -2078,9 +1974,10 @@ struct TcpFlow {
     /// Bytes this flow was allowed to read from its remote and has not
     /// delivered yet and that count against the download budget: only a
     /// flow whose last read filled its limit gets such a grant.
-    remote_granted_bytes: usize,
-    /// The most the flow's outstanding read may take.
-    remote_read_limit: usize,
+    remote_granted_bytes: u32,
+    /// The most the flow's outstanding read may take. Both read sizes
+    /// are bounded by `TCP_DOWNLOAD_CHUNK_SIZE`.
+    remote_read_limit: u32,
     /// The flow is downloading, by what its last read found (see
     /// [`TcpRemoteBufferPolicy::download_budget_bytes`]).
     remote_read_full: bool,
@@ -2103,7 +2000,7 @@ impl TcpFlow {
     fn upload_queue_full(&self) -> bool {
         self.to_remote.as_ref().is_some_and(|sender| {
             self.upload_queue_packets.is_some_and(|limit| {
-                !sender.is_closed() && sender.max_capacity() - sender.capacity() >= limit
+                !sender.is_closed() && sender.max_capacity() - sender.capacity() >= limit.get()
             })
         })
     }
@@ -2133,10 +2030,6 @@ enum TcpBridgeDestination {
     DnsProxy {
         client_target: Target,
         plan: Arc<dns_proxy::DnsProxyPlan>,
-    },
-    DnsOutbound {
-        client_target: Target,
-        outbound: DnsOutbound,
     },
 }
 
@@ -2184,10 +2077,6 @@ impl TcpBridgeDestination {
             Self::DnsProxy {
                 client_target: target,
                 ..
-            }
-            | Self::DnsOutbound {
-                client_target: target,
-                ..
             } => target,
         }
     }
@@ -2211,12 +2100,11 @@ impl TcpBridgeDestination {
                     dns_upstream: Some(upstream.clone()),
                 })
                 .collect(),
-            Self::DnsOutbound { .. } => Vec::new(),
         }
     }
 
     fn is_dns_proxy(&self) -> bool {
-        matches!(self, Self::DnsProxy { .. } | Self::DnsOutbound { .. })
+        matches!(self, Self::DnsProxy { .. })
     }
 }
 
@@ -2240,6 +2128,23 @@ impl TcpBridgeCloseGuard {
             generation,
             stack_tx,
             armed: true,
+        }
+    }
+
+    async fn open_for_sniffing(&mut self, handshake: Duration) -> bool {
+        let opened = StackEvent::RemoteOpened {
+            handle: self.handle,
+            generation: self.generation,
+            upload_queue_packets: None,
+        };
+        match tokio::time::timeout(handshake, self.stack_tx.send(opened)).await {
+            Ok(result) => result.is_ok(),
+            Err(_) => {
+                // A full stack queue would lose the guard's best-effort abort
+                // on drop. Wait for room, still cancellable by TUN shutdown.
+                self.abort().await;
+                false
+            }
         }
     }
 
@@ -2388,13 +2293,13 @@ impl Drop for UdpFlow {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 struct UdpFlowKey {
     client: EndpointKey,
     target: EndpointKey,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 struct EndpointKey {
     addr: IpAddr,
     port: u16,
@@ -2647,10 +2552,11 @@ impl UdpTunPacket {
     /// descriptor shares one read buffer with the packets around it (64 KiB
     /// on Darwin and Linux), and a payload kept past the packet's turn would
     /// keep all of it alive.
-    fn detached(self) -> Self {
+    fn detached(&self) -> Self {
         Self {
             payload: Bytes::copy_from_slice(&self.payload),
-            ..self
+            client: self.client,
+            target: self.target,
         }
     }
 }
@@ -2660,13 +2566,17 @@ enum StackEvent {
     RemoteOpened {
         handle: SocketHandle,
         generation: u64,
-        upload_queue_packets: Option<usize>,
+        upload_queue_packets: Option<NonZeroUsize>,
     },
     RemoteData {
         handle: SocketHandle,
         generation: u64,
         data: Bytes,
         delivery: DownloadDelivery,
+    },
+    RemoteHalfClosed {
+        handle: SocketHandle,
+        generation: u64,
     },
     RemoteClosed {
         handle: SocketHandle,
@@ -2839,52 +2749,33 @@ fn open_ready_tcp_flows(
             let Some(local_endpoint) = socket.local_endpoint() else {
                 return Some((*endpoint, ReadyTcpFlow::Closed));
             };
-            let client = socket.remote_endpoint().map(endpoint_socket_addr);
-            let dns_selection =
-                context.selected_dns_outbound(local_endpoint, RoutingNetwork::Tcp, client);
-            let ready = match dns_selection {
-                Err(_) => ReadyTcpFlow::Reject("TUN DNS outbound selection failed"),
-                Ok(dns_selection) => {
-                    let dns_outbound = dns_selection.as_ref().map(|(outbound, _)| outbound.clone());
-                    match dns_proxy::tcp_action(&context.dns_mode, local_endpoint, dns_outbound) {
-                        DnsTcpAction::Pass => context
-                            .restored_target_from_endpoint(local_endpoint, RoutingNetwork::Tcp)
-                            .map(TcpBridgeDestination::standard)
-                            .map(ReadyTcpFlow::Bridge)
-                            .unwrap_or(ReadyTcpFlow::Reject(
-                                "TUN TCP target mapping is unavailable",
-                            )),
-                        DnsTcpAction::Proxy(plan) => {
-                            match target_from_endpoint_with_network(
-                                local_endpoint,
-                                RoutingNetwork::Tcp,
-                            ) {
-                                Some(client_target) => {
-                                    ReadyTcpFlow::Bridge(TcpBridgeDestination::DnsProxy {
-                                        client_target,
-                                        plan,
-                                    })
-                                }
-                                None => ReadyTcpFlow::Reject("TUN DNS TCP target is invalid"),
-                            }
-                        }
-                        DnsTcpAction::Outbound(outbound) => {
-                            match dns_selection.map(|(_, target)| target) {
-                                Some(client_target) => {
-                                    ReadyTcpFlow::Bridge(TcpBridgeDestination::DnsOutbound {
-                                        client_target,
-                                        outbound,
-                                    })
-                                }
-                                None => ReadyTcpFlow::Reject("TUN DNS TCP target is invalid"),
-                            }
-                        }
-                        DnsTcpAction::FakeIp(mapper) => ReadyTcpFlow::FakeDns(mapper),
-                        DnsTcpAction::Reject => {
-                            ReadyTcpFlow::Reject("TUN DNS TCP proxy is unavailable")
-                        }
-                    }
-                }
+            let Some(raw) = target_from_endpoint_with_network(local_endpoint, RoutingNetwork::Tcp)
+            else {
+                return Some((*endpoint, ReadyTcpFlow::Reject("TUN TCP target is invalid")));
+            };
+            // A local DNS adapter can take the flow immediately only if routing
+            // cannot select a DNS handler, even after the client is sniffed.
+            let action = if context.dns_mode.handles_endpoint(local_endpoint)
+                && context.outbound_router.tun_may_select_dns(
+                    &context.outbound_router.routing_policy_state(),
+                    context.inbound_tag.as_deref(),
+                    &raw,
+                ) {
+                DnsTcpAction::Pass
+            } else {
+                dns_proxy::tcp_action(&context.dns_mode, local_endpoint, None)
+            };
+            let ready = match action {
+                DnsTcpAction::Pass => ReadyTcpFlow::Bridge(TcpBridgeDestination::standard(
+                    context.dns_outbound_runtime.restore_client_target(&raw),
+                )),
+                DnsTcpAction::Proxy(plan) => ReadyTcpFlow::Bridge(TcpBridgeDestination::DnsProxy {
+                    client_target: raw,
+                    plan,
+                }),
+                DnsTcpAction::FakeIp(mapper) => ReadyTcpFlow::FakeDns(mapper),
+                DnsTcpAction::Reject => ReadyTcpFlow::Reject("TUN DNS TCP proxy is unavailable"),
+                DnsTcpAction::Outbound(_) => unreachable!("no DNS handler was passed"),
             };
             Some((*endpoint, ready))
         })
@@ -2981,7 +2872,8 @@ fn open_ready_tcp_flows(
                 pending_remote: VecDeque::new(),
                 pending_remote_bytes: 0,
                 remote_granted_bytes: 0,
-                remote_read_limit: first_download_read(context.runtime_policy.flows.tcp_remote),
+                remote_read_limit: first_download_read(context.runtime_policy.flows.tcp_remote)
+                    as u32,
                 remote_read_full: false,
                 has_deferred_remote_data: false,
                 pending_remote_delivery: None,
@@ -3026,34 +2918,6 @@ fn open_ready_tcp_flows(
                             shutdown.clone(),
                             pending_open,
                             dns_flow,
-                        ),
-                    )
-                }
-                TcpBridgeDestination::DnsOutbound {
-                    client_target,
-                    outbound,
-                } => {
-                    let TcpBridgePermits {
-                        pending_open,
-                        dns_flow,
-                    } = permits;
-                    spawn_admitted_tcp_bridge(
-                        bridge_tasks,
-                        &context,
-                        raw_tuple,
-                        shutdown.clone(),
-                        handle,
-                        generation,
-                        dns_proxy::bridge_dns_outbound_tcp_flow(
-                            handle,
-                            generation,
-                            client_target,
-                            outbound,
-                            context.clone(),
-                            from_stack,
-                            shutdown.clone(),
-                            Some(pending_open),
-                            dns_flow,
                             false,
                             VecDeque::new(),
                         ),
@@ -3080,6 +2944,7 @@ fn open_ready_tcp_flows(
                             shutdown.clone(),
                             permits,
                             client,
+                            endpoint,
                         ),
                     )
                 }
@@ -3099,6 +2964,8 @@ fn open_ready_tcp_flows(
                     from_stack,
                     shutdown.clone(),
                     permit,
+                    false,
+                    VecDeque::new(),
                 ),
             ),
         };
@@ -3398,25 +3265,36 @@ fn try_apply_stack_event(
             }
             flow.has_deferred_remote_data = false;
             let pending_before = flow.pending_remote_bytes;
-            let held_before = pending_before.saturating_add(flow.remote_granted_bytes);
+            let held_before = pending_before.saturating_add(flow.remote_granted_bytes as usize);
             // A grant is for one read, however much the read found: what it
             // did not use goes back to the budget. A read that took all its
             // limit allowed says the remote had more; a DNS frame, which
             // does not follow the limit, does not.
-            let grant = std::mem::take(&mut flow.remote_granted_bytes);
+            let grant = std::mem::take(&mut flow.remote_granted_bytes) as usize;
             flow_budget_state.tcp_remote.release_download_grant(grant);
-            flow.remote_read_full = read_filled_its_limit(flow.remote_read_limit, data.len());
+            flow.remote_read_full =
+                read_filled_its_limit(flow.remote_read_limit as usize, data.len());
             let next_pending_bytes = pending_before.saturating_add(data.len());
             flow.pending_remote_bytes = next_pending_bytes;
             flow_budget_state.record_pending_remote_enqueue(pending_before, data.len());
             flow_budget_state.tcp_remote.record_download_held(
                 held_before,
-                next_pending_bytes.saturating_add(flow.remote_granted_bytes),
+                next_pending_bytes.saturating_add(flow.remote_granted_bytes as usize),
             );
             flow.pending_remote.push_back(data);
             debug_assert!(flow.pending_remote_delivery.is_none());
             flow.pending_remote_delivery = Some(delivery);
             acknowledge_remote_data(flow, flow_budget_state);
+        }
+        StackEvent::RemoteHalfClosed { handle, generation } => {
+            if let Some(flow) = tcp_flows
+                .get_mut(&handle)
+                .filter(|flow| flow.generation == generation)
+            {
+                flow.remote_closed = true;
+                release_remote_grant(flow, flow_budget_state);
+                flow_budget_state.tcp_half_closed.insert(handle, None);
+            }
         }
         StackEvent::RemoteClosed { handle, generation } => {
             if let Some(flow) = tcp_flows
@@ -3424,6 +3302,7 @@ fn try_apply_stack_event(
                 .filter(|flow| flow.generation == generation)
             {
                 flow.remote_closed = true;
+                flow_budget_state.tcp_half_closed.remove(&handle);
                 release_remote_grant(flow, flow_budget_state);
             }
         }
@@ -3433,7 +3312,9 @@ fn try_apply_stack_event(
                 .filter(|flow| flow.generation == generation)
             {
                 flow.remote_aborted = true;
+                flow_budget_state.tcp_half_closed.remove(&handle);
                 release_remote_grant(flow, flow_budget_state);
+                flow.pending_remote_delivery = None;
             }
         }
         StackEvent::UdpDatagram {
@@ -3612,9 +3493,9 @@ fn write_remote_data_to_sockets(
                 flow_budget_state.record_pending_remote_dequeue(pending_before, written);
             }
             flow_budget_state.tcp_remote.record_download_held(
-                pending_before.saturating_add(flow.remote_granted_bytes),
+                pending_before.saturating_add(flow.remote_granted_bytes as usize),
                 flow.pending_remote_bytes
-                    .saturating_add(flow.remote_granted_bytes),
+                    .saturating_add(flow.remote_granted_bytes as usize),
             );
             if !whole {
                 break;
@@ -3623,6 +3504,16 @@ fn write_remote_data_to_sockets(
         acknowledge_remote_data(flow, flow_budget_state);
         if flow.remote_closed && flow.pending_remote.is_empty() && !flow.has_deferred_remote_data {
             if socket.may_send() {
+                if flow_budget_state.tcp_half_closed.contains_key(handle) {
+                    // With crossed FINs, a LAST-ACK socket can close with
+                    // bytes still in its ring. Drain them in CLOSE-WAIT.
+                    if socket.state() == tcp::State::CloseWait && socket.can_recv() {
+                        continue;
+                    }
+                    // ACK a tail arriving with FIN before TIME-WAIT cleanup
+                    // can take the receive ring out of the polling set.
+                    socket.set_ack_delay(None);
+                }
                 socket.close();
             } else if socket.state() == tcp::State::SynReceived {
                 // smoltcp cannot send FIN while its SYN is unacknowledged.
@@ -3638,12 +3529,16 @@ fn acknowledge_remote_data(flow: &mut TcpFlow, flow_budget_state: &mut FlowBudge
     // Reserve room for the next read before letting its producer read again:
     // a full chunk under the flow's own prefetch limit, or on a profile with
     // a download budget what the flow's share of it leaves.
+    if flow.remote_closed {
+        flow.pending_remote_delivery = None;
+        return;
+    }
     if flow.pending_remote_delivery.is_none() {
         return;
     }
     let Some((grant, counted)) = flow_budget_state.tcp_remote.download_grant(
         flow.pending_remote_bytes,
-        flow.remote_granted_bytes,
+        flow.remote_granted_bytes as usize,
         flow.remote_read_full,
     ) else {
         return;
@@ -3654,14 +3549,16 @@ fn acknowledge_remote_data(flow: &mut TcpFlow, flow_budget_state: &mut FlowBudge
     if counted {
         let held_before = flow
             .pending_remote_bytes
-            .saturating_add(flow.remote_granted_bytes);
-        flow.remote_granted_bytes = flow.remote_granted_bytes.saturating_add(grant);
+            .saturating_add(flow.remote_granted_bytes as usize);
+        flow.remote_granted_bytes += grant as u32;
         flow_budget_state
             .tcp_remote
             .record_download_grant(held_before, grant);
     }
-    flow.remote_read_limit = grant;
-    delivery.complete(grant);
+    flow.remote_read_limit = grant as u32;
+    if !delivery.complete(grant) {
+        release_remote_grant(flow, flow_budget_state);
+    }
 }
 
 /// Whether a read that was allowed `limit` bytes and found `len` says its
@@ -3684,7 +3581,7 @@ fn first_download_read(policy: TcpRemoteBufferPolicy) -> usize {
 
 /// Gives back what a flow whose remote has ended was allowed to read.
 fn release_remote_grant(flow: &mut TcpFlow, flow_budget_state: &mut FlowBudgetState) {
-    let granted = std::mem::take(&mut flow.remote_granted_bytes);
+    let granted = std::mem::take(&mut flow.remote_granted_bytes) as usize;
     if granted == 0 {
         return;
     }
@@ -3716,9 +3613,20 @@ fn read_socket_data_to_remote(
             continue;
         };
         let socket = sockets.get_mut::<tcp::Socket>(*handle);
-        if socket.can_recv() {
+        // A parked socket no longer takes part in TCP polling. Drain it
+        // through the same channel and byte reservations as a live socket.
+        let mut parked = if socket.state() == tcp::State::Closed {
+            flow_budget_state
+                .tcp_half_closed
+                .get_mut(handle)
+                .and_then(Option::take)
+        } else {
+            None
+        };
+        if socket.can_recv() && socket.state() != tcp::State::TimeWait {
             grow_tcp_recv_buffer(socket, rx_buffer_size);
         }
+        let socket = parked.as_deref_mut().unwrap_or(socket);
         while socket.can_recv() {
             if flow.upload_queue_full() {
                 flow_budget_state
@@ -3807,6 +3715,10 @@ fn read_socket_data_to_remote(
             )
         {
             flow.to_remote = None;
+        } else if let Some(socket) = parked {
+            flow_budget_state
+                .tcp_half_closed
+                .insert(*handle, Some(socket));
         }
     }
 }
@@ -3817,12 +3729,42 @@ fn cleanup_closed_tcp_flows(
     flow_budget_state: &mut FlowBudgetState,
 ) {
     let closed = flows
-        .keys()
-        .copied()
-        .filter(|handle| !sockets.get::<tcp::Socket>(*handle).is_open())
+        .iter()
+        .filter_map(|(&handle, flow)| {
+            let socket = sockets.get_mut::<tcp::Socket>(handle);
+            if socket.is_open() {
+                return None;
+            }
+            if let Some(parked) = flow_budget_state.tcp_half_closed.get_mut(&handle) {
+                // Both FINs can be on the wire while the writer still
+                // flushes data. Its terminal event releases the flow.
+                if socket.state() == tcp::State::TimeWait {
+                    // Egress sent the final ACK. Release both buffers now
+                    // unless backpressure left bytes in the receive ring.
+                    let mut finished = std::mem::replace(
+                        socket,
+                        tcp::Socket::new(
+                            tcp::SocketBuffer::new(Vec::new()),
+                            tcp::SocketBuffer::new(Vec::new()),
+                        ),
+                    );
+                    if finished.can_recv() {
+                        finished.shrink_send_buffer(Vec::new());
+                        *parked = Some(Box::new(finished));
+                    }
+                }
+                if (parked.is_some() || flow.to_remote.is_none())
+                    && !flow.task.as_ref().is_some_and(AbortHandle::is_finished)
+                {
+                    return None;
+                }
+            }
+            Some(handle)
+        })
         .collect::<Vec<_>>();
 
     for handle in closed {
+        flow_budget_state.tcp_half_closed.remove(&handle);
         if let Some(mut flow) = flows.remove(&handle) {
             release_remote_grant(&mut flow, flow_budget_state);
             flow_budget_state
@@ -3873,6 +3815,11 @@ fn close_wait_deadline(waits: &HashMap<SocketHandle, TcpCloseWait>) -> Option<To
 /// buffers and its place under the flow limit for as long as the app keeps
 /// its side as it is.
 ///
+/// A bridge that still accepts upload is not stalled. A server FIN leaves
+/// the client free to keep sending, and that bridge ends on client FIN,
+/// cancel, or `uplinkOnly`. These bounds apply once the bridge has closed
+/// its receive side, which closes `to_remote`.
+///
 /// In FIN-WAIT-2 everything is delivered and nothing more goes either way,
 /// and the socket is given `TUN_TCP_LINGER`. Before that the app still has
 /// data to read or a FIN to acknowledge, and the socket is given
@@ -3890,7 +3837,12 @@ fn abort_stalled_closed_tcp_flows(
     for (handle, flow) in flows {
         let socket = sockets.get_mut::<tcp::Socket>(*handle);
         let state = socket.state();
-        if state != tcp::State::FinWait2 && !(flow.remote_closed && socket.is_open()) {
+        if (state != tcp::State::FinWait2 && !(flow.remote_closed && socket.is_open()))
+            || flow
+                .to_remote
+                .as_ref()
+                .is_some_and(|sender| !sender.is_closed())
+        {
             waits.remove(handle);
             continue;
         }
@@ -4062,6 +4014,7 @@ fn bridge_tcp_flow(
     shutdown: watch::Receiver<bool>,
     permits: TcpBridgePermits,
     client: Option<SocketAddr>,
+    endpoint: IpEndpoint,
 ) -> impl std::future::Future<Output = ()> + Send + 'static {
     serve_tcp_flow(open_tcp_flow(
         handle,
@@ -4072,6 +4025,7 @@ fn bridge_tcp_flow(
         shutdown,
         permits,
         client,
+        endpoint,
     ))
 }
 
@@ -4116,7 +4070,9 @@ async fn open_tcp_flow(
     mut shutdown: watch::Receiver<bool>,
     permits: TcpBridgePermits,
     client: Option<SocketAddr>,
+    endpoint: IpEndpoint,
 ) -> Option<OpenTcpFlow> {
+    let mut close_guard = TcpBridgeCloseGuard::new(handle, generation, context.stack_tx.clone());
     let mut client_already_opened = false;
     let mut initial_upload = VecDeque::new();
     let mut protocol = None;
@@ -4132,10 +4088,7 @@ async fn open_tcp_flow(
             let opened = tokio::select! {
                 biased;
                 () = wait_for_tun_shutdown(&mut shutdown) => false,
-                result = tokio::time::timeout(
-                    context.inbound_policy.handshake,
-                    context.stack_tx.send(StackEvent::RemoteOpened { handle, generation, upload_queue_packets: None }),
-                ) => matches!(result, Ok(Ok(()))),
+                opened = close_guard.open_for_sniffing(context.inbound_policy.handshake) => opened,
             };
             if !opened {
                 return None;
@@ -4150,8 +4103,6 @@ async fn open_tcp_flow(
             )
             .await
             else {
-                let mut close_guard =
-                    TcpBridgeCloseGuard::new(handle, generation, context.stack_tx.clone());
                 close_guard.close().await;
                 return None;
             };
@@ -4174,85 +4125,111 @@ async fn open_tcp_flow(
         );
     }
 
-    if let TcpBridgeDestination::Standard {
-        restored,
-        route_target,
-    } = &destination
-    {
-        let client_target = &restored.target;
-        let route = xray_config::RouteContext {
-            protocol: protocol.map(crate::sniffing::SniffedProtocol::name),
-            attributes: attributes.as_ref(),
-            ..context.app_route(client)
-        };
-        let selected_dns_outbound = tokio::select! {
-            biased;
-            () = wait_for_tun_shutdown(&mut shutdown) => return None,
-            result = context
-                .outbound_router
-                .select_dns_outbound_for_route_with_resolver(
-                    &route,
-                    route_target.as_ref().unwrap_or(client_target),
-                    client_target,
-                    context.dns_resolver.as_ref(),
-                ) => result,
-        };
-        match selected_dns_outbound {
-            Ok(Some(outbound)) => {
-                let TcpBridgePermits {
-                    pending_open,
-                    dns_flow,
-                } = permits;
-                debug_assert!(dns_flow.is_none());
-                let dns_flow = match Arc::clone(&context.dns_tcp_flow_permits).try_acquire_owned() {
-                    Ok(permit) => permit,
-                    Err(_) => {
-                        record_tcp_target_rejection(
-                            &context,
-                            client_target,
-                            "TUN DNS TCP flow limit reached",
-                        );
-                        let mut close_guard =
-                            TcpBridgeCloseGuard::new(handle, generation, context.stack_tx.clone());
-                        close_guard.abort().await;
-                        return None;
-                    }
-                };
-                return Some(OpenTcpFlow::Dns(Box::pin(
-                    dns_proxy::bridge_dns_outbound_tcp_flow(
-                        handle,
-                        generation,
-                        client_target.clone(),
-                        outbound,
-                        context,
-                        from_stack,
-                        shutdown,
-                        Some(pending_open),
-                        Some(dns_flow),
-                        client_already_opened,
-                        initial_upload,
-                    ),
-                )));
-            }
-            Ok(None) => {}
+    let client_target = destination.client_target();
+    let TcpBridgeDestination::Standard { route_target, .. } = &destination else {
+        unreachable!("only ordinary TCP flows need a route after sniffing")
+    };
+    let route = xray_config::RouteContext {
+        protocol: protocol.map(crate::sniffing::SniffedProtocol::name),
+        attributes: attributes.as_ref(),
+        ..context.app_route(client)
+    };
+    let node = tokio::select! {
+        biased;
+        () = wait_for_tun_shutdown(&mut shutdown) => return None,
+        result = context.outbound_router.select_session_node_with_resolver(
+            &route, route_target.as_ref().unwrap_or(client_target), client_target,
+            context.dns_resolver.as_ref(),
+        ) => result,
+    };
+    let Ok(node) = node else {
+        record_tcp_target_rejection(&context, client_target, "TUN TCP outbound selection failed");
+        close_guard.abort().await;
+        return None;
+    };
+    let action = if context.outbound_router.graph().node(node)?.kind() == OutboundNodeKind::Dns {
+        match context.outbound_router.factory().cached_dns_outbound(node) {
+            Ok(outbound) => DnsTcpAction::Outbound(outbound),
             Err(_) => {
                 record_tcp_target_rejection(
                     &context,
                     client_target,
-                    "TUN DNS outbound selection failed",
+                    "TUN DNS TCP outbound is unavailable",
                 );
-                let mut close_guard =
-                    TcpBridgeCloseGuard::new(handle, generation, context.stack_tx.clone());
                 close_guard.abort().await;
                 return None;
             }
         }
-    }
+    } else {
+        dns_proxy::tcp_action(&context.dns_mode, endpoint, None)
+    };
     let TcpBridgePermits {
         pending_open,
-        dns_flow: dns_flow_permit,
+        dns_flow,
     } = permits;
-    let close_guard = TcpBridgeCloseGuard::new(handle, generation, context.stack_tx.clone());
+    debug_assert!(dns_flow.is_none());
+    if !matches!(action, DnsTcpAction::Pass) {
+        if matches!(action, DnsTcpAction::Reject) {
+            record_tcp_target_rejection(
+                &context,
+                client_target,
+                "TUN DNS TCP proxy is unavailable",
+            );
+            close_guard.abort().await;
+            return None;
+        }
+        let Ok(permit) = Arc::clone(&context.dns_tcp_flow_permits).try_acquire_owned() else {
+            record_tcp_target_rejection(&context, client_target, "TUN DNS TCP flow limit reached");
+            close_guard.abort().await;
+            return None;
+        };
+        // Each DNS bridge owns its close guard.
+        close_guard.armed = false;
+        let served: std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> = match action {
+            DnsTcpAction::Outbound(outbound) => Box::pin(dns_proxy::bridge_dns_outbound_tcp_flow(
+                handle,
+                generation,
+                client_target.clone(),
+                outbound,
+                context,
+                from_stack,
+                shutdown,
+                Some(pending_open),
+                Some(permit),
+                client_already_opened,
+                initial_upload,
+            )),
+            DnsTcpAction::Proxy(plan) => Box::pin(dns_proxy::bridge_raw_dns_tcp_flow(
+                handle,
+                generation,
+                target_from_endpoint_with_network(endpoint, RoutingNetwork::Tcp)?,
+                plan,
+                context,
+                from_stack,
+                shutdown,
+                pending_open,
+                Some(permit),
+                client_already_opened,
+                initial_upload,
+            )),
+            DnsTcpAction::FakeIp(mapper) => {
+                drop(pending_open);
+                Box::pin(dns_proxy::bridge_fake_ip_tcp_flow(
+                    handle,
+                    generation,
+                    mapper,
+                    context,
+                    from_stack,
+                    shutdown,
+                    permit,
+                    client_already_opened,
+                    initial_upload,
+                ))
+            }
+            DnsTcpAction::Pass | DnsTcpAction::Reject => unreachable!(),
+        };
+        return Some(OpenTcpFlow::Dns(served));
+    }
     open_tcp_bridge(
         handle,
         generation,
@@ -4261,7 +4238,7 @@ async fn open_tcp_flow(
         from_stack,
         shutdown,
         Some(pending_open),
-        dns_flow_permit,
+        None,
         close_guard,
         client_already_opened,
         true,
@@ -4269,8 +4246,7 @@ async fn open_tcp_flow(
         None,
         initial_upload,
         client.map(InboundSource::tcp),
-        protocol,
-        attributes,
+        Some(node),
     )
     .await
     .map(OpenTcpFlow::Bridge)
@@ -4419,7 +4395,6 @@ async fn bridge_preopened_dns_tcp_flow(
         initial_upload,
         None,
         None,
-        None,
     )
     .await;
 }
@@ -4432,12 +4407,14 @@ struct TcpBridgeRuntime {
     tun: Arc<TunEndpoint>,
     stack_tx: mpsc::Sender<StackEvent>,
     download_serial: Arc<tokio::sync::Mutex<()>>,
-    upload_policy: TcpUploadBridgePolicy,
+    upload_policy: TcpUploadBatchPolicy,
+    /// Policy values are whole seconds. Store both half-close bounds
+    /// in the space of one Duration on every relay.
+    downlink_only_secs: u64,
+    uplink_only_secs: u64,
     /// What the flow's first read from its remote may take; the stack sets
     /// each later one.
     first_download_read: usize,
-    /// The inbound's bound on a flow whose client has finished sending.
-    downlink_only: Duration,
 }
 
 /// A TCP flow whose outbound is open: what its relay holds for as long as the
@@ -4560,8 +4537,7 @@ fn bridge_tcp_flow_inner(
     operation_timeout_override: Option<Duration>,
     initial_upload: VecDeque<StackToRemoteData>,
     source: Option<InboundSource>,
-    protocol: Option<crate::sniffing::SniffedProtocol>,
-    attributes: Option<xray_config::ContentAttributes>,
+    selected: Option<OutboundNodeId>,
 ) -> impl std::future::Future<Output = ()> + Send {
     // Boxed here: as arguments of the returned future these would stay in
     // it, moved out of and empty, for as long as the flow lives.
@@ -4581,8 +4557,7 @@ fn bridge_tcp_flow_inner(
         operation_timeout_override,
         initial_upload,
         source,
-        protocol,
-        attributes,
+        selected,
     ));
     async move {
         // The box ends with this statement.
@@ -4616,8 +4591,7 @@ async fn open_tcp_bridge(
     operation_timeout_override: Option<Duration>,
     mut initial_upload: VecDeque<StackToRemoteData>,
     source: Option<InboundSource>,
-    protocol: Option<crate::sniffing::SniffedProtocol>,
-    attributes: Option<xray_config::ContentAttributes>,
+    mut selected: Option<OutboundNodeId>,
 ) -> Option<OpenTcpBridge> {
     let collect_tcp_timings = context.tun_runtime_options.collect_tcp_timings;
     let tcp_timing_start = collect_tcp_timings.then(StdInstant::now);
@@ -4642,16 +4616,6 @@ async fn open_tcp_bridge(
             .or(context.inbound_tag.as_deref());
         // A query sent on to a configured DNS server is the built-in DNS's
         // own, with no app behind it.
-        let route = xray_config::RouteContext {
-            source: source
-                .filter(|_| dns_upstream.is_none())
-                .map(|source| source.addr),
-            protocol: protocol
-                .filter(|_| dns_upstream.is_none())
-                .map(crate::sniffing::SniffedProtocol::name),
-            attributes: attributes.as_ref().filter(|_| dns_upstream.is_none()),
-            ..xray_config::RouteContext::inbound(routing_inbound_tag)
-        };
         let candidate_deadline = dns_deadline.map(|total_deadline| {
             let now = TokioInstant::now();
             let remaining = total_deadline.saturating_duration_since(now);
@@ -4665,7 +4629,13 @@ async fn open_tcp_bridge(
             last_failure = Some(("DNS TCP proxy deadline elapsed".to_owned(), None));
             break;
         }
-        let outbound_result = if dns_upstream
+        let outbound_result = if let Some(node) = selected.take() {
+            context
+                .outbound_router
+                .tcp_session_outbound_for_node(node, true)
+                .map(|selected| (selected.outbound, selected.tag, Some(node)))
+                .map_err(|error| error.to_string())
+        } else if dns_upstream
             .as_ref()
             .is_some_and(dns_proxy::DnsProxyUpstream::skip_bridge_routing)
         {
@@ -4675,51 +4645,22 @@ async fn open_tcp_bridge(
                 None,
             ))
         } else {
-            tokio::select! {
-                biased;
-                () = wait_for_tun_shutdown(&mut shutdown) => return None,
-                result = async {
-                    let select = async {
-                        if is_dns_proxy {
-                            context
-                                .outbound_router
-                                .select_tcp_outbound_for_session_with_tag(
-                                    &route,
-                                    &dial_target,
-                                    true,
-                                )
-                                .map(|selection| {
-                                    (
-                                        TcpSessionOutbound::Transport(selection.outbound),
-                                        selection.tag,
-                                        Some(selection.node),
-                                    )
-                                })
-                        } else {
-                            context.outbound_router
-                                .select_tcp_session_outbound_with_tag_and_resolver(
-                                    &route,
-                                    route_target.as_ref().unwrap_or(&dial_target),
-                                    &dial_target,
-                                    true,
-                                    context.dns_resolver.as_ref(),
-                                )
-                                .await
-                                .map(|selection| {
-                                    (selection.outbound, selection.tag, Some(selection.node))
-                                })
-                        }
-                    };
-                    if let Some(remaining) = selection_remaining {
-                        tokio::time::timeout(remaining, select)
-                            .await
-                            .map_err(|_| "DNS TCP route selection timed out".to_owned())?
-                            .map_err(|error| error.to_string())
-                    } else {
-                        select.await.map_err(|error| error.to_string())
-                    }
-                } => result,
-            }
+            debug_assert!(is_dns_proxy);
+            context
+                .outbound_router
+                .select_tcp_outbound_for_session_with_tag(
+                    &xray_config::RouteContext::inbound(routing_inbound_tag),
+                    &dial_target,
+                    true,
+                )
+                .map(|selection| {
+                    (
+                        TcpSessionOutbound::Transport(selection.outbound),
+                        selection.tag,
+                        Some(selection.node),
+                    )
+                })
+                .map_err(|error| error.to_string())
         };
         let (outbound, outbound_tag, outbound_node) = match outbound_result {
             Ok((TcpSessionOutbound::Transport(outbound), tag, node)) => (outbound, tag, node),
@@ -4982,7 +4923,7 @@ async fn open_tcp_bridge(
         let _ = await_with_optional_timeout(bridge_operation_timeout, close_guard.close()).await;
         return None;
     }
-    let mut upload_policy = context.runtime_policy.tcp_upload;
+    let mut upload_policy = context.runtime_policy.tcp_upload.batch;
     if packet_transport {
         // These transports already buffer and packetize writes. Multi-megabyte
         // bridge batches only duplicate their queued data and retain large
@@ -4997,8 +4938,9 @@ async fn open_tcp_bridge(
         stack_tx: context.stack_tx,
         download_serial: context.tcp_download_serial,
         upload_policy,
+        downlink_only_secs: context.inbound_policy.downlink_only.as_secs(),
+        uplink_only_secs: context.inbound_policy.uplink_only.as_secs(),
         first_download_read,
-        downlink_only: context.inbound_policy.downlink_only,
     };
     let timing = match (tcp_timing_start, tcp_open_duration_ms) {
         (Some(start), Some(open_duration_ms)) => Some(Box::new(TcpFirstByteTimingEnabled::new(
@@ -5112,6 +5054,7 @@ where
     let mut download_read_limit = runtime.first_download_read;
     let mut remote_read_end = None;
     let mut upload_open = true;
+    let mut download_open = true;
     let mut active_idle_timeout = idle_timeout;
     let upload_policy = runtime.upload_policy;
     let mut upload_batch = BytesMut::new();
@@ -5170,10 +5113,41 @@ where
             if pending_download.is_none() {
                 if let Some(end) = remote_read_end.take() {
                     match end {
-                        RemoteReadEnd::Closed => runtime.tun.record_tcp_remote_closed(),
-                        RemoteReadEnd::Failed => runtime.tun.record_tcp_remote_read_error(),
+                        RemoteReadEnd::Closed => {
+                            runtime.tun.record_tcp_remote_closed();
+                            download_open = false;
+                            // The last bytes are already queued. FIN follows
+                            // them. Upload continues until the client finishes,
+                            // the flow is cancelled, or uplinkOnly elapses.
+                            if !upload_open || !client_upload_allowed {
+                                break 'bridge TcpBridgeTermination::Graceful;
+                            }
+                            // The stack channel can be full. Continue polling
+                            // the upload and cancellation while FIN waits.
+                            pending_download = Some(Box::pin(await_with_optional_timeout(
+                                operation_timeout,
+                                async {
+                                    runtime
+                                        .stack_tx
+                                        .send(StackEvent::RemoteHalfClosed { handle, generation })
+                                        .await
+                                        .map(|()| DownloadCompletion::FinSent)
+                                        .map_err(|_| ())
+                                },
+                            )));
+                            active_idle_timeout =
+                                idle_timeout.min(Duration::from_secs(runtime.uplink_only_secs));
+                            idle_sleep
+                                .as_mut()
+                                .reset(TokioInstant::now() + active_idle_timeout);
+                        }
+                        RemoteReadEnd::Failed => {
+                            // A failed read is not a half-close. Stop both
+                            // directions and let the caller clean up.
+                            runtime.tun.record_tcp_remote_read_error();
+                            break 'bridge TcpBridgeTermination::Graceful;
+                        }
                     }
-                    break 'bridge TcpBridgeTermination::Graceful;
                 }
             }
             tokio::select! {
@@ -5191,10 +5165,13 @@ where
                         Ok(true) => {},
                         Ok(false) => {
                             upload_open = false;
+                            if !download_open {
+                                break 'bridge TcpBridgeTermination::Graceful;
+                            }
                             // Packet-up transports may leave their independent
                             // download open after upload EOF. Apply the configured
                             // one-direction inactivity bound, refreshed by replies.
-                            active_idle_timeout = idle_timeout.min(runtime.downlink_only);
+                            active_idle_timeout = idle_timeout.min(Duration::from_secs(runtime.downlink_only_secs));
                         },
                         Err(()) => break 'bridge TcpBridgeTermination::Graceful,
                     }
@@ -5203,13 +5180,16 @@ where
                 }
                 delivered = async { pending_download.as_mut().expect("pending download").await }, if pending_download.is_some() => {
                     pending_download = None;
-                    let Some(Ok(grant)) = delivered else {
-                        break 'bridge TcpBridgeTermination::Graceful;
-                    };
-                    download_read_limit = grant.clamp(1, TCP_DOWNLOAD_CHUNK_SIZE);
+                    match delivered {
+                        Some(Ok(DownloadCompletion::ReadGrant(grant))) => {
+                            download_read_limit = grant.clamp(1, TCP_DOWNLOAD_CHUNK_SIZE);
+                        }
+                        Some(Ok(DownloadCompletion::FinSent)) => {}
+                        _ => break 'bridge TcpBridgeTermination::Graceful,
+                    }
                     idle_sleep.as_mut().reset(TokioInstant::now() + active_idle_timeout);
                 }
-                (data, end) = read_remote_batch(remote_reader, download_read_limit), if pending_download.is_none() => {
+                (data, end) = read_remote_batch(remote_reader, download_read_limit), if pending_download.is_none() && download_open => {
                     remote_read_end = end;
                     let read = data.len();
                     if read == 0 {
@@ -5221,13 +5201,17 @@ where
                     timing.record_remote_read(runtime.tun.as_ref(), target, read);
                     pending_download = Some(Box::pin(await_with_optional_timeout(
                         operation_timeout,
-                        send_remote_data_granted(
-                            &runtime.stack_tx,
-                            &runtime.download_serial,
-                            handle,
-                            generation,
-                            data,
-                        ),
+                        async {
+                            send_remote_data_granted(
+                                &runtime.stack_tx,
+                                &runtime.download_serial,
+                                handle,
+                                generation,
+                                data,
+                            )
+                            .await
+                            .map(DownloadCompletion::ReadGrant)
+                        },
                     )));
                     idle_sleep
                         .as_mut()
@@ -5645,7 +5629,7 @@ async fn write_stack_batch_to_remote<W>(
     first: StackToRemoteData,
     from_stack: &mut mpsc::Receiver<StackToRemoteData>,
     tun: &TunEndpoint,
-    policy: TcpUploadBridgePolicy,
+    policy: TcpUploadBatchPolicy,
     batch: &mut BytesMut,
     reservations: &mut Vec<TcpUploadReservation>,
     traffic: Option<&ConnectionTraffic>,
@@ -5752,7 +5736,12 @@ where
     Ok(())
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a UDP relay takes its route and the stack's queue and permit state"
+)]
 fn handle_udp_packet(
+    route: dns_routes::Route,
     packet: UdpTunPacket,
     original_packet: Bytes,
     flows: &mut HashMap<UdpFlowKey, UdpFlow>,
@@ -5766,20 +5755,19 @@ fn handle_udp_packet(
     match flow_budget_state.admit_udp_flow(flows, key) {
         UdpFlowAdmission::Existing => {}
         UdpFlowAdmission::Admit { sequence, permit } => {
-            let Some(restored_target) =
-                context.restored_target_from_endpoint(packet.target, RoutingNetwork::Udp)
-            else {
-                return;
-            };
-            let provenance = restored_target.provenance;
-            let target = restored_target.target;
             let udp_timing_start = context
                 .tun_runtime_options
                 .collect_tcp_timings
                 .then(StdInstant::now);
-            // Kept for an ICMP reply until the flow is routed; see
-            // `UdpTunPacket::detached`.
-            let original_packet = Bytes::copy_from_slice(&original_packet);
+            // Only UDP/443 can need this for an ICMP rejection. Pending
+            // asynchronous routes have already detached their packet.
+            let original_packet = if key.target.port != 443 {
+                Bytes::new()
+            } else if matches!(&route, dns_routes::Route::Selected(choice) if choice.detached()) {
+                original_packet
+            } else {
+                Bytes::copy_from_slice(&original_packet)
+            };
             let opened = open_udp_flow(
                 flows,
                 key,
@@ -5793,8 +5781,7 @@ fn handle_udp_packet(
                     bridge_udp_flow(
                         key,
                         sequence,
-                        target,
-                        provenance,
+                        route,
                         original_packet,
                         context.clone(),
                         from_stack,
@@ -5958,8 +5945,7 @@ async fn close_udp_flow_after(
 async fn bridge_udp_flow(
     key: UdpFlowKey,
     generation: u64,
-    target: Target,
-    provenance: FakeIpTargetProvenance,
+    route: dns_routes::Route,
     first_packet: Bytes,
     mut context: TunRuntimeContext,
     mut from_stack: UdpIngress,
@@ -5970,51 +5956,76 @@ async fn bridge_udp_flow(
     else {
         return;
     };
-    let (sniffed_target, from_stack) = sniff_tun_udp_target(
-        &context,
-        &target,
-        provenance,
-        &first_payload,
-        from_stack,
-        &mut shutdown,
-    )
-    .await;
-    let sniffed_protocol = sniffed_target.sniffed_protocol;
-    let route_target = sniffed_target.route_target;
-    let dial_target = sniffed_target.dial_target;
-    let route = xray_config::RouteContext {
-        source: Some(key.client.socket_addr()),
-        protocol: sniffed_target
-            .protocol
-            .map(crate::sniffing::SniffedProtocol::name),
-        ..xray_config::RouteContext::inbound(context.inbound_tag.as_deref())
-    };
-    let selected = match context
-        .outbound_router
-        .select_udp_session_outbound_with_tag_and_resolver(
-            &route,
-            &route_target,
-            &dial_target,
-            true,
-            context.dns_resolver.as_ref(),
-        )
-        .await
-    {
-        Ok(outbound) => outbound,
-        Err(_) => {
-            if context.runtime_logger.is_enabled() {
+    let (node, target, sniffed_target, from_stack) = match route {
+        dns_routes::Route::Selected(choice) => {
+            let (node, target, sniffed) = choice.into_targets(key);
+            (node, target, sniffed, from_stack)
+        }
+        dns_routes::Route::Ordinary(policy) => {
+            let Some(restored) = context
+                .restored_target_from_endpoint(key.target.into_endpoint(), RoutingNetwork::Udp)
+            else {
+                return;
+            };
+            let (sniffed, from_stack) = sniff_tun_udp_target(
+                &context,
+                &restored.target,
+                restored.provenance,
+                &first_payload,
+                from_stack,
+                &mut shutdown,
+                policy.sniffed_routing.protocol,
+            )
+            .await;
+            let Ok(node) = dns_routes::select_node(&context, &policy, key, &sniffed).await else {
                 crate::debug_log::log_access_rejected(
                     &context.runtime_logger,
                     "tun",
-                    &route_target,
+                    &sniffed.route_target,
                     "udp outbound selection failed",
                 );
-            }
+                context.tun.record_udp_open_error();
+                return;
+            };
+            (node, restored.target, sniffed, from_stack)
+        }
+        dns_routes::Route::Existing | dns_routes::Route::Failed => {
+            unreachable!("only a new relay is admitted")
+        }
+    };
+    let sniffed_protocol = sniffed_target.sniffed_protocol;
+    let route_target = sniffed_target.route_target;
+    let dial_target = sniffed_target.dial_target;
+    let selected = match context
+        .outbound_router
+        .udp_session_outbound_for_node(node, true)
+    {
+        Ok(selected) => selected,
+        Err(error) => {
             context.tun.record_udp_open_error();
+            crate::debug_log::log_access_rejected(
+                &context.runtime_logger,
+                "tun",
+                &route_target,
+                error,
+            );
             return;
         }
     };
-
+    if matches!(selected.outbound, UdpSessionOutbound::Dns(_)) {
+        // Only a relay admitted while every pending DNS route was taken gets
+        // here: a DNS outbound answers queries on its own path, which this
+        // relay's table slot is not part of. Its datagrams are lost; one that
+        // comes once the relay is gone is routed anew.
+        context.tun.record_udp_open_error();
+        crate::debug_log::log_access_rejected(
+            &context.runtime_logger,
+            "tun",
+            &route_target,
+            "no pending DNS route was free",
+        );
+        return;
+    }
     if context.runtime_logger.is_enabled() {
         let selected_outbound =
             selected
@@ -6049,28 +6060,7 @@ async fn bridge_udp_flow(
     let connection_close = connection.close_receiver();
     let outbound = match selected.outbound {
         UdpSessionOutbound::Transport(outbound) => outbound,
-        UdpSessionOutbound::Dns(outbound) => {
-            drop(first_packet);
-            let Ok(dns_permit) = Arc::clone(&context.dns_udp_task_permits).try_acquire_owned()
-            else {
-                return;
-            };
-            bridge_udp_dns_outbound_flow(
-                key,
-                generation,
-                dial_target,
-                outbound,
-                context,
-                from_stack,
-                shutdown,
-                first_payload,
-                dns_permit,
-                connection,
-                connection_close,
-            )
-            .await;
-            return;
-        }
+        UdpSessionOutbound::Dns(_) => unreachable!("the DNS handler consumed its flow"),
         UdpSessionOutbound::Blackhole(blackhole) => {
             if context.runtime_logger.is_enabled() {
                 crate::debug_log::log_access_accepted(
@@ -6208,99 +6198,6 @@ async fn bridge_udp_flow(
     }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "TUN DNS UDP flow owns flow identity, routing, shutdown, and admission"
-)]
-async fn bridge_udp_dns_outbound_flow(
-    key: UdpFlowKey,
-    generation: u64,
-    routed_target: Target,
-    outbound: DnsOutbound,
-    context: TunRuntimeContext,
-    mut from_stack: UdpIngress,
-    mut shutdown: watch::Receiver<bool>,
-    first_payload: Bytes,
-    _dns_permit: OwnedSemaphorePermit,
-    connection: ConnectionLease,
-    mut connection_close: watch::Receiver<bool>,
-) {
-    let client = key.client.into_endpoint();
-    let response_source = key.target.into_endpoint();
-    let path_payload_cap = dns_proxy::dns_udp_path_payload_cap(context.tun.mtu(), response_source);
-    let idle_timeout = UDP_IDLE_TIMEOUT.min(outbound.conn_idle_timeout());
-    let mut pending_payload = Some(first_payload);
-    let traffic = connection.traffic();
-    connection.mark_active();
-
-    loop {
-        let payload = match pending_payload.take() {
-            Some(payload) => payload,
-            None => {
-                tokio::select! {
-                    biased;
-                    () = wait_for_connection_close(&mut connection_close) => break,
-                    changed = shutdown.changed() => {
-                        if changed.is_err() || *shutdown.borrow() {
-                            break;
-                        }
-                        continue;
-                    }
-                    () = sleep(idle_timeout) => break,
-                    payload = from_stack.recv() => {
-                        let Some(payload) = payload else {
-                            break;
-                        };
-                        payload
-                    }
-                }
-            }
-        };
-
-        let payload_len = payload.len();
-        let outcome = tokio::select! {
-            biased;
-            () = wait_for_connection_close(&mut connection_close) => break,
-            changed = shutdown.changed() => {
-                if changed.is_err() || *shutdown.borrow() {
-                    break;
-                }
-                continue;
-            }
-            outcome = context.dns_outbound_runtime.execute_message(
-                &outbound,
-                &routed_target,
-                payload,
-                crate::dns_outbound_runtime::DnsClientTransport::Udp { path_payload_cap },
-            ) => outcome,
-        };
-        traffic.record_uplink(payload_len as u64);
-        let crate::dns_outbound_runtime::DnsMessageOutcome::Reply(response) = outcome else {
-            continue;
-        };
-        traffic.record_downlink(response.len() as u64);
-        let sent = tokio::select! {
-            biased;
-            () = wait_for_connection_close(&mut connection_close) => false,
-            changed = shutdown.changed() => changed.is_ok() && !*shutdown.borrow(),
-            sent = context.stack_tx.send(StackEvent::UdpDatagram {
-                client,
-                source: response_source,
-                payload: response,
-            }) => sent.is_ok(),
-        };
-        if !sent {
-            break;
-        }
-    }
-
-    let _ = context
-        .stack_tx
-        .send(StackEvent::UdpClosed { key, generation })
-        .await;
-    connection.finish();
-}
-
 async fn read_first_tun_udp_payload(
     from_stack: &mut UdpIngress,
     shutdown: &mut watch::Receiver<bool>,
@@ -6317,6 +6214,7 @@ async fn read_first_tun_udp_payload(
     }
 }
 
+#[derive(Debug)]
 struct TunUdpSniffedTarget {
     route_target: Target,
     dial_target: Target,
@@ -6370,8 +6268,8 @@ async fn sniff_tun_udp_target(
     first_payload: &[u8],
     from_stack: UdpIngress,
     shutdown: &mut watch::Receiver<bool>,
+    routes_by_protocol: bool,
 ) -> (TunUdpSniffedTarget, UdpIngress) {
-    let routes_by_protocol = context.outbound_router.sniffed_routing().protocol;
     let mapped = provenance == FakeIpTargetProvenance::Mapped;
     let config = context
         .sniffing
@@ -8312,6 +8210,16 @@ mod tests {
         );
     }
 
+    #[test]
+    #[cfg(target_pointer_width = "64")]
+    fn half_close_state_does_not_enlarge_every_tcp_flow() {
+        let flow = std::mem::size_of::<TcpFlow>();
+        let runtime = std::mem::size_of::<TcpBridgeRuntime>();
+        println!("TcpFlow {flow} bytes, TcpBridgeRuntime {runtime} bytes");
+        assert!(flow <= 136);
+        assert!(runtime <= 72);
+    }
+
     /// The size of the future an async function of that many arguments
     /// returns, without calling it.
     macro_rules! returned_size {
@@ -8324,7 +8232,7 @@ mod tests {
             }
         };
     }
-    returned_size!(returned_size_9, A1, A2, A3, A4, A5, A6, A7, A8, A9);
+    returned_size!(returned_size_8, A1, A2, A3, A4, A5, A6, A7, A8);
     returned_size!(
         returned_size_11,
         A1,
@@ -8380,7 +8288,7 @@ mod tests {
     #[test]
     fn a_udp_flow_bridge_is_no_larger_than_before_full_cone() {
         let sizes = [
-            ("flow", returned_size_9(bridge_udp_flow)),
+            ("flow", returned_size_8(bridge_udp_flow)),
             ("freedom", returned_size_13(bridge_udp_freedom_flow)),
             ("vless", returned_size_12(bridge_udp_vless_flow)),
             ("datagram", returned_size_11(datagram::bridge)),
@@ -8734,7 +8642,7 @@ mod tests {
             stack_to_remote_data(Bytes::from_static(b"one")),
             &mut rx,
             &tun,
-            DEFAULT_TCP_UPLOAD_BRIDGE_POLICY,
+            DEFAULT_TCP_UPLOAD_BRIDGE_POLICY.batch,
             &mut batch,
             &mut reservations,
             None,
@@ -8777,7 +8685,7 @@ mod tests {
             stack_to_remote_data(Bytes::from_static(b"one")),
             &mut rx,
             &tun,
-            DEFAULT_TCP_UPLOAD_BRIDGE_POLICY,
+            DEFAULT_TCP_UPLOAD_BRIDGE_POLICY.batch,
             &mut batch,
             &mut reservations,
             None,
@@ -8811,7 +8719,7 @@ mod tests {
                 stack_to_remote_data(Bytes::from_static(b"one")),
                 &mut rx,
                 &tun,
-                DEFAULT_TCP_UPLOAD_BRIDGE_POLICY,
+                DEFAULT_TCP_UPLOAD_BRIDGE_POLICY.batch,
                 &mut batch,
                 &mut reservations,
                 None,
@@ -8830,7 +8738,8 @@ mod tests {
         let policy = tun_runtime_policy_for_options(TunRuntimeOptions::with_profile(
             TunRuntimeProfile::LowMemory,
         ))
-        .tcp_upload;
+        .tcp_upload
+        .batch;
         let (tx, mut rx) = mpsc::channel(TCP_BRIDGE_CHANNEL_DEPTH);
         for _ in 0..TCP_BRIDGE_CHANNEL_DEPTH {
             tx.try_send(stack_to_remote_data(chunk.clone())).unwrap();
@@ -8889,7 +8798,7 @@ mod tests {
             stack_to_remote_data(Bytes::from_static(&[0x7b; 1024])),
             &mut rx,
             &tun,
-            DEFAULT_TCP_UPLOAD_BRIDGE_POLICY,
+            DEFAULT_TCP_UPLOAD_BRIDGE_POLICY.batch,
             &mut batch,
             &mut reservations,
             None,
@@ -8934,7 +8843,7 @@ mod tests {
             stack_to_remote_data(Bytes::from_static(&[0x7b; 1024])),
             &mut rx,
             &tun,
-            DEFAULT_TCP_UPLOAD_BRIDGE_POLICY,
+            DEFAULT_TCP_UPLOAD_BRIDGE_POLICY.batch,
             &mut batch,
             &mut reservations,
             None,
@@ -8972,7 +8881,7 @@ mod tests {
             stack_to_remote_data(chunk),
             &mut rx,
             &tun,
-            DEFAULT_TCP_UPLOAD_BRIDGE_POLICY,
+            DEFAULT_TCP_UPLOAD_BRIDGE_POLICY.batch,
             &mut batch,
             &mut reservations,
             None,
@@ -10529,8 +10438,8 @@ mod tests {
         ));
 
         assert_eq!(policy.tcp_upload.channel_depth, 64);
-        assert_eq!(policy.tcp_upload.max_batch_messages, 65);
-        assert_eq!(policy.tcp_upload.max_batch_bytes, 256 * 1024);
+        assert_eq!(policy.tcp_upload.batch.max_batch_messages, 65);
+        assert_eq!(policy.tcp_upload.batch.max_batch_bytes, 256 * 1024);
         assert_eq!(policy.tcp_upload.max_flow_bytes, 128 * 1024);
     }
 
@@ -10540,8 +10449,8 @@ mod tests {
             let policy = tun_runtime_policy_for_options(TunRuntimeOptions::with_profile(profile));
 
             assert_eq!(policy.tcp_upload.channel_depth, 128);
-            assert_eq!(policy.tcp_upload.max_batch_messages, 129);
-            assert_eq!(policy.tcp_upload.max_batch_bytes, 1024 * 1024);
+            assert_eq!(policy.tcp_upload.batch.max_batch_messages, 129);
+            assert_eq!(policy.tcp_upload.batch.max_batch_bytes, 1024 * 1024);
             assert_eq!(policy.tcp_upload.max_flow_bytes, 256 * 1024);
         }
     }
@@ -10674,7 +10583,7 @@ mod tests {
             tracked(32 * 1024),
             &mut rx,
             &tun,
-            DEFAULT_TCP_UPLOAD_BRIDGE_POLICY,
+            DEFAULT_TCP_UPLOAD_BRIDGE_POLICY.batch,
             &mut batch,
             &mut reservations,
             None,
@@ -10695,7 +10604,7 @@ mod tests {
 
     #[tokio::test]
     async fn stack_to_remote_writes_large_bursts_as_bounded_coalesced_writes() {
-        let policy = LOW_MEMORY_TCP_UPLOAD_BRIDGE_POLICY;
+        let policy = LOW_MEMORY_TCP_UPLOAD_BRIDGE_POLICY.batch;
         let chunk = Bytes::from_static(&[0x5a; 32 * 1024]);
         let (tx, mut rx) = mpsc::channel(16);
         for _ in 0..11 {
@@ -10803,7 +10712,7 @@ mod tests {
         assert_eq!(policy.flows.udp.max_active_flows, 128);
         assert_eq!(policy.flows.tcp_remote.normal_per_flow_bytes, 1024 * 1024);
         assert_eq!(policy.tcp_upload.channel_depth, 64);
-        assert_eq!(policy.tcp_upload.max_batch_bytes, 256 * 1024);
+        assert_eq!(policy.tcp_upload.batch.max_batch_bytes, 256 * 1024);
     }
 
     #[test]
@@ -11342,6 +11251,37 @@ mod tests {
         assert!(delayed_stack_events.is_empty());
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn timed_out_sniff_open_aborts_when_the_stack_queue_drains() {
+        let mut sockets = SocketSet::new(Vec::new());
+        let handle = sockets.add(tcp::Socket::new(
+            tcp::SocketBuffer::new(Vec::new()),
+            tcp::SocketBuffer::new(Vec::new()),
+        ));
+        let (tx, mut rx) = mpsc::channel(1);
+        tx.try_send(StackEvent::RemoteClosed {
+            handle,
+            generation: 1,
+        })
+        .unwrap();
+        let mut guard = TcpBridgeCloseGuard::new(handle, 2, tx);
+        let open = guard.open_for_sniffing(Duration::from_secs(1));
+        tokio::pin!(open);
+        // Keep the channel full past the handshake deadline. The task must
+        // stay until it can send an abort for this socket generation.
+        assert!(tokio::time::timeout(Duration::from_secs(2), &mut open)
+            .await
+            .is_err());
+        assert!(matches!(
+            rx.recv().await,
+            Some(StackEvent::RemoteClosed { generation: 1, .. })
+        ));
+        assert!(!open.await);
+        assert!(
+            matches!(rx.try_recv(), Ok(StackEvent::RemoteAborted { handle: h, generation: 2 }) if h == handle)
+        );
+    }
+
     #[test]
     fn stale_tcp_events_do_not_mutate_a_reused_socket_handle() {
         let mut sockets = SocketSet::new(Vec::new());
@@ -11380,13 +11320,17 @@ mod tests {
             StackEvent::RemoteOpened {
                 handle,
                 generation: 1,
-                upload_queue_packets: Some(8),
+                upload_queue_packets: Some(PACKET_TRANSPORT_UPLOAD_QUEUE_PACKETS),
             },
             StackEvent::RemoteData {
                 handle,
                 generation: 1,
                 data: Bytes::from_static(b"stale"),
                 delivery: DownloadDelivery::test(),
+            },
+            StackEvent::RemoteHalfClosed {
+                handle,
+                generation: 1,
             },
             StackEvent::RemoteClosed {
                 handle,
@@ -11409,6 +11353,7 @@ mod tests {
 
         let flow = tcp_flows.get(&handle).unwrap();
         assert!(!flow.remote_open);
+        assert!(flow_budget_state.tcp_half_closed.is_empty());
         assert_eq!(flow.upload_queue_packets, None);
         assert!(!flow.remote_closed);
         assert!(!flow.remote_aborted);
@@ -12058,6 +12003,155 @@ mod tests {
             harness.resets_and_forgets_the_flow(),
             "the app was not told the connection is gone, or the flow kept its place"
         );
+    }
+
+    #[test]
+    fn backpressured_upload_survives_time_wait_expiry() {
+        let mut h = TcpCloseHarness::established();
+        let tun = TunEndpoint::new(xray_tun::TunConfig {
+            mtu: 1500,
+            queue_depth: 1,
+        });
+        let (sender, mut rx) = mpsc::channel(1);
+        sender
+            .try_send(StackToRemoteData::untracked(Bytes::from_static(b"busy")))
+            .unwrap();
+        let flow = h.tcp_flows.get_mut(&h.handle).unwrap();
+        flow.to_remote = Some(sender);
+        flow.remote_open = true;
+        flow.upload_max_bytes = 2;
+        assert_eq!(h.flow_budget_state.tcp_half_closed.capacity(), 0);
+        let mut udp = HashMap::new();
+        try_apply_stack_event(
+            StackEvent::RemoteHalfClosed {
+                handle: h.handle,
+                generation: TcpCloseHarness::GENERATION,
+            },
+            &mut h.tcp_flows,
+            &mut h.flow_budget_state,
+            &mut udp,
+            &mut h.device,
+        )
+        .unwrap();
+        h.remote_closes_after(b"");
+        h.client_acknowledges(2);
+        h.device.push_inbound(Bytes::from(build_ipv4_tcp_packet(
+            TcpCloseHarness::CLIENT_IP,
+            TcpCloseHarness::CLIENT_PORT,
+            TcpCloseHarness::SERVER_IP,
+            TcpCloseHarness::SERVER_PORT,
+            h.client_seq,
+            h.server_seq + 2,
+            TCP_ACK | 0x01,
+            b"tail",
+        )));
+        let now = Instant::now();
+        h.iface.poll(now, &mut h.device, &mut h.sockets);
+        assert_eq!(h.state(), tcp::State::TimeWait);
+        let ack = h.device.pop_outbound().expect("final ACK before parking");
+        let tcp = ipv4_tcp_header_and_payload(&ack).unwrap();
+        assert_eq!(tcp[13] & TCP_ACK, TCP_ACK);
+        assert_eq!(tcp[8..12], (h.client_seq + 5).to_be_bytes());
+        read_socket_data_to_remote(
+            &tun,
+            &mut h.sockets,
+            &mut h.tcp_flows,
+            &mut h.flow_budget_state,
+        );
+        let ring = h
+            .sockets
+            .get_mut::<tcp::Socket>(h.handle)
+            .peek(4)
+            .unwrap()
+            .as_ptr();
+        cleanup_closed_tcp_flows(&mut h.sockets, &mut h.tcp_flows, &mut h.flow_budget_state);
+        let parked = h
+            .flow_budget_state
+            .tcp_half_closed
+            .get_mut(&h.handle)
+            .unwrap()
+            .as_mut()
+            .unwrap();
+        assert_eq!(parked.peek(4).unwrap().as_ptr(), ring);
+        assert_eq!(parked.send_capacity(), 0);
+        assert_eq!(h.flow_budget_state.pending_upload_bytes(), 0);
+        h.iface.poll(
+            now + smoltcp::time::Duration::from_secs(30),
+            &mut h.device,
+            &mut h.sockets,
+        );
+        assert_eq!(h.state(), tcp::State::Closed);
+        assert_eq!(rx.try_recv().unwrap().data.as_ref(), b"busy");
+        read_socket_data_to_remote(
+            &tun,
+            &mut h.sockets,
+            &mut h.tcp_flows,
+            &mut h.flow_budget_state,
+        );
+        // An in-flight batch holds the entire two-byte flow budget.
+        // Moving the ring must not let the next batch escape that limit.
+        let first = rx.try_recv().unwrap();
+        assert_eq!(first.data.as_ref(), b"ta");
+        assert_eq!(h.flow_budget_state.pending_upload_bytes(), 2);
+        read_socket_data_to_remote(
+            &tun,
+            &mut h.sockets,
+            &mut h.tcp_flows,
+            &mut h.flow_budget_state,
+        );
+        assert!(rx.is_empty());
+        drop(first);
+        read_socket_data_to_remote(
+            &tun,
+            &mut h.sockets,
+            &mut h.tcp_flows,
+            &mut h.flow_budget_state,
+        );
+        assert_eq!(rx.try_recv().unwrap().data.as_ref(), b"il");
+        assert!(matches!(
+            rx.try_recv(),
+            Err(mpsc::error::TryRecvError::Disconnected)
+        ));
+        assert_eq!(h.flow_budget_state.pending_upload_bytes(), 0);
+        assert!(h.flow_budget_state.tcp_half_closed[&h.handle].is_none());
+        cleanup_closed_tcp_flows(&mut h.sockets, &mut h.tcp_flows, &mut h.flow_budget_state);
+        assert_eq!(h.tcp_flows.len(), 1, "writer has not finished yet");
+        try_apply_stack_event(
+            StackEvent::RemoteClosed {
+                handle: h.handle,
+                generation: TcpCloseHarness::GENERATION,
+            },
+            &mut h.tcp_flows,
+            &mut h.flow_budget_state,
+            &mut udp,
+            &mut h.device,
+        )
+        .unwrap();
+        cleanup_closed_tcp_flows(&mut h.sockets, &mut h.tcp_flows, &mut h.flow_budget_state);
+        assert!(h.tcp_flows.is_empty());
+        assert!(h.flow_budget_state.tcp_half_closed.is_empty());
+    }
+
+    #[test]
+    fn a_half_closed_upload_is_not_reset_while_its_bridge_still_accepts_it() {
+        let mut harness = TcpCloseHarness::established();
+        // The linger tests drop the bridge receiver. This one still accepts
+        // upload, as the relay does after a server FIN.
+        let (to_remote, _bridge) = mpsc::channel(1);
+        harness
+            .tcp_flows
+            .get_mut(&harness.handle)
+            .unwrap()
+            .to_remote = Some(to_remote);
+        harness.remote_closes_after(b"");
+        harness.client_acknowledges(2);
+        assert_eq!(harness.state(), tcp::State::FinWait2);
+
+        let mut waits = HashMap::new();
+        let start = TokioInstant::now();
+        assert!(!harness.sweep(&mut waits, start + TUN_TCP_LINGER));
+        assert!(waits.is_empty());
+        assert_eq!(harness.state(), tcp::State::FinWait2);
     }
 
     #[test]

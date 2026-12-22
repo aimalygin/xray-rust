@@ -7,6 +7,7 @@
 //! while the others wait for its connection.
 
 use std::collections::HashMap;
+use std::future::Future;
 use std::io;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
@@ -96,6 +97,8 @@ impl DnsExchangeFailure {
 #[async_trait]
 pub(crate) trait DnsPooledExchange: Send + Sync {
     type Connection: DnsPooledConnection;
+
+    fn query(&self) -> &[u8];
 
     /// Opens a fresh connection, passing over the `failed` server addresses.
     /// The address is `None` when the dialer cannot tell which one it
@@ -363,15 +366,17 @@ impl<C: DnsPooledConnection> Drop for RetireIfStalled<'_, C> {
 /// its server's timeout: nothing closes it, and the clocks that would retire
 /// it stood still meanwhile. So a query that a kept connection leaves
 /// unanswered for [`STALLED_EXCHANGE`] takes it out of the pool and goes on
-/// a fresh one too, and whichever answers first is its answer. A dead
-/// connection costs its first query that wait; a slow one costs it nothing.
+/// a fresh one too. A usable late answer can still win, but a fresh server
+/// reply must never wait for the connection we just retired.
 pub(crate) async fn exchange_pooled<E: DnsPooledExchange>(
     pool: &DnsConnectionPool<E::Connection>,
     key: &DnsConnectionKey,
     exchange: &E,
 ) -> io::Result<Vec<u8>> {
     let Some(kept) = pool.reuse(key) else {
-        return exchange_attempts(pool, key, exchange, false).await;
+        return exchange_attempts(pool, key, exchange, Attempt::Initial)
+            .await
+            .map_err(|failure| failure.error);
     };
     let first = exchange_guarded(pool, key, exchange, &kept);
     tokio::pin!(first);
@@ -380,21 +385,23 @@ pub(crate) async fn exchange_pooled<E: DnsPooledExchange>(
         Ok(Err(failure)) => failure,
         Err(_) => {
             pool.discard(key, kept.id);
-            let second = exchange_attempts(pool, key, exchange, true);
-            tokio::pin!(second);
+            let fresh = exchange_attempts(pool, key, exchange, Attempt::Racing);
+            tokio::pin!(fresh);
+            let query = exchange.query();
             return tokio::select! {
                 biased;
-                outcome = &mut first => match outcome {
-                    Ok(response) => Ok(response),
-                    // An answer, late as it is: the server refused the query.
-                    Err(failure) if !failure.retryable => Err(failure.error),
-                    Err(_) => second.await,
-                },
-                result = &mut second => match result {
-                    Ok(response) => Ok(response),
-                    // The kept connection may only be slow; it has until
-                    // the caller's deadline.
-                    Err(error) => first.await.map_err(|_| error),
+                result = &mut first => prefer_fresh_on_bad_reply(query, result, fresh).await,
+                result = &mut fresh => match result {
+                    // A failed dial or stream that received nothing leaves
+                    // the kept connection as the only possible answer.
+                    Err(failure) if failure.retryable => {
+                        check_reply(query, first.await)
+                            .map(|(_, response)| response)
+                            .map_err(|_| failure.error)
+                    }
+                    // Even SERVFAIL, TC and malformed replies must finish
+                    // immediately here. The old connection may never answer.
+                    result => check_reply(query, result).map(|(_, response)| response),
                 },
             };
         }
@@ -403,43 +410,83 @@ pub(crate) async fn exchange_pooled<E: DnsPooledExchange>(
     if !failure.retryable {
         return Err(failure.error);
     }
-    exchange_attempts(pool, key, exchange, true).await
+    exchange_attempts(pool, key, exchange, Attempt::Retry)
+        .await
+        .map_err(|failure| failure.error)
 }
 
-/// Sends one query on what [`DnsConnectionPool::checkout`] gives, until an
-/// answer or an error that is the query's. `retried` says the query already
-/// had its second chance after a kept connection failed it.
+type ExchangeResult = Result<Vec<u8>, DnsExchangeFailure>;
+
+/// Only overlapping attempts need DNS validation in the pool. A correlated
+/// error or truncated response can still be returned if both attempts fail.
+fn check_reply(query: &[u8], result: ExchangeResult) -> io::Result<(bool, Vec<u8>)> {
+    let response = result.map_err(|failure| failure.error)?;
+    let complete = crate::dns::racing_dns_response_is_final(query, &response)?;
+    Ok((complete, response))
+}
+
+/// The kept exchange finished first. Only a complete answer, including
+/// NXDOMAIN or NODATA, can cancel a fresh attempt that may still succeed.
+async fn prefer_fresh_on_bad_reply(
+    query: &[u8],
+    kept: ExchangeResult,
+    fresh: impl Future<Output = ExchangeResult>,
+) -> io::Result<Vec<u8>> {
+    let kept = check_reply(query, kept);
+    if let Ok((true, response)) = kept {
+        return Ok(response);
+    }
+    let fresh = check_reply(query, fresh.await);
+    match fresh {
+        Ok((true, response)) => Ok(response),
+        _ => kept.or(fresh).map(|(_, response)| response),
+    }
+}
+
+enum Attempt {
+    Initial,
+    Retry,
+    Racing,
+}
+
+/// Only an initial attempt can retry a broken reused connection. In a race
+/// a fresh server rejection must reach the caller before any further dials.
 async fn exchange_attempts<E: DnsPooledExchange>(
     pool: &DnsConnectionPool<E::Connection>,
     key: &DnsConnectionKey,
     exchange: &E,
-    mut retried: bool,
-) -> io::Result<Vec<u8>> {
+    mut attempt: Attempt,
+) -> ExchangeResult {
     let mut failed = Vec::new();
     let mut last_error = None;
     for _ in 0..MAX_EXCHANGE_ATTEMPTS {
         let checkout = match pool.checkout(key, exchange, &failed).await {
             Ok(checkout) => checkout,
-            Err(error) => return Err(last_error.unwrap_or(error)),
+            Err(error) => return Err(last_error.unwrap_or(DnsExchangeFailure::unanswered(error))),
         };
         let failure = match exchange_guarded(pool, key, exchange, &checkout).await {
             Ok(response) => return Ok(response),
             Err(failure) => failure,
         };
         pool.discard(key, checkout.id);
+        if matches!(attempt, Attempt::Racing) && !failure.retryable {
+            return Err(failure);
+        }
         if checkout.reused {
-            if !failure.retryable || retried {
-                return Err(failure.error);
+            if !failure.retryable || !matches!(attempt, Attempt::Initial) {
+                return Err(failure);
             }
-            retried = true;
+            attempt = Attempt::Retry;
         } else if let Some(peer) = checkout.peer {
             failed.push(peer);
-            last_error = Some(failure.error);
+            last_error = Some(failure);
         } else {
-            return Err(failure.error);
+            return Err(failure);
         }
     }
-    Err(last_error.unwrap_or_else(|| io::Error::other("DNS exchange ran out of attempts")))
+    Err(last_error.unwrap_or_else(|| {
+        DnsExchangeFailure::unanswered(io::Error::other("DNS exchange ran out of attempts"))
+    }))
 }
 
 /// One exchange on a checked-out connection. Dropped unfinished after a long
@@ -470,6 +517,24 @@ mod tests {
 
     const TEST_TIMEOUT: Duration = Duration::from_secs(5);
 
+    // A query for pool.test, type A, class IN.
+    const TEST_QUERY: &[u8] =
+        b"\x12\x34\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00\x04pool\x04test\x00\x00\x01\x00\x01";
+
+    fn empty_response(flags: u16) -> Vec<u8> {
+        let mut response = TEST_QUERY.to_vec();
+        response[2..4].copy_from_slice(&flags.to_be_bytes());
+        response
+    }
+
+    fn address_response(connection: usize) -> Vec<u8> {
+        let mut response = empty_response(0x8180);
+        response[7] = 1;
+        response.extend_from_slice(&[0xc0, 12, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4, 192, 0, 2]);
+        response.push(u8::try_from(connection).unwrap());
+        response
+    }
+
     #[derive(Clone)]
     struct TestConnection {
         number: usize,
@@ -487,8 +552,11 @@ mod tests {
     struct TestExchange {
         dials: AtomicUsize,
         dial_delay: Duration,
+        peer: Option<SocketAddr>,
         /// Connections with these numbers fail their queries unanswered.
         broken: Vec<usize>,
+        /// Per-connection wire replies or terminal transport errors.
+        replies: Vec<Result<Vec<u8>, io::ErrorKind>>,
         stall: bool,
         /// Connections with these numbers stay live and never answer.
         silent: Mutex<Vec<usize>>,
@@ -499,6 +567,10 @@ mod tests {
     #[async_trait]
     impl DnsPooledExchange for TestExchange {
         type Connection = TestConnection;
+
+        fn query(&self) -> &[u8] {
+            TEST_QUERY
+        }
 
         async fn dial(
             &self,
@@ -511,7 +583,7 @@ mod tests {
                     number,
                     live: Arc::new(AtomicBool::new(true)),
                 },
-                None,
+                self.peer,
             ))
         }
 
@@ -534,7 +606,12 @@ mod tests {
             if self.broken.contains(&connection.number) {
                 return Err(DnsExchangeFailure::unanswered(io::Error::other("broken")));
             }
-            Ok(vec![u8::try_from(connection.number).unwrap()])
+            match self.replies.get(connection.number) {
+                Some(Ok(response)) => Ok(response.clone()),
+                Some(Err(kind)) => Err(DnsExchangeFailure::rejected((*kind).into())),
+                // Outside a race the pool must pass even opaque bytes through.
+                None => Ok(vec![u8::try_from(connection.number).unwrap()]),
+            }
         }
     }
 
@@ -711,8 +788,14 @@ mod tests {
     async fn query_on_a_silent_kept_connection_is_answered_by_a_fresh_one() {
         let pool = pool(Duration::from_secs(300), 8);
         let key = key("silent.test");
-        let exchange = TestExchange::default();
-        assert_eq!(exchange_pooled(&pool, &key, &exchange).await.unwrap(), [0]);
+        let exchange = TestExchange {
+            replies: vec![Ok(address_response(0)), Ok(address_response(1))],
+            ..TestExchange::default()
+        };
+        assert_eq!(
+            exchange_pooled(&pool, &key, &exchange).await.unwrap(),
+            address_response(0)
+        );
         // Connection 0 dies without a word: it stays live and never answers.
         exchange.silent.lock().unwrap().push(0);
 
@@ -720,13 +803,16 @@ mod tests {
         let answer = tokio::time::timeout(TEST_TIMEOUT, exchange_pooled(&pool, &key, &exchange))
             .await
             .expect("the fresh connection should answer within the deadline");
-        assert_eq!(answer.unwrap(), [1]);
+        assert_eq!(answer.unwrap(), address_response(1));
         assert_eq!(started.elapsed(), STALLED_EXCHANGE);
         assert_eq!(exchange.dials.load(Ordering::Relaxed), 2);
 
         // The next query finds the fresh connection kept and does not wait.
         let started = Instant::now();
-        assert_eq!(exchange_pooled(&pool, &key, &exchange).await.unwrap(), [1]);
+        assert_eq!(
+            exchange_pooled(&pool, &key, &exchange).await.unwrap(),
+            address_response(1)
+        );
         assert_eq!(started.elapsed(), Duration::ZERO);
         assert_eq!(pool.len(), 1);
         assert_eq!(exchange.dials.load(Ordering::Relaxed), 2);
@@ -738,9 +824,13 @@ mod tests {
         let key = key("slow.test");
         let exchange = TestExchange {
             dial_delay: Duration::from_secs(4),
+            replies: vec![Ok(address_response(0))],
             ..TestExchange::default()
         };
-        assert_eq!(exchange_pooled(&pool, &key, &exchange).await.unwrap(), [0]);
+        assert_eq!(
+            exchange_pooled(&pool, &key, &exchange).await.unwrap(),
+            address_response(0)
+        );
         exchange
             .slow
             .lock()
@@ -749,10 +839,208 @@ mod tests {
 
         // The answer comes a second into the fresh dial, which takes four.
         let started = Instant::now();
-        assert_eq!(exchange_pooled(&pool, &key, &exchange).await.unwrap(), [0]);
+        assert_eq!(
+            exchange_pooled(&pool, &key, &exchange).await.unwrap(),
+            address_response(0)
+        );
         assert_eq!(started.elapsed(), Duration::from_secs(3));
         assert_eq!(exchange.dials.load(Ordering::Relaxed), 1);
         assert_eq!(pool.len(), 0, "a connection that slow is not kept");
+    }
+
+    /// Connection 0 is already pooled. It either answers 500 ms after
+    /// the fallback starts or never answers. Connection 1 takes 750 ms.
+    async fn race_replies(
+        kept: Result<Vec<u8>, io::ErrorKind>,
+        fresh: Result<Vec<u8>, io::ErrorKind>,
+        silent_kept: bool,
+    ) -> (io::Result<Vec<u8>>, Duration) {
+        let pool = pool(Duration::from_secs(300), 8);
+        let key = key("race.test");
+        let exchange = TestExchange {
+            peer: Some("192.0.2.1:443".parse().unwrap()),
+            replies: vec![kept, fresh],
+            silent: Mutex::new(if silent_kept { vec![0] } else { Vec::new() }),
+            slow: Mutex::new(vec![
+                (0, STALLED_EXCHANGE + Duration::from_millis(500)),
+                (1, Duration::from_millis(750)),
+            ]),
+            ..TestExchange::default()
+        };
+        pool.checkout(&key, &exchange, &[]).await.unwrap();
+        let started = Instant::now();
+        let result = tokio::time::timeout(TEST_TIMEOUT, exchange_pooled(&pool, &key, &exchange))
+            .await
+            .expect("a fresh reply must finish within the caller's deadline");
+        assert_eq!(exchange.dials.load(Ordering::Relaxed), 2);
+        (result, started.elapsed())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn pooled_race_only_bad_kept_reply_waits_for_other_attempt() {
+        // The header, ID and question match, but the A record lacks one octet.
+        let mut malformed = address_response(0);
+        malformed.pop();
+        let mut wrong_id = address_response(0);
+        wrong_id[0] ^= 1;
+        let mut incomplete_nxdomain = empty_response(0x8183);
+        incomplete_nxdomain[9] = 1; // Missing authority record.
+        for failure in [
+            Ok(vec![0]),
+            Ok(malformed),
+            Ok(wrong_id),
+            Ok(incomplete_nxdomain),
+            Err(io::ErrorKind::InvalidData),
+        ] {
+            let (response, elapsed) =
+                race_replies(failure.clone(), Ok(address_response(1)), false).await;
+            assert_eq!(response.unwrap(), address_response(1));
+            assert_eq!(elapsed, STALLED_EXCHANGE + Duration::from_millis(750));
+
+            let (response, elapsed) = race_replies(Ok(address_response(0)), failure, true).await;
+            assert_eq!(response.unwrap_err().kind(), io::ErrorKind::InvalidData);
+            assert_eq!(elapsed, STALLED_EXCHANGE + Duration::from_millis(750));
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn pooled_race_fresh_reply_never_waits_for_silent_kept_connection() {
+        for reply in [
+            empty_response(0x8182), // SERVFAIL
+            empty_response(0x8185), // REFUSED
+            empty_response(0x8380), // truncated
+            empty_response(0x8183), // NXDOMAIN
+            empty_response(0x8180), // NODATA
+            address_response(1),
+        ] {
+            let (response, elapsed) =
+                race_replies(Ok(address_response(0)), Ok(reply.clone()), true).await;
+            assert_eq!(response.unwrap(), reply);
+            assert_eq!(elapsed, STALLED_EXCHANGE + Duration::from_millis(750));
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn pooled_race_complete_negative_answer_wins_immediately() {
+        for negative in [empty_response(0x8183), empty_response(0x8180)] {
+            let (response, elapsed) =
+                race_replies(Ok(negative.clone()), Ok(address_response(1)), false).await;
+            assert_eq!(response.unwrap(), negative);
+            assert_eq!(elapsed, STALLED_EXCHANGE + Duration::from_millis(500));
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn pooled_race_uses_server_error_or_truncated_reply_only_as_fallback() {
+        for fallback in [
+            empty_response(0x8182),
+            empty_response(0x8185),
+            empty_response(0x8380),
+        ] {
+            let (response, _) =
+                race_replies(Ok(fallback.clone()), Ok(address_response(1)), false).await;
+            assert_eq!(response.unwrap(), address_response(1));
+            let (response, elapsed) =
+                race_replies(Ok(fallback.clone()), Err(io::ErrorKind::BrokenPipe), false).await;
+            assert_eq!(response.unwrap(), fallback);
+            assert_eq!(elapsed, STALLED_EXCHANGE + Duration::from_millis(750));
+        }
+        let truncated = empty_response(0x8380);
+        let (response, _) =
+            race_replies(Ok(truncated.clone()), Ok(empty_response(0x8182)), false).await;
+        assert_eq!(response.unwrap(), truncated);
+    }
+
+    #[tokio::test]
+    async fn pooled_race_prefers_real_ipv6_over_mapped_but_respects_empty_aaaa() {
+        let mut query = TEST_QUERY.to_vec();
+        query[TEST_QUERY.len() - 3] = 28;
+        let mut empty = query.clone();
+        empty[2..4].copy_from_slice(&0x8180_u16.to_be_bytes());
+        let reply = |ip: std::net::Ipv6Addr| {
+            let mut response = empty.clone();
+            response[7] = 1;
+            response.extend_from_slice(&[0xc0, 12, 0, 28, 0, 1, 0, 0, 0, 60, 0, 16]);
+            response.extend_from_slice(&ip.octets());
+            response
+        };
+        let mapped = reply("::ffff:192.0.2.1".parse().unwrap());
+        let native = reply("2001:db8::1".parse().unwrap());
+        let winner =
+            prefer_fresh_on_bad_reply(&query, Ok(mapped), async { Ok(native.clone()) }).await;
+        assert_eq!(winner.unwrap(), native);
+        let winner = prefer_fresh_on_bad_reply(&query, Ok(empty.clone()), async {
+            panic!("a true empty answer must end the race")
+        })
+        .await;
+        assert_eq!(winner.unwrap(), empty);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn pooled_race_silent_retry_still_obeys_original_deadline() {
+        let pool = pool(Duration::from_secs(300), 8);
+        let key = key("deadline.test");
+        let exchange = TestExchange {
+            replies: vec![Ok(empty_response(0x8182))],
+            slow: Mutex::new(vec![(0, STALLED_EXCHANGE + Duration::from_millis(500))]),
+            silent: Mutex::new(vec![1]),
+            ..TestExchange::default()
+        };
+        pool.checkout(&key, &exchange, &[]).await.unwrap();
+        let started = Instant::now();
+        let result =
+            tokio::time::timeout(TEST_TIMEOUT, exchange_pooled(&pool, &key, &exchange)).await;
+        assert!(result.is_err());
+        assert_eq!(started.elapsed(), TEST_TIMEOUT);
+        assert_eq!(exchange.dials.load(Ordering::Relaxed), 2);
+        assert_eq!(pool.len(), 0, "the abandoned retry also stalled");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn pooled_race_both_fail_finishes_when_both_attempts_finish() {
+        let (response, elapsed) =
+            race_replies(Err(io::ErrorKind::InvalidData), Ok(vec![]), false).await;
+        assert!(response.is_err());
+        assert_eq!(elapsed, STALLED_EXCHANGE + Duration::from_millis(750));
+    }
+
+    #[test]
+    fn pooled_race_checks_srv_and_txt_bodies_and_preserves_opaque_queries() {
+        use crate::dns::racing_dns_response_is_final;
+
+        for (qtype, valid_data, invalid_data) in [
+            (33, &[0, 0, 0, 0, 0, 80, 0][..], &[0][..]),
+            (16, &[1, b'x'][..], &[4, b'x'][..]),
+        ] {
+            let mut query = TEST_QUERY.to_vec();
+            let qtype_offset = query.len() - 3;
+            query[qtype_offset] = qtype;
+            for (data, valid) in [(valid_data, true), (invalid_data, false)] {
+                let mut response = query.clone();
+                response[2] |= 0x80;
+                response[7] = 1;
+                response.extend_from_slice(&[0xc0, 12, 0, qtype, 0, 1, 0, 0, 0, 60, 0]);
+                response.push(u8::try_from(data.len()).unwrap());
+                response.extend_from_slice(data);
+                assert_eq!(
+                    racing_dns_response_is_final(&query, &response).ok(),
+                    valid.then_some(true)
+                );
+            }
+        }
+
+        let mut query = TEST_QUERY.to_vec();
+        let qtype_offset = query.len() - 4;
+        query[qtype_offset..qtype_offset + 2].copy_from_slice(&65000_u16.to_be_bytes());
+        let mut response = query.clone();
+        response[2] |= 0x80;
+        assert!(racing_dns_response_is_final(&query, &response).unwrap());
+
+        query[2] = 5 << 3; // UPDATE
+        response[2] = 0x80 | query[2];
+        response[5] = 0;
+        response.truncate(12);
+        assert!(racing_dns_response_is_final(&query, &response).unwrap());
     }
 
     #[tokio::test(start_paused = true)]
@@ -762,6 +1050,10 @@ mod tests {
         #[async_trait]
         impl DnsPooledExchange for RefusingDial {
             type Connection = TestConnection;
+
+            fn query(&self) -> &[u8] {
+                self.0.query()
+            }
 
             async fn dial(
                 &self,
@@ -783,8 +1075,14 @@ mod tests {
 
         let pool = pool(Duration::from_secs(300), 8);
         let key = key("refused.test");
-        let exchange = RefusingDial(TestExchange::default());
-        assert_eq!(exchange_pooled(&pool, &key, &exchange).await.unwrap(), [0]);
+        let exchange = RefusingDial(TestExchange {
+            replies: vec![Ok(address_response(0))],
+            ..TestExchange::default()
+        });
+        assert_eq!(
+            exchange_pooled(&pool, &key, &exchange).await.unwrap(),
+            address_response(0)
+        );
         exchange
             .0
             .slow
@@ -793,7 +1091,10 @@ mod tests {
             .push((0, Duration::from_secs(3)));
 
         let started = Instant::now();
-        assert_eq!(exchange_pooled(&pool, &key, &exchange).await.unwrap(), [0]);
+        assert_eq!(
+            exchange_pooled(&pool, &key, &exchange).await.unwrap(),
+            address_response(0)
+        );
         assert_eq!(started.elapsed(), Duration::from_secs(3));
     }
 
