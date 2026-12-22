@@ -106,8 +106,11 @@ No flow is closed, and nothing is dialed, probed or warmed up: when and
 whether to do that after a change is the host's decision. Not touched: FakeDNS
 mappings, the answers a WireGuard or MASQUE tunnel resolved through itself,
 routing, and the tunnels of a VLESS reverse bridge, which notice the loss as
-before. A flow on a stream transport that was in progress ends on its own, by
-its idle timeout or when the dead socket reports.
+before. Routing includes the outbound already chosen for a flow and the `dns`
+outbound the TUN remembers for a client socket's queries: the socket's next
+query goes to the same outbound, on a connection opened after the call. A flow
+on a stream transport that was in progress ends on its own, by its idle
+timeout or when the dead socket reports.
 
 The call is nonblocking, needs no Tokio context, and is cheap to repeat for
 every path update: a second call finds nothing kept and coalesces its rebinds.

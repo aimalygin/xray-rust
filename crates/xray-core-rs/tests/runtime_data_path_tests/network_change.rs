@@ -159,3 +159,105 @@ async fn network_change_closes_the_connections_vless_opened_ahead() {
     .await
     .unwrap();
 }
+
+/// A DNS server over TCP for any number of connections and queries. It
+/// counts the connections it accepts.
+struct TcpDnsServer {
+    addr: SocketAddr,
+    accepted: Arc<AtomicUsize>,
+    task: JoinHandle<()>,
+}
+
+impl TcpDnsServer {
+    async fn spawn() -> Self {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let accepted = Arc::new(AtomicUsize::new(0));
+        let count = Arc::clone(&accepted);
+        let task = tokio::spawn(async move {
+            while let Ok((mut inbound, _)) = listener.accept().await {
+                count.fetch_add(1, Ordering::SeqCst);
+                tokio::spawn(async move {
+                    while let Ok(len) = inbound.read_u16().await {
+                        let mut query = vec![0; usize::from(len)];
+                        inbound.read_exact(&mut query).await.unwrap();
+                        let reply = dns_success_response_for_query(&query);
+                        let reply = dns_tcp_stream_for_messages(std::slice::from_ref(&reply));
+                        inbound.write_all(&reply).await.unwrap();
+                    }
+                });
+            }
+        });
+        Self {
+            addr,
+            accepted,
+            task,
+        }
+    }
+
+    fn outbound(&self, tag: &str) -> serde_json::Value {
+        serde_json::json!({"tag": tag, "protocol": "dns", "settings": {
+            "network": "tcp", "address": self.addr.ip().to_string(), "port": self.addr.port(),
+            "rules": [{"action": "direct"}],
+        }})
+    }
+
+    fn accepted(&self) -> usize {
+        self.accepted.load(Ordering::SeqCst)
+    }
+}
+
+impl Drop for TcpDnsServer {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+/// The TUN remembers which `dns` outbound a client socket's queries go to.
+/// That is a routing decision, with nothing of the network in it, so a
+/// change leaves it as it leaves the outbound of a running flow: the socket
+/// keeps its balancer choice. The connection its outbound kept to the DNS
+/// server is of the old network, and the next query opens another.
+#[tokio::test]
+async fn network_change_keeps_a_tun_dns_choice_and_renews_its_connection() {
+    timeout(Duration::from_secs(30), async {
+        let (a, b) = (TcpDnsServer::spawn().await, TcpDnsServer::spawn().await);
+        let config = serde_json::json!({
+            "inbounds": [{"tag": "tun-in", "protocol": "tun"}],
+            "outbounds": [a.outbound("choice-a"), b.outbound("choice-b")],
+            "routing": {
+                "balancers": [{"tag": "rr", "selector": ["choice-"],
+                    "strategy": {"type": "roundRobin"}}],
+                "rules": [{"port": 53, "balancerTag": "rr"}],
+            },
+        });
+        let config = parse_xray_json(&config.to_string()).unwrap().config;
+        let mut core = Core::new(config).unwrap();
+        core.start().await.unwrap();
+
+        let (kept, new) = (49_300, 49_301);
+        for (step, source_port, change, accepted) in [
+            (1, kept, false, (1, 0)),
+            // The same socket: the same outbound, on the connection it kept.
+            (2, kept, false, (1, 0)),
+            // Asked again after a change, by the same outbound on a new one.
+            (3, kept, true, (2, 0)),
+            (4, kept, false, (2, 0)),
+            // A new socket takes the balancer's next choice.
+            (5, new, false, (2, 1)),
+            (6, new, true, (2, 2)),
+            (7, kept, false, (3, 2)),
+        ] {
+            if change {
+                report(&core);
+            }
+            let query = build_dns_a_query(step, "kept-choice.example");
+            let expected = dns_success_response_for_query(&query);
+            send_tun_dns_udp_query(&core, source_port, &query, &expected).await;
+            assert_eq!((a.accepted(), b.accepted()), accepted, "query {step}");
+        }
+        core.stop().await.unwrap();
+    })
+    .await
+    .unwrap();
+}

@@ -1160,7 +1160,8 @@ impl Core {
     /// failures and the stale answers of `serveStale` included, and the kept
     /// DNS-over-HTTPS and DNS-over-QUIC connections with them. FakeDNS
     /// mappings stay, as do the answers a WireGuard or MASQUE tunnel
-    /// resolved through itself.
+    /// resolved through itself, and the outbound chosen for a flow or for
+    /// the DNS queries of one TUN client socket.
     ///
     /// What can move is moved, as by [`Core::rebind_wireguard`] and by
     /// [`Core::rebind_hysteria`] with [`Core::rebind_quic`], whose counts
