@@ -83,6 +83,12 @@ impl RegexMatcher {
         self.regex.is_match(text)
     }
 
+    /// Returns the first match in `text` as written, without lowercasing,
+    /// as Go's `regexp.FindString` does.
+    pub fn find<'a>(&self, text: &'a str) -> Option<&'a str> {
+        self.regex.find(text).map(|matched| matched.as_str())
+    }
+
     /// Matches the ASCII-lowercased domain; the pattern itself is not
     /// lowercased and carries no case-insensitive flag.
     pub fn matches(&self, domain: &str) -> bool {

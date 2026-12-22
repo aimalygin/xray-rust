@@ -2258,12 +2258,15 @@ fn parses_bounded_least_load_routing_balancer_strategy() {
         settings.baselines,
         vec![Duration::from_millis(20), Duration::from_millis(100)]
     );
-    assert_eq!(settings.costs[0].tag_substring, "premium");
-    assert_eq!(settings.costs[0].value_millionths, 2_500_000);
+    assert_eq!(
+        settings.costs[0].pattern,
+        xray_config::RoutingLeastLoadCostPattern::Substring("premium".to_owned())
+    );
+    assert_eq!(settings.costs[0].value_millionths, Some(2_500_000));
 }
 
 #[test]
-fn least_load_defaults_are_bounded_and_regex_costs_fail_closed() {
+fn least_load_accepts_regex_and_automatic_costs_and_rejects_invalid_ones() {
     let defaults = raw_with_routing(
         r#""balancers": [{
           "tag": "automatic",
@@ -2296,14 +2299,86 @@ fn least_load_defaults_are_bounded_and_regex_costs_fail_closed() {
           "strategy": {
             "type": "leastLoad",
             "settings": {
-              "costs": [{ "regexp": true, "match": "proxy-.*", "value": 1 }]
+              "costs": [{
+                "regexp": true,
+                "match": "proxy-([0-9]+)",
+                "value": 2.5
+              }]
+            }
+          }
+        }]"#,
+    );
+    let parsed = parse_xray_json(&regex_cost).expect("regexp cost should parse");
+    let xray_config::RoutingBalancerStrategy::LeastLoad(settings) =
+        &parsed.config.routing.balancers[0].strategy
+    else {
+        panic!("expected leastLoad strategy");
+    };
+    assert_eq!(
+        settings.costs[0].pattern,
+        xray_config::RoutingLeastLoadCostPattern::Regex(
+            xray_config::RegexMatcher::new("proxy-([0-9]+)").unwrap()
+        )
+    );
+    assert_eq!(settings.costs[0].value_millionths, Some(2_500_000));
+
+    for automatic in [
+        r#"{"regexp": true, "match": "proxy-[0-9]+"}"#,
+        r#"{"match": "proxy", "value": null}"#,
+        r#"{"match": "proxy", "value": 0}"#,
+        r#"{"match": "proxy", "value": -1}"#,
+    ] {
+        let raw = raw_with_routing(&format!(
+            r#""balancers": [{{
+              "tag": "automatic",
+              "selector": ["proxy"],
+              "strategy": {{
+                "type": "leastLoad",
+                "settings": {{"costs": [{automatic}]}}
+              }}
+            }}]"#
+        ));
+        let parsed = parse_xray_json(&raw).expect("automatic cost should parse");
+        let xray_config::RoutingBalancerStrategy::LeastLoad(settings) =
+            &parsed.config.routing.balancers[0].strategy
+        else {
+            panic!("expected leastLoad strategy");
+        };
+        assert_eq!(settings.costs[0].value_millionths, None, "{automatic}");
+    }
+
+    let invalid_regex = raw_with_routing(
+        r#""balancers": [{
+          "tag": "automatic",
+          "selector": ["proxy"],
+          "strategy": {
+            "type": "leastLoad",
+            "settings": {
+              "costs": [{ "regexp": true, "match": "proxy-(", "value": 1 }]
             }
           }
         }]"#,
     );
     assert_parse_error_path(
-        &regex_cost,
-        "$.routing.balancers[0].strategy.settings.costs[0].regexp",
+        &invalid_regex,
+        "$.routing.balancers[0].strategy.settings.costs[0].match",
+    );
+
+    let too_large = raw_with_routing(
+        r#""balancers": [{
+          "tag": "automatic",
+          "selector": ["proxy"],
+          "strategy": {
+            "type": "leastLoad",
+            "settings": {
+              "costs": [{ "match": "proxy", "value": 1000.1 }]
+            }
+          }
+        }]"#,
+    );
+    assert_parse_error_path(
+        &too_large,
+        "$.routing.balancers[0].strategy.settings.costs[0].value",
     );
 }
 

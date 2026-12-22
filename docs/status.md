@@ -122,9 +122,8 @@ Notable unsupported areas include:
 - Shadowsocks stream ciphers and `none`, legacy VMess authentication, and server-side proxy protocols;
 - generic HTTP/2 and QUIC transports, and stream transports beyond raw,
   WebSocket, HTTPUpgrade, gRPC, XHTTP, mKCP and MASQUE;
-- the reverse proxy's portal (server) side, observatory command/API services, regex `leastLoad`
-  costs, and outbound chaining outside the documented transport-layer TCP
-  subset;
+- the reverse proxy's portal (server) side, observatory command/API services, and outbound
+  chaining outside the documented transport-layer TCP subset;
 - HTTP inbound transparent proxy mode;
 - full Xray DNS, policy/statistics, sniffing, and routing semantics.
 

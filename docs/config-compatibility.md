@@ -4379,11 +4379,18 @@ periods, an outbound is alive while that window holds one success, and its
 delay, which `leastPing` and `maxRTT` compare, is the window's average. It
 accepts `expected` from 0 through 16, `maxRTT` up to the 5-second probe timeout,
 `tolerance` from 0 through 1, at most 16 positive duration `baselines`, and at
-most 64 positive literal-substring `costs`. The cost multiplier is applied to
+most 64 `costs`. A cost matches an outbound tag in declaration order: a literal
+substring (absent or false `regexp`), or Rust's bounded `regex` engine when
+`regexp` is true, matching as Go's `regexp.FindString` finds the first match
+(an invalid pattern fails the config). The first matching cost decides. A
+positive `value` up to 1000 is its multiplier; an absent, null or non-positive
+`value` selects Xray's automatic weight, the first decimal number in the
+matched text (`\d+(\.\d+)?`, the literal pattern or the regex match), or 1
+when none parses, with zero applying no multiplier. The cost multiplier is applied to
 the squared deviation, which is ordering-equivalent to Xray's
 `deviation * sqrt(cost)`. New flows are randomly distributed inside the
-resulting bounded top-N. Regex costs and the undocumented zero-value automatic
-cost coefficient fail closed.
+resulting bounded top-N. Explicit values above 1000 remain refused by the
+bounded mobile profile.
 
 If the strategy picks no candidate, `fallbackTag` is used. A `fallbackTag`
 that names no outbound fails the connection. Without a `fallbackTag` the

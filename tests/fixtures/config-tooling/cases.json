@@ -1457,11 +1457,21 @@
     },
     {
       "name": "regex-balancer-cost",
-      "accepted": false,
-      "errorPath": "$.routing.balancers[0].strategy.settings.costs[0].regexp",
+      "accepted": true,
       "base": "balancer",
       "set": {
-        "/routing/balancers/0/strategy/settings/costs/0/regexp": true
+        "/routing/balancers/0/strategy/settings/costs/0/regexp": true,
+        "/routing/balancers/0/strategy/settings/costs/0/match": "direct|fast"
+      }
+    },
+    {
+      "name": "invalid-regex-balancer-cost",
+      "accepted": false,
+      "errorPath": "$.routing.balancers[0].strategy.settings.costs[0].match",
+      "base": "balancer",
+      "set": {
+        "/routing/balancers/0/strategy/settings/costs/0/regexp": true,
+        "/routing/balancers/0/strategy/settings/costs/0/match": "direct-("
       }
     },
     {
