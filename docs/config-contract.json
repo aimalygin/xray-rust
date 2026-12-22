@@ -47,7 +47,7 @@
         "address",
         "port"
       ],
-      "semantics": "Requires address, port 1..65535 and explicit XHTTP method/network. A separate bounded stream is parsed with paths remapped to downloadSettings; recursive downloads, stream-one and chaining are unsupported."
+      "semantics": "Requires address, port 1..65535 and explicit XHTTP method/network. A separate bounded stream is parsed with paths remapped to downloadSettings; recursive downloads and stream-one remain unsupported, transport-layer chaining is validated by the core graph, and dialerProxy inside downloadSettings remains unsupported."
     }
   ],
   "coreVersion": "0.12.0",
@@ -542,7 +542,7 @@
         "settings"
       ],
       "id": "BALANCER_STRATEGY",
-      "notes": "random, roundRobin, leastPing and leastLoad only; settings are interpreted according to the selected strategy."
+      "notes": "random, roundRobin, leastPing and leastLoad only; settings for random, roundRobin and leastPing must be an object or null and are ignored, while leastLoad interprets them."
     },
     {
       "context": "$.outbounds[].settings (loopback)",

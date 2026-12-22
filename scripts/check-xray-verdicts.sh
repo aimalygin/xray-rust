@@ -29,7 +29,7 @@ env -u GOFLAGS -u GOEXPERIMENT GOENV=off GOWORK=off CGO_ENABLED=0 \
   go -C "$CHECKOUT" build -mod=readonly -o "$TEST_ROOT/xray" ./main
 
 cd "$WORKSPACE_ROOT"
-for corpus in freedom mux filter; do
+for corpus in freedom mux filter balancer; do
   python3 scripts/check-config-verdicts.py \
     "$TEST_ROOT/xray" "tests/fixtures/$corpus/config-verdicts.json"
 done

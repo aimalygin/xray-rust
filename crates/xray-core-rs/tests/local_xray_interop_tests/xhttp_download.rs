@@ -1,10 +1,12 @@
 use super::*;
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader};
+use std::sync::atomic::AtomicBool;
 use std::sync::Mutex;
 use xray_core_rs::{
-    open_vless_tcp_stream_with_resolver_and_dialer, open_vless_udp_stream_with_resolver_and_dialer,
-    OutboundRouter, TcpOutbound, VlessTcpOutbound, VlessUdpFraming,
+    open_tcp_stream_with_resolver_and_dialer, open_vless_tcp_stream_with_resolver_and_dialer,
+    open_vless_udp_stream_with_resolver_and_dialer, OutboundRouter, TcpOutbound, VlessTcpOutbound,
+    VlessUdpFraming,
 };
 use xray_routing::{Network as RouteNetwork, Target, TargetAddr as RouteAddr};
 use xray_transport::{SocketHandle, SocketProtector};
@@ -150,6 +152,513 @@ async fn datagram(outbound: &VlessTcpOutbound, resolver: &Resolver, dialer: &Tra
         read_udp_packet(&mut stream).await.unwrap()
     };
     assert_eq!(received.as_ref(), payload);
+}
+
+struct SocksHop {
+    addr: SocketAddr,
+    targets: Arc<Mutex<Vec<String>>>,
+    block_upload: Arc<AtomicBool>,
+    block_download: Arc<AtomicBool>,
+    active: Arc<Mutex<Vec<(String, tokio::sync::oneshot::Sender<()>)>>>,
+    _task: Task,
+}
+
+impl SocksHop {
+    async fn start() -> Self {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let targets = Arc::new(Mutex::new(Vec::new()));
+        let block_upload = Arc::new(AtomicBool::new(false));
+        let block_download = Arc::new(AtomicBool::new(false));
+        let active = Arc::new(Mutex::new(Vec::new()));
+        let recorded = Arc::clone(&targets);
+        let block_upload_hop = Arc::clone(&block_upload);
+        let block_download_hop = Arc::clone(&block_download);
+        let active_hop = Arc::clone(&active);
+        let task = tokio::spawn(async move {
+            let mut connections = tokio::task::JoinSet::new();
+            loop {
+                let Ok((stream, _)) = listener.accept().await else {
+                    return;
+                };
+                while connections.try_join_next().is_some() {}
+                let recorded = Arc::clone(&recorded);
+                let block_upload = Arc::clone(&block_upload_hop);
+                let block_download = Arc::clone(&block_download_hop);
+                let active = Arc::clone(&active_hop);
+                connections.spawn(async move {
+                    let _ = serve_socks_hop(stream, recorded, block_upload, block_download, active)
+                        .await;
+                });
+            }
+        });
+        Self {
+            addr,
+            targets,
+            block_upload,
+            block_download,
+            active,
+            _task: Task(task),
+        }
+    }
+
+    fn targets(&self) -> Vec<String> {
+        self.targets.lock().unwrap().clone()
+    }
+
+    fn block_download_now(&self) {
+        self.block_download.store(true, Ordering::SeqCst);
+        let mut active = self.active.lock().unwrap();
+        let mut remaining = Vec::new();
+        for (host, abort) in active.drain(..) {
+            if host == "download.test" {
+                let _ = abort.send(());
+            } else {
+                remaining.push((host, abort));
+            }
+        }
+        *active = remaining;
+    }
+}
+
+async fn serve_socks_hop(
+    mut stream: TcpStream,
+    targets: Arc<Mutex<Vec<String>>>,
+    block_upload: Arc<AtomicBool>,
+    block_download: Arc<AtomicBool>,
+    active: Arc<Mutex<Vec<(String, tokio::sync::oneshot::Sender<()>)>>>,
+) -> std::io::Result<()> {
+    let mut head = [0u8; 2];
+    stream.read_exact(&mut head).await?;
+    if head[0] != 5 {
+        return Ok(());
+    }
+    let mut methods = vec![0u8; head[1] as usize];
+    stream.read_exact(&mut methods).await?;
+    stream.write_all(&[5, 0]).await?;
+    let mut request = [0u8; 4];
+    stream.read_exact(&mut request).await?;
+    if request[0] != 5 || request[1] != 1 {
+        stream.write_all(&[5, 7, 0, 1, 0, 0, 0, 0, 0, 0]).await?;
+        return Ok(());
+    }
+    let host = match request[3] {
+        1 => {
+            let mut bytes = [0u8; 4];
+            stream.read_exact(&mut bytes).await?;
+            Ipv4Addr::from(bytes).to_string()
+        }
+        3 => {
+            let mut len = [0u8; 1];
+            stream.read_exact(&mut len).await?;
+            let mut bytes = vec![0u8; len[0] as usize];
+            stream.read_exact(&mut bytes).await?;
+            String::from_utf8(bytes).unwrap_or_default()
+        }
+        4 => {
+            let mut bytes = [0u8; 16];
+            stream.read_exact(&mut bytes).await?;
+            std::net::Ipv6Addr::from(bytes).to_string()
+        }
+        _ => {
+            stream.write_all(&[5, 8, 0, 1, 0, 0, 0, 0, 0, 0]).await?;
+            return Ok(());
+        }
+    };
+    let mut port_bytes = [0u8; 2];
+    stream.read_exact(&mut port_bytes).await?;
+    let port = u16::from_be_bytes(port_bytes);
+    targets.lock().unwrap().push(format!("{host}:{port}"));
+    if (block_upload.load(Ordering::SeqCst) && host == "upload.test")
+        || (block_download.load(Ordering::SeqCst) && host == "download.test")
+    {
+        stream.write_all(&[5, 5, 0, 1, 0, 0, 0, 0, 0, 0]).await?;
+        return Ok(());
+    }
+    if !matches!(host.as_str(), "upload.test" | "download.test") {
+        stream.write_all(&[5, 2, 0, 1, 0, 0, 0, 0, 0, 0]).await?;
+        return Ok(());
+    }
+    let mut upstream = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).await?;
+    let (abort_tx, abort_rx) = tokio::sync::oneshot::channel::<()>();
+    active.lock().unwrap().push((host, abort_tx));
+    stream.write_all(&[5, 0, 0, 1, 127, 0, 0, 1, 0, 0]).await?;
+    tokio::select! {
+        _ = tokio::io::copy_bidirectional(&mut stream, &mut upstream) => {}
+        _ = abort_rx => {}
+    }
+    Ok(())
+}
+
+fn split_download_chain_config(
+    xray_port: u16,
+    hop_port: u16,
+    penetrate: bool,
+) -> serde_json::Value {
+    let xhttp = |mode: Option<&str>| {
+        let mut settings = json!({
+            "path": "/split/",
+            "xPaddingBytes": 64,
+            "scMaxEachPostBytes": 4096,
+            "scMinPostsIntervalMs": 1,
+            "xmux": {"maxConnections": 1}
+        });
+        if let Some(mode) = mode {
+            settings["mode"] = json!(mode);
+        }
+        settings
+    };
+    json!({
+        "outbounds": [
+            {
+                "tag": "split",
+                "protocol": "vless",
+                "settings": {"vnext": [{
+                    "address": "upload.test",
+                    "port": xray_port,
+                    "users": [{"id": TEST_UUID, "encryption": "none"}]
+                }]},
+                "streamSettings": {
+                    "network": "xhttp",
+                    "security": "none",
+                    "sockopt": {"dialerProxy": "hop", "penetrate": penetrate},
+                    "xhttpSettings": {
+                        "mode": "packet-up",
+                        "path": "/split/",
+                        "xPaddingBytes": 64,
+                        "scMaxEachPostBytes": 4096,
+                        "scMinPostsIntervalMs": 1,
+                        "xmux": {"maxConnections": 1},
+                        "downloadSettings": {
+                            "address": "download.test",
+                            "port": xray_port,
+                            "network": "xhttp",
+                            "security": "none",
+                            "xhttpSettings": xhttp(None)
+                        }
+                    }
+                }
+            },
+            {
+                "tag": "hop",
+                "protocol": "socks",
+                "settings": {"address": "127.0.0.1", "port": hop_port}
+            }
+        ]
+    })
+}
+
+async fn split_download_chain_flow(
+    xray_port: u16,
+    penetrate: bool,
+    block_upload: bool,
+    block_download: bool,
+    block_download_after_first: bool,
+    flows: usize,
+) -> (
+    std::io::Result<()>,
+    Option<bool>,
+    Vec<String>,
+    Vec<String>,
+    SocksHop,
+) {
+    let hop = SocksHop::start().await;
+    hop.block_upload.store(block_upload, Ordering::SeqCst);
+    hop.block_download.store(block_download, Ordering::SeqCst);
+    let raw = split_download_chain_config(xray_port, hop.addr.port(), penetrate);
+    let parsed = parse_xray_json(&raw.to_string()).expect("split chain config parses");
+    let router = OutboundRouter::new(Arc::new(parsed.config));
+    let tcp = router.select_tcp_outbound().expect("split chain compiles");
+    let resolver = Resolver::default();
+    let dialer = TransportDialer::system().unwrap();
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let echo_addr = listener.local_addr().unwrap();
+    let _echo = Task(tokio::spawn(async move {
+        let mut echoes = tokio::task::JoinSet::new();
+        for _ in 0..flows {
+            let Ok((mut stream, _)) = listener.accept().await else {
+                return;
+            };
+            echoes.spawn(async move {
+                let mut buffer = [0u8; 4096];
+                loop {
+                    let Ok(n) = stream.read(&mut buffer).await else {
+                        return;
+                    };
+                    if n == 0 || stream.write_all(&buffer[..n]).await.is_err() {
+                        return;
+                    }
+                }
+            });
+        }
+        while echoes.join_next().await.is_some() {}
+    }));
+    let target = Target::new(
+        RouteAddr::Ip(echo_addr.ip()),
+        echo_addr.port(),
+        RouteNetwork::Tcp,
+    );
+    let mut first_flow_ok = None;
+    let result = timeout(Duration::from_secs(25), async {
+        for flow_index in 0..flows {
+            let flow_result = async {
+                let mut state = 0x9e3779b97f4a7c15u64 ^ (flow_index as u64);
+                if state == 0 {
+                    state = 1;
+                }
+                let payload: Vec<u8> = (0..32768)
+                    .map(|_| {
+                        state ^= state << 13;
+                        state ^= state >> 7;
+                        state ^= state << 17;
+                        (state >> 24) as u8
+                    })
+                    .collect();
+                let mut stream =
+                    open_tcp_stream_with_resolver_and_dialer(&tcp, &target, &resolver, &dialer)
+                        .await
+                        .map_err(std::io::Error::other)?;
+                stream.write_all(&payload).await?;
+                stream.flush().await?;
+                let mut received = vec![0; payload.len()];
+                stream.read_exact(&mut received).await?;
+                assert_eq!(received, payload);
+                Ok::<(), std::io::Error>(())
+            }
+            .await;
+            if flow_index == 0 {
+                first_flow_ok = Some(flow_result.is_ok());
+                if block_download_after_first {
+                    if let Err(error) = flow_result {
+                        return Err(error);
+                    }
+                    hop.block_download_now();
+                    continue;
+                }
+            }
+            flow_result?;
+        }
+        Ok::<(), std::io::Error>(())
+    })
+    .await
+    .unwrap_or_else(|_| {
+        Err(std::io::Error::new(
+            ErrorKind::TimedOut,
+            "split chain flow timed out",
+        ))
+    });
+    let queries = resolver.0.lock().unwrap().clone();
+    (result, first_flow_ok, hop.targets(), queries, hop)
+}
+
+fn assert_hop_targets(
+    targets: &[String],
+    xray_port: u16,
+    expect_upload: Option<bool>,
+    expect_download: Option<bool>,
+    flows: usize,
+    label: &str,
+) {
+    let upload = format!("upload.test:{xray_port}");
+    let download = format!("download.test:{xray_port}");
+    assert!(!targets.is_empty(), "{label}: the hop saw no connections");
+    assert!(
+        targets.len() <= flows * 2,
+        "{label}: the hop saw more connections than flows allow: {targets:?}"
+    );
+    for target in targets {
+        assert!(
+            target == &upload || target == &download,
+            "{label}: unexpected hop target {target}"
+        );
+    }
+    for target in [&upload, &download] {
+        assert!(
+            targets.iter().filter(|seen| *seen == target).count() <= flows,
+            "{label}: duplicate hop target {target} beyond flow count: {targets:?}"
+        );
+    }
+    if let Some(expect_upload) = expect_upload {
+        assert_eq!(
+            targets.iter().any(|target| target == &upload),
+            expect_upload,
+            "{label}: upload target presence"
+        );
+    }
+    if let Some(expect_download) = expect_download {
+        assert_eq!(
+            targets.iter().any(|target| target == &download),
+            expect_download,
+            "{label}: download target presence"
+        );
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires pinned Xray-core checkout/binary and loopback process execution"]
+async fn split_download_chain_runs_through_hop_without_direct_bypass() {
+    let checkout = resolve_xray_checkout();
+    let xray = start_xray_vless_server(
+        &checkout,
+        XrayVlessServerConfig {
+            security: XrayInboundSecurity::None,
+            transport: XrayInboundTransport::Xhttp {
+                path: "/split/",
+                mode: "auto",
+                tls_alpn: None,
+            },
+            flow: None,
+        },
+    )
+    .await;
+
+    let start = tokio::time::Instant::now();
+    let (result, _first_flow_ok, targets, queries, _hop) =
+        split_download_chain_flow(xray.addr.port(), true, false, false, false, 2).await;
+    assert!(
+        result.is_ok(),
+        "penetrated split chain should carry upload and download: {result:?}; {}",
+        xray.logs()
+    );
+    assert_hop_targets(
+        &targets,
+        xray.addr.port(),
+        Some(true),
+        Some(true),
+        2,
+        "penetrated unblocked",
+    );
+    assert!(
+        queries.is_empty(),
+        "penetrated chain must not resolve upload/download locally: {queries:?}"
+    );
+    assert!(start.elapsed() < Duration::from_secs(15));
+
+    let start = tokio::time::Instant::now();
+    let (result, first_flow_ok, targets, queries, _hop) =
+        split_download_chain_flow(xray.addr.port(), true, false, false, true, 2).await;
+    assert_eq!(
+        first_flow_ok,
+        Some(true),
+        "the first flow must complete through the open hop before the block"
+    );
+    assert!(
+        result.is_err(),
+        "blocking download on the hop after the first flow, including the open tunnel, must fail the next flow without direct fallback"
+    );
+    assert_ne!(
+        result.as_ref().unwrap_err().kind(),
+        ErrorKind::TimedOut,
+        "blocked reused download must fail promptly, not time out: {result:?}"
+    );
+    assert!(start.elapsed() < Duration::from_secs(5));
+    assert_hop_targets(
+        &targets,
+        xray.addr.port(),
+        Some(true),
+        Some(true),
+        2,
+        "penetrated download blocked after first flow",
+    );
+    let download_target = format!("download.test:{}", xray.addr.port());
+    assert_eq!(
+        targets
+            .iter()
+            .filter(|target| *target == &download_target)
+            .count(),
+        2,
+        "the second flow must attempt a fresh download CONNECT through the hop: {targets:?}"
+    );
+    assert!(
+        queries.is_empty(),
+        "the blocked second flow must not resolve download locally: {queries:?}"
+    );
+
+    let start = tokio::time::Instant::now();
+    let (result, _first_flow_ok, targets, queries, _hop) =
+        split_download_chain_flow(xray.addr.port(), true, false, true, false, 1).await;
+    assert!(
+        result.is_err(),
+        "a blocked download chain must fail without a direct fallback"
+    );
+    assert_ne!(
+        result.as_ref().unwrap_err().kind(),
+        ErrorKind::TimedOut,
+        "blocked download must fail promptly, not time out: {result:?}"
+    );
+    assert!(start.elapsed() < Duration::from_secs(5));
+    assert_hop_targets(
+        &targets,
+        xray.addr.port(),
+        None,
+        Some(true),
+        1,
+        "penetrated download blocked",
+    );
+    assert!(queries.is_empty());
+
+    let start = tokio::time::Instant::now();
+    let (result, _first_flow_ok, targets, queries, _hop) =
+        split_download_chain_flow(xray.addr.port(), false, false, false, false, 2).await;
+    assert!(
+        result.is_ok(),
+        "direct download leg should work beside a chained upload: {result:?}; {}",
+        xray.logs()
+    );
+    assert_hop_targets(
+        &targets,
+        xray.addr.port(),
+        Some(true),
+        Some(false),
+        2,
+        "direct download",
+    );
+    assert!(!queries.is_empty());
+    assert!(
+        queries.iter().all(|query| query == "download.test"),
+        "only the direct download leg resolves locally: {queries:?}"
+    );
+    assert!(start.elapsed() < Duration::from_secs(15));
+
+    let (result, _first_flow_ok, targets, queries, _hop) =
+        split_download_chain_flow(xray.addr.port(), false, false, true, false, 1).await;
+    assert!(
+        result.is_ok(),
+        "direct download should not be affected by a blocked chain target: {result:?}; {}",
+        xray.logs()
+    );
+    assert_hop_targets(
+        &targets,
+        xray.addr.port(),
+        Some(true),
+        Some(false),
+        1,
+        "direct download blocked hop",
+    );
+    assert!(!queries.is_empty());
+    assert!(
+        queries.iter().all(|query| query == "download.test"),
+        "only the direct download leg resolves locally: {queries:?}"
+    );
+
+    let start = tokio::time::Instant::now();
+    let (result, _first_flow_ok, targets, queries, _hop) =
+        split_download_chain_flow(xray.addr.port(), false, true, false, false, 1).await;
+    assert!(
+        result.is_err(),
+        "a blocked upload chain must fail without a direct fallback"
+    );
+    assert_ne!(result.as_ref().unwrap_err().kind(), ErrorKind::TimedOut);
+    assert!(start.elapsed() < Duration::from_secs(5));
+    assert_hop_targets(
+        &targets,
+        xray.addr.port(),
+        Some(true),
+        Some(false),
+        1,
+        "direct download upload blocked",
+    );
+    assert!(!queries.iter().any(|query| query == "upload.test"));
 }
 
 #[tokio::test]

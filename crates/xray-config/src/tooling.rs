@@ -94,7 +94,7 @@ pub fn configuration_contract() -> Value {
             {"context": "$.policy.levels", "semantics": "Dynamic u32 level keys map to POLICY_LEVEL."},
             {"context": "wsSettings.headers; httpupgradeSettings.headers; xhttpSettings.headers", "semantics": "Dynamic header names with string/null values and carrier-specific Host rules."},
             {"context": "$.outbounds[].settings.headers (http)", "semantics": "Dynamic header names with string/null Go template values; see HTTP_OUTBOUND."},
-            {"context": "xhttpSettings.downloadSettings; splithttpSettings.downloadSettings; effective extra.downloadSettings", "fields": ["address", "port"], "extends": "STREAM", "semantics": "Requires address, port 1..65535 and explicit XHTTP method/network. A separate bounded stream is parsed with paths remapped to downloadSettings; recursive downloads, stream-one and chaining are unsupported."}
+            {"context": "xhttpSettings.downloadSettings; splithttpSettings.downloadSettings; effective extra.downloadSettings", "fields": ["address", "port"], "extends": "STREAM", "semantics": "Requires address, port 1..65535 and explicit XHTTP method/network. A separate bounded stream is parsed with paths remapped to downloadSettings; recursive downloads and stream-one remain unsupported, transport-layer chaining is validated by the core graph, and dialerProxy inside downloadSettings remains unsupported."}
         ],
         "examples": configuration_examples(),
         "documentation": "docs/config-tooling.md"

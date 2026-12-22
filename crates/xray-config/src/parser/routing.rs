@@ -203,13 +203,12 @@ impl Parser<'_> {
                 .map(RoutingBalancerStrategy::LeastLoad);
         }
         if let Some(settings) = strategy.get("settings") {
-            match settings {
-                Value::Null => {}
-                Value::Object(settings) if settings.is_empty() => {}
-                _ => self.error(
+            if !settings.is_null() && !settings.is_object() {
+                self.error(
                     format!("{strategy_path}.settings"),
-                    "routing balancer strategy settings are only supported for leastLoad",
-                ),
+                    "routing balancer strategy settings must be an object or null",
+                );
+                return None;
             }
         }
         if kind.eq_ignore_ascii_case("random") {
