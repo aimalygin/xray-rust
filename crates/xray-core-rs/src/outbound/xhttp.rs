@@ -23,51 +23,46 @@ pub(super) enum DownloadSocketOptions {
     /// The outbound's `sockopt` sets `penetrate`: the download leg takes it
     /// whole, chaining included.
     Upload,
-    /// The download leg's own `sockopt`. When this leg has no
-    /// `dialerProxy`, it strips any upload chain from the base dialer and
-    /// applies these options; with one, the prepared proxy dialer replaces
-    /// them.
+    /// The download leg's own `sockopt`; `None` keeps the dialer's defaults.
+    /// Of the chains only its own `dialerProxy` applies, and then the hop's
+    /// `sockopt` is the one its socket takes.
     Own(Option<Arc<xray_transport::SocketOptions>>),
 }
 
 impl XhttpDownloadOutbound {
-    /// Whether the download leg dials directly instead of taking the
-    /// outbound's chain. `penetrate` hands it the upload dialer; otherwise
-    /// its own socket options strip any chain from the base dialer.
-    pub(super) fn dials_directly(&self) -> bool {
-        matches!(self.socket_options, DownloadSocketOptions::Own(_))
+    /// Whether the leg dials as the upload does, through the outbound's
+    /// chain when it has one.
+    pub(super) fn takes_the_upload_chain(&self) -> bool {
+        matches!(self.socket_options, DownloadSocketOptions::Upload)
     }
 
-    /// The dialer for the download leg: `upload`, the upload leg's own, or
-    /// `base`, the dialer the outbound was given, without its chain and with
-    /// the download leg's options. With an independent download proxy, its
-    /// prepared hop dialer replaces both the direct base and its chain.
+    /// The dialer for the download leg: `upload`, the upload leg's own;
+    /// `proxy`, the one through the leg's `dialerProxy`; or `base`, the
+    /// dialer the outbound was given, without its chain and with the download
+    /// leg's options.
     pub(super) fn dialer<'a>(
         &self,
         base: &'a TransportDialer,
         upload: &'a TransportDialer,
-        proxy_dialer: Option<&'a TransportDialer>,
+        proxy: Option<&'a TransportDialer>,
     ) -> std::borrow::Cow<'a, TransportDialer> {
-        match &self.socket_options {
-            DownloadSocketOptions::Upload => std::borrow::Cow::Borrowed(upload),
-            DownloadSocketOptions::Own(options) => {
-                let base = if let Some(proxy_dialer) = proxy_dialer {
-                    std::borrow::Cow::Borrowed(proxy_dialer)
-                } else if base.carries_tcp_through_outbound() {
-                    std::borrow::Cow::Owned(base.clone().without_resolved_tcp_connector())
-                } else {
-                    std::borrow::Cow::Borrowed(base)
-                };
-                if proxy_dialer.is_some() {
-                    return base;
-                }
-                match options {
-                    Some(options) => std::borrow::Cow::Owned(
-                        base.into_owned().with_socket_options(Arc::clone(options)),
-                    ),
-                    None => base,
-                }
+        let options = match (&self.socket_options, proxy) {
+            (DownloadSocketOptions::Upload, _) => return std::borrow::Cow::Borrowed(upload),
+            (DownloadSocketOptions::Own(_), Some(proxy)) => {
+                return std::borrow::Cow::Borrowed(proxy)
             }
+            (DownloadSocketOptions::Own(options), None) => options,
+        };
+        let base = if base.carries_tcp_through_outbound() {
+            std::borrow::Cow::Owned(base.clone().without_resolved_tcp_connector())
+        } else {
+            std::borrow::Cow::Borrowed(base)
+        };
+        match options {
+            Some(options) => {
+                std::borrow::Cow::Owned(base.into_owned().with_socket_options(Arc::clone(options)))
+            }
+            None => base,
         }
     }
 }
@@ -900,6 +895,243 @@ mod tests {
                 "{selected}: download server was resolved"
             );
         }
+    }
+
+    /// Records the names it is asked for, and knows each of them.
+    #[derive(Default)]
+    struct Asked(std::sync::Mutex<Vec<String>>);
+
+    #[async_trait]
+    impl DnsResolver for Asked {
+        async fn resolve(&self, domain: &str, port: u16) -> Result<SocketAddr, TransportError> {
+            self.0.lock().unwrap().push(domain.to_owned());
+            Ok(SocketAddr::from((Ipv4Addr::LOCALHOST, port)))
+        }
+    }
+
+    /// Outbounds of every protocol an XHTTP carrier takes, downloading from
+    /// `download.test:8443` over TLS HTTP/2.
+    fn split_outbounds(sockopt: Value, download_sockopt: Value) -> Vec<Value> {
+        let id = "27848739-7e62-4138-9fd3-098a63964b6b";
+        [
+            ("vless", json!({"id": id, "encryption": "none"})),
+            ("trojan", json!({"password": "secret"})),
+            ("vmess", json!({"id": id})),
+            (
+                "shadowsocks",
+                json!({"method": "aes-128-gcm", "password": "secret"}),
+            ),
+            ("socks", json!({})),
+            ("http", json!({})),
+        ]
+        .into_iter()
+        .map(|(protocol, mut settings)| {
+            settings["address"] = json!("127.0.0.1");
+            settings["port"] = json!(443);
+            json!({"tag": "split", "protocol": protocol, "settings": settings,
+                "streamSettings": {"network": "xhttp", "sockopt": sockopt, "xhttpSettings": {
+                    "mode": "packet-up", "path": "/up", "downloadSettings": {
+                        "address": "download.test", "port": 8443, "network": "xhttp",
+                        "security": "tls", "sockopt": download_sockopt,
+                        "tlsSettings": {"serverName": "download.test", "alpn": ["h2"]},
+                        "xhttpSettings": {"path": "/down"}}}}})
+        })
+        .collect()
+    }
+
+    fn router(outbounds: Value) -> OutboundRouter {
+        let parsed = xray_config::parse_xray_json(&json!({"outbounds": outbounds}).to_string())
+            .unwrap_or_else(|error| panic!("{:?}", error.diagnostics));
+        OutboundRouter::new(Arc::new(parsed.config))
+    }
+
+    /// Whatever the protocol of a chain's hop, its own download leg gets the
+    /// addresses of the download server, or the dialer of its `dialerProxy`.
+    #[tokio::test]
+    async fn a_hop_of_any_protocol_prepares_its_download_leg() {
+        for (download_sockopt, chained) in
+            [(json!({}), false), (json!({"dialerProxy": "socks"}), true)]
+        {
+            for split in split_outbounds(json!({}), download_sockopt.clone()) {
+                let name = format!("{} chained={chained}", split["protocol"]);
+                let router = router(json!([
+                    {"tag": "entry", "protocol": "freedom",
+                        "streamSettings": {"sockopt": {"dialerProxy": "split"}}},
+                    split,
+                    {"tag": "socks", "protocol": "socks",
+                        "settings": {"address": "127.0.0.1", "port": 9}},
+                ]));
+                let hop = router.select_tcp_outbound_direct(Some("split")).unwrap();
+                let asked = Asked::default();
+                let base = TransportDialer::system().unwrap();
+                let download = hop
+                    .stream_carrier()
+                    .unwrap()
+                    .resolve_download(&asked, &base)
+                    .await
+                    .unwrap();
+                assert_eq!(download.proxy_dialer.is_some(), chained, "{name}");
+
+                // Through the chain: the hop's connector asks for the same.
+                let names = std::mem::take(&mut *asked.0.lock().unwrap());
+                prepare_outbound_proxy_dialer(&hop, &asked, &base, None)
+                    .await
+                    .unwrap();
+                assert_eq!(*asked.0.lock().unwrap(), names, "{name}");
+                // A SOCKS hop takes the server's name; a direct leg looks it
+                // up itself.
+                let expected: &[&str] = if chained { &[] } else { &["download.test"] };
+                assert_eq!(names, expected, "{name}");
+                assert_eq!(download.candidates.is_empty(), chained, "{name}");
+            }
+        }
+    }
+
+    /// Both sides of an outbound share its download chain, SOCKS' UDP
+    /// control connection included.
+    #[test]
+    fn udp_outbounds_take_the_download_chain() {
+        for split in split_outbounds(json!({}), json!({"dialerProxy": "hop"})) {
+            let protocol = split["protocol"].clone();
+            let router = router(json!([split, {"tag": "hop", "protocol": "freedom"}]));
+            let node = router.graph().node_for_tag("split").unwrap();
+            let udp = router.factory().cached_udp_outbound(node);
+            if protocol == "http" {
+                assert!(udp.is_err(), "HTTP carries no UDP");
+                continue;
+            }
+            let udp = udp.unwrap();
+            let download = udp.stream_carrier().unwrap().download.as_ref().unwrap();
+            assert!(download.proxy.get().is_some(), "{protocol}");
+        }
+    }
+
+    /// Under `penetrate` a freedom hop looks the download server up with its
+    /// own domain strategy, as it does the upload server; a leg that dials
+    /// directly stays with its own.
+    #[tokio::test]
+    async fn a_freedom_hop_resolves_a_penetrating_download_with_its_own_strategy() {
+        struct Families;
+        #[async_trait]
+        impl DnsResolver for Families {
+            async fn resolve(&self, _: &str, port: u16) -> Result<SocketAddr, TransportError> {
+                Ok(SocketAddr::from((Ipv4Addr::LOCALHOST, port)))
+            }
+            async fn resolve_all(
+                &self,
+                _: &str,
+                port: u16,
+            ) -> Result<xray_transport::DnsLookup, TransportError> {
+                Ok(xray_transport::DnsLookup::new(
+                    [
+                        SocketAddr::from((Ipv4Addr::LOCALHOST, port)),
+                        SocketAddr::from((std::net::Ipv6Addr::LOCALHOST, port)),
+                    ],
+                    None,
+                ))
+            }
+        }
+        for penetrate in [true, false] {
+            let split = split_outbounds(
+                json!({"dialerProxy": "hop", "penetrate": penetrate}),
+                json!({}),
+            )
+            .remove(0);
+            let router = router(json!([split, {"tag": "hop", "protocol": "freedom",
+                "settings": {"domainStrategy": "ForceIPv6"}}]));
+            let TcpOutbound::Chained { outbound, proxy } = router.select_tcp_outbound().unwrap()
+            else {
+                panic!("a chained upload");
+            };
+            let base = TransportDialer::system().unwrap();
+            let dialer = prepare_outbound_proxy_dialer(&proxy, &Families, &base, None)
+                .await
+                .unwrap();
+            let download = outbound
+                .stream_carrier()
+                .unwrap()
+                .resolve_download(&Families, &dialer)
+                .await
+                .unwrap();
+            assert_eq!(
+                download.candidates.iter().all(SocketAddr::is_ipv6),
+                penetrate,
+                "{:?}",
+                download.candidates
+            );
+        }
+    }
+
+    /// Only a leg that dials through a chain must be TCP: HTTP/3 on the other
+    /// one is dialed as without the chain.
+    #[test]
+    fn http3_is_refused_only_on_the_leg_that_is_chained() {
+        let graph = |upload: &str, download: &str, sockopt: Value, download_sockopt: Value| {
+            let tls = |alpn: &str| json!({"serverName": "split.test", "alpn": [alpn]});
+            let mut split = split_outbounds(sockopt, download_sockopt).remove(0);
+            let stream = &mut split["streamSettings"];
+            stream["security"] = json!("tls");
+            stream["tlsSettings"] = tls(upload);
+            stream["xhttpSettings"]["downloadSettings"]["tlsSettings"] = tls(download);
+            router(json!([split, {"tag": "hop", "protocol": "freedom"},
+                {"tag": "entry", "protocol": "freedom"}]))
+            .graph()
+            .validate_proxy_chains()
+            .is_ok()
+        };
+        let hop = || json!({"dialerProxy": "hop"});
+        let penetrating = || json!({"dialerProxy": "hop", "penetrate": true});
+        for (upload, download, sockopt, download_sockopt, accepted) in [
+            ("h3", "h2", json!({}), hop(), true),
+            ("h2", "h3", json!({}), hop(), false),
+            ("h2", "h3", hop(), json!({}), true),
+            ("h3", "h2", hop(), json!({}), false),
+            ("h2", "h3", penetrating(), json!({}), false),
+            ("h2", "h3", json!({"penetrate": true}), hop(), true),
+        ] {
+            assert_eq!(
+                graph(upload, download, sockopt.clone(), download_sockopt.clone()),
+                accepted,
+                "{upload} up {sockopt}, {download} down {download_sockopt}"
+            );
+        }
+    }
+
+    /// A chain's length is bounded by the configuration alone, so following
+    /// it takes no stack.
+    #[test]
+    fn a_long_chain_is_checked_for_cycles_without_recursion() {
+        let length = 50_000;
+        let parsed = xray_config::parse_xray_json(
+            &json!({"outbounds": [{"tag": "o", "protocol": "freedom"}]}).to_string(),
+        )
+        .unwrap()
+        .config;
+        let last = |target: Option<&str>| {
+            let mut config = parsed.clone();
+            config.outbounds = (0..length)
+                .map(|index| {
+                    let mut outbound = parsed.outbounds[0].clone();
+                    outbound.tag = Some(format!("o{index}"));
+                    outbound.proxy_settings = if index + 1 < length {
+                        Some(format!("o{}", index + 1))
+                    } else {
+                        target.map(str::to_owned)
+                    }
+                    .map(|tag| OutboundProxySettings {
+                        tag,
+                        transport_layer: true,
+                    });
+                    outbound
+                })
+                .collect();
+            OutboundGraph::new(Arc::new(config)).validate_proxy_chains()
+        };
+        assert!(last(None).is_ok());
+        let Err(OutboundProxyGraphError::Cycle { path }) = last(Some("o49998")) else {
+            panic!("a cycle at the end");
+        };
+        assert_eq!(path, ["o49998", "o49999", "o49998"]);
     }
 
     #[test]

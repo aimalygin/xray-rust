@@ -36,9 +36,10 @@ the upload leg always uses it, while the download leg uses it under
 `sockopt.penetrate` and otherwise dials with its own options and independent
 `downloadSettings.sockopt.dialerProxy` target. A split-download outbound is
 accepted as a chain entry or proxy target once all upload and download chain
-edges are cycle-free and targets exist. Download proxy edges are validated for
-unsupported carriers and H3 QUIC; `domainStrategy` and `addressPortStrategy`
-combinations inside a chained download leg remain refused.
+edges are cycle-free and targets exist. A leg that dials through a chain is
+refused with H3, which needs QUIC; a leg that dials directly keeps it.
+`domainStrategy` and `addressPortStrategy` combinations inside a chained
+download leg remain refused.
 
 ## Ownership and resource contract
 

@@ -1697,9 +1697,10 @@ through them to the services the bridge's routing lets it reach:
   connections without the connection's context, and a refused shared
   connection would stall every flow on it. Under an XHTTP link the connection
   is refused before anything is dialed unless the freedom the chain ends on
-  allows the link's server, and so through a dedicated freedom fragment
-  outbound that `dialerProxy` names, which this implementation folds into the
-  outbound, unless that freedom's `finalRules` allow the server, for UDP flows
+  allows the link's server, and the freedom a chained `downloadSettings` leg
+  ends on allows the download server, and so through a dedicated freedom
+  fragment outbound that `dialerProxy` names, which this implementation folds
+  into the outbound, unless that freedom's `finalRules` allow the server, for UDP flows
   as well; Xray-core refuses these only on the dials that carry them
   ([difference](xray-core-differences.md#vless-reverse-proxy)). Reverse
   sessions refuse native Shadowsocks and SOCKS datagrams that need a separate
@@ -2331,10 +2332,11 @@ leg's `sockopt.dialerProxy` for the download leg: with
 download leg's own `sockopt` (including its `dialerProxy`) is replaced;
 otherwise the download leg dials with its own options and chains through its
 independent `downloadSettings.sockopt.dialerProxy` target. A split-download
-outbound is accepted as a chain entry or proxy target once all upload and
-download chain edges are cycle-free and targets exist. A download leg whose
-download stream selects exact H3 ALPN is refused before dialing when it has an
-effective chain because QUIC cannot ride a TCP carrier. `domainStrategy` and
+outbound of any protocol is accepted as a chain entry or proxy target once all
+upload and download chain edges are cycle-free and targets exist. Only a leg
+that dials through a chain must be TCP: exact H3 ALPN on such a leg fails the
+config, because QUIC cannot ride a TCP carrier, and stays allowed on a leg that
+dials directly. `domainStrategy` and
 `addressPortStrategy` cannot be combined with `downloadSettings.sockopt.dialerProxy`
 yet (the chain receives the server's name instead of a resolved address).
 Without
@@ -4402,7 +4404,8 @@ accepts `expected` from 0 through 16, `maxRTT` up to the 5-second probe timeout,
 most 64 `costs`. A cost matches an outbound tag in declaration order: a literal
 substring (absent or false `regexp`), or Rust's bounded `regex` engine when
 `regexp` is true, matching as Go's `regexp.FindString` finds the first match
-(an invalid pattern fails the config). The first matching cost decides. A
+(an invalid pattern fails the config; an empty match counts as none). The first
+matching cost decides. A
 positive `value` up to 1000 is its multiplier; an absent, null or non-positive
 `value` selects Xray's automatic weight, the first decimal number in the
 matched text (`\d+(\.\d+)?`, the literal pattern or the regex match), or 1
