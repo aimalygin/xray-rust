@@ -16,3 +16,7 @@
   accepted, warned about and ignored; VLESS/VMess use `settings.multiplex`
   only, XDRIVE defaults to a 128-child pool, and MASQUE accepts absent/null/
   empty `address` as AnyIP.
+- Refreshed the pinned Xray-core v26.12.22 oracle fixtures: all 55 Go-oracle
+  fixtures reproduce; masquerade headers/version distribution now match the
+  new Chrome/Firefox two-week release model and Edge User-Agent spacing, and
+  active Rust test constants/version expectations match `cb0b20ee`.

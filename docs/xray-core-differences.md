@@ -2347,6 +2347,7 @@ close an untested compatibility item.
   bandwidth units, TUN `guid` validation and `scMaxEachPostBytes` range checks
   are applied.
 - Other v26.12.22 wire/profile updates (Vision record boundaries, Chromium
-  impersonation defaults, uTLS profile set, XHTTP `h2Params` runtime meaning)
-  are not yet synchronized. MASQUE `address` now follows v26.12.22's AnyIP
-  default for absent, null and empty values.
+  TLS/QUIC impersonation defaults, uTLS profile set, XHTTP `h2Params` runtime
+  meaning) are not yet synchronized. MASQUE `address` follows v26.12.22's
+  AnyIP default, and the browser masquerade headers/version distribution
+  follow v26.12.22's 16-day Chrome/Firefox cadence and `Edg/` spacing.

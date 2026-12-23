@@ -2,10 +2,10 @@
   "variant": "ws",
   "user_agent": "safari",
   "versions": {
-    "chrome": 148,
-    "firefox": 151,
-    "safari": "26.6",
-    "curl": "8.19.0"
+    "chrome": 159,
+    "firefox": 161,
+    "safari": "27.1",
+    "curl": "8.21.0"
   },
   "headers": [
     {
@@ -38,7 +38,7 @@
     },
     {
       "key": "User-Agent",
-      "value": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.6 Safari/605.1.15"
+      "value": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.1 Safari/605.1.15"
     }
   ]
 }

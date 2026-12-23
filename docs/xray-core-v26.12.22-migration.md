@@ -39,6 +39,10 @@ oracle and CI pins now name the new tag and commit.
 - **XDNS `alphabet`**: a custom 32-character lower-case base32 alphabet is
   validated, stored from config into transport, and used by the runtime
   encoder/decoder for query names.
+- **Browser masquerade defaults**: ported Xray-core v26.12.22's 16-day
+  Chrome/Firefox version cadence (anchors 153/155, seven-day rollout and
+  42-day late-update spread) and the `Edg/` separator space; refreshed the
+  masquerade headers and version-distribution Go-oracle fixtures.
 - **Documentation/tooling**: `docs/config-contract.json` was regenerated,
   tooling fixtures cover `settings.multiplex` and firewall `reply`, and active
   oracle/CI version pins were moved to `v26.12.22` / `cb0b20ee...`.
@@ -52,7 +56,9 @@ oracle and CI pins now name the new tag and commit.
   corpus.
 - `cargo test --locked -p xray-transport --lib`: **865 passed, 0 failed**,
   including the new custom-XDNS-alphabet and resolved-carrier PROXY-header
-  tests.
+  tests; `stream_http_headers_tests` **23 passed**.
+- `scripts/verify-oracle-fixtures.sh`: **55 of 55 fixtures reproduced** with
+  Xray-core v26.12.22, including refreshed masquerade and gRPC fixtures.
 - `python3 scripts/check-config-verdicts.py /root/xray-real/xray-26.12.22`
   recorded fresh v26.12.22 verdicts for the mux, masque and xdrive corpora and
   rechecked the Shadowsocks corpus (6 of 6).
@@ -60,11 +66,10 @@ oracle and CI pins now name the new tag and commit.
   ignored**. `cargo check --locked --workspace --exclude xray-rust-fuzz` and
   strict clippy (`-D warnings -W clippy::perf -W clippy::suspicious`) and
   `cargo fmt --all -- --check` pass.
-- Full Go oracle regeneration (`scripts/verify-oracle-fixtures.sh`) and the
-  real-Xray gates were not completed for this tag before handoff: many
-  persisted verdict/primitives files were updated only in their recorded
-  commit metadata, so their verdict values must be regenerated with the
-  `cb0b20ee` binary before treating them as fresh oracle evidence.
+- Full workspace tests ran locally with all code suites passing; two
+  xray-ffi mobile artifact checks require LF checkouts and fail only on a
+  Windows CRLF working copy. Full real-Xray live interop gates beyond the
+  recorded config-verdict corpora were not completed.
 
 ## Upstream v26.12.22 behaviour not fully ported yet
 
@@ -77,11 +82,11 @@ oracle and CI pins now name the new tag and commit.
   Top-level `mux` now matches v26.12.22 (warning and ignore).
   Runtime fields such as `h2Params` are still accepted without full wire
   behavior.
-- Vision record boundaries, Chromium TLS impersonation defaults, uTLS profile
-  updates and XHTTP `h2Params` runtime handling are not fully synchronized.
-  The v26.12.22 decimal bandwidth units, `scMaxEachPostBytes` range checks,
-  TUN `guid` validation, top-level `mux` ignoring, MASQUE AnyIP address
-  defaults and TCP `proxy-protocol` / XDNS `alphabet` runtime support are
-  synchronized.
+- Vision record boundaries, Chromium TLS/QUIC impersonation defaults, uTLS
+  profile updates and XHTTP `h2Params` runtime handling are not fully
+  synchronized. The v26.12.22 decimal bandwidth units, `scMaxEachPostBytes`
+  range checks, TUN `guid` validation, top-level `mux` ignoring, MASQUE AnyIP
+  address defaults, browser masquerade header defaults and TCP
+  `proxy-protocol` / XDNS `alphabet` runtime support are synchronized.
 - New TURN finalmask and XMC Yggdrasil/padding wire execution are not
   implemented; unsupported combinations remain fail-closed where enforced.
