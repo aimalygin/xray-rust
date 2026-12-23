@@ -224,3 +224,37 @@ fn carriers_and_masks_it_cannot_run_with_are_refused() {
     assert!(parse_xray_json(&kcp(json!([sudoku, xdns(minimal())]))).is_ok());
     refused(&kcp(json!([xdns(minimal()), xdns(minimal())])), "one xdns");
 }
+
+#[test]
+fn xdns_custom_alphabet_is_validated_and_stored() {
+    let base = |alphabet: Value| {
+        json!({"outbounds":[{"protocol":"freedom","settings":{},
+            "streamSettings":{"network":"kcp","kcpSettings":{},
+                "finalmask":{"udp":[{"type":"xdns","settings":{
+                    "domains":[{"names":["t.example.com"],"alphabet":alphabet}],
+                    "resolvers":[{"addrs":["1.1.1.1"]}]}}]}}}]})
+        .to_string()
+    };
+    for valid in [
+        json!(null),
+        json!(""),
+        json!("0123456789abcdefghijklmnopqrstuv"),
+        json!("ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"),
+    ] {
+        assert!(parse_xray_json(&base(valid.clone())).is_ok(), "{valid}");
+    }
+    for bad in [
+        json!("short"),
+        json!("0123456789abcdefghijklmnopqrstu!"),
+        json!("00000000000000000000000000000000"),
+    ] {
+        let error = parse_xray_json(&base(bad.clone())).unwrap_err();
+        assert!(
+            error.diagnostics.iter().any(|d| d.path.as_deref()
+                == Some(
+                    "$.outbounds[0].streamSettings.finalmask.udp[0].settings.domains[0].alphabet"
+                )),
+            "{bad}: {error:?}"
+        );
+    }
+}

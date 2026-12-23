@@ -487,3 +487,42 @@ fn udp_header_custom_takes_its_place_on_hysteria_and_xhttp_h3() {
         .iter()
         .any(|d| d.message.contains("cannot be combined with udphop")));
 }
+
+#[test]
+fn tcp_proxy_protocol_mask_parses_versions_and_defaults() {
+    let config = |settings: Value| {
+        json!({"outbounds":[{"protocol":"vless","settings":{"address":"127.0.0.1","port":443,
+            "id":"00010203-0405-0607-0809-0a0b0c0d0e0f","encryption":"none"},
+            "streamSettings":{"network":"raw","security":"none",
+                "finalmask":{"tcp":[{"type":"proxy-protocol","settings":settings}]}}}]})
+        .to_string()
+    };
+    let v1 = parse_xray_json(&config(json!({"version":1}))).unwrap();
+    assert_eq!(
+        v1.config.outbounds[0].stream.tcp_proxy_protocol,
+        Some(xray_config::ProxyProtocolVersion::V1)
+    );
+    for default in [json!({}), json!({"version":0}), Value::Null] {
+        let parsed = parse_xray_json(&config(default.clone())).unwrap();
+        assert_eq!(
+            parsed.config.outbounds[0].stream.tcp_proxy_protocol,
+            Some(xray_config::ProxyProtocolVersion::V2),
+            "{default}"
+        );
+    }
+    for bad in [
+        json!({"version":3}),
+        json!({"version":-1}),
+        json!({"version":"2"}),
+        json!([]),
+    ] {
+        let error = parse_xray_json(&config(bad.clone())).unwrap_err();
+        assert!(
+            error.diagnostics.iter().any(|d| d.path.as_deref()
+                == Some("$.outbounds[0].streamSettings.finalmask.tcp[0].settings")
+                || d.path.as_deref()
+                    == Some("$.outbounds[0].streamSettings.finalmask.tcp[0].settings.version")),
+            "{bad}: {error:?}"
+        );
+    }
+}

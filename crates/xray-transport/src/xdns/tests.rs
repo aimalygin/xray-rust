@@ -41,6 +41,7 @@ fn domain_of(case: &Value, name_key: &str, edns0: u16) -> Domain {
         int(&case["labelLimit"]),
         &ALL_TYPES,
         edns0,
+        "",
     )
     .unwrap()
 }
@@ -56,6 +57,7 @@ fn domains_read_as_xray_reads_them_or_fail_closed() {
             int(&case["labelLimit"]),
             &ALL_TYPES,
             edns0 as u16,
+            "",
         );
         match case["error"].as_str() {
             // The configuration makes the IDNA check, not the client.
@@ -81,7 +83,7 @@ fn domains_read_as_xray_reads_them_or_fail_closed() {
 
 #[test]
 fn names_decode_as_xray_decodes_them() {
-    let domain = Domain::new("t.example.com", 255, 63, &ALL_TYPES, 0).unwrap();
+    let domain = Domain::new("t.example.com", 255, 63, &ALL_TYPES, 0, "").unwrap();
     for case in vectors()["names"].as_array().unwrap() {
         let name = case["name"].as_str().unwrap();
         assert_eq!(
@@ -136,6 +138,7 @@ fn answering(vectors: &Value) -> Vec<Domain> {
                 int(&spec["labelLimit"]),
                 &ALL_TYPES,
                 spec["edns0"].as_u64().unwrap() as u16,
+                "",
             )
             .unwrap()
         })

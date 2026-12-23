@@ -379,11 +379,11 @@ impl Parser<'_> {
         &mut self,
         settings: &OutboundSettings,
         stream: &StreamSettings,
-        mux: Option<&crate::MuxSettings>,
+        mux: Option<crate::MuxSettings>,
         index: usize,
-    ) {
+    ) -> Option<crate::MuxSettings> {
         if !matches!(stream.transport, StreamTransport::Xdrive(_)) {
-            return;
+            return mux;
         }
         let path = format!("$.outbounds[{index}]");
         let OutboundSettings::Vless(vless) = settings else {
@@ -391,41 +391,52 @@ impl Parser<'_> {
                 format!("{path}.protocol"),
                 "the xdrive transport can only be used by VLESS",
             );
-            return;
+            return None;
         };
         let Some(user) = vless.users.first() else {
-            return;
+            return mux;
         };
         if user.flow.is_some() {
             self.error(
                 format!("{path}.settings"),
                 r#"the xdrive transport doesn't support VLESS "flow""#,
             );
-            return;
+            return None;
         }
         if user.encryption.is_none() {
             self.error(
                 format!("{path}.settings"),
                 r#"the xdrive transport needs VLESS "encryption", run "xray vlessenc" to get one"#,
             );
-            return;
+            return None;
         }
-        // A VLESS `reverse` opens its own Mux; it is refused here anyway.
-        if mux.is_none_or(|mux| {
-            mux.concurrency < 0 || mux.xudp_concurrency < 0 || mux.udp443 == crate::MuxUdp443::Skip
-        }) {
-            self.error(
-                format!("{path}.mux"),
-                r#"the xdrive transport needs "mux" enabled, with no negative "concurrency" or "xudpConcurrency" and no "xudpProxyUDP443":"skip""#,
-            );
-            return;
-        }
+        // Xray-core v26.12.22 enables a default 128-child Mux for XDRIVE
+        // when `settings.multiplex` is absent, and rejects the skip policy.
+        let mux = match mux {
+            Some(mux) if mux.udp443 == crate::MuxUdp443::Skip => {
+                self.error(
+                    format!("{path}.settings"),
+                    r#"the xdrive transport does not support "xudpProxyUDP443":"skip""#,
+                );
+                return None;
+            }
+            Some(mux) => mux,
+            None => crate::MuxSettings {
+                concurrency: 128,
+                xudp_concurrency: 0,
+                udp443: crate::MuxUdp443::Reject,
+                max_reuse_times: 65_535,
+                xudp_max_reuse_times: 65_535,
+            },
+        };
         if user.pre_connections != 0 {
             self.error(
                 format!("{path}.settings"),
                 r#"the xdrive transport doesn't support VLESS "testpre""#,
             );
+            return None;
         }
+        Some(mux)
     }
 }
 

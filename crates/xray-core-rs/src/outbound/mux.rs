@@ -30,6 +30,7 @@ const MAX_PARENTS: usize = 4;
 const MAX_LIVE_PARENTS: usize = 16;
 /// Child IDs a parent hands out over its life, Xray-core's `MaxConnection`
 /// (`maxReuseTimes`) since v26.11.9.
+#[cfg(test)]
 const MAX_CHILDREN_EVER: u16 = 1024;
 /// Frames buffered per child and direction (at most 64 KiB of payload). Xray-core
 /// bounds the same downlink by its per-connection buffer policy: 4 KiB on arm64,

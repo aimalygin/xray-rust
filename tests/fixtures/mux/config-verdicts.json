@@ -168,7 +168,7 @@
      "concurrency": 32768
     }
    },
-   "xray": "json: cannot unmarshal number 32768 into Go struct field Config.outbounds.0.mux.concurrency of type int16"
+   "xray": "ok"
   },
   {
    "name": "xudp-over-int16",
@@ -192,7 +192,7 @@
      "xudpConcurrency": 32768
     }
    },
-   "xray": "json: cannot unmarshal number 32768 into Go struct field Config.outbounds.0.mux.xudpConcurrency of type int16"
+   "xray": "ok"
   },
   {
    "name": "concurrency-under-int16",
@@ -216,7 +216,7 @@
      "concurrency": -32769
     }
    },
-   "xray": "json: cannot unmarshal number -32769 into Go struct field Config.outbounds.0.mux.concurrency of type int16"
+   "xray": "ok"
   },
   {
    "name": "concurrency-string",
@@ -240,7 +240,7 @@
      "concurrency": "8"
     }
    },
-   "xray": "json: cannot unmarshal string into Go struct field Config.outbounds.0.mux.concurrency of type int16"
+   "xray": "ok"
   },
   {
    "name": "xudp-200-allow",

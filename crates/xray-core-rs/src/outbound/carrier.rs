@@ -37,6 +37,8 @@ pub(super) struct StreamCarrier {
     pub(super) folded_fragment_rules: Option<Arc<[xray_config::FreedomFinalRule]>>,
     /// The `header-custom` TCP mask, run on every TCP carrier it opens.
     pub(super) header_custom: Option<Arc<xray_transport::header_custom::HeaderCustomTcpConfig>>,
+    /// The `proxy-protocol` TCP mask version, written before other masks.
+    pub(super) proxy_protocol: Option<u8>,
     /// The `sudoku` TCP mask, outermost on every TCP carrier it opens.
     pub(super) sudoku: Option<Arc<xray_transport::sudoku::SudokuConfig>>,
     /// The `xmc` TCP mask, outermost on every TCP carrier it opens.
@@ -64,6 +66,10 @@ impl StreamCarrier {
         super::validate_udp_noise(stream)?;
         let fragment = fragment_config(stream)?;
         let header_custom = header_custom_config(stream.tcp_header_custom.as_ref());
+        let proxy_protocol = stream.tcp_proxy_protocol.map(|version| match version {
+            xray_config::ProxyProtocolVersion::V1 => 1,
+            xray_config::ProxyProtocolVersion::V2 => 2,
+        });
         let sudoku = stream
             .tcp_sudoku
             .as_ref()
@@ -73,7 +79,10 @@ impl StreamCarrier {
         let transport_layer = build_transport_layer(stream, server, port, &transport, paths)?;
         // Only TCP carriers take TCP masks; a split XHTTP download keeps its
         // own dialer, which does not run the handshake.
-        if (header_custom.is_some() || sudoku.is_some() || xmc.is_some())
+        if (header_custom.is_some()
+            || proxy_protocol.is_some()
+            || sudoku.is_some()
+            || xmc.is_some())
             && (matches!(&transport_layer, TransportLayer::Xhttp(xhttp) if xhttp.http_version() == XhttpHttpVersion::Http3)
                 || matches!(transport_layer, TransportLayer::Kcp(_))
                 || matches!(&stream.transport, StreamTransport::Xhttp(xhttp) if xhttp.download.is_some()))
@@ -108,6 +117,7 @@ impl StreamCarrier {
                 .and_then(|fragment| fragment.folded_final_rules.as_deref())
                 .map(Arc::from),
             header_custom,
+            proxy_protocol,
             sudoku,
             xmc,
             transport,
@@ -128,6 +138,10 @@ impl StreamCarrier {
         };
         let dialer = match &self.header_custom {
             Some(header) => Cow::Owned(dialer.into_owned().with_tcp_header_custom(header.clone())),
+            None => dialer,
+        };
+        let dialer = match self.proxy_protocol {
+            Some(version) => Cow::Owned(dialer.into_owned().with_tcp_proxy_protocol(version)),
             None => dialer,
         };
         let dialer = match &self.sudoku {
@@ -794,6 +808,7 @@ pub(super) fn xdns_config(xdns: &xray_config::XdnsMask) -> Arc<xray_transport::x
                 label_limit: domain.label_limit,
                 types: domain.types.clone(),
                 edns0: domain.edns0,
+                alphabet: domain.alphabet.clone(),
             })
             .collect(),
         resolvers: xdns

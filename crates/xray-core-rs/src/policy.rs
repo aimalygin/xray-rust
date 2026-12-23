@@ -565,6 +565,7 @@ mod tests {
                 tag: Some("direct".to_owned()),
                 proxy_settings: None,
                 stream: StreamSettings {
+                    tcp_proxy_protocol: None,
                     network: xray_config::Network::Tcp,
                     transport: StreamTransport::Raw,
                     security: StreamSecurity::None,

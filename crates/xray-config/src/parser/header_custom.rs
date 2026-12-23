@@ -16,6 +16,7 @@ pub(super) const MAX_HEADER_CUSTOM_RAND: i32 = 65_536;
 pub(super) struct TcpMasks {
     pub(super) fragment: Option<TcpFragmentSettings>,
     pub(super) header: Option<HeaderCustomTcp>,
+    pub(super) proxy_protocol: Option<crate::ProxyProtocolVersion>,
     pub(super) sudoku: Option<crate::SudokuMask>,
     pub(super) xmc: Option<crate::XmcMask>,
 }
@@ -44,6 +45,7 @@ impl Parser<'_> {
         };
         let mut fragment = None;
         let mut header = None;
+        let mut proxy_protocol = None;
         let mut sudoku = None;
         let mut xmc = None;
         for (i, mask) in masks.iter().enumerate() {
@@ -59,7 +61,11 @@ impl Parser<'_> {
             // Sudoku and xmc transform every byte the masks before them
             // write, so either goes last here, outermost on the wire.
             if kind.as_deref() == Some("proxy-protocol") {
-                self.parse_tcp_proxy_protocol(settings, &settings_path);
+                if proxy_protocol.is_some() {
+                    self.error(&mask_path, "only one proxy-protocol TCP mask is supported");
+                } else {
+                    proxy_protocol = self.parse_tcp_proxy_protocol(settings, &settings_path);
+                }
                 continue;
             }
             let last = match (&sudoku, &xmc) {
@@ -92,6 +98,7 @@ impl Parser<'_> {
         }
         found.fragment = fragment.flatten();
         found.header = header.flatten();
+        found.proxy_protocol = proxy_protocol;
         found.sudoku = sudoku.flatten();
         found.xmc = xmc.flatten();
         found
@@ -99,13 +106,17 @@ impl Parser<'_> {
 
     /// `proxy-protocol` mask settings: `version` is a Go uint32, zero reads
     /// as 2, and only 1 or 2 are accepted.
-    fn parse_tcp_proxy_protocol(&mut self, settings: &Value, path: &str) {
+    fn parse_tcp_proxy_protocol(
+        &mut self,
+        settings: &Value,
+        path: &str,
+    ) -> Option<crate::ProxyProtocolVersion> {
         let settings = match settings {
-            Value::Null => return,
+            Value::Null => &Value::Null,
             Value::Object(_) => settings,
             _ => {
                 self.error(path, "proxy-protocol settings must be an object or null");
-                return;
+                return None;
             }
         };
         let version = match settings.get("version") {
@@ -114,16 +125,20 @@ impl Parser<'_> {
                 Some(version) => version,
                 None => {
                     self.error(format!("{path}.version"), "field `version` must fit in u32");
-                    return;
+                    return None;
                 }
             },
         };
-        let version = if version == 0 { 2 } else { version };
-        if version != 1 && version != 2 {
-            self.error(
-                format!("{path}.version"),
-                "PROXY protocol version must be 1 or 2",
-            );
+        match if version == 0 { 2 } else { version } {
+            1 => Some(crate::ProxyProtocolVersion::V1),
+            2 => Some(crate::ProxyProtocolVersion::V2),
+            _ => {
+                self.error(
+                    format!("{path}.version"),
+                    "PROXY protocol version must be 1 or 2",
+                );
+                None
+            }
         }
     }
 

@@ -154,6 +154,11 @@ fn aead_passwords_are_free_text_redacted_and_mux_is_allowed() {
     let mut value = profile(settings);
     value["outbounds"][0]["mux"] = json!({"enabled": true, "concurrency": 4});
     let parsed = parse_xray_json(&value.to_string()).unwrap();
+    assert!(parsed.config.outbounds[0].mux.is_none());
+    assert!(parsed
+        .diagnostics
+        .iter()
+        .any(|d| d.path.as_deref() == Some("$.outbounds[0].mux")));
     assert!(!format!("{:?}", parsed.config).contains("пароль"));
     let OutboundSettings::Shadowsocks2022(settings) = &parsed.config.outbounds[0].settings else {
         panic!("Shadowsocks")

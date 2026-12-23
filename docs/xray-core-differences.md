@@ -2338,14 +2338,15 @@ close an untested compatibility item.
 
 ## v26.12.22 sync gaps
 
-- Legacy nested outbound shapes (`settings.servers`, `settings.vnext`) and the
-  legacy top-level `mux` remain accepted here as compatibility extensions;
-  Xray-core v26.12.22 rejects or ignores them.
-- `proxy-protocol` finalmask settings are validated but the generic mask does
-  not write the header yet; freedom's legacy `proxyProtocol` still does.
-- XMC v26.12.22 padding/channel/protocol/Yggdrasil settings and XDNS `alphabet`
-  are parsed and validated but the runtime still uses the legacy xmc login and
-  default base32 alphabet. TURN finalmask is not implemented.
+- Legacy nested outbound shapes (`settings.servers`, `settings.vnext`) remain
+  accepted here as compatibility extensions; Xray-core v26.12.22 rejects them.
+  Legacy top-level `mux` is ignored with the same warning as v26.12.22.
+- XMC v26.12.22 padding/channel/protocol/Yggdrasil settings are parsed and
+  validated but the runtime still uses the legacy xmc login. TURN finalmask is
+  not implemented. XDNS `alphabet`, proxy-protocol TCP headers, decimal
+  bandwidth units, TUN `guid` validation and `scMaxEachPostBytes` range checks
+  are applied.
 - Other v26.12.22 wire/profile updates (Vision record boundaries, Chromium
-  impersonation defaults, uTLS profile set, XHTTP `h2Params`/surface defaults)
-  are not yet synchronized.
+  impersonation defaults, uTLS profile set, XHTTP `h2Params` runtime meaning)
+  are not yet synchronized. MASQUE `address` now follows v26.12.22's AnyIP
+  default for absent, null and empty values.

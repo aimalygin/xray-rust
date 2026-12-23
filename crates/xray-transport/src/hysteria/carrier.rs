@@ -1238,6 +1238,7 @@ mod tests {
                 label_limit: 63,
                 types: vec![],
                 edns0: 0,
+                alphabet: String::new(),
             }],
             resolvers: vec![crate::xdns::XdnsResolver::Udp(vec!["127.0.0.1:53"
                 .parse()

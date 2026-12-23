@@ -846,53 +846,37 @@ Keeping the old cryptographic session does not provide seamless NAT rebinding.
 Server restart with unchanged keys is verified on an existing client session;
 forged, misbound and replayed replies remain rejected.
 
-`mux.enabled: true` activates bounded shared Mux for these three outbounds and
-for VLESS ([below](#vless-mux)). Both concurrencies are 16-bit integers, as in
-Xray-core. TCP `concurrency` from zero up to 128 runs as 128 children per
-parent, as Xray-core v26.11.9 runs it, a larger value stays, and a negative
-value disables TCP multiplexing. `xudpConcurrency: 0` shares the TCP pool, a
-positive value creates a separate UDP pool with that many children per
-parent, and a negative value uses the native protocol UDP path.
-`xudpProxyUDP443` is `reject` by default,
-or `allow`/`skip`; `skip` bypasses Mux for UDP/443. Each pool opens children
-on at most four parents, with 1024 lifetime child IDs per parent, Xray-core
-v26.11.9's `maxReuseTimes`. A parent that
-has used all 1024 IDs keeps serving its remaining children without counting
-toward the four, so a long-lived child does not block new connections; a pool
-holds at most 16 parents in all. Per-child queues are bounded (eight frames, at
-most 64 KiB, per direction) and an empty parent times out after 30 seconds.
-A child whose receive queue is full pauses its parent's reader until the child
-drains, ends or is closed, as Xray-core's Mux client blocks on the session
-pipe. A slow child is therefore never reset, but, as in Xray-core, it delays
-its siblings' downloads on the same parent. Parent failure terminates its
-children without replay. This Mux is distinct from XHTTP's existing `xmux`
-transport pooling.
+Xray-core v26.12.22 configures shared Mux only through
+`settings.multiplex` on VLESS and VMess outbounds (`maxInnerConns`,
+`xudpMaxInnerConns`, `maxReuseTimes`, `xudpMaxReuseTimes`,
+`xudpProxyUDP443`). `maxInnerConns` and `xudpMaxInnerConns` are non-negative
+int16 values; both zero disable Mux. `maxReuseTimes` and
+`xudpMaxReuseTimes` are non-negative, zero meaning 1024, and cap the child IDs
+a parent hands out. `xudpProxyUDP443` is `reject` by default, or
+`allow`/`skip`; `skip` bypasses Mux for UDP/443. The legacy top-level outbound
+`mux` (any JSON value, including null, numbers or objects) is accepted with
+Xray's deprecation warning and ignored; Trojan and Shadowsocks have no Mux.
 
-The pinned Xray XHTTP inbound permits only UDP Mux children. XHTTP therefore
-requires `mux.concurrency: -1`; use positive `xudpConcurrency` for UDP pooling.
-Enabling TCP Mux on XHTTP is rejected before dialing, including configurations
-built through the Rust API. Ordinary TCP still uses XHTTP's own transport pool.
+Each pool opens children on at most four parents; exhausted parents finish
+their children without counting toward the active four, up to 16 parents in
+all. Per-child queues are bounded (eight frames, at most 64 KiB, per
+direction), and an empty parent times out after 30 seconds. A child whose
+receive queue is full pauses its parent's reader until the child drains, ends
+or is closed; a slow child therefore delays siblings on that parent without
+being reset. Parent failure terminates its children without replay. This Mux
+is distinct from XHTTP's `xmux` transport pooling.
 
 <a id="vless-mux"></a>
-VLESS uses the same pools and limits. As in Xray-core's outbound handler, a
-parent is the VLESS Mux command to `v1.mux.cool:9527`, carrying the user's flow
-and VLESS encryption, over any supported carrier and security (raw,
-WebSocket, HTTPUpgrade, gRPC, XHTTP; none, TLS or REALITY). UDP follows the
-handler's order: `xudpProxyUDP443` first, then the XUDP pool, then the TCP
-pool; only a flow no pool takes uses the VLESS UDP command, and only that
-flow is subject to Vision's UDP/443 refusal. A pooled UDP/443 flow under
-`allow` therefore reaches the server even with `xtls-rprx-vision`, exactly as
-in Xray.
-
-The pinned VLESS inbound restricts a Vision account's Mux connection to UDP
-children and drops the whole connection on the first TCP child — the same
-rule its XHTTP inbound applies. Xray's client still sends TCP children there;
-xray-rust refuses the combination up front instead: with
-`xtls-rprx-vision` or `xtls-rprx-vision-udp443`, `mux.concurrency` must be
-negative (`$.outbounds[i].mux.concurrency` otherwise), and
-`xudpConcurrency` pools XUDP while every TCP stream keeps its own Vision
-connection. Without a flow, VLESS encryption pools both. Share links carry no
-Mux settings, so the importer is unchanged.
+VLESS and VMess use the same pools and limits. A parent is the VLESS Mux
+command to `v1.mux.cool:9527`, carrying the user's flow and VLESS encryption,
+over any supported carrier and security (raw, WebSocket, HTTPUpgrade, gRPC,
+XHTTP; none, TLS or REALITY). UDP follows the handler's order:
+`xudpProxyUDP443` first, then the XUDP pool, then the TCP pool; only a flow no
+pool takes uses the protocol's native UDP path. The v26.11.9 Vision/XHTTP
+UDP-only Mux restrictions were removed in v26.12.22. An XDRIVE VLESS outbound
+without `settings.multiplex` receives Xray's default 128-child pool and
+rejects `xudpProxyUDP443: "skip"`. Share links carry no Mux settings, so the
+importer is unchanged.
 
 The shared Rust importer, protocol capability discovery introduced in C ABI 1.8,
 Swift adapter and Kotlin adapter expose all three formats. Host applications still own secure

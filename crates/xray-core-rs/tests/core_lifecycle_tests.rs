@@ -32,6 +32,7 @@ fn runtime_config() -> CoreConfig {
             tag: Some("proxy".to_owned()),
             proxy_settings: None,
             stream: StreamSettings {
+                tcp_proxy_protocol: None,
                 network: Network::Tcp,
                 transport: StreamTransport::Raw,
                 security: StreamSecurity::None,
@@ -126,6 +127,7 @@ async fn core_selector_override_is_available_before_and_during_runtime() {
         tag: Some("proxy-b".to_owned()),
         proxy_settings: None,
         stream: StreamSettings {
+            tcp_proxy_protocol: None,
             network: Network::Tcp,
             transport: StreamTransport::Raw,
             security: StreamSecurity::None,

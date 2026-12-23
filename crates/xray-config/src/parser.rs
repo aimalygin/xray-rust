@@ -908,16 +908,36 @@ impl Parser<'_> {
     /// Xray `settings.mtu` (matched case-insensitively, as Go's JSON does)
     /// would silently disagree with the interface. Warn instead of using it.
     fn validate_tun_inbound_settings(&mut self, settings: &Value, index: usize) {
-        let Some(key) = settings
-            .as_object()
-            .and_then(|settings| settings.keys().find(|key| key.eq_ignore_ascii_case("mtu")))
-        else {
+        let Some(object) = settings.as_object() else {
             return;
         };
-        self.warning(
-            format!("$.inbounds[{index}].settings.{key}"),
-            "TUN MTU is ignored here: the host sets it as a runtime option (xray_core_set_tun_mtu) together with its interface",
-        );
+        if let Some(key) = object.keys().find(|key| key.eq_ignore_ascii_case("mtu")) {
+            self.warning(
+                format!("$.inbounds[{index}].settings.{key}"),
+                "TUN MTU is ignored here: the host sets it as a runtime option (xray_core_set_tun_mtu) together with its interface",
+            );
+        }
+        if let Some((key, value)) = object
+            .iter()
+            .find(|(key, _)| key.eq_ignore_ascii_case("guid"))
+        {
+            let path = format!("$.inbounds[{index}].settings.{key}");
+            match value {
+                Value::Null => {}
+                Value::String(guid) if guid.is_empty() => {}
+                Value::String(guid) => {
+                    if guid.len() != 36 || crate::xray_uuid::parse_google(guid).is_none() {
+                        self.error(
+                            path,
+                            format!(
+                                "invalid guid: {guid}, want xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
+                            ),
+                        );
+                    }
+                }
+                _ => self.error(path, "field `guid` must be a string"),
+            }
+        }
     }
 
     fn parse_inbound_user_level(&mut self, inbound: &Value, index: usize) -> Option<u32> {
@@ -1403,6 +1423,12 @@ impl Parser<'_> {
             }
         }
 
+        if outbound.get("mux").is_some() {
+            self.warning(
+                format!("$.outbounds[{index}].mux"),
+                "The legacy \"mux\" setting is ignored. To enable Multiplex for VLESS or VMess outbounds, use \"settings.multiplex\". If Multiplex is disabled, Xray will use ordinary outbound connections.",
+            );
+        }
         let embedded_mux = outbound
             .get("settings")
             .and_then(|settings| settings.get("multiplex"))
@@ -1414,9 +1440,9 @@ impl Parser<'_> {
                 _ => None,
             }
         } else {
-            self.parse_mux(outbound, index, &settings)
+            None
         };
-        self.validate_xdrive_pair(&settings, &stream, mux.as_ref(), index);
+        let mux = self.validate_xdrive_pair(&settings, &stream, mux, index);
         Some(OutboundConfig {
             tag: self.string_at(outbound, "tag").map(ToOwned::to_owned),
             mux,
@@ -1546,80 +1572,6 @@ impl Parser<'_> {
             } else {
                 xudp_max_reuse as u32
             },
-        })
-    }
-
-    fn parse_mux(
-        &mut self,
-        outbound: &Value,
-        index: usize,
-        settings: &OutboundSettings,
-    ) -> Option<crate::MuxSettings> {
-        let mux = outbound.get("mux")?;
-        let outbound_path = format!("$.outbounds[{index}]");
-        let mux_path = format!("{outbound_path}.mux");
-        if !mux.is_object() {
-            self.error(mux_path, "outbound mux must be an object");
-            return None;
-        }
-        self.reject_unknown_fields(mux, &mux_path, &surface::MUX);
-        let enabled = self
-            .optional_bool_at(mux, "enabled", format!("{mux_path}.enabled"))
-            .unwrap_or(false);
-        let mut numbers = [0i16; 2];
-        for (slot, key) in numbers.iter_mut().zip(["concurrency", "xudpConcurrency"]) {
-            if let Some(value) = mux.get(key) {
-                // Xray-core decodes both into an int16.
-                if let Some(n) = value.as_i64().and_then(|n| i16::try_from(n).ok()) {
-                    *slot = n;
-                } else {
-                    self.error(
-                        format!("{mux_path}.{key}"),
-                        "Mux concurrency must be an integer between -32768 and 32767",
-                    );
-                }
-            }
-        }
-        let udp443 = match self
-            .optional_string_at(
-                mux,
-                "xudpProxyUDP443",
-                format!("{mux_path}.xudpProxyUDP443"),
-            )
-            .unwrap_or("reject")
-        {
-            "" | "reject" => crate::MuxUdp443::Reject,
-            "allow" => crate::MuxUdp443::Allow,
-            "skip" => crate::MuxUdp443::Skip,
-            _ => {
-                self.error(
-                    format!("{mux_path}.xudpProxyUDP443"),
-                    "unsupported Mux UDP/443 policy",
-                );
-                crate::MuxUdp443::Reject
-            }
-        };
-        if !enabled {
-            return None;
-        }
-        if !matches!(
-            settings,
-            OutboundSettings::Vless(_)
-                | OutboundSettings::Trojan(_)
-                | OutboundSettings::Shadowsocks2022(_)
-                | OutboundSettings::Vmess(_)
-        ) {
-            self.error(
-                format!("{mux_path}.enabled"),
-                "Mux requires VLESS, Trojan, Shadowsocks or VMess",
-            );
-        }
-        Some(crate::MuxSettings {
-            concurrency: crate::mux_tcp_concurrency(numbers[0]),
-            xudp_concurrency: numbers[1],
-            udp443,
-            max_reuse_times: 1024,
-            xudp_max_reuse_times: 1024,
         })
     }
 
@@ -2482,7 +2434,8 @@ fn xhttp_session_id_room_is_large_enough(table_size: usize, length: XhttpRange) 
 }
 
 /// Parses Xray's `Bandwidth` spelling. JSON values are bits per second with
-/// binary unit multipliers; the normalized runtime value is bytes per second.
+/// decimal unit multipliers (v26.12.22); the normalized runtime value is
+/// bytes per second.
 fn parse_quic_bandwidth(value: &str) -> Result<u64, String> {
     let normalized = value.trim().to_lowercase();
     if normalized.is_empty() {
@@ -2499,10 +2452,10 @@ fn parse_quic_bandwidth(value: &str) -> Result<u64, String> {
         .map_err(|_| "bandwidth must start with a decimal number".to_owned())?;
     let multiplier = match unit.trim() {
         "" | "b" | "bps" => 1_u64,
-        "k" | "kb" | "kbps" => 1_024,
-        "m" | "mb" | "mbps" => 1_024_u64.pow(2),
-        "g" | "gb" | "gbps" => 1_024_u64.pow(3),
-        "t" | "tb" | "tbps" => 1_024_u64.pow(4),
+        "k" | "kb" | "kbps" => 1_000,
+        "m" | "mb" | "mbps" => 1_000_u64.pow(2),
+        "g" | "gb" | "gbps" => 1_000_u64.pow(3),
+        "t" | "tb" | "tbps" => 1_000_u64.pow(4),
         unit => return Err(format!("unsupported bandwidth unit `{unit}`")),
     };
     let scaled_bits = bits * multiplier as f64;

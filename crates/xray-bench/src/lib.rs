@@ -8742,6 +8742,7 @@ fn dns_outbound_selector_probe_config(rule_count: usize) -> CoreConfig {
         tag: Some("direct".to_owned()),
         proxy_settings: None,
         stream: StreamSettings {
+            tcp_proxy_protocol: None,
             network: ConfigNetwork::Tcp,
             transport: StreamTransport::Raw,
             security: StreamSecurity::None,
@@ -8767,6 +8768,7 @@ fn dns_outbound_selector_probe_config(rule_count: usize) -> CoreConfig {
         tag: Some("dns-out".to_owned()),
         proxy_settings: None,
         stream: StreamSettings {
+            tcp_proxy_protocol: None,
             network: ConfigNetwork::Tcp,
             transport: StreamTransport::Raw,
             security: StreamSecurity::None,
@@ -9282,6 +9284,7 @@ fn phase2_probe_outbound(tag: String, proxy_tag: Option<String>) -> OutboundConf
             transport_layer: true,
         }),
         stream: StreamSettings {
+            tcp_proxy_protocol: None,
             network: ConfigNetwork::Tcp,
             transport: StreamTransport::Raw,
             security: StreamSecurity::None,
@@ -10730,6 +10733,7 @@ fn route_probe_config(
             tag: Some(format!("out-{index}")),
             proxy_settings: None,
             stream: StreamSettings {
+                tcp_proxy_protocol: None,
                 network: ConfigNetwork::Tcp,
                 transport: StreamTransport::Raw,
                 security: StreamSecurity::None,

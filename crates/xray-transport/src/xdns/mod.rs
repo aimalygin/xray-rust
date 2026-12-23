@@ -38,6 +38,8 @@ pub struct XdnsDomain {
     pub types: Vec<u16>,
     /// The UDP size an OPT record advertises, or 0 for none.
     pub edns0: u16,
+    /// Custom 32-character base32 alphabet; empty uses the default.
+    pub alphabet: String,
 }
 
 /// A resolver and the addresses it was resolved to.
@@ -80,6 +82,7 @@ impl XdnsConfig {
                     domain.label_limit,
                     types,
                     domain.edns0,
+                    &domain.alphabet,
                 )
             })
             .collect()
@@ -114,9 +117,10 @@ pub(crate) fn fuzz_response(data: &[u8]) {
                 63,
                 &[TYPE_A, TYPE_AAAA, TYPE_CNAME],
                 0,
+                "",
             )
             .expect("valid xdns domain"),
-            Domain::new("x.example", 255, 63, &[TYPE_TXT], 1232).expect("valid xdns domain"),
+            Domain::new("x.example", 255, 63, &[TYPE_TXT], 1232, "").expect("valid xdns domain"),
         ]
     });
     let _ = message::read(data, domains);

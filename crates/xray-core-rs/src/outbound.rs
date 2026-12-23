@@ -401,6 +401,9 @@ pub struct FreedomOutbound {
     redirect: Option<Arc<FreedomRedirect>>,
     user_level: u32,
     proxy_protocol: Option<ProxyProtocolVersion>,
+    /// `finalmask.tcp` proxy-protocol version, when it is not already sent by
+    /// the legacy `proxyProtocol` preamble.
+    proxy_protocol_mask: Option<u8>,
     /// Present only when there are rules.
     final_rules: Option<Arc<[FreedomFinalRule]>>,
     /// Present only when there are noises.
@@ -1072,9 +1075,14 @@ fn noise_applies(family: xray_config::FreedomNoiseFamily, target: IpAddr) -> boo
 
 impl FreedomOutbound {
     fn new(settings: &FreedomOutboundSettings, stream: &StreamSettings) -> Result<Self, CoreError> {
+        let proxy_protocol_mask = stream.tcp_proxy_protocol.map(|version| match version {
+            ProxyProtocolVersion::V1 => 1,
+            ProxyProtocolVersion::V2 => 2,
+        });
         Ok(Self {
             fragment: carrier::fragment_config(stream)?,
             happy_eyeballs: happy_eyeballs_config(stream),
+            proxy_protocol_mask,
             ..Self::for_udp(settings, stream)?
         })
     }
@@ -1090,6 +1098,7 @@ impl FreedomOutbound {
             redirect: None,
             user_level: 0,
             proxy_protocol: None,
+            proxy_protocol_mask: None,
             final_rules: None,
             noises: None,
             udp_masks: None,
@@ -1109,6 +1118,7 @@ impl FreedomOutbound {
             redirect: (!settings.redirect.is_empty()).then(|| Arc::new(settings.redirect.clone())),
             user_level: settings.user_level,
             proxy_protocol: settings.proxy_protocol,
+            proxy_protocol_mask: None,
             final_rules: (!settings.final_rules.is_empty())
                 .then(|| settings.final_rules.as_slice().into()),
             noises: (!settings.noises.is_empty()).then(|| settings.noises.as_slice().into()),
@@ -1331,11 +1341,17 @@ impl FreedomOutbound {
         dialer: &'a TransportDialer,
     ) -> std::borrow::Cow<'a, TransportDialer> {
         let dialer = socket_options::dialer(dialer, self.socket_options.as_ref());
-        match &self.fragment {
+        let dialer = match &self.fragment {
             Some(fragment) => {
                 std::borrow::Cow::Owned(dialer.into_owned().with_tcp_fragment(fragment.clone()))
             }
             None => dialer,
+        };
+        match self.proxy_protocol_mask {
+            Some(version) if self.proxy_protocol.is_none() => {
+                std::borrow::Cow::Owned(dialer.into_owned().with_tcp_proxy_protocol(version))
+            }
+            _ => dialer,
         }
     }
 
@@ -2477,6 +2493,7 @@ fn build_outbound_proxy_edges(
             (
                 _,
                 StreamSettings {
+            tcp_proxy_protocol: None,
                     transport: StreamTransport::Xhttp(xhttp),
                     socket_options,
                     ..
@@ -2498,6 +2515,7 @@ fn build_outbound_proxy_edges(
             (
                 _,
                 StreamSettings {
+            tcp_proxy_protocol: None,
                     transport: StreamTransport::Xhttp(_),
                     security: StreamSecurity::Tls(tls),
                     ..
@@ -6520,6 +6538,7 @@ mod tests {
             tag: Some(tag.to_owned()),
             proxy_settings: None,
             stream: StreamSettings {
+                tcp_proxy_protocol: None,
                 raw_http_header: None,
                 network: Network::Tcp,
                 transport: StreamTransport::Raw,
@@ -6548,6 +6567,7 @@ mod tests {
             tag: Some(tag.to_owned()),
             proxy_settings: None,
             stream: StreamSettings {
+                tcp_proxy_protocol: None,
                 raw_http_header: None,
                 network: Network::Tcp,
                 transport: StreamTransport::Raw,
@@ -6589,6 +6609,7 @@ mod tests {
             tag: Some(tag.to_owned()),
             proxy_settings: None,
             stream: StreamSettings {
+                tcp_proxy_protocol: None,
                 raw_http_header: None,
                 network: Network::Tcp,
                 transport: StreamTransport::Raw,
@@ -6913,6 +6934,7 @@ mod tests {
         let explicit = DnsOutbound::new_with_stream(
             DnsOutboundSettings::default(),
             &StreamSettings {
+                tcp_proxy_protocol: None,
                 raw_http_header: None,
                 network: Network::Tcp,
                 transport: StreamTransport::Raw,
@@ -6965,6 +6987,7 @@ mod tests {
             let dynamic = DnsOutbound::new_with_stream(
                 DnsOutboundSettings::default(),
                 &StreamSettings {
+                    tcp_proxy_protocol: None,
                     raw_http_header: None,
                     network: Network::Tcp,
                     transport: StreamTransport::Raw,
@@ -7012,6 +7035,7 @@ mod tests {
     #[test]
     fn tls_outbound_carries_the_tls_shape_into_the_static_dns_connector() {
         let stream = StreamSettings {
+            tcp_proxy_protocol: None,
             raw_http_header: None,
             network: Network::Tcp,
             transport: StreamTransport::Raw,
@@ -7056,6 +7080,7 @@ mod tests {
         let outbound = DnsOutbound::new_with_stream(
             DnsOutboundSettings::default(),
             &StreamSettings {
+                tcp_proxy_protocol: None,
                 raw_http_header: None,
                 network: Network::Tcp,
                 transport: StreamTransport::Raw,
@@ -7148,6 +7173,7 @@ mod tests {
         let non_tcp = DnsOutbound::new_with_stream(
             DnsOutboundSettings::default(),
             &StreamSettings {
+                tcp_proxy_protocol: None,
                 raw_http_header: None,
                 network: Network::Udp,
                 transport: StreamTransport::Raw,
@@ -7196,6 +7222,7 @@ mod tests {
         let outbound = DnsOutbound::new_with_stream(
             DnsOutboundSettings::default(),
             &StreamSettings {
+                tcp_proxy_protocol: None,
                 raw_http_header: None,
                 network: Network::Tcp,
                 transport: StreamTransport::Raw,
@@ -7250,6 +7277,7 @@ mod tests {
         let absent = DnsOutbound::new_with_stream(
             DnsOutboundSettings::default(),
             &StreamSettings {
+                tcp_proxy_protocol: None,
                 raw_http_header: None,
                 network: Network::Tcp,
                 transport: StreamTransport::Raw,
@@ -7279,6 +7307,7 @@ mod tests {
         let disabled = DnsOutbound::new_with_stream(
             DnsOutboundSettings::default(),
             &StreamSettings {
+                tcp_proxy_protocol: None,
                 raw_http_header: None,
                 network: Network::Tcp,
                 transport: StreamTransport::Raw,
@@ -7314,6 +7343,7 @@ mod tests {
         let plain = DnsOutbound::new_with_stream(
             DnsOutboundSettings::default(),
             &StreamSettings {
+                tcp_proxy_protocol: None,
                 raw_http_header: None,
                 network: Network::Tcp,
                 transport: StreamTransport::Raw,
@@ -7339,6 +7369,7 @@ mod tests {
         let tls = DnsOutbound::new_with_stream(
             DnsOutboundSettings::default(),
             &StreamSettings {
+                tcp_proxy_protocol: None,
                 raw_http_header: None,
                 network: Network::Tcp,
                 transport: StreamTransport::Raw,
@@ -7921,6 +7952,7 @@ mod tests {
                 },
                 encryption: None,
                 carrier: StreamCarrier {
+                    proxy_protocol: None,
                     domain_strategy: Default::default(),
                     fragment: None,
                     folded_fragment_rules: None,
@@ -11719,6 +11751,7 @@ mod tests {
                 },
                 encryption: None,
                 carrier: StreamCarrier {
+                    proxy_protocol: None,
                     domain_strategy: Default::default(),
                     fragment: None,
                     folded_fragment_rules: None,
@@ -11766,6 +11799,7 @@ mod tests {
                 },
                 encryption: None,
                 carrier: StreamCarrier {
+                    proxy_protocol: None,
                     domain_strategy: Default::default(),
                     fragment: None,
                     folded_fragment_rules: None,
@@ -11831,6 +11865,7 @@ mod tests {
                 },
                 encryption: None,
                 carrier: StreamCarrier {
+                    proxy_protocol: None,
                     domain_strategy: Default::default(),
                     fragment: None,
                     folded_fragment_rules: None,
@@ -11921,6 +11956,7 @@ mod tests {
                 },
                 encryption: None,
                 carrier: StreamCarrier {
+                    proxy_protocol: None,
                     domain_strategy: Default::default(),
                     fragment: None,
                     folded_fragment_rules: None,
@@ -12006,6 +12042,7 @@ mod tests {
                 },
                 encryption: None,
                 carrier: StreamCarrier {
+                    proxy_protocol: None,
                     domain_strategy: Default::default(),
                     fragment: None,
                     folded_fragment_rules: None,
@@ -12078,6 +12115,7 @@ mod tests {
                 },
                 encryption: None,
                 carrier: StreamCarrier {
+                    proxy_protocol: None,
                     domain_strategy: Default::default(),
                     fragment: None,
                     folded_fragment_rules: None,
@@ -12173,6 +12211,7 @@ mod tests {
                 },
                 encryption: None,
                 carrier: StreamCarrier {
+                    proxy_protocol: None,
                     domain_strategy: Default::default(),
                     fragment: None,
                     folded_fragment_rules: None,
@@ -13804,7 +13843,11 @@ mod reverse_chain_tests {
         testpre["settings"]["testpre"] = 2.into();
         let with_mux = |concurrency: i32| {
             let mut outbound = vless(through("link", raw.clone()));
-            outbound["mux"] = json!({"enabled": true, "concurrency": concurrency});
+            outbound["settings"]["multiplex"] = if concurrency < 0 {
+                json!({"xudpMaxInnerConns": 4})
+            } else {
+                json!({"maxInnerConns": concurrency})
+            };
             outbound
         };
         let cases = [
@@ -13852,9 +13895,9 @@ mod reverse_chain_tests {
                 "VMess with Mux",
                 json!({"protocol": "vmess",
                     "settings": {"address": "127.0.0.1", "port": 443,
-                        "id": "27848739-7e62-4138-9fd3-098a63964b6b"},
-                    "streamSettings": through("link", raw.clone()),
-                    "mux": {"enabled": true, "concurrency": 8}}),
+                        "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+                        "multiplex": {"maxInnerConns": 8}},
+                    "streamSettings": through("link", raw.clone())}),
                 false,
             ),
             (
@@ -13866,13 +13909,13 @@ mod reverse_chain_tests {
                 true,
             ),
             (
-                "Shadowsocks with Mux",
+                "Shadowsocks with ignored Mux",
                 json!({"protocol": "shadowsocks",
                     "settings": {"address": "127.0.0.1", "port": 8388,
                         "method": "aes-128-gcm", "password": "secret"},
                     "streamSettings": through("link", raw.clone()),
                     "mux": {"enabled": true, "concurrency": 8}}),
-                false,
+                true,
             ),
             (
                 "gRPC",
@@ -13893,12 +13936,12 @@ mod reverse_chain_tests {
             ("Mux", with_mux(8), false),
             ("testpre", testpre, false),
             (
-                "Trojan with Mux",
+                "Trojan with ignored Mux",
                 json!({"protocol": "trojan",
                     "settings": {"address": "127.0.0.1", "port": 443, "password": "secret"},
                     "streamSettings": through("link", json!({"network": "raw", "security": "tls"})),
                     "mux": {"enabled": true, "concurrency": 8}}),
-                false,
+                true,
             ),
         ];
         for (name, first, refused) in cases {
@@ -14004,7 +14047,7 @@ mod reverse_chain_tests {
     async fn a_reverse_flow_is_refused_before_an_xhttp_link_or_a_folded_fragment() {
         let hop = freedom("hop", false, json!({"sockopt": {"dialerProxy": "link"}}));
         let mut with_mux = vless(through("frag", json!({"network": "raw"})));
-        with_mux["mux"] = json!({"enabled": true, "concurrency": 8, "xudpConcurrency": 8});
+        with_mux["settings"]["multiplex"] = json!({"maxInnerConns": 8, "xudpMaxInnerConns": 8});
         let mut inner = vless(xhttp("link"));
         inner["tag"] = "inner".into();
         let cases = [
@@ -14280,7 +14323,7 @@ mod reverse_chain_tests {
             let mut outbound = vless(through("link", stream));
             outbound["settings"]["reverse"] = json!({"tag": "r-in"});
             if mux {
-                outbound["mux"] = json!({"enabled": true, "concurrency": 8});
+                outbound["settings"]["multiplex"] = json!({"maxInnerConns": 8});
             }
             outbound
         };
@@ -14413,11 +14456,10 @@ mod chain_udp_tests {
     /// the flow is routed.
     #[tokio::test]
     async fn udp_selection_takes_a_chain_and_native_udp_rides_the_hop() {
-        let mut ss_mux = json!({"tag": "ss-mux", "protocol": "shadowsocks",
+        let ss_mux = json!({"tag": "ss-mux", "protocol": "shadowsocks",
             "settings": {"address": "server.test", "port": 443,
-                "method": "2022-blake3-aes-128-gcm", "password": PSK},
-            "mux": {"enabled": true, "concurrency": 4, "xudpConcurrency": 4}});
-        ss_mux = through(ss_mux, "hop");
+                "method": "2022-blake3-aes-128-gcm", "password": PSK}});
+        let ss_mux = through(ss_mux, "hop");
         let outbounds = vec![
             through(vless("vless", "server.test"), "hop"),
             through(
@@ -14563,7 +14605,7 @@ mod chain_udp_tests {
     async fn a_mux_parent_belongs_to_its_outbounds_chain() {
         let with_mux = |outbound: Value| {
             let mut outbound = outbound;
-            outbound["mux"] = json!({"enabled": true, "concurrency": 4, "xudpConcurrency": 4});
+            outbound["settings"]["multiplex"] = json!({"maxInnerConns": 4, "xudpMaxInnerConns": 4});
             outbound
         };
         let outbounds = vec![
@@ -14649,7 +14691,7 @@ mod chain_udp_tests {
             through(outbound, "link")
         };
         let mut mux = entry(json!({}));
-        mux["mux"] = json!({"enabled": true, "concurrency": 4, "xudpConcurrency": 4});
+        mux["settings"]["multiplex"] = json!({"maxInnerConns": 4, "xudpMaxInnerConns": 4});
         let cases = [
             ("raw", entry(json!({})), true, false),
             ("XHTTP", entry(json!({"network": "xhttp"})), false, true),
@@ -14963,10 +15005,7 @@ mod chain_udp_tests {
             .with_resolved_tcp_connector(platform.clone());
         let last = json!({"tag": "last", "protocol": "http",
             "settings": {"address": "proxy.test", "port": 8080}});
-        let mut middle_with_mux = through(native("hop", "shadowsocks", 8388), "last");
-        middle_with_mux["mux"] = json!({
-            "enabled": true, "concurrency": 4, "xudpConcurrency": 4, "xudpProxyUDP443": "skip"
-        });
+        let middle_with_mux = through(native("hop", "shadowsocks", 8388), "last");
         for (entry, middle) in [
             ("shadowsocks", middle_with_mux),
             ("shadowsocks", through(native("hop", "socks", 1080), "last")),
@@ -14989,59 +15028,6 @@ mod chain_udp_tests {
                 error.to_string(),
                 "outbound chaining does not support UDP through an HTTP hop"
             );
-        }
-        assert!(platform.dials.lock().unwrap().is_empty());
-    }
-
-    #[tokio::test]
-    async fn shadowsocks_mux_policy_is_preserved_in_udp_chain_preflight() {
-        let platform = Arc::new(Platform::default());
-        let dialer = TransportDialer::system()
-            .unwrap()
-            .with_socket_protector(Arc::new(NoSocket))
-            .with_resolved_tcp_connector(platform.clone());
-        for (port, policy) in [(53, "skip"), (443, "allow"), (443, "skip"), (443, "reject")] {
-            let address = match (port, policy) {
-                (443, "skip" | "reject") => "proxy.test",
-                _ => "127.0.0.1",
-            };
-            let hop = json!({"tag": "hop", "protocol": "http",
-                "settings": {"address": address, "port": 8080}});
-            let mut entry = native("entry", "shadowsocks", 8388);
-            entry["mux"] = json!({
-                "enabled": true, "concurrency": 4, "xudpConcurrency": 4, "xudpProxyUDP443": policy
-            });
-            let router = router("entry", vec![entry, hop]);
-            let mut target = udp_target();
-            target.port = port;
-            let flow = router
-                .select_udp_outbound_for_session(None, &target)
-                .unwrap()
-                .into_flow(&target, &IpOnly, &dialer, None)
-                .await;
-            match (port, policy) {
-                (443, "skip") => {
-                    let Err(error) = flow else {
-                        panic!("native Shadowsocks UDP/443 was allowed through an HTTP hop");
-                    };
-                    assert_eq!(
-                        error.to_string(),
-                        "outbound chaining does not support UDP through an HTTP hop"
-                    );
-                }
-                (443, "reject") => {
-                    let Err(CoreError::Io(error)) = flow else {
-                        panic!("expected the Mux policy to reject UDP/443");
-                    };
-                    assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
-                    assert_eq!(error.to_string(), "Mux policy rejects UDP/443");
-                }
-                _ => {
-                    let (primary, chained) = flow.unwrap();
-                    assert!(matches!(primary, UdpOutbound::Shadowsocks2022(_)));
-                    assert!(chained.is_some());
-                }
-            }
         }
         assert!(platform.dials.lock().unwrap().is_empty());
     }

@@ -2602,19 +2602,38 @@ fn rejects_socks_udp_non_bool_with_path() {
 }
 
 #[test]
-fn accepts_enabled_vless_mux_with_pinned_defaults() {
-    let raw = raw_with_outbound_extra(r#""mux": { "enabled": true }"#);
-
-    let config = parse_xray_json(&raw).expect("config should parse").config;
-    let mux = config.outbounds[0].mux.as_ref().expect("enabled Mux");
-    assert_eq!(mux.concurrency, 128);
+fn root_mux_is_ignored_like_v261222() {
+    let without = parse_xray_json(&raw_with_outbound_extra("")).expect("config should parse");
+    for extra in [
+        r#""mux": 42"#,
+        r#""mux": { "enabled": true }"#,
+        r#""mux": { "enabled": false, "concurrency": 8 }"#,
+        r#""mux": null"#,
+    ] {
+        let parsed = parse_xray_json(&raw_with_outbound_extra(extra)).expect("config should parse");
+        assert_eq!(parsed.config, without.config, "{extra}");
+        assert!(parsed.config.outbounds[0].mux.is_none(), "{extra}");
+        assert!(
+            parsed
+                .diagnostics
+                .iter()
+                .any(|d| d.severity == DiagnosticSeverity::Warning
+                    && d.path.as_deref() == Some("$.outbounds[0].mux")),
+            "{extra}"
+        );
+    }
 }
 
 #[test]
-fn accepts_disabled_mux_with_concurrency() {
-    let raw = raw_with_outbound_extra(r#""mux": { "enabled": false, "concurrency": 8 }"#);
-
-    parse_xray_json(&raw).expect("config should parse");
+fn settings_multiplex_parses_exact_values() {
+    let raw = raw_with_outbound_extra(
+        r#""settings": {"address":"127.0.0.1","port":443,"id":"00010203-0405-0607-0809-0a0b0c0d0e0f","encryption":"none","multiplex":{"maxInnerConns":4,"xudpMaxInnerConns":8,"maxReuseTimes":32,"xudpMaxReuseTimes":64,"xudpProxyUDP443":"allow"}}"#,
+    );
+    let config = parse_xray_json(&raw).expect("config should parse").config;
+    let mux = config.outbounds[0].mux.as_ref().expect("multiplex");
+    assert_eq!((mux.concurrency, mux.xudp_concurrency), (4, 8));
+    assert_eq!((mux.max_reuse_times, mux.xudp_max_reuse_times), (32, 64));
+    assert_eq!(mux.udp443, xray_config::MuxUdp443::Allow);
 }
 
 #[test]
@@ -6651,7 +6670,7 @@ fn finalmask_quic_params_full_v26_surface_is_normalized() {
         r#"
           "congestion": "BRUTAL",
           "bbrProfile": "AGGRESSIVE",
-          "brutalUp": "512 kbps",
+          "brutalUp": "640 kbps",
           "brutalDown": "8 Mbps",
           "udpHop": { "ports": "443, 1000-1002, 443", "interval": "30-10" },
           "initStreamReceiveWindow": 16384,
@@ -6680,8 +6699,8 @@ fn finalmask_quic_params_full_v26_surface_is_normalized() {
         Some(QuicParamsSettings {
             congestion: QuicCongestion::Brutal,
             bbr_profile: QuicBbrProfile::Aggressive,
-            brutal_up_bytes_per_sec: 65_536,
-            brutal_down_bytes_per_sec: 1_048_576,
+            brutal_up_bytes_per_sec: 80_000,
+            brutal_down_bytes_per_sec: 1_000_000,
             udp_hop: QuicUdpHopSettings {
                 ports: vec![443, 1000, 1001, 1002, 443],
                 interval: QuicIntervalRange { from: 10, to: 30 },
@@ -6796,7 +6815,7 @@ fn finalmask_accepts_every_upstream_congestion_name_case_insensitively() {
         ("force-brutal", QuicCongestion::ForceBrutal),
     ] {
         let parsed = parse_xray_json(&raw_with_quic_params(&format!(
-            r#""congestion": "{configured}", "brutalUp": "512kbps""#
+            r#""congestion": "{configured}", "brutalUp": "640kbps""#
         )))
         .expect("upstream congestion spelling should parse");
         assert_eq!(
@@ -8755,5 +8774,35 @@ fn reality_parses_on_either_end_of_a_dialer_proxy_chain() {
                 "{label}: outbound {index}"
             );
         }
+    }
+}
+
+#[test]
+fn tun_inbound_guid_is_validated_like_v261222() {
+    let config = |guid: serde_json::Value| {
+        serde_json::json!({"inbounds": [{"protocol": "tun", "settings": {"guid": guid}}]})
+            .to_string()
+    };
+    assert!(parse_xray_json(&config(serde_json::json!(
+        "00010203-0405-0607-0809-0a0b0c0d0e0f"
+    )))
+    .is_ok());
+    assert!(parse_xray_json(&config(serde_json::json!(""))).is_ok());
+    assert!(parse_xray_json(&config(serde_json::Value::Null)).is_ok());
+    for bad in [
+        serde_json::json!("not-a-guid"),
+        serde_json::json!("00010203-0405-0607-0809-0a0b0c0d0e0"),
+        serde_json::json!("00010203-0405-0607-0809-0a0b0c0d0e0zz"),
+        serde_json::json!(123),
+        serde_json::json!(true),
+    ] {
+        let error = parse_xray_json(&config(bad.clone())).unwrap_err();
+        assert!(
+            error
+                .diagnostics
+                .iter()
+                .any(|d| d.path.as_deref() == Some("$.inbounds[0].settings.guid")),
+            "{bad}: {error:?}"
+        );
     }
 }

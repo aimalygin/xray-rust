@@ -14,8 +14,10 @@ oracle and CI pins now name the new tag and commit.
   `xudpMaxReuseTimes` and `xudpProxyUDP443`. Both zero disables multiplexing,
   reuse limits default to 1024 and negative values/policy typos fail. The
   runtime uses the exact `maxInnerConns` (no longer normalizing 0..128 to 128)
-  and honors separate TCP/UDP reuse limits. The legacy top-level `mux` is still
-  accepted as a compatibility extension; v26.12.22 ignores it with a warning.
+  and honors separate TCP/UDP reuse limits. The legacy top-level outbound
+  `mux` is accepted with Xray's warning and ignored for every JSON value
+  (including `42`, null and objects); only VLESS/VMess `settings.multiplex`
+  enables Mux, and XDRIVE gets a default 128-child pool when it is absent.
   The previous Vision/XHTTP UDP-only Mux restrictions were removed.
 - **Freedom `firewall` and `reply`** (`infra/conf/freedom.go`): `firewall`
   replaces deprecated `finalRules` (warned, with `firewall` taking precedence
@@ -25,8 +27,9 @@ oracle and CI pins now name the new tag and commit.
   documented as deprecated in favor of the TCP mask.
 - **TCP `proxy-protocol` finalmask**: settings accept `version` 1 or 2 with 0
   defaulting to 2 and reject other values or malformed shapes. The runtime
-  header emission from the generic mask is not wired yet (freedom's legacy
-  `proxyProtocol` still works); tracked in `docs/xray-core-differences.md`.
+  now writes the v1/v2 TCP header on direct and chained carriers before the
+  other masks (freedom's legacy `proxyProtocol` remains supported, avoiding a
+  duplicate mask).
 - **XMC additions** (`infra/conf/transport_finalmask.go`): `paddings`,
   `noPadding`, `dataChannel`, `paddingChannel`, `protocolVersion` (0 or
   767..=777) and `yggdrasil` (`api`, `username`/`password`, `player`, `allow`
@@ -34,7 +37,8 @@ oracle and CI pins now name the new tag and commit.
   password login; custom padding/channels, protocol selection, Yggdrasil and
   the new padding preset are not executed yet.
 - **XDNS `alphabet`**: a custom 32-character lower-case base32 alphabet is
-  validated and stored; the runtime encoder still uses the standard alphabet.
+  validated, stored from config into transport, and used by the runtime
+  encoder/decoder for query names.
 - **Documentation/tooling**: `docs/config-contract.json` was regenerated,
   tooling fixtures cover `settings.multiplex` and firewall `reply`, and active
   oracle/CI version pins were moved to `v26.12.22` / `cb0b20ee...`.
@@ -43,11 +47,16 @@ oracle and CI pins now name the new tag and commit.
 
 - `cargo test --locked -p xray-config --tests`: all suites pass, including
   new tests for embedded `settings.multiplex`, firewall reply parsing,
-  XMC/XDNS additions, and the Shadowsocks `settings.servers` verdict corpus.
-- `python3 scripts/check-config-verdicts.py /root/xray-real/xray-26.12.22
-  tests/fixtures/shadowsocks/config-verdicts.json`: 6 of 6 recorded Xray
-  v26.12.22 verdicts match.
-- `cargo test --locked -p xray-core-rs --lib`: **988 passed, 0 failed, 4
+  XMC/XDNS additions, XDNS custom alphabet, TCP `proxy-protocol`, TUN `guid`,
+  decimal bandwidth units and the Shadowsocks `settings.servers` verdict
+  corpus.
+- `cargo test --locked -p xray-transport --lib`: **865 passed, 0 failed**,
+  including the new custom-XDNS-alphabet and resolved-carrier PROXY-header
+  tests.
+- `python3 scripts/check-config-verdicts.py /root/xray-real/xray-26.12.22`
+  recorded fresh v26.12.22 verdicts for the mux, masque and xdrive corpora and
+  rechecked the Shadowsocks corpus (6 of 6).
+- `cargo test --locked -p xray-core-rs --lib`: **987 passed, 0 failed, 4
   ignored**. `cargo check --locked --workspace --exclude xray-rust-fuzz` and
   strict clippy (`-D warnings -W clippy::perf -W clippy::suspicious`) and
   `cargo fmt --all -- --check` pass.
@@ -65,10 +74,14 @@ oracle and CI pins now name the new tag and commit.
   and its parser comparison test. Other removed legacy config forms
   (HTTP/SOCKS/Trojan `servers`, VLESS/VMess `vnext`, blackhole alias) remain
   accepted as compatibility extensions here; the new Xray-core rejects them.
+  Top-level `mux` now matches v26.12.22 (warning and ignore).
   Runtime fields such as `h2Params` are still accepted without full wire
   behavior.
 - Vision record boundaries, Chromium TLS impersonation defaults, uTLS profile
-  updates, newer XHTTP `scMaxEachPostBytes` defaults and bandwidth parsing are
-  not fully synchronized.
+  updates and XHTTP `h2Params` runtime handling are not fully synchronized.
+  The v26.12.22 decimal bandwidth units, `scMaxEachPostBytes` range checks,
+  TUN `guid` validation, top-level `mux` ignoring, MASQUE AnyIP address
+  defaults and TCP `proxy-protocol` / XDNS `alphabet` runtime support are
+  synchronized.
 - New TURN finalmask and XMC Yggdrasil/padding wire execution are not
   implemented; unsupported combinations remain fail-closed where enforced.

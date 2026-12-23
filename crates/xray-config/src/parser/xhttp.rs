@@ -426,11 +426,16 @@ impl Parser<'_> {
                     format!("{settings_path}.noSSEHeader"),
                 )
                 .unwrap_or_default(),
-            sc_max_each_post_bytes: self.xhttp_range_at(
-                settings,
-                "scMaxEachPostBytes",
-                &settings_path,
-            )?,
+            sc_max_each_post_bytes: {
+                let range = self.xhttp_range_at(settings, "scMaxEachPostBytes", &settings_path)?;
+                if range.from < 0 || range.to < 0 || (range.to > 0 && range.from <= 0) {
+                    self.error(
+                        format!("{settings_path}.scMaxEachPostBytes"),
+                        "`scMaxEachPostBytes` must be greater than 0",
+                    );
+                }
+                range
+            },
             sc_min_posts_interval_ms: self.xhttp_range_at(
                 settings,
                 "scMinPostsIntervalMs",

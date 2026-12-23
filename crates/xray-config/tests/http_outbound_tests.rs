@@ -436,12 +436,17 @@ fn plaintext_public_servers_with_credentials_are_allowed() {
 }
 
 #[test]
-fn mux_is_rejected_and_chaining_is_accepted() {
+fn root_mux_is_ignored_and_chaining_is_accepted() {
     let mut raw = profile(flat());
-    raw["outbounds"][0]["mux"] = json!({"enabled": true});
-    rejects_at(&raw, "$.outbounds[0].mux.enabled");
-    raw["outbounds"][0]["mux"] = json!({"enabled": false});
-    settings(&raw);
+    for mux in [json!({"enabled": true}), json!(42), json!(null)] {
+        raw["outbounds"][0]["mux"] = mux;
+        let parsed = parse_xray_json(&raw.to_string()).expect("root mux is ignored");
+        assert!(parsed.config.outbounds[0].mux.is_none());
+        assert!(parsed
+            .diagnostics
+            .iter()
+            .any(|d| d.path.as_deref() == Some("$.outbounds[0].mux")));
+    }
 
     let chained = json!({"outbounds":[
         {"tag":"entry","protocol":"http","settings":flat(),

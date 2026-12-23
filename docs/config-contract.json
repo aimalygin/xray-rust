@@ -798,7 +798,7 @@
         "settings"
       ],
       "id": "TCP_MASK_ENTRY",
-      "notes": "At most one fragment, one header-custom and one sudoku or xmc mask, plus filter masks anywhere: the fragment first when it and header-custom are both set, and sudoku or xmc last but for filters; type is case-insensitive."
+      "notes": "One fragment, one header-custom, one proxy-protocol (version 1 or 2, zero reads 2) and one sudoku or xmc mask, plus filter masks anywhere: the fragment first when it and header-custom are both set, and sudoku or xmc last but for filters; type is case-insensitive."
     },
     {
       "context": "streamSettings.finalmask.tcp[].settings (header-custom)",
@@ -863,7 +863,7 @@
         "alphabet"
       ],
       "id": "XDNS_DOMAIN",
-      "notes": "names are the domains, each its own entry. lenLimit (0 reads 255) bounds a query's name and labelLimit (0 reads 63) its data labels; together they must leave 17 bytes per query. types are A (1), CNAME (5), TXT (16) or AAAA (28), one drawn per packet, TXT when empty; Xray-core refuses another only at dial, here it is refused. edns0 is 0 or 512 to 4096, the UDP size an OPT record advertises. alphabet is empty for the standard base32 alphabet or 32 distinct lower-case ASCII letters/digits, ignored by the runtime encoder for now. A name with an empty label or one longer than 63 bytes is refused, where Xray-core's client panics at the first query."
+      "notes": "names are the domains, each its own entry. lenLimit (0 reads 255) bounds a query's name and labelLimit (0 reads 63) its data labels; together they must leave 17 bytes per query. types are A (1), CNAME (5), TXT (16) or AAAA (28), one drawn per packet, TXT when empty; Xray-core refuses another only at dial, here it is refused. edns0 is 0 or 512 to 4096, the UDP size an OPT record advertises. alphabet is empty for the standard base32 alphabet or 32 distinct lower-case ASCII letters/digits, applied by the runtime encoder. A name with an empty label or one longer than 63 bytes is refused, where Xray-core's client panics at the first query."
     },
     {
       "context": "streamSettings.finalmask.udp[].settings.resolvers[] (xdns)",
@@ -1220,17 +1220,6 @@
       "notes": "Xray-core v26.12.22 multiplex pools. maxInnerConns and xudpMaxInnerConns are non-negative int16; both zero disables multiplexing. maxReuseTimes and xudpMaxReuseTimes are non-negative, zero meaning 1024. xudpProxyUDP443 is reject (default), allow or skip. Reuse limits are validated but the runtime keeps 1024 for now."
     },
     {
-      "context": "$.outbounds[].mux",
-      "fields": [
-        "enabled",
-        "concurrency",
-        "xudpConcurrency",
-        "xudpProxyUDP443"
-      ],
-      "id": "MUX",
-      "notes": "Enabled Mux supports VLESS, Trojan, Shadowsocks (2022 and AEAD) and VMess. Both concurrencies are int16. TCP concurrency 0 to 128 becomes 128, as in Xray-core v26.11.9, a larger one stays; negative disables TCP. XHTTP and VLESS Vision require negative TCP concurrency because the pinned server accepts only UDP children there. XUDP concurrency 0 shares TCP, negative uses native UDP, positive is taken as it is. UDP/443: reject (default), allow, skip. Each pool opens children on four parents with 1024 lifetime children each; exhausted parents finish their children, up to 16 parents in all."
-    },
-    {
       "context": "$.observatory",
       "fields": [
         "subjectSelector",
@@ -1254,7 +1243,7 @@
         "targetStrategy"
       ],
       "id": "OUTBOUND",
-      "notes": "freedom (alias direct), blackhole (alias block), dns, VLESS, Trojan, Shadowsocks 2022 and AEAD, VMess AEAD, SOCKS5 (CONNECT and UDP ASSOCIATE), HTTP/1.1 CONNECT, Hysteria 2 and a bounded WireGuard client subset. sendThrough is rejected whenever present, including null. targetStrategy migrates to sockopt.domainStrategy on freedom; other outbounds accept only AsIs. First outbound is the default. Tag graph validation is a later core compilation step."
+      "notes": "freedom (alias direct), blackhole (alias block), dns, VLESS, Trojan, Shadowsocks 2022 and AEAD, VMess AEAD, SOCKS5 (CONNECT and UDP ASSOCIATE), HTTP/1.1 CONNECT, Hysteria 2 and a bounded WireGuard client subset. Legacy top-level `mux` is accepted with a warning and ignored (use settings.multiplex on VLESS/VMess). sendThrough is rejected whenever present, including null. targetStrategy migrates to sockopt.domainStrategy on freedom; other outbounds accept only AsIs. First outbound is the default. Tag graph validation is a later core compilation step."
     },
     {
       "context": "$.policy",

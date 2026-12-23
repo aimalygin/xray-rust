@@ -16,6 +16,64 @@ use crate::{
 };
 use xray_routing::{Target, TargetAddr};
 
+/// The PROXY protocol header go-proxyproto writes for a TCP connection from
+/// `source` to `destination`, using v1 or v2.
+fn tcp_proxy_protocol_header(version: u8, source: SocketAddr, destination: SocketAddr) -> Vec<u8> {
+    fn ipv4(ip: std::net::IpAddr) -> Option<std::net::Ipv4Addr> {
+        match ip {
+            std::net::IpAddr::V4(ip) => Some(ip),
+            std::net::IpAddr::V6(ip) => ip.to_ipv4_mapped(),
+        }
+    }
+    fn ipv6(ip: std::net::IpAddr) -> std::net::Ipv6Addr {
+        match ip {
+            std::net::IpAddr::V4(ip) => ip.to_ipv6_mapped(),
+            std::net::IpAddr::V6(ip) => ip,
+        }
+    }
+    match version {
+        1 => match (ipv4(source.ip()), ipv4(destination.ip())) {
+            (Some(src), Some(dst)) => format!(
+                "PROXY TCP4 {src} {dst} {} {}\r\n",
+                source.port(),
+                destination.port()
+            )
+            .into_bytes(),
+            _ => format!(
+                "PROXY TCP6 {} {} {} {}\r\n",
+                ipv6(source.ip()),
+                ipv6(destination.ip()),
+                source.port(),
+                destination.port()
+            )
+            .into_bytes(),
+        },
+        2 => {
+            let mut header = Vec::with_capacity(52);
+            header.extend_from_slice(b"\r\n\r\n\0\r\nQUIT\n");
+            header.push(0x21);
+            match (ipv4(source.ip()), ipv4(destination.ip())) {
+                (Some(src), Some(dst)) => {
+                    header.push(0x11);
+                    header.extend_from_slice(&12_u16.to_be_bytes());
+                    header.extend_from_slice(&src.octets());
+                    header.extend_from_slice(&dst.octets());
+                }
+                _ => {
+                    header.push(0x21);
+                    header.extend_from_slice(&36_u16.to_be_bytes());
+                    header.extend_from_slice(&ipv6(source.ip()).octets());
+                    header.extend_from_slice(&ipv6(destination.ip()).octets());
+                }
+            }
+            header.extend_from_slice(&source.port().to_be_bytes());
+            header.extend_from_slice(&destination.port().to_be_bytes());
+            header
+        }
+        _ => Vec::new(),
+    }
+}
+
 #[derive(Clone)]
 pub struct TransportDialer {
     tls: TlsConnector,
@@ -29,6 +87,9 @@ pub struct TransportDialer {
     socket_options_report: Option<SocketOptionsReport>,
     resolved_tcp_connector: Option<Arc<dyn ResolvedTcpConnector>>,
     tcp_fragment: Option<Arc<crate::TcpFragmentConfig>>,
+    /// `finalmask.tcp` proxy-protocol version (1 or 2), written on the raw
+    /// TCP carrier before the other masks.
+    tcp_proxy_protocol: Option<u8>,
     /// What most dialers leave unset, behind one pointer: every open future
     /// holds dialers.
     replaced: Option<Arc<Replaced>>,
@@ -118,6 +179,7 @@ impl TransportDialer {
             socket_options_report: None,
             resolved_tcp_connector: None,
             tcp_fragment: None,
+            tcp_proxy_protocol: None,
             replaced: None,
             network_changes: crate::NetworkChanges::default(),
         })
@@ -134,6 +196,7 @@ impl TransportDialer {
             socket_options_report: None,
             resolved_tcp_connector: None,
             tcp_fragment: None,
+            tcp_proxy_protocol: None,
             replaced: None,
             network_changes: crate::NetworkChanges::default(),
         }
@@ -284,6 +347,13 @@ impl TransportDialer {
 
     pub fn with_tcp_fragment(mut self, config: Arc<crate::TcpFragmentConfig>) -> Self {
         self.tcp_fragment = Some(config);
+        self
+    }
+
+    /// Writes a PROXY protocol v1 or v2 header on every TCP carrier before
+    /// any other mask.
+    pub fn with_tcp_proxy_protocol(mut self, version: u8) -> Self {
+        self.tcp_proxy_protocol = Some(version);
         self
     }
 
@@ -914,11 +984,13 @@ impl TransportDialer {
         happy_eyeballs: Option<&HappyEyeballsConfig>,
     ) -> Result<BoxedTransportStream, TransportError> {
         if let Some(connector) = &self.resolved_tcp_connector {
-            let stream = connector
+            let mut stream = connector
                 .connect_resolved(original_target, candidates, happy_eyeballs)
                 .await?;
             // Xray's chained connection says 0.0.0.0:0 for both of its ends.
             let unspecified = SocketAddr::from(([0, 0, 0, 0], 0));
+            self.write_tcp_proxy_protocol(&mut stream, unspecified, unspecified)
+                .await?;
             let mut stream = self.wire_carrier(stream, unspecified).await?;
             self.header_custom_handshake(&mut stream, unspecified, unspecified)
                 .await?;
@@ -931,6 +1003,26 @@ impl TransportDialer {
         self.masked_direct_carrier(stream, peer).await
     }
 
+    async fn write_tcp_proxy_protocol<S>(
+        &self,
+        stream: &mut S,
+        source: SocketAddr,
+        destination: SocketAddr,
+    ) -> Result<(), TransportError>
+    where
+        S: tokio::io::AsyncWrite + Unpin + ?Sized,
+    {
+        let Some(version) = self.tcp_proxy_protocol else {
+            return Ok(());
+        };
+        let header = tcp_proxy_protocol_header(version, source, destination);
+        stream
+            .write_all(&header)
+            .await
+            .map_err(TransportError::Tcp)?;
+        stream.flush().await.map_err(TransportError::Tcp)
+    }
+
     /// A direct carrier in `sudoku` or `xmc`, then past the `header-custom`
     /// handshake, which reads the socket's own addresses.
     async fn masked_direct_carrier(
@@ -938,12 +1030,14 @@ impl TransportDialer {
         mut stream: tokio::net::TcpStream,
         peer: SocketAddr,
     ) -> Result<BoxedTransportStream, TransportError> {
+        let local = stream.local_addr().map_err(TransportError::Tcp)?;
+        self.write_tcp_proxy_protocol(&mut stream, local, peer)
+            .await?;
         if !self.has_wire_mask() {
             self.direct_header_custom_handshake(&mut stream, peer)
                 .await?;
             return Ok(Box::new(stream));
         }
-        let local = stream.local_addr().map_err(TransportError::Tcp)?;
         let mut stream = self.wire_carrier(Box::new(stream), peer).await?;
         self.header_custom_handshake(&mut stream, local, peer)
             .await?;
@@ -1129,5 +1223,61 @@ mod tests {
             association.to_string(),
             "UDP association cannot use a chained TCP carrier"
         );
+    }
+}
+
+#[cfg(test)]
+mod proxy_protocol_header_tests {
+    use super::*;
+
+    #[test]
+    fn writes_v1_and_v2_tcp_headers() {
+        let src: SocketAddr = "198.51.100.7:12345".parse().unwrap();
+        let dst: SocketAddr = "203.0.113.9:443".parse().unwrap();
+        assert_eq!(
+            tcp_proxy_protocol_header(1, src, dst),
+            b"PROXY TCP4 198.51.100.7 203.0.113.9 12345 443\r\n"
+        );
+        let v2 = tcp_proxy_protocol_header(2, src, dst);
+        assert_eq!(&v2[..12], b"\r\n\r\n\0\r\nQUIT\n");
+        assert_eq!(v2[12], 0x21);
+        assert_eq!(v2[13], 0x11);
+        assert_eq!(&v2[14..16], &12_u16.to_be_bytes());
+        assert_eq!(&v2[16..20], &[198, 51, 100, 7]);
+        assert_eq!(&v2[20..24], &[203, 0, 113, 9]);
+        assert_eq!(&v2[24..26], &12345_u16.to_be_bytes());
+        assert_eq!(&v2[26..28], &443_u16.to_be_bytes());
+    }
+
+    #[tokio::test]
+    async fn resolved_tcp_carrier_writes_the_proxy_protocol_header() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut header = vec![0u8; 28];
+            tokio::io::AsyncReadExt::read_exact(&mut stream, &mut header)
+                .await
+                .unwrap();
+            header
+        });
+        let dialer = TransportDialer::system()
+            .unwrap()
+            .with_tcp_proxy_protocol(2);
+        let target = Target::new(
+            TargetAddr::Ip(addr.ip()),
+            addr.port(),
+            xray_routing::Network::Tcp,
+        );
+        let _ = dialer
+            .connect_resolved(&ConnectorConfig::Tcp, &target, &[addr], None)
+            .await
+            .unwrap();
+        let header = server.await.unwrap();
+        assert_eq!(&header[..12], b"\r\n\r\n\0\r\nQUIT\n");
+        assert_eq!(header[12], 0x21);
+        assert_eq!(header[13], 0x11);
+        assert_eq!(&header[16..20], &[127, 0, 0, 1]);
+        assert_eq!(&header[20..24], &[127, 0, 0, 1]);
     }
 }

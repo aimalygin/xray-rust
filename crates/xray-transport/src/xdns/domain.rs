@@ -17,9 +17,31 @@ pub(crate) fn type_bits(qtype: u16) -> u8 {
     }
 }
 
-/// Go's `base32.StdEncoding`, which xdns uses without padding and in lower
-/// case on the wire.
-const ALPHABET: &[u8; 32] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+/// Xray-core v26.12.22's default lower-case base32 alphabet for xdns.
+const ALPHABET: &[u8; 32] = b"abcdefghijklmnopqrstuvwxyz234567";
+
+pub(crate) fn parse_alphabet(raw: &str) -> Result<[u8; 32], XdnsError> {
+    if raw.is_empty() {
+        return Ok(*ALPHABET);
+    }
+    let lower = raw.to_ascii_lowercase();
+    if lower.len() != 32 {
+        return Err(XdnsError::Domain("len(alphabet) != 32"));
+    }
+    if !lower
+        .bytes()
+        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+        || lower
+            .bytes()
+            .enumerate()
+            .any(|(i, c)| lower.as_bytes()[..i].contains(&c))
+    {
+        return Err(XdnsError::Domain("invalid alphabet"));
+    }
+    let mut alphabet = [0u8; 32];
+    alphabet.copy_from_slice(lower.as_bytes());
+    Ok(alphabet)
+}
 
 /// `base32.NoPadding`'s `DecodedLen`.
 fn decoded_len(n: usize) -> usize {
@@ -40,6 +62,7 @@ pub(crate) struct Domain {
     label_limit: usize,
     types: Vec<u16>,
     edns0: u16,
+    alphabet: [u8; 32],
     /// The bytes one query's name carries.
     capacity: usize,
 }
@@ -54,6 +77,7 @@ impl Domain {
         label_limit: i32,
         types: &[u16],
         edns0: u16,
+        alphabet: &str,
     ) -> Result<Self, XdnsError> {
         if name.contains("..") {
             return Err(XdnsError::Domain("the domain has an empty label"));
@@ -80,6 +104,7 @@ impl Domain {
         if edns0 != 0 && !(512..=4096).contains(&edns0) {
             return Err(XdnsError::Domain("edns0 must be 0 or 512 to 4096"));
         }
+        let alphabet = parse_alphabet(alphabet)?;
         if name.is_empty()
             || name
                 .split('.')
@@ -115,6 +140,7 @@ impl Domain {
             label_limit,
             types: types.to_vec(),
             edns0,
+            alphabet,
             capacity,
         })
     }
@@ -146,12 +172,12 @@ impl Domain {
     /// characters, under the domain. The caller keeps `data` within the
     /// capacity.
     pub(crate) fn encode(&self, data: &[u8]) -> Vec<u8> {
-        let encoded = base32_encode(data);
+        let encoded = base32_encode(data, &self.alphabet);
         let mut name = Vec::with_capacity(
             encoded.len() + encoded.len() / self.label_limit + 1 + self.name.len(),
         );
         for label in encoded.chunks(self.label_limit) {
-            name.extend(label.iter().map(u8::to_ascii_lowercase));
+            name.extend_from_slice(label);
             name.push(b'.');
         }
         name.extend_from_slice(&self.name);
@@ -166,13 +192,13 @@ impl Domain {
         let encoded: Vec<u8> = name[..name.len() - self.name.len()]
             .iter()
             .filter(|&&byte| byte != b'.')
-            .map(u8::to_ascii_uppercase)
+            .map(u8::to_ascii_lowercase)
             .collect();
-        base32_decode(&encoded).unwrap_or_default()
+        base32_decode(&encoded, &self.alphabet).unwrap_or_default()
     }
 }
 
-fn base32_encode(data: &[u8]) -> Vec<u8> {
+fn base32_encode(data: &[u8], alphabet: &[u8; 32]) -> Vec<u8> {
     let mut out = Vec::with_capacity(encoded_len(data.len()));
     for chunk in data.chunks(5) {
         let mut block = [0u8; 5];
@@ -180,7 +206,7 @@ fn base32_encode(data: &[u8]) -> Vec<u8> {
         let bits = u64::from_be_bytes([0, 0, 0, block[0], block[1], block[2], block[3], block[4]]);
         let chars = encoded_len(chunk.len());
         for i in 0..chars {
-            out.push(ALPHABET[(bits >> (35 - 5 * i) & 31) as usize]);
+            out.push(alphabet[(bits >> (35 - 5 * i) & 31) as usize]);
         }
     }
     out
@@ -191,7 +217,7 @@ fn base32_encode(data: &[u8]) -> Vec<u8> {
 /// one, three or six characters yields nothing rather than an error; and
 /// since `byte(NoPadding)` is 0xFF, a 0xFF byte near the end is read as
 /// padding.
-fn base32_decode(input: &[u8]) -> Option<Vec<u8>> {
+fn base32_decode(input: &[u8], alphabet: &[u8; 32]) -> Option<Vec<u8>> {
     const PAD: u8 = 0xFF;
     let src: Vec<u8> = input
         .iter()
@@ -228,7 +254,7 @@ fn base32_decode(input: &[u8]) -> Option<Vec<u8>> {
                 }
                 break;
             }
-            block[j] = ALPHABET.iter().position(|&c| c == byte)? as u8;
+            block[j] = alphabet.iter().position(|&c| c == byte)? as u8;
             j += 1;
         }
         let bits = block

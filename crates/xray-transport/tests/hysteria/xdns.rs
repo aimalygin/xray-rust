@@ -24,6 +24,7 @@ fn xdns(name: &str, resolver: std::net::SocketAddr) -> Arc<XdnsConfig> {
             label_limit: 63,
             types: vec![1, 5, 16, 28],
             edns0: 4096,
+            alphabet: String::new(),
         }],
         resolvers: vec![XdnsResolver::Udp(vec![resolver])],
         extra_poll: 1,

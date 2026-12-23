@@ -94,7 +94,6 @@
         "HTTP_SETTINGS": "/inbounds/1/settings",
         "OUTBOUND": "/outbounds/0",
         "FREEDOM_SETTINGS": "/outbounds/0/settings",
-        "MUX": "/outbounds/0/mux",
         "POLICY": "/policy",
         "POLICY_LEVEL": "/policy/levels/0",
         "POLICY_SYSTEM": "/policy/system",
@@ -1041,12 +1040,12 @@
     },
     {
       "name": "mux-enabled",
-      "accepted": false,
-      "errorPath": "$.outbounds[0].mux.enabled",
+      "accepted": true,
       "base": "loopback-policy",
       "set": {
         "/outbounds/0/mux/enabled": true
-      }
+      },
+      "warningPath": "$.outbounds[0].mux"
     },
     {
       "name": "lan-not-opted-in",
@@ -3118,14 +3117,14 @@
     },
     {
       "name": "socks-outbound-mux",
-      "accepted": false,
-      "errorPath": "$.outbounds[0].mux.enabled",
+      "accepted": true,
       "base": "socks-outbound-flat",
       "set": {
         "/outbounds/0/mux": {
           "enabled": true
         }
-      }
+      },
+      "warningPath": "$.outbounds[0].mux"
     },
     {
       "name": "socks-outbound-websocket",
@@ -3390,14 +3389,14 @@
     },
     {
       "name": "http-outbound-mux",
-      "accepted": false,
-      "errorPath": "$.outbounds[0].mux.enabled",
+      "accepted": true,
       "base": "http-outbound-flat",
       "set": {
         "/outbounds/0/mux": {
           "enabled": true
         }
-      }
+      },
+      "warningPath": "$.outbounds[0].mux"
     },
     {
       "name": "vless-simplified-settings",
@@ -5977,10 +5976,13 @@
     {
       "name": "xdrive-without-mux",
       "accepted": false,
-      "errorPath": "$.outbounds[0].mux",
+      "errorPath": "$.outbounds[0].settings",
       "base": "xdrive",
       "set": {
-        "/outbounds/0/mux/enabled": false
+        "/outbounds/0/settings/multiplex": {
+          "maxInnerConns": 4,
+          "xudpProxyUDP443": "skip"
+        }
       }
     },
     {

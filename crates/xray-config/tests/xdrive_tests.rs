@@ -17,7 +17,7 @@ fn outbound(xdrive: Value, stream: Value) -> Value {
     json!({"protocol": "vless",
         "settings": {"address": "127.0.0.1", "port": 443,
             "id": "27848739-7e62-4138-9fd3-098a63964b6b", "encryption": ENCRYPTION},
-        "streamSettings": stream_settings, "mux": {"enabled": true}})
+        "streamSettings": stream_settings})
 }
 
 fn settings_with(xdrive: Value, stream: Value) -> XdriveSettings {
@@ -113,7 +113,7 @@ fn absent_settings_keep_xrays_registered_default() {
     let raw = json!({"outbounds": [{"protocol": "vless",
         "settings": {"address": "127.0.0.1", "port": 443,
             "id": "27848739-7e62-4138-9fd3-098a63964b6b", "encryption": ENCRYPTION},
-        "streamSettings": {"network": "xdrive"}, "mux": {"enabled": true}}]})
+        "streamSettings": {"network": "xdrive"}}]})
     .to_string();
     let parsed = parse_xray_json(&raw).unwrap();
     let StreamTransport::Xdrive(xdrive) = &parsed.config.outbounds[0].stream.transport else {
@@ -226,38 +226,49 @@ fn debug_hides_secrets_and_the_template() {
 #[test]
 fn refusals_name_xrays_reasons() {
     let local = json!({"service": "local", "remoteFolder": "/x"});
-    let vless = |settings: Value, mux: Value| {
+    let vless = |settings: Value, multiplex: Option<Value>| {
         let mut raw = outbound(local.clone(), json!({}));
         for (key, value) in settings.as_object().unwrap() {
             raw["settings"][key] = value.clone();
         }
-        raw["mux"] = mux;
+        match multiplex {
+            Some(multiplex) => raw["settings"]["multiplex"] = multiplex,
+            None => {
+                raw["settings"].as_object_mut().unwrap().remove("multiplex");
+            }
+        }
         errors(raw)
     };
     let joined = |errors: Vec<String>| errors.join("\n");
-    assert!(joined(vless(
-        json!({"encryption": "none"}),
-        json!({"enabled": true})
-    ))
-    .contains(r#"needs VLESS "encryption""#));
-    assert!(joined(vless(json!({}), json!({"enabled": false}))).contains(r#"needs "mux" enabled"#));
-    assert!(joined(vless(
-        json!({}),
-        json!({"enabled": true, "xudpProxyUDP443": "skip"})
-    ))
-    .contains(r#"needs "mux" enabled"#));
     assert!(
-        joined(vless(json!({"testpre": 2}), json!({"enabled": true})))
-            .contains(r#"doesn't support VLESS "testpre""#)
+        joined(vless(json!({"encryption": "none"}), None)).contains(r#"needs VLESS "encryption""#)
     );
     assert!(joined(vless(
-        json!({"flow": "xtls-rprx-vision"}),
-        json!({"enabled": true, "concurrency": -1})
+        json!({}),
+        Some(json!({"maxInnerConns": 4, "xudpProxyUDP443": "skip"}))
     ))
-    .contains(r#"doesn't support VLESS "flow""#));
+    .contains(r#"does not support "xudpProxyUDP443":"skip""#));
+    assert!(
+        joined(vless(json!({"testpre": 2}), None)).contains(r#"doesn't support VLESS "testpre""#)
+    );
+    assert!(joined(vless(json!({"flow": "xtls-rprx-vision"}), None))
+        .contains(r#"doesn't support VLESS "flow""#));
+    // With no settings.multiplex, XDRIVE gets its default 128-child pool.
+    assert!(vless(json!({}), None).is_empty());
+    let mut default_raw = outbound(local.clone(), json!({}));
+    default_raw["settings"]
+        .as_object_mut()
+        .unwrap()
+        .remove("multiplex");
+    let parsed = parse_xray_json(&json!({"outbounds": [default_raw]}).to_string()).unwrap();
+    let mux = parsed.config.outbounds[0]
+        .mux
+        .as_ref()
+        .expect("xdrive default mux");
+    assert_eq!(mux.concurrency, 128);
     let trojan = json!({"protocol": "trojan",
         "settings": {"address": "x.example", "port": 443, "password": "p"},
-        "streamSettings": {"network": "xdrive", "xdriveSettings": local}, "mux": {"enabled": true}});
+        "streamSettings": {"network": "xdrive", "xdriveSettings": local}});
     assert!(joined(errors(trojan)).contains("can only be used by VLESS"));
     let drive = json!({"service": "google-drive", "remoteFolder": "f", "secrets": ["a", "b", "c"]});
     let h3 = json!({"security": "tls", "tlsSettings": {"alpn": ["h3"]},

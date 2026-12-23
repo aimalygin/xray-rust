@@ -2042,6 +2042,9 @@ pub struct StreamSettings {
     /// The `header-custom` TCP mask: the handshake every TCP carrier sends
     /// and checks before anything else.
     pub tcp_header_custom: Option<HeaderCustomTcp>,
+    /// The `proxy-protocol` TCP mask: version 1 or 2 header written before
+    /// other TCP masks.
+    pub tcp_proxy_protocol: Option<ProxyProtocolVersion>,
     /// RAW's `http` header obfuscation; only the raw transport has one.
     pub raw_http_header: Option<RawHttpHeader>,
     /// The `header-custom` UDP mask, at its place among the stream's UDP
@@ -2238,8 +2241,7 @@ pub struct XdnsDomain {
     /// The UDP size the client's OPT record advertises, 0 for none.
     pub edns0: u16,
     /// Custom base32 alphabet, 32 lower-case ASCII letters/digits, or empty
-    /// for the standard alphabet. Validated here and not yet applied by the
-    /// runtime encoder.
+    /// for the standard alphabet. Applied by the runtime encoder.
     pub alphabet: String,
 }
 
