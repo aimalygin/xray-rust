@@ -80,7 +80,8 @@ fn mux_type_limits_and_unsupported_protocols_fail_with_paths() {
 }
 
 #[test]
-fn xhttp_only_allows_udp_mux_as_required_by_pinned_server() {
+fn xhttp_accepts_tcp_and_udp_mux() {
+    // v26.12.22 dropped the XHTTP UDP-only Mux restriction.
     for concurrency in [None, Some(0), Some(8), Some(-1)] {
         let mut config = profile(json!({"enabled":true,"xudpConcurrency":8}));
         if let Some(n) = concurrency {
@@ -88,16 +89,10 @@ fn xhttp_only_allows_udp_mux_as_required_by_pinned_server() {
         }
         config["outbounds"][0]["streamSettings"] =
             json!({"network":"xhttp","xhttpSettings":{"path":"/test","mode":"stream-one"}});
-        let result = parse_xray_json(&config.to_string());
-        if concurrency == Some(-1) {
-            assert!(result.is_ok());
-        } else {
-            assert!(result
-                .unwrap_err()
-                .diagnostics
-                .iter()
-                .any(|d| d.path.as_deref() == Some("$.outbounds[0].mux.concurrency")));
-        }
+        assert!(
+            parse_xray_json(&config.to_string()).is_ok(),
+            "{concurrency:?}"
+        );
     }
 }
 
@@ -109,14 +104,6 @@ fn vless_profile(flow: &str, mux: Value) -> Value {
     config["outbounds"][0]["settings"]["vnext"][0]["users"][0]["flow"] = json!(flow);
     config["outbounds"][0]["mux"] = mux;
     config
-}
-
-fn concurrency_rejected(config: &Value) -> bool {
-    parse_xray_json(&config.to_string())
-        .unwrap_err()
-        .diagnostics
-        .iter()
-        .any(|d| d.path.as_deref() == Some("$.outbounds[0].mux.concurrency"))
 }
 
 #[test]
@@ -146,13 +133,10 @@ fn vless_vision_only_allows_udp_mux_as_required_by_pinned_server() {
                 mux["concurrency"] = json!(n);
             }
             let config = vless_profile(flow, mux);
-            if concurrency == Some(-1) {
-                let parsed = parse_xray_json(&config.to_string()).unwrap().config;
-                let mux = parsed.outbounds[0].mux.as_ref().unwrap();
-                assert_eq!((mux.concurrency, mux.xudp_concurrency), (-1, 8));
-            } else {
-                assert!(concurrency_rejected(&config), "{flow} {concurrency:?}");
-            }
+            let parsed = parse_xray_json(&config.to_string()).unwrap().config;
+            let mux = parsed.outbounds[0].mux.as_ref().unwrap();
+            let expected = concurrency.map_or(128, |n| if n == -1 { -1 } else { 128 });
+            assert_eq!((mux.concurrency, mux.xudp_concurrency), (expected, 8));
         }
         // A disabled Mux object is ignored, as in Xray.
         let disabled = vless_profile(flow, json!({"enabled":false,"concurrency":8}));
@@ -161,15 +145,12 @@ fn vless_vision_only_allows_udp_mux_as_required_by_pinned_server() {
 }
 
 #[test]
-fn vless_mux_keeps_the_xhttp_udp_only_rule() {
+fn vless_xhttp_accepts_tcp_mux() {
+    // v26.12.22 dropped the Vision/XHTTP Mux restriction.
     for concurrency in [8, -1] {
         let mut config = vless_profile("", json!({"enabled":true,"concurrency":concurrency}));
         config["outbounds"][0]["streamSettings"] = json!({"network":"xhttp","security":"tls","tlsSettings":{"serverName":"server.example"},"xhttpSettings":{"path":"/test","mode":"stream-one"}});
-        if concurrency < 0 {
-            assert!(parse_xray_json(&config.to_string()).is_ok());
-        } else {
-            assert!(concurrency_rejected(&config));
-        }
+        assert!(parse_xray_json(&config.to_string()).is_ok());
     }
 }
 
@@ -202,4 +183,44 @@ fn config_verdicts_match_xray_core() {
         }
     }
     assert!(mismatches.is_empty(), "{mismatches:#?}");
+}
+
+#[test]
+fn embedded_multiplex_parses_flat_and_vmess_settings() {
+    let mut config: Value =
+        serde_json::from_str(include_str!("../../../tests/fixtures/configs/vmess.json")).unwrap();
+    config["outbounds"][0]["settings"]["multiplex"] = json!({
+        "maxInnerConns": 4,
+        "xudpMaxInnerConns": 8,
+        "maxReuseTimes": 32,
+        "xudpMaxReuseTimes": 64,
+        "xudpProxyUDP443": "allow"
+    });
+    let mux = parse_xray_json(&config.to_string())
+        .unwrap()
+        .config
+        .outbounds[0]
+        .mux
+        .clone()
+        .unwrap();
+    assert_eq!(mux.concurrency, 4);
+    assert_eq!(mux.xudp_concurrency, 8);
+    assert_eq!(mux.max_reuse_times, 32);
+    assert_eq!(mux.xudp_max_reuse_times, 64);
+    assert_eq!(mux.udp443, MuxUdp443::Allow);
+    for bad in [
+        json!({"maxInnerConns": -1}),
+        json!({"maxInnerConns": 4, "xudpProxyUDP443": "bogus"}),
+        json!({"maxInnerConns": 4, "maxReuseTimes": -1}),
+    ] {
+        config["outbounds"][0]["settings"]["multiplex"] = bad.clone();
+        assert!(parse_xray_json(&config.to_string()).is_err(), "{bad}");
+    }
+    config["outbounds"][0]["settings"]["multiplex"] = json!({});
+    assert!(parse_xray_json(&config.to_string())
+        .unwrap()
+        .config
+        .outbounds[0]
+        .mux
+        .is_none());
 }

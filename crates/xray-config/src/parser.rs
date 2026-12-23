@@ -1403,26 +1403,20 @@ impl Parser<'_> {
             }
         }
 
-        let mux = self.parse_mux(outbound, index, &settings);
-        self.validate_xdrive_pair(&settings, &stream, mux.as_ref(), index);
-        // Xray's XHTTP inbound and its VLESS inbound for a Vision account both
-        // restrict a Mux.Cool connection to UDP children and break the whole
-        // connection on the first TCP child. Refuse the TCP pool up front.
-        if mux.as_ref().is_some_and(|mux| mux.concurrency >= 0) {
-            let vision = matches!(&settings, OutboundSettings::Vless(vless)
-                if vless.users.first().is_some_and(|user| user.flow.is_some()));
-            if matches!(&stream.transport, StreamTransport::Xhttp(_)) {
-                self.error(
-                    format!("$.outbounds[{index}].mux.concurrency"),
-                    "XHTTP requires negative TCP Mux concurrency; use xudpConcurrency for UDP pooling",
-                );
-            } else if vision {
-                self.error(
-                    format!("$.outbounds[{index}].mux.concurrency"),
-                    "VLESS Vision requires negative TCP Mux concurrency; use xudpConcurrency for UDP pooling",
-                );
+        let embedded_mux = outbound
+            .get("settings")
+            .and_then(|settings| settings.get("multiplex"))
+            .is_some();
+        let mux = if embedded_mux {
+            match &settings {
+                OutboundSettings::Vless(vless) => vless.multiplex.clone(),
+                OutboundSettings::Vmess(vmess) => vmess.multiplex.clone(),
+                _ => None,
             }
-        }
+        } else {
+            self.parse_mux(outbound, index, &settings)
+        };
+        self.validate_xdrive_pair(&settings, &stream, mux.as_ref(), index);
         Some(OutboundConfig {
             tag: self.string_at(outbound, "tag").map(ToOwned::to_owned),
             mux,
@@ -1442,6 +1436,117 @@ impl Parser<'_> {
                 "outbound sendThrough is unsupported",
             );
         }
+    }
+
+    /// Xray-core v26.12.22's `settings.multiplex` (VLESS and VMess): pool
+    /// defaults are applied, both pools off yields `None`.
+    pub(super) fn parse_settings_multiplex(
+        &mut self,
+        settings: &Value,
+        settings_path: &str,
+    ) -> Option<crate::MuxSettings> {
+        let raw = settings.get("multiplex")?;
+        if raw.is_null() {
+            return None;
+        }
+        let path = format!("{settings_path}.multiplex");
+        if !raw.is_object() {
+            self.error(path, "field `multiplex` must be an object or null");
+            return None;
+        }
+        self.reject_unknown_fields(raw, &path, &surface::MULTIPLEX);
+        let mut read = |key: &str, min: i64, max: i64| -> Option<i64> {
+            match raw.get(key) {
+                None | Some(Value::Null) => Some(0),
+                Some(value) => match value.as_i64().filter(|n| (min..=max).contains(n)) {
+                    Some(n) => Some(n),
+                    None => {
+                        self.error(
+                            format!("{path}.{key}"),
+                            format!("field `{key}` must be an integer between {min} and {max}"),
+                        );
+                        None
+                    }
+                },
+            }
+        };
+        let max_inner = read("maxInnerConns", i64::from(i16::MIN), i64::from(i16::MAX));
+        let xudp_max = read(
+            "xudpMaxInnerConns",
+            i64::from(i16::MIN),
+            i64::from(i16::MAX),
+        );
+        let max_reuse = read("maxReuseTimes", i64::from(i32::MIN), i64::from(i32::MAX));
+        let xudp_max_reuse = read(
+            "xudpMaxReuseTimes",
+            i64::from(i32::MIN),
+            i64::from(i32::MAX),
+        );
+        let policy =
+            self.nullable_string_at(raw, "xudpProxyUDP443", format!("{path}.xudpProxyUDP443"));
+        let (Some(max_inner), Some(xudp_max), Some(max_reuse), Some(xudp_max_reuse), Some(policy)) =
+            (max_inner, xudp_max, max_reuse, xudp_max_reuse, policy)
+        else {
+            return None;
+        };
+        if max_inner < 0 {
+            self.error(
+                format!("{path}.maxInnerConns"),
+                "`maxInnerConns` must be non-negative",
+            );
+            return None;
+        }
+        if xudp_max < 0 {
+            self.error(
+                format!("{path}.xudpMaxInnerConns"),
+                "`xudpMaxInnerConns` must be non-negative",
+            );
+            return None;
+        }
+        if max_reuse < 0 {
+            self.error(
+                format!("{path}.maxReuseTimes"),
+                "`maxReuseTimes` must be non-negative",
+            );
+            return None;
+        }
+        if xudp_max_reuse < 0 {
+            self.error(
+                format!("{path}.xudpMaxReuseTimes"),
+                "`xudpMaxReuseTimes` must be non-negative",
+            );
+            return None;
+        }
+        let udp443 = match policy {
+            "" | "reject" => crate::MuxUdp443::Reject,
+            "allow" => crate::MuxUdp443::Allow,
+            "skip" => crate::MuxUdp443::Skip,
+            other => {
+                self.error(
+                    format!("{path}.xudpProxyUDP443"),
+                    format!("unknown \"xudpProxyUDP443\": {other}"),
+                );
+                return None;
+            }
+        };
+        if max_inner == 0 && xudp_max == 0 {
+            return None;
+        }
+        Some(crate::MuxSettings {
+            concurrency: max_inner as i16,
+            xudp_concurrency: xudp_max as i16,
+            udp443,
+            max_reuse_times: if max_reuse == 0 {
+                1024
+            } else {
+                max_reuse as u32
+            },
+            xudp_max_reuse_times: if xudp_max_reuse == 0 {
+                1024
+            } else {
+                xudp_max_reuse as u32
+            },
+        })
     }
 
     fn parse_mux(
@@ -1513,6 +1618,8 @@ impl Parser<'_> {
             concurrency: crate::mux_tcp_concurrency(numbers[0]),
             xudp_concurrency: numbers[1],
             udp443,
+            max_reuse_times: 1024,
+            xudp_max_reuse_times: 1024,
         })
     }
 
@@ -1601,7 +1708,7 @@ impl Parser<'_> {
                 .unwrap_or_default(),
             proxy_protocol: self
                 .freedom_proxy_protocol(settings, &format!("{settings_path}.proxyProtocol")),
-            final_rules: self.freedom_final_rules(settings, &format!("{settings_path}.finalRules")),
+            final_rules: self.freedom_final_rules(settings, &settings_path),
             noises: self.freedom_noises(settings, &settings_path),
         }
     }

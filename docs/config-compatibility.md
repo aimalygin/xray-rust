@@ -14,8 +14,8 @@ See [Xray-core differences and verification gaps](xray-core-differences.md)
 for the reference revision, deliberate SOCKS restrictions, mobile integration
 gaps, and the decisions on issues #79 and #81 (both closed).
 
-The active compatibility reference is **Xray-core v26.11.9**; see the
-[migration record](xray-core-v26.11.9-migration.md) for checks and limitations.
+The active compatibility reference is **Xray-core v26.12.22**; see the
+[migration record](xray-core-v26.12.22-migration.md) for checks and limitations.
 References to earlier versions below describe the origin of unchanged behavior.
 
 ## v0.8 Hysteria carrier additions
@@ -758,7 +758,7 @@ routing. REDIRECT mode, UNIX sockets, port ranges and lists stay unsupported.
 Release 0.8.0 added Trojan, Shadowsocks 2022 and VMess AEAD; 0.9.0 added the
 classic Shadowsocks AEAD methods to the same outbound. See the
 [implementation evidence](v08-implementation-plan.md) for verified combinations,
-resource bounds and the 0.8 release gates. The active reference is Xray-core v26.11.9; unsupported options fail closed.
+resource bounds and the 0.8 release gates. The active reference is Xray-core v26.12.22; unsupported options fail closed.
 
 | Outbound | Settings | Import |
 | --- | --- | --- |

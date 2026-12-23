@@ -3,9 +3,11 @@
 
 use super::*;
 use crate::{
-    go_lowercase, FreedomBlockDelay, FreedomFinalRule, FreedomNoise, FreedomNoiseFamily,
-    FreedomNoisePacket, FreedomRuleAction, FreedomRuleLogLevel, ProxyProtocolVersion,
+    go_lowercase, FreedomBlockDelay, FreedomFinalReply, FreedomFinalRule, FreedomNoise,
+    FreedomNoiseFamily, FreedomNoisePacket, FreedomRuleAction, FreedomRuleLogLevel,
+    ProxyProtocolVersion,
 };
+use base64::Engine as _;
 
 /// Bounds Xray-core does not set, as for FinalMask noise.
 const MAX_FREEDOM_NOISES: usize = 16;
@@ -56,21 +58,84 @@ impl Parser<'_> {
     pub(super) fn freedom_final_rules(
         &mut self,
         settings: &Value,
-        path: &str,
+        settings_path: &str,
     ) -> Vec<FreedomFinalRule> {
-        let rules = match settings.get("finalRules") {
-            None | Some(Value::Null) => return Vec::new(),
-            Some(Value::Array(rules)) => rules,
-            Some(_) => {
-                self.error(path, "field `finalRules` must be an array");
-                return Vec::new();
-            }
+        let firewall_path = format!("{settings_path}.firewall");
+        let final_path = format!("{settings_path}.finalRules");
+        let firewall = self.freedom_rule_list(settings, "firewall", &firewall_path);
+        let final_rules = self.freedom_rule_list(settings, "finalRules", &final_path);
+        if final_rules.is_some() {
+            self.warning(&final_path, "`finalRules` is deprecated; use `firewall`");
+        }
+        // `firewall`, even an empty list, takes precedence over `finalRules`.
+        let (rules, path) = match (firewall, final_rules) {
+            (Some(rules), _) => (rules, firewall_path),
+            (None, Some(rules)) => (rules, final_path),
+            (None, None) => return Vec::new(),
         };
         rules
             .iter()
             .enumerate()
             .filter_map(|(index, rule)| self.freedom_final_rule(rule, &format!("{path}[{index}]")))
             .collect()
+    }
+
+    fn freedom_rule_list<'v>(
+        &mut self,
+        settings: &'v Value,
+        key: &str,
+        path: &str,
+    ) -> Option<&'v [Value]> {
+        match settings.get(key) {
+            None | Some(Value::Null) => None,
+            Some(Value::Array(rules)) => Some(rules),
+            Some(_) => {
+                self.error(path, format!("field `{key}` must be an array"));
+                None
+            }
+        }
+    }
+
+    fn freedom_final_reply(
+        &mut self,
+        raw: Option<&Value>,
+        path: &str,
+    ) -> Option<FreedomFinalReply> {
+        let raw = match raw {
+            None | Some(Value::Null) => return Some(FreedomFinalReply::None),
+            Some(raw) => raw,
+        };
+        if !raw.is_object() {
+            self.error(path, "field `reply` must be an object or null");
+            return None;
+        }
+        self.reject_unknown_fields(raw, path, &surface::FREEDOM_FIREWALL_REPLY);
+        let kind = self.nullable_string_at(raw, "type", format!("{path}.type"))?;
+        match go_lowercase(kind).as_ref() {
+            "none" | "" => Some(FreedomFinalReply::None),
+            "http" => Some(FreedomFinalReply::Http),
+            "custom" => {
+                let encoded = self.nullable_string_at(
+                    raw,
+                    "customResponseData",
+                    format!("{path}.customResponseData"),
+                )?;
+                match base64::engine::general_purpose::STANDARD.decode(encoded) {
+                    Ok(bytes) => Some(FreedomFinalReply::Custom(bytes)),
+                    Err(err) => {
+                        self.error(
+                            format!("{path}.customResponseData"),
+                            format!("failed to decode custom reply data: {err}"),
+                        );
+                        None
+                    }
+                }
+            }
+            kind => {
+                self.error(path, format!("unknown firewall reply: {kind}"));
+                None
+            }
+        }
     }
 
     fn freedom_final_rule(&mut self, rule: &Value, path: &str) -> Option<FreedomFinalRule> {
@@ -116,7 +181,11 @@ impl Parser<'_> {
         let deprecated = self.block_delay(rule.get("blockDelay"), &deprecated_path);
         let log_level_path = format!("{path}.logLevel");
         let log_level = self.final_rule_log_level(rule.get("logLevel"), &log_level_path);
-        let (action, delay, deprecated, log_level) = (action?, delay?, deprecated?, log_level?);
+        let reply_path = format!("{path}.reply");
+        let reply_present = rule.get("reply").is_some_and(|value| !value.is_null());
+        let reply = self.freedom_final_reply(rule.get("reply"), &reply_path);
+        let (action, delay, deprecated, log_level, reply) =
+            (action?, delay?, deprecated?, log_level?, reply?);
 
         // Xray-core's `FreedomFinalRuleConfig.Build`: `blockDelay` warns and
         // takes the place of `delay`; an allow rule then refuses a delay and
@@ -134,13 +203,15 @@ impl Parser<'_> {
         if action == FreedomRuleAction::Allow {
             let refused = if block_delay.is_some() {
                 Some(delay_path)
+            } else if reply_present {
+                Some(reply_path)
             } else {
                 (!log_level.is_empty()).then(|| log_level_path.clone())
             };
             if let Some(refused) = refused {
                 self.error(
                     refused,
-                    "delay and logLevel are only supported for block final rules",
+                    "delay, logLevel and reply are only supported for firewall action block",
                 );
                 return None;
             }
@@ -161,6 +232,7 @@ impl Parser<'_> {
         };
         Some(FreedomFinalRule {
             action,
+            reply,
             networks: networks?,
             port_ranges: port_ranges?,
             ip_matchers: ip_matchers?,

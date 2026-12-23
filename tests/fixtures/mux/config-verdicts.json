@@ -1,5 +1,5 @@
 {
- "comment": "Mux cases with what `xray run -test` of Xray-core v26.11.9 says of each: \"ok\" or a substring of its error. Rechecked by scripts/check-config-verdicts.py in scripts/check-xray-verdicts.sh.",
+ "comment": "Mux cases with what `xray run -test` of Xray-core v26.12.22 says of each: \"ok\" or a substring of its error. Rechecked by scripts/check-config-verdicts.py in scripts/check-xray-verdicts.sh.",
  "cases": [
   {
    "name": "enabled-defaults",

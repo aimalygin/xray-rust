@@ -66,23 +66,17 @@ impl Runtime {
         let Some(options) = options else {
             return Ok(None);
         };
-        let mut options = options.clone();
-        // As Xray-core's outbound handler does, for settings that did not
-        // come through the parser. More children than a parent ever hands
-        // out are as good as `MAX_CHILDREN_EVER`.
-        options.concurrency = xray_config::mux_tcp_concurrency(options.concurrency);
-        // The pinned Xray XHTTP inbound only permits UDP Mux children.
-        // TCP already shares the carrier's HTTP/2 or HTTP/3 connection.
-        // A cacheable error keeps a config built without the parser from
-        // reaching the router's non-cacheable-error panic.
-        if options.concurrency > 0 && matches!(transport, StreamTransport::Xhttp(_)) {
-            return Err(CoreError::InvalidXhttpConfiguration(
-                "XHTTP requires mux.concurrency < 0; use xudpConcurrency for UDP pooling".into(),
-            ));
-        }
+        let options = options.clone();
+        let _ = transport;
         Ok(Some(Self {
-            tcp: (options.concurrency > 0).then(|| Pool::new(options.concurrency as u16)),
-            udp: (options.xudp_concurrency > 0).then(|| Pool::new(options.xudp_concurrency as u16)),
+            tcp: (options.concurrency > 0)
+                .then(|| Pool::with_max_reuse(options.concurrency as u16, options.max_reuse_times)),
+            udp: (options.xudp_concurrency > 0).then(|| {
+                Pool::with_max_reuse(
+                    options.xudp_concurrency as u16,
+                    options.xudp_max_reuse_times,
+                )
+            }),
             options,
         }))
     }
@@ -150,6 +144,7 @@ pub(super) fn target() -> Target {
 #[derive(Debug)]
 pub(super) struct Pool {
     concurrency: u16,
+    max_reuse_times: u16,
     flow_ids: wire::FlowIds,
     parents: Mutex<Vec<Arc<Parent>>>,
     /// Network changes seen so far. Written and read only under `parents`,
@@ -160,9 +155,14 @@ pub(super) struct Pool {
     shutdown: tokio::sync::watch::Sender<bool>,
 }
 impl Pool {
+    #[cfg(test)]
     pub(super) fn new(concurrency: u16) -> Self {
+        Self::with_max_reuse(concurrency, u32::from(MAX_CHILDREN_EVER))
+    }
+    pub(super) fn with_max_reuse(concurrency: u16, max_reuse_times: u32) -> Self {
         Self {
             concurrency,
+            max_reuse_times: max_reuse_times.clamp(1, u32::from(u16::MAX)) as u16,
             flow_ids: wire::FlowIds::default(),
             parents: Mutex::new(Vec::new()),
             epoch: std::sync::atomic::AtomicU64::new(0),
@@ -255,7 +255,7 @@ impl Pool {
         }
         let stream =
             tokio::select! {_ = shutdown.changed()=>return Err(closed().into()),r=connect=>r?};
-        let parent = Parent::new(stream);
+        let parent = Parent::new(stream, self.max_reuse_times);
         let child = parent.allocate(target, self.concurrency, global_id);
         let admitted = {
             let mut parents = lock(&self.parents);
@@ -339,6 +339,7 @@ struct Shared {
 #[derive(Debug, Default)]
 struct State {
     children: BTreeMap<u16, Entry>,
+    max_children: u16,
     next: u16,
     cursor: u16,
     closed: bool,
@@ -349,7 +350,7 @@ struct State {
 impl State {
     /// Session IDs are never recycled, so the parent opens no more children.
     fn exhausted(&self) -> bool {
-        self.next >= MAX_CHILDREN_EVER
+        self.next >= self.max_children
     }
     /// A retired parent no flow holds any more has nothing left to carry.
     /// Children still waiting to send their End do not keep it: closing the
@@ -383,9 +384,12 @@ struct Entry {
     write_waker: Option<Waker>,
 }
 impl Parent {
-    fn new(stream: BoxedTransportStream) -> Arc<Self> {
+    fn new(stream: BoxedTransportStream, max_children: u16) -> Arc<Self> {
         let shared = Arc::new(Shared {
-            state: Mutex::new(State::default()),
+            state: Mutex::new(State {
+                max_children,
+                ..State::default()
+            }),
             changed: Notify::new(),
             drained: Notify::new(),
         });
@@ -931,6 +935,8 @@ mod tests {
                             concurrency: tcp,
                             xudp_concurrency: udp,
                             udp443: policy,
+                            max_reuse_times: 1024,
+                            xudp_max_reuse_times: 1024,
                         }),
                         &StreamTransport::Raw,
                     )
@@ -940,8 +946,8 @@ mod tests {
                     let udp_target = destination(RoutingNetwork::Udp);
                     let mut quic = udp_target.clone();
                     quic.port = 443;
-                    assert_eq!(runtime.pool(&tcp_target).unwrap().is_some(), tcp >= 0);
-                    let pooled = udp > 0 || udp == 0 && tcp >= 0;
+                    assert_eq!(runtime.pool(&tcp_target).unwrap().is_some(), tcp > 0);
+                    let pooled = udp > 0 || udp == 0 && tcp > 0;
                     assert_eq!(runtime.pool(&udp_target).unwrap().is_some(), pooled);
                     match policy {
                         MuxUdp443::Reject => assert!(runtime.pool(&quic).is_err()),
@@ -953,25 +959,31 @@ mod tests {
                 }
             }
         }
-        // Xray-core's v26.11.9 handler: zero up to 128 children become 128,
-        // more stay, and the UDP pool takes its number as it is.
+        // Multiplex settings are taken as configured: maxInnerConns zero
+        // disables the TCP pool and positive values are exact.
         for (tcp, udp, want_tcp) in [
-            (0, 0, 128),
-            (1, 0, 128),
-            (8, 2, 128),
-            (128, 0, 128),
-            (129, 0, 129),
-            (i16::MAX, i16::MAX, i16::MAX as u16),
+            (0, 0, None),
+            (1, 0, Some(1)),
+            (8, 2, Some(8)),
+            (128, 0, Some(128)),
+            (129, 0, Some(129)),
+            (i16::MAX, i16::MAX, Some(i16::MAX as u16)),
         ] {
             let settings = Some(MuxSettings {
                 concurrency: tcp,
                 xudp_concurrency: udp,
                 udp443: MuxUdp443::Reject,
+                max_reuse_times: 1024,
+                xudp_max_reuse_times: 1024,
             });
             let runtime = Runtime::new(&settings, &StreamTransport::Raw)
                 .unwrap()
                 .unwrap();
-            assert_eq!(runtime.tcp.as_ref().unwrap().concurrency, want_tcp, "{tcp}");
+            assert_eq!(
+                runtime.tcp.as_ref().map(|pool| pool.concurrency),
+                want_tcp,
+                "{tcp}"
+            );
             assert_eq!(
                 runtime.udp.as_ref().map(|pool| pool.concurrency),
                 (udp > 0).then_some(udp as u16),

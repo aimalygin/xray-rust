@@ -25,8 +25,8 @@ pub use model::{
     DnsNameServerConfig, DnsOutboundRule, DnsOutboundRuleAction, DnsOutboundSettings,
     DnsQTypeRange, DnsQueryStrategy, DnsServerConfig, DnsServerEndpoint, DnsServerTransport,
     DomainHostIndex, DomainMatcher, DomainMatcherSet, DomainNameMode, DomainStrategy,
-    FragmentPackets, FragmentRange, FreedomBlockDelay, FreedomFinalRule, FreedomNoise,
-    FreedomNoiseFamily, FreedomNoisePacket, FreedomOutboundSettings, FreedomRedirect,
+    FragmentPackets, FragmentRange, FreedomBlockDelay, FreedomFinalReply, FreedomFinalRule,
+    FreedomNoise, FreedomNoiseFamily, FreedomNoisePacket, FreedomOutboundSettings, FreedomRedirect,
     FreedomRuleAction, FreedomRuleLogLevel, GrpcSettings, HappyEyeballsSettings, HeaderCustomArg,
     HeaderCustomExpr, HeaderCustomItem, HeaderCustomTcp, HeaderCustomUdp, HttpUpgradeSettings,
     HysteriaOutboundSettings, HysteriaSettings, InboundConfig, InboundProtocol,
@@ -54,7 +54,7 @@ pub use model::{
     HttpOutboundSettings, NoiseSegment, RealmIpMode, RealmMask, RealmPortMapping, RealmScheme,
     RealmStunServer, SalamanderMask, SocksInboundSettings, SocksOutboundSettings, TproxySettings,
     UdpNoiseItem, UdpNoiseSettings, UdpSudoku, XdnsDomain, XdnsMask, XdnsProtocol, XdnsResolver,
-    XicmpMask, XmcMask, XmcProfile,
+    XicmpMask, XmcMask, XmcPaddingTurn, XmcProfile, XmcYggdrasil, XmcYggdrasilAllow,
 };
 pub use model::{
     BurstObservatoryConfig, BurstPingConfig, DEFAULT_BURST_OBSERVATORY_DESTINATION,

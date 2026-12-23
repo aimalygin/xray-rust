@@ -58,6 +58,10 @@ impl Parser<'_> {
             }
             // Sudoku and xmc transform every byte the masks before them
             // write, so either goes last here, outermost on the wire.
+            if kind.as_deref() == Some("proxy-protocol") {
+                self.parse_tcp_proxy_protocol(settings, &settings_path);
+                continue;
+            }
             let last = match (&sudoku, &xmc) {
                 (Some(_), _) => Some("sudoku"),
                 (_, Some(_)) => Some("xmc"),
@@ -91,6 +95,36 @@ impl Parser<'_> {
         found.sudoku = sudoku.flatten();
         found.xmc = xmc.flatten();
         found
+    }
+
+    /// `proxy-protocol` mask settings: `version` is a Go uint32, zero reads
+    /// as 2, and only 1 or 2 are accepted.
+    fn parse_tcp_proxy_protocol(&mut self, settings: &Value, path: &str) {
+        let settings = match settings {
+            Value::Null => return,
+            Value::Object(_) => settings,
+            _ => {
+                self.error(path, "proxy-protocol settings must be an object or null");
+                return;
+            }
+        };
+        let version = match settings.get("version") {
+            None | Some(Value::Null) => 0,
+            Some(raw) => match raw.as_u64().and_then(|v| u32::try_from(v).ok()) {
+                Some(version) => version,
+                None => {
+                    self.error(format!("{path}.version"), "field `version` must fit in u32");
+                    return;
+                }
+            },
+        };
+        let version = if version == 0 { 2 } else { version };
+        if version != 1 && version != 2 {
+            self.error(
+                format!("{path}.version"),
+                "PROXY protocol version must be 1 or 2",
+            );
+        }
     }
 
     /// `HeaderCustomTCP`: `clients`, `servers` and `errors`, each a list of

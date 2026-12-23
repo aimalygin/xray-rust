@@ -83,6 +83,7 @@ impl Parser<'_> {
         };
         flat?;
         vnext?;
+        let multiplex = self.parse_settings_multiplex(settings, &settings_path);
 
         let server_value = match form {
             VlessForm::Flattened(settings) => settings,
@@ -122,6 +123,7 @@ impl Parser<'_> {
             }
         }
         Some(VlessOutboundSettings {
+            multiplex,
             server,
             port,
             users,

@@ -59,6 +59,7 @@ fn settings_read_as_xray_builds_them() {
         label_limit,
         types,
         edns0,
+        alphabet: String::new(),
     };
     // One entry per name; zero limits read as 255 and 63; sizes and types
     // keep their low 16 bits, as Go converts them.

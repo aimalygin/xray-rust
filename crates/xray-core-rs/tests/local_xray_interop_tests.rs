@@ -2408,6 +2408,7 @@ fn rust_vless_outbound(
             socket_options: None,
         },
         settings: OutboundSettings::Vless(VlessOutboundSettings {
+            multiplex: None,
             server: TargetAddr::Ip(xray_addr.ip()),
             port: xray_addr.port(),
             users: vec![VlessUser {

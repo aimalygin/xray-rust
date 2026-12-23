@@ -12,6 +12,7 @@ impl Parser<'_> {
             return None;
         };
         self.reject_unknown_fields(settings, &root, &surface::VMESS);
+        let multiplex = self.parse_settings_multiplex(settings, &root);
         // As in Xray-core, a non-null `address` puts the server and its user
         // in `settings`, and `vnext` is not read.
         let flattened = settings
@@ -118,6 +119,7 @@ impl Parser<'_> {
             .unwrap_or_default();
         self.optional_string_at(user, "email", format!("{user_path}.email"));
         Some(VmessOutboundSettings {
+            multiplex,
             server: server_address,
             port,
             user_id,

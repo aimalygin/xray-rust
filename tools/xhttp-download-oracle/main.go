@@ -37,7 +37,7 @@ func run() error {
 	if err = json.Unmarshal(raw, &f); err != nil {
 		return err
 	}
-	if f.XrayCoreCommit != "676eaf66f8f05d4d558ee7a74b4736623d3feeb9" {
+	if f.XrayCoreCommit != "cb0b20ee851d7fd68a903756b0c6ae3cd6486349" {
 		return fmt.Errorf("wrong reference commit")
 	}
 	for _, c := range f.Cases {

@@ -109,7 +109,7 @@ func main() {
 		lookups = append(lookups, map[string]any{"address": address, "peer": index})
 	}
 	result := map[string]any{
-		"reference":   "Xray-core v26.11.9 / 676eaf66f8f05d4d558ee7a74b4736623d3feeb9",
+		"reference":   "Xray-core v26.12.22 / cb0b20ee851d7fd68a903756b0c6ae3cd6486349",
 		"scope":       "wire codecs and WireGuard allowed-IP lookup; no live network interop",
 		"tcpRequests": requests, "tcpResponses": responses,
 		"udp":  map[string]any{"wire": udpWire(message), "maxDatagramSize": 32, "fragments": fragments},

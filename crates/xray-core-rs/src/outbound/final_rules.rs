@@ -13,7 +13,9 @@ use std::time::Duration;
 use rand::Rng;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::time::{Instant, Sleep};
-use xray_config::{deciding_final_rule, FreedomFinalRule, FreedomRuleAction, Network};
+use xray_config::{
+    deciding_final_rule, FreedomFinalReply, FreedomFinalRule, FreedomRuleAction, Network,
+};
 use xray_routing::{Target, TargetAddr};
 use xray_transport::{DnsResolver, TransportError, TransportStream};
 
@@ -79,22 +81,44 @@ pub(crate) fn block_delay(rule: &FreedomFinalRule) -> Duration {
     Duration::from_secs(rand::thread_rng().gen_range(min..=max).into())
 }
 
+/// Xray-core's fixed HTTP/1.1 403 response for a firewall reply of type
+/// `http`, byte for byte as Go's `http.Response.Write` emits it.
+const HTTP_403_REPLY: &[u8] = b"HTTP/1.1 403 Forbidden\r\nCache-Control: max-age=3600, public\r\nConnection: close\r\nContent-Length: 0\r\n\r\n";
+
+/// The bytes a blocked connection sends before it starts discarding.
+pub(crate) fn reply_bytes(rule: &FreedomFinalRule) -> Vec<u8> {
+    match &rule.reply {
+        FreedomFinalReply::None => Vec::new(),
+        FreedomFinalReply::Http => HTTP_403_REPLY.to_vec(),
+        FreedomFinalReply::Custom(bytes) => bytes.clone(),
+    }
+}
+
 /// A TCP connection a final rule blocked, standing in for the outbound
-/// stream. Writes are discarded. Reads end once the client half-closes, and
-/// fail when the block delay passes, which closes the whole connection as
-/// Xray-core interrupts both directions then.
+/// stream. A configured `reply` is read first; after it, writes are
+/// discarded. Reads end once the client half-closes, and fail when the block
+/// delay passes, which closes the whole connection as Xray-core interrupts
+/// both directions then.
 pub(crate) struct BlockedStream {
     delay: Pin<Box<Sleep>>,
+    reply: Vec<u8>,
+    reply_offset: usize,
     client_done: bool,
     reader: Option<Waker>,
 }
 
 impl BlockedStream {
     pub(crate) fn new(delay: Duration) -> Self {
+        Self::with_reply(delay, Vec::new())
+    }
+
+    pub(crate) fn with_reply(delay: Duration, reply: Vec<u8>) -> Self {
         Self {
             delay: Box::pin(tokio::time::sleep_until(
                 Instant::now().checked_add(delay).unwrap_or_else(far_future),
             )),
+            reply,
+            reply_offset: 0,
             client_done: false,
             reader: None,
         }
@@ -110,8 +134,15 @@ impl AsyncRead for BlockedStream {
     fn poll_read(
         mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,
-        _buf: &mut ReadBuf<'_>,
+        buf: &mut ReadBuf<'_>,
     ) -> Poll<io::Result<()>> {
+        if self.reply_offset < self.reply.len() {
+            let remaining = &self.reply[self.reply_offset..];
+            let count = remaining.len().min(buf.remaining());
+            buf.put_slice(&remaining[..count]);
+            self.reply_offset += count;
+            return Poll::Ready(Ok(()));
+        }
         if self.client_done {
             return Poll::Ready(Ok(()));
         }

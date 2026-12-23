@@ -1,5 +1,5 @@
 {
- "comment": "FinalMask filter cases with what `xray run -test` of Xray-core v26.11.9 says of each: \"ok\" or a substring of its error. A client validates a filter and then ignores it, as Xray-core's does. \"ours\" records a deliberate difference of the parser, for the reason in \"why\"; \"core\" a refusal of the core when it is built. The geodata cases assume no geoip.dat beside the binary or in Xray-core's asset directories. Rechecked by scripts/check-config-verdicts.py in scripts/check-xray-verdicts.sh.",
+ "comment": "FinalMask filter cases with what `xray run -test` of Xray-core v26.12.22 says of each: \"ok\" or a substring of its error. A client validates a filter and then ignores it, as Xray-core's does. \"ours\" records a deliberate difference of the parser, for the reason in \"why\"; \"core\" a refusal of the core when it is built. The geodata cases assume no geoip.dat beside the binary or in Xray-core's asset directories. Rechecked by scripts/check-config-verdicts.py in scripts/check-xray-verdicts.sh.",
  "cases": [
   {
    "name": "raw tls tcp filter",

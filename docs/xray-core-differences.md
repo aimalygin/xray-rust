@@ -15,9 +15,9 @@ checks; it does not expand the supported configuration surface.
 
 ## Reference revision
 
-The active oracle pin is `676eaf66f8f05d4d558ee7a74b4736623d3feeb9`
-(v26.11.9), built with Go 1.27.3; see the
-[v26.11.9 migration record](xray-core-v26.11.9-migration.md) and, before it,
+The active oracle pin is `cb0b20ee851d7fd68a903756b0c6ae3cd6486349`
+(v26.12.22), built with Go 1.27.3; see the
+[v26.12.22 migration record](xray-core-v26.12.22-migration.md) and, before it,
 the [v26.10.31 one](xray-core-v26.10.31-migration.md). The
 [v26.10.21 migration](xray-core-v26.10.21-migration.md) introduced the REALITY
 and SS2022 changes described next. The dated main evidence below remains
@@ -348,7 +348,7 @@ Development ABI 1.14 additionally imports `http://` and `https://` proxy links
 through the shared Rust parser and Swift/Kotlin APIs. See the
 [URI subset, TCP DNS and capability guard](http-profile-import.md). This retains
 the HTTP/1.1 CONNECT runtime limits below. Imported profiles are exercised by
-`check-http-interop.sh` against the currently pinned Xray-core v26.11.9; HTTPS
+`check-http-interop.sh` against the currently pinned Xray-core v26.12.22; HTTPS
 trust/name failures are covered by the local TLS fixture.
 
 The [#79 proposal](https://github.com/aimalygin/xray-rust/issues/79#issuecomment-6400188060)
@@ -2335,3 +2335,17 @@ revisions, and links to durable tests/results in the same PR. Update
 [config-compatibility.md](config-compatibility.md) and the generated parser
 contract whenever supported fields change. A green workflow alone does not
 close an untested compatibility item.
+
+## v26.12.22 sync gaps
+
+- Legacy nested outbound shapes (`settings.servers`, `settings.vnext`) and the
+  legacy top-level `mux` remain accepted here as compatibility extensions;
+  Xray-core v26.12.22 rejects or ignores them.
+- `proxy-protocol` finalmask settings are validated but the generic mask does
+  not write the header yet; freedom's legacy `proxyProtocol` still does.
+- XMC v26.12.22 padding/channel/protocol/Yggdrasil settings and XDNS `alphabet`
+  are parsed and validated but the runtime still uses the legacy xmc login and
+  default base32 alphabet. TURN finalmask is not implemented.
+- Other v26.12.22 wire/profile updates (Vision record boundaries, Chromium
+  impersonation defaults, uTLS profile set, XHTTP `h2Params`/surface defaults)
+  are not yet synchronized.

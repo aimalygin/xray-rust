@@ -1218,6 +1218,7 @@ impl FreedomOutbound {
     fn reverse_rule() -> FreedomFinalRule {
         FreedomFinalRule {
             action: xray_config::FreedomRuleAction::Block,
+            reply: xray_config::FreedomFinalReply::None,
             networks: None,
             port_ranges: None,
             ip_matchers: None,
@@ -1239,8 +1240,9 @@ impl FreedomOutbound {
             Network::Tcp,
             candidates.iter().copied(),
         )?;
-        Some(Box::new(final_rules::BlockedStream::new(
+        Some(Box::new(final_rules::BlockedStream::with_reply(
             final_rules::block_delay(rule),
+            final_rules::reply_bytes(rule),
         )))
     }
 
@@ -6565,6 +6567,7 @@ mod tests {
                 socket_options: None,
             },
             settings: OutboundSettings::Vless(VlessOutboundSettings {
+                multiplex: None,
                 server: TargetAddr::Ip(IpAddr::V4(Ipv4Addr::LOCALHOST)),
                 port: 443,
                 users: vec![VlessUser {
@@ -12428,6 +12431,8 @@ mod tests {
             concurrency,
             xudp_concurrency,
             udp443,
+            max_reuse_times: 1024,
+            xudp_max_reuse_times: 1024,
         })
     }
 
@@ -12599,13 +12604,13 @@ mod tests {
     }
 
     #[test]
-    fn vless_mux_over_xhttp_reports_a_cacheable_error() {
+    fn vless_mux_over_xhttp_is_accepted_as_in_v261222() {
         let mut config = direct_selection_vless("proxy");
         config.mux = vless_mux(8, 0, xray_config::MuxUdp443::Reject);
-        let error = mux::Runtime::new(&config.mux, &StreamTransport::Xhttp(Default::default()))
-            .unwrap_err();
-        assert!(matches!(error, CoreError::InvalidXhttpConfiguration(_)));
-        let _ = CachedOutboundError::from_core_error(error);
+        let runtime = mux::Runtime::new(&config.mux, &StreamTransport::Xhttp(Default::default()))
+            .unwrap()
+            .unwrap();
+        assert!(runtime.pools_tcp());
     }
 }
 
@@ -12841,8 +12846,7 @@ mod socket_option_tests {
             ),
             (
                 "shadowsocks",
-                json!({"protocol": "shadowsocks", "settings": {"servers": [{"address": "127.0.0.1", "port": port,
-                                   "method": "2022-blake3-aes-128-gcm", "password": "AAAAAAAAAAAAAAAAAAAAAA=="}]},
+                json!({"protocol": "shadowsocks", "settings": {"address": "127.0.0.1", "port": port, "method": "2022-blake3-aes-128-gcm", "password": "AAAAAAAAAAAAAAAAAAAAAA=="},
                                    "streamSettings": {"sockopt": sockopt}}),
             ),
             (
@@ -12966,8 +12970,7 @@ mod socket_option_tests {
             ),
             (
                 "shadowsocks",
-                json!({"protocol": "shadowsocks", "settings": {"servers": [{"address": "127.0.0.1", "port": port,
-                                   "method": "2022-blake3-aes-128-gcm", "password": "AAAAAAAAAAAAAAAAAAAAAA=="}]},
+                json!({"protocol": "shadowsocks", "settings": {"address": "127.0.0.1", "port": port, "method": "2022-blake3-aes-128-gcm", "password": "AAAAAAAAAAAAAAAAAAAAAA=="},
                                    "streamSettings": {"sockopt": sockopt}}),
             ),
         ] {
@@ -13186,8 +13189,8 @@ mod address_port_tests {
             ),
             (
                 "shadowsocks",
-                json!({"protocol": "shadowsocks", "settings": {"servers": [{"address": SERVER, "port": 1,
-                       "method": "2022-blake3-aes-128-gcm", "password": "AAAAAAAAAAAAAAAAAAAAAA=="}]},
+                json!({"protocol": "shadowsocks", "settings": {"address": SERVER, "port": 1,
+                       "method": "2022-blake3-aes-128-gcm", "password": "AAAAAAAAAAAAAAAAAAAAAA=="},
                        "streamSettings": {"sockopt": sockopt}}),
             ),
         ];
@@ -13226,8 +13229,8 @@ mod address_port_tests {
             "streamSettings": {"network": "hysteria", "security": "tls",
                                "tlsSettings": {"serverName": "localhost", "alpn": ["h3"]},
                                "hysteriaSettings": {"version": 2, "auth": "a"}, "sockopt": sockopt}});
-        let shadowsocks = json!({"protocol": "shadowsocks", "settings": {"servers": [{"address": SERVER, "port": 1,
-            "method": "2022-blake3-aes-128-gcm", "password": "AAAAAAAAAAAAAAAAAAAAAA=="}]},
+        let shadowsocks = json!({"protocol": "shadowsocks", "settings": {"address": SERVER, "port": 1,
+            "method": "2022-blake3-aes-128-gcm", "password": "AAAAAAAAAAAAAAAAAAAAAA=="},
             "streamSettings": {"sockopt": sockopt}});
         let target = Target::new(
             RoutingTargetAddr::Ip(IpAddr::V4(Ipv4Addr::LOCALHOST)),

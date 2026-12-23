@@ -108,7 +108,7 @@ func run() error {
 	if err = json.Unmarshal(raw, &f); err != nil {
 		return err
 	}
-	if f.SchemaVersion != 1 || f.XrayCoreCommit != "676eaf66f8f05d4d558ee7a74b4736623d3feeb9" || len(f.Cases) == 0 {
+	if f.SchemaVersion != 1 || f.XrayCoreCommit != "cb0b20ee851d7fd68a903756b0c6ae3cd6486349" || len(f.Cases) == 0 {
 		return fmt.Errorf("invalid fixture provenance or empty cases")
 	}
 	for _, c := range f.Cases {

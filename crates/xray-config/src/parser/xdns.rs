@@ -86,12 +86,39 @@ impl Parser<'_> {
             let label_limit = self.go_int32_at(entry, "labelLimit", format!("{path}.labelLimit"));
             let types = self.xdns_types(entry, &format!("{path}.types"));
             let edns0 = self.go_int32_at(entry, "edns0", format!("{path}.edns0"));
-            let (Some(names), Some(len_limit), Some(label_limit), Some(types), Some(edns0)) =
-                (names, len_limit, label_limit, types, edns0)
+            let alphabet = self.nullable_string_at(entry, "alphabet", format!("{path}.alphabet"));
+            let (
+                Some(names),
+                Some(len_limit),
+                Some(label_limit),
+                Some(types),
+                Some(edns0),
+                Some(alphabet),
+            ) = (names, len_limit, label_limit, types, edns0, alphabet)
             else {
                 valid = false;
                 continue;
             };
+            let alphabet = alphabet.to_ascii_lowercase();
+            if !alphabet.is_empty() {
+                let bytes = alphabet.as_bytes();
+                let valid_alphabet = bytes.len() == 32
+                    && bytes
+                        .iter()
+                        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+                    && bytes
+                        .iter()
+                        .enumerate()
+                        .all(|(i, c)| !bytes[..i].contains(c));
+                if !valid_alphabet {
+                    self.error(
+                        format!("{path}.alphabet"),
+                        "alphabet must be 32 distinct ASCII letters or digits",
+                    );
+                    valid = false;
+                    continue;
+                }
+            }
             let len_limit = if len_limit == 0 { 255 } else { len_limit };
             let label_limit = if label_limit == 0 { 63 } else { label_limit };
             // Go keeps the low 16 bits of a size.
@@ -108,6 +135,7 @@ impl Parser<'_> {
                     label_limit,
                     types: types.clone(),
                     edns0,
+                    alphabet: alphabet.clone(),
                 });
             }
         }

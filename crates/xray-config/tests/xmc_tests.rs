@@ -210,3 +210,55 @@ fn reality_cannot_run_over_xmc() {
         .iter()
         .any(|e| e.contains("REALITY cannot run over an xmc mask")));
 }
+
+#[test]
+fn v261222_xmc_padding_channels_protocol_and_yggdrasil_are_read() {
+    let parsed = parse_xray_json(&xmc(json!({
+        "hostname":"mc.example.com",
+        "password":"legacy",
+        "profiles":[profile()],
+        "noPadding":true,
+        "dataChannel":"custom:data",
+        "paddingChannel":"custom:pad",
+        "protocolVersion":777
+    })))
+    .unwrap();
+    let mask = parsed.config.outbounds[0].stream.tcp_xmc.clone().unwrap();
+    assert!(mask.no_padding);
+    assert_eq!(mask.data_channel, "custom:data");
+    assert_eq!(mask.padding_channel, "custom:pad");
+    assert_eq!(mask.protocol_version, 777);
+
+    let parsed = parse_xray_json(&xmc(json!({
+        "yggdrasil": {
+            "api": "https://skin.example/api/yggdrasil/",
+            "username": "user",
+            "password": "pass",
+            "player": "Steve_1",
+            "allow": [{"uuid": "00010203-0405-0607-0809-0a0b0c0d0e0f", "name": "Steve_1"}]
+        }
+    })))
+    .unwrap();
+    let mask = parsed.config.outbounds[0].stream.tcp_xmc.clone().unwrap();
+    let ygg = mask.yggdrasil.as_ref().unwrap();
+    assert_eq!(ygg.api, "https://skin.example/api/yggdrasil");
+    assert_eq!(ygg.allow.len(), 1);
+
+    let parsed = parse_xray_json(&xmc(json!({
+        "password":"secret",
+        "profiles":[profile()],
+        "paddings":[{"length":"1-8","direction":"c2s","delay":"0-5"}]
+    })))
+    .unwrap();
+    let mask = parsed.config.outbounds[0].stream.tcp_xmc.clone().unwrap();
+    assert_eq!(mask.paddings[0].length_max, 8);
+
+    for bad in [
+        json!({"password":"secret","profiles":[profile()],"noPadding":true,"paddings":[{"length":"1","direction":"c2s"}]}),
+        json!({"password":"secret","profiles":[profile()],"protocolVersion":778}),
+        json!({"password":"secret","profiles":[profile()],"dataChannel":"minecraft:data"}),
+        json!({"profiles":[profile()],"yggdrasil":{"api":"https://x.example","username":"u"}}),
+    ] {
+        assert!(parse_xray_json(&xmc(bad.clone())).is_err(), "{bad}");
+    }
+}

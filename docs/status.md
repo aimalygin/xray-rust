@@ -13,7 +13,7 @@ parity with every Xray-core release.
 
 The latest release is `0.11.0`: the core was published on 2026-12-01 and the
 mobile SDK, its Maven Central package and the KMP library on 2026-12-02, with
-C ABI 1.18 and Xray-core v26.11.9 as the compatibility reference; see the
+C ABI 1.18 and Xray-core v26.12.22 as the compatibility reference; see the
 [changelog](../CHANGELOG.md) and the [0.11.0 release record](v0110-release.md).
 After the `v0.7.0` baseline, which added Hysteria 2 and WireGuard
 ([0.7 performance record](v07-performance.md)), 0.8.0 added Trojan,
@@ -151,8 +151,8 @@ Packet Tunnel provider APIs require macOS 13.
 The default test suite is hermetic and does not require a network connection.
 Local tests that directly launch a user-supplied Go reference binary remain
 ignored by default. Release-candidate tags add a blocking `rc-interop` job that
-checks out exact Xray-core `v26.11.9` commit
-`676eaf66f8f05d4d558ee7a74b4736623d3feeb9`, builds the release xray-rust
+checks out exact Xray-core `v26.12.22` commit
+`cb0b20ee851d7fd68a903756b0c6ae3cd6486349`, builds the release xray-rust
 binary, and runs the bounded supported-surface matrix. A weekly pinned job runs
 the broader ignored matrix and resource checks; a separate warning-only weekly
 smoke records the resolved Xray-core `main` revision. Upstream-main evidence

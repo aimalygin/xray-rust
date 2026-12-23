@@ -59,6 +59,7 @@ fn normalized_model_can_represent_vless_reality_vision() {
             socket_options: None,
         },
         settings: OutboundSettings::Vless(VlessOutboundSettings {
+            multiplex: None,
             server: TargetAddr::Domain("server.example".to_owned()),
             port: 443,
             users: vec![VlessUser {
@@ -135,6 +136,7 @@ fn normalized_model_can_represent_vless_reality_vision() {
                 socket_options: None,
             },
             settings: OutboundSettings::Vless(VlessOutboundSettings {
+                multiplex: None,
                 server: TargetAddr::Domain("server.example".to_owned()),
                 port: 443,
                 users: vec![VlessUser {

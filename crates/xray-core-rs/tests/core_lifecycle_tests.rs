@@ -51,6 +51,7 @@ fn runtime_config() -> CoreConfig {
                 socket_options: None,
             },
             settings: OutboundSettings::Vless(VlessOutboundSettings {
+                multiplex: None,
                 server: TargetAddr::Ip(IpAddr::V4(Ipv4Addr::LOCALHOST)),
                 port: 9,
                 users: vec![VlessUser {

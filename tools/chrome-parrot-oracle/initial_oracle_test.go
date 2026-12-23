@@ -145,7 +145,7 @@ func TestXrayRustChromeParrotOracle(t *testing.T) {
 		t.Skip("CHROME_PARROT_ORACLE_OUT is not set")
 	}
 	fixture := oracleFixture{
-		XrayCore:   "676eaf66f8f05d4d558ee7a74b4736623d3feeb9",
+		XrayCore:   "cb0b20ee851d7fd68a903756b0c6ae3cd6486349",
 		QuicGo:     "github.com/apernet/quic-go v0.61.1-0.20260806010916-184d081eef3e",
 		ServerName: oracleServerName,
 	}
