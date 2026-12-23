@@ -37,6 +37,8 @@ pub struct XmcConfig {
     profiles: Vec<XmcProfile>,
     password: String,
     key: rsa::PublicKey,
+    protocol_version: u32,
+    no_padding: bool,
 }
 
 impl fmt::Debug for XmcConfig {
@@ -45,6 +47,8 @@ impl fmt::Debug for XmcConfig {
             .field("hostname", &self.hostname)
             .field("profiles", &self.profiles)
             .field("password", &"<redacted>")
+            .field("protocol_version", &self.protocol_version)
+            .field("no_padding", &self.no_padding)
             .finish()
     }
 }
@@ -75,7 +79,29 @@ impl XmcConfig {
             hostname: hostname.into(),
             profiles,
             password,
+            protocol_version: 775,
+            no_padding: false,
         })
+    }
+
+    /// The parsed mask settings: the negotiated protocol row and whether
+    /// startup padding is disabled. Zero selects the transport's legacy
+    /// baseline row (775), matching the unpinned unit tests.
+    pub fn with_options(
+        hostname: impl Into<String>,
+        profiles: Vec<XmcProfile>,
+        password: impl Into<String>,
+        protocol_version: u32,
+        no_padding: bool,
+    ) -> io::Result<Self> {
+        let mut config = Self::new(hostname, profiles, password)?;
+        config.protocol_version = if protocol_version == 0 {
+            775
+        } else {
+            protocol_version
+        };
+        config.no_padding = no_padding;
+        Ok(config)
     }
 }
 
@@ -91,7 +117,11 @@ pub async fn connect(
     remote: SocketAddr,
 ) -> io::Result<XmcStream> {
     let profile = &config.profiles[rand::thread_rng().gen_range(0..config.profiles.len())];
-    let schedule = padding::client_schedule();
+    let schedule = if config.no_padding {
+        Vec::new()
+    } else {
+        padding::client_schedule()
+    };
     let mut conn = proto::Conn::new(inner);
     tokio::time::timeout(
         HANDSHAKE_TIMEOUT,

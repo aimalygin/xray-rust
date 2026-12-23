@@ -2,10 +2,10 @@
   "variant": "ws",
   "user_agent": "golang",
   "versions": {
-    "chrome": 148,
-    "firefox": 151,
-    "safari": "26.6",
-    "curl": "8.19.0"
+    "chrome": 159,
+    "firefox": 161,
+    "safari": "27.1",
+    "curl": "8.21.0"
   },
   "headers": []
 }

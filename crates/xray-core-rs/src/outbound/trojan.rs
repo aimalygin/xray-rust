@@ -114,7 +114,7 @@ impl TrojanOutbound {
         &self,
         target: &Target,
         candidates: &[SocketAddr],
-        download: &[SocketAddr],
+        download: &ResolvedDownload,
         dialer: &TransportDialer,
     ) -> Result<BoxedTransportStream, CoreError> {
         if target.network == RoutingNetwork::Tcp {
@@ -130,7 +130,7 @@ impl TrojanOutbound {
     async fn open_parent(
         &self,
         candidates: &[SocketAddr],
-        download: &[SocketAddr],
+        download: &ResolvedDownload,
         dialer: &TransportDialer,
     ) -> Result<BoxedTransportStream, CoreError> {
         self.open_direct(&super::mux::target(), candidates, download, dialer)
@@ -140,7 +140,7 @@ impl TrojanOutbound {
         &self,
         target: &Target,
         candidates: &[SocketAddr],
-        download: &[SocketAddr],
+        download: &ResolvedDownload,
         dialer: &TransportDialer,
     ) -> Result<BoxedTransportStream, CoreError> {
         let header = wire::encode_request_header(&self.0.auth, target)?;

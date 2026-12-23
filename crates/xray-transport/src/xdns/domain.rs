@@ -17,9 +17,221 @@ pub(crate) fn type_bits(qtype: u16) -> u8 {
     }
 }
 
-/// Go's `base32.StdEncoding`, which xdns uses without padding and in lower
-/// case on the wire.
-const ALPHABET: &[u8; 32] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+/// Xray-core v26.12.22's default lower-case base32 alphabet for xdns.
+const ALPHABET: &[u8; 32] = b"abcdefghijklmnopqrstuvwxyz234567";
+
+pub(crate) fn parse_alphabet(raw: &str) -> Result<[u8; 32], XdnsError> {
+    if raw.is_empty() {
+        return Ok(*ALPHABET);
+    }
+    let lower = raw.to_ascii_lowercase();
+    if lower.len() != 32 {
+        return Err(XdnsError::Domain("len(alphabet) != 32"));
+    }
+    if !lower
+        .bytes()
+        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+        || lower
+            .bytes()
+            .enumerate()
+            .any(|(i, c)| lower.as_bytes()[..i].contains(&c))
+    {
+        return Err(XdnsError::Domain("invalid alphabet"));
+    }
+    let mut alphabet = [0u8; 32];
+    alphabet.copy_from_slice(lower.as_bytes());
+    Ok(alphabet)
+}
+
+/// Go's `idna.Punycode.ToASCII`: raw punycode processing with label
+/// validation but no UTS #46 mapping. Empty labels are left in place; the
+/// caller trims and checks them. A label that is ASCII is kept as written;
+/// a non-ASCII label is encoded with the `xn--` prefix, and an `xn--` label
+/// must decode to non-ASCII text.
+fn idna_to_ascii(name: &str) -> Result<String, String> {
+    let mut parts: Vec<String> = name.split('.').map(str::to_owned).collect();
+    for part in &mut parts {
+        if part.is_empty() {
+            continue;
+        }
+        if let Some(encoded) = part.strip_prefix("xn--") {
+            let decoded = punycode_decode(encoded)
+                .ok_or_else(|| format!("idna: invalid label {encoded:?}"))?;
+            if decoded.is_ascii() {
+                return Err(format!("idna: invalid label {encoded:?}"));
+            }
+            *part = decoded;
+        }
+        if !part.is_ascii() {
+            let label = part.clone();
+            *part =
+                punycode_encode(&label).map_err(|_| format!("idna: invalid label {label:?}"))?;
+        }
+    }
+    Ok(parts.join("."))
+}
+
+/// Go's `idna` punycode encoder over a label, with the `xn--` prefix.
+fn punycode_encode(label: &str) -> Result<String, ()> {
+    const BASE: i64 = 36;
+    const TMIN: i64 = 1;
+    const TMAX: i64 = 26;
+    const INITIAL_BIAS: i64 = 72;
+    const INITIAL_N: i64 = 128;
+    let mut output = String::new();
+    for c in label.chars() {
+        if c == '\u{FFFD}' {
+            return Err(());
+        }
+        if c.is_ascii() {
+            output.push(c);
+        }
+    }
+    let input: Vec<i64> = label.chars().map(|c| c as i64).collect();
+    let b = output.len() as i64;
+    if b > 0 {
+        output.push('-');
+    }
+    let total = input.len() as i64;
+    let mut h = b;
+    let mut n = INITIAL_N;
+    let mut delta: i64 = 0;
+    let mut bias = INITIAL_BIAS;
+    while h < total {
+        let m = input.iter().copied().filter(|&c| c >= n).min().ok_or(())?;
+        delta = delta
+            .checked_add((m - n).checked_mul(h + 1).ok_or(())?)
+            .ok_or(())?;
+        n = m;
+        for &c in &input {
+            if c < n {
+                delta = delta.checked_add(1).ok_or(())?;
+            } else if c == n {
+                let mut q = delta;
+                let mut k = BASE;
+                loop {
+                    let t = if k <= bias {
+                        TMIN
+                    } else if k >= bias + TMAX {
+                        TMAX
+                    } else {
+                        k - bias
+                    };
+                    if q < t {
+                        break;
+                    }
+                    output.push(encode_digit(t + (q - t) % (BASE - t)));
+                    q = (q - t) / (BASE - t);
+                    k += BASE;
+                }
+                output.push(encode_digit(q));
+                bias = adapt(delta, h + 1, h == b);
+                delta = 0;
+                h += 1;
+            }
+        }
+        delta = delta.checked_add(1).ok_or(())?;
+        n = n.checked_add(1).ok_or(())?;
+    }
+    Ok(format!("xn--{output}"))
+}
+
+fn encode_digit(digit: i64) -> char {
+    if digit < 26 {
+        (b'a' + digit as u8) as char
+    } else {
+        (b'0' + (digit - 26) as u8) as char
+    }
+}
+
+fn adapt(mut delta: i64, num_points: i64, first: bool) -> i64 {
+    delta /= if first { 700 } else { 2 };
+    delta += delta / num_points;
+    let mut k = 0;
+    while delta > ((36 - 1) * 26) / 2 {
+        delta /= 36 - 1;
+        k += 36;
+    }
+    k + (36 - 1 + 1) * delta / (delta + 38)
+}
+
+/// Go's `idna` punycode decoder.
+fn punycode_decode(encoded: &str) -> Option<String> {
+    const BASE: i32 = 36;
+    const TMIN: i32 = 1;
+    const TMAX: i32 = 26;
+    if encoded.is_empty() {
+        return Some(String::new());
+    }
+    let start = encoded.rfind('-').map_or(0, |i| i + 1);
+    if start == 1 {
+        return None;
+    }
+    if start == encoded.len() {
+        return Some(encoded[..encoded.len() - 1].to_owned());
+    }
+    let mut output: Vec<char> = if start == 0 {
+        Vec::new()
+    } else {
+        encoded[..start - 1].chars().collect()
+    };
+    let madd = |a: i32, b: i32, c: i32| -> Option<i32> {
+        let product = i64::from(b) * i64::from(c);
+        (product <= i64::from(i32::MAX) - i64::from(a)).then(|| a + product as i32)
+    };
+    let adapt = |mut delta: i32, points: i32, first: bool| {
+        delta /= if first { 700 } else { 2 };
+        delta += delta / points;
+        let mut k = 0;
+        while delta > ((BASE - TMIN) * TMAX) / 2 {
+            delta /= BASE - TMIN;
+            k += BASE;
+        }
+        k + (BASE - TMIN + 1) * delta / (delta + 38)
+    };
+    let bytes = encoded.as_bytes();
+    let mut pos = start;
+    let (mut i, mut n, mut bias) = (0i32, 128i32, 72i32);
+    while pos < bytes.len() {
+        let old = i;
+        let mut w = 1;
+        let mut k = BASE;
+        loop {
+            let byte = *bytes.get(pos)?;
+            let digit = match byte {
+                b'0'..=b'9' => i32::from(byte - b'0') + 26,
+                b'A'..=b'Z' => i32::from(byte - b'A'),
+                b'a'..=b'z' => i32::from(byte - b'a'),
+                _ => return None,
+            };
+            pos += 1;
+            i = madd(i, digit, w)?;
+            let t = if k <= bias {
+                TMIN
+            } else if k >= bias + TMAX {
+                TMAX
+            } else {
+                k - bias
+            };
+            if digit < t {
+                break;
+            }
+            w = madd(0, w, BASE - t)?;
+            k += BASE;
+        }
+        if output.len() >= 256 {
+            return None;
+        }
+        let x = output.len() as i32 + 1;
+        bias = adapt(i - old, x, old == 0);
+        n = n.wrapping_add(i / x);
+        i %= x;
+        let c = char::from_u32(u32::try_from(n).ok()?)?;
+        output.insert(i as usize, c);
+        i += 1;
+    }
+    Some(output.into_iter().collect())
+}
 
 /// `base32.NoPadding`'s `DecodedLen`.
 fn decoded_len(n: usize) -> usize {
@@ -40,6 +252,7 @@ pub(crate) struct Domain {
     label_limit: usize,
     types: Vec<u16>,
     edns0: u16,
+    alphabet: [u8; 32],
     /// The bytes one query's name carries.
     capacity: usize,
 }
@@ -54,6 +267,7 @@ impl Domain {
         label_limit: i32,
         types: &[u16],
         edns0: u16,
+        alphabet: &str,
     ) -> Result<Self, XdnsError> {
         if name.contains("..") {
             return Err(XdnsError::Domain("the domain has an empty label"));
@@ -80,20 +294,21 @@ impl Domain {
         if edns0 != 0 && !(512..=4096).contains(&edns0) {
             return Err(XdnsError::Domain("edns0 must be 0 or 512 to 4096"));
         }
-        if name.is_empty()
-            || name
-                .split('.')
-                .any(|label| label.is_empty() || label.len() > 63)
+        let alphabet = parse_alphabet(alphabet)?;
+        let ascii = idna_to_ascii(name).map_err(|_| XdnsError::Domain("invalid domain"))?;
+        let ascii = ascii.trim_matches('.');
+        if ascii.is_empty() {
+            return Err(XdnsError::Domain("empty domain"));
+        }
+        if ascii
+            .split('.')
+            .any(|label| label.is_empty() || label.len() > 63)
+            || ascii.len() + 1 > 255
         {
-            return Err(XdnsError::Domain(
-                "every label of the domain must be 1 to 63 bytes",
-            ));
+            return Err(XdnsError::Domain("invalid domain"));
         }
-        let mut wire = name.as_bytes().to_vec();
+        let mut wire = ascii.as_bytes().to_vec();
         wire.push(b'.');
-        if wire.len() > 255 {
-            return Err(XdnsError::Domain("the domain is longer than 254 bytes"));
-        }
         if len_limit < wire.len() + 1 {
             return Err(XdnsError::Domain("lenLimit is shorter than the domain"));
         }
@@ -115,6 +330,7 @@ impl Domain {
             label_limit,
             types: types.to_vec(),
             edns0,
+            alphabet,
             capacity,
         })
     }
@@ -146,12 +362,12 @@ impl Domain {
     /// characters, under the domain. The caller keeps `data` within the
     /// capacity.
     pub(crate) fn encode(&self, data: &[u8]) -> Vec<u8> {
-        let encoded = base32_encode(data);
+        let encoded = base32_encode(data, &self.alphabet);
         let mut name = Vec::with_capacity(
             encoded.len() + encoded.len() / self.label_limit + 1 + self.name.len(),
         );
         for label in encoded.chunks(self.label_limit) {
-            name.extend(label.iter().map(u8::to_ascii_lowercase));
+            name.extend_from_slice(label);
             name.push(b'.');
         }
         name.extend_from_slice(&self.name);
@@ -166,13 +382,13 @@ impl Domain {
         let encoded: Vec<u8> = name[..name.len() - self.name.len()]
             .iter()
             .filter(|&&byte| byte != b'.')
-            .map(u8::to_ascii_uppercase)
+            .map(u8::to_ascii_lowercase)
             .collect();
-        base32_decode(&encoded).unwrap_or_default()
+        base32_decode(&encoded, &self.alphabet).unwrap_or_default()
     }
 }
 
-fn base32_encode(data: &[u8]) -> Vec<u8> {
+fn base32_encode(data: &[u8], alphabet: &[u8; 32]) -> Vec<u8> {
     let mut out = Vec::with_capacity(encoded_len(data.len()));
     for chunk in data.chunks(5) {
         let mut block = [0u8; 5];
@@ -180,7 +396,7 @@ fn base32_encode(data: &[u8]) -> Vec<u8> {
         let bits = u64::from_be_bytes([0, 0, 0, block[0], block[1], block[2], block[3], block[4]]);
         let chars = encoded_len(chunk.len());
         for i in 0..chars {
-            out.push(ALPHABET[(bits >> (35 - 5 * i) & 31) as usize]);
+            out.push(alphabet[(bits >> (35 - 5 * i) & 31) as usize]);
         }
     }
     out
@@ -191,7 +407,7 @@ fn base32_encode(data: &[u8]) -> Vec<u8> {
 /// one, three or six characters yields nothing rather than an error; and
 /// since `byte(NoPadding)` is 0xFF, a 0xFF byte near the end is read as
 /// padding.
-fn base32_decode(input: &[u8]) -> Option<Vec<u8>> {
+fn base32_decode(input: &[u8], alphabet: &[u8; 32]) -> Option<Vec<u8>> {
     const PAD: u8 = 0xFF;
     let src: Vec<u8> = input
         .iter()
@@ -228,7 +444,7 @@ fn base32_decode(input: &[u8]) -> Option<Vec<u8>> {
                 }
                 break;
             }
-            block[j] = ALPHABET.iter().position(|&c| c == byte)? as u8;
+            block[j] = alphabet.iter().position(|&c| c == byte)? as u8;
             j += 1;
         }
         let bits = block

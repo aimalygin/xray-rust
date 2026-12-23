@@ -13,35 +13,17 @@ impl Parser<'_> {
             return None;
         };
         self.reject_unknown_fields(settings, &path, &surface::SHADOWSOCKS);
-        let (server, path) = if let Some(servers) = settings.get("servers") {
-            if surface::SHADOWSOCKS_SERVER
-                .fields
-                .iter()
-                .any(|key| settings.get(*key).is_some())
-            {
-                self.error(
-                    path,
-                    "Shadowsocks flattened settings and servers cannot be combined",
-                );
-                return None;
-            }
-            let Some(servers) = servers.as_array().filter(|a| a.len() == 1) else {
-                self.error(
-                    format!("{path}.servers"),
-                    "Shadowsocks requires exactly one server",
-                );
-                return None;
-            };
-            let path = format!("{path}.servers[0]");
-            if !servers[0].is_object() {
-                self.error(path, "Shadowsocks server must be an object");
-                return None;
-            }
-            self.reject_unknown_fields(&servers[0], &path, &surface::SHADOWSOCKS_SERVER);
-            (&servers[0], path)
-        } else {
-            (settings, path)
-        };
+        // Xray-core v26.12.22 removed the nested legacy `servers` field:
+        // any presence of the key (including null or an empty array) is refused
+        // before the flat settings are read.
+        if settings.get("servers").is_some() {
+            self.error(
+                format!("{path}.servers"),
+                "The feature Shadowsocks outbound \"settings.servers\" has been removed and migrated to flat \"settings\" (\"address\", \"port\", ... directly in \"settings\"). Please update your config(s) according to release note and documentation.",
+            );
+            return None;
+        }
+        let (server, path) = (settings, path);
         let Some(address) = self.string_at(server, "address") else {
             self.error(
                 format!("{path}.address"),

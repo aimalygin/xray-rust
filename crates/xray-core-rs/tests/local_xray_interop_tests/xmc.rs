@@ -25,7 +25,8 @@ fn players() -> Value {
 
 fn xmc(password: &str, profiles: Value) -> Value {
     json!({"type": "xmc", "settings": {"hostname": "mc.example.com",
-        "password": password, "profiles": profiles}})
+        "password": password, "profiles": profiles,
+        "protocolVersion": 775, "noPadding": true}})
 }
 
 /// What another client sends: another password, whose key the client

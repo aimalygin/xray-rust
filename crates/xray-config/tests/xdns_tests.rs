@@ -59,6 +59,7 @@ fn settings_read_as_xray_builds_them() {
         label_limit,
         types,
         edns0,
+        alphabet: String::new(),
     };
     // One entry per name; zero limits read as 255 and 63; sizes and types
     // keep their low 16 bits, as Go converts them.
@@ -106,7 +107,7 @@ fn xdns_is_the_outermost_of_mkcps_masks() {
 #[test]
 fn domains_are_checked_as_new_domain_checks_them() {
     for (domain, expected) in [
-        (json!({"names":["a..b"]}), "empty label"),
+        (json!({"names":["a..b"]}), "invalid domain"),
         (
             json!({"names":["t.example.com"],"lenLimit":256}),
             "lenLimit must be 0 to 255",
@@ -127,13 +128,16 @@ fn domains_are_checked_as_new_domain_checks_them() {
             json!({"names":["t.example.com"],"lenLimit":14}),
             "shorter than the domain",
         ),
-        (json!({"names":["xn--zz9.example"]}), "not valid IDNA"),
-        // Go accepts these and its client panics at the first query.
-        (json!({"names":["t.example.com."]}), "1 to 63 bytes"),
-        (json!({"names":[""]}), "1 to 63 bytes"),
+        (json!({"names":["xn--zz9.example"]}), "idna: invalid label"),
+        (json!({"names":[""]}), "empty domain"),
+        (json!({"names":["."]}), "empty domain"),
+        (
+            json!({"names":["a\u{FFFD}b.example"]}),
+            "idna: invalid label",
+        ),
         (
             json!({"names":[format!("{}.com", "a".repeat(64))]}),
-            "1 to 63 bytes",
+            "invalid domain",
         ),
         // Xray reads types at dial, where one it does not know fails it.
         (
@@ -151,6 +155,20 @@ fn domains_are_checked_as_new_domain_checks_them() {
     ] {
         let settings = json!({"domains":[domain],"resolvers":[{"addrs":["1.1.1.1"]}]});
         refused(&kcp(json!([xdns(settings)])), expected);
+    }
+    // Punycode-profile IDNA trims edge dots and encodes non-ASCII labels.
+    for name in [
+        "t.example.com.",
+        ".t.example.com",
+        "тест.рф",
+        "😀.example",
+        "A.Example.COM",
+    ] {
+        let settings = json!({"domains":[{"names":[name]}],"resolvers":[{"addrs":["1.1.1.1"]}]});
+        assert!(
+            parse_xray_json(&kcp(json!([xdns(settings)]))).is_ok(),
+            "{name}"
+        );
     }
     // Xray builds an empty list and fails every dial.
     refused(
@@ -222,4 +240,38 @@ fn carriers_and_masks_it_cannot_run_with_are_refused() {
     // On mKCP a small enough mtu keeps sudoku's datagrams within xdns's.
     assert!(parse_xray_json(&kcp(json!([sudoku, xdns(minimal())]))).is_ok());
     refused(&kcp(json!([xdns(minimal()), xdns(minimal())])), "one xdns");
+}
+
+#[test]
+fn xdns_custom_alphabet_is_validated_and_stored() {
+    let base = |alphabet: Value| {
+        json!({"outbounds":[{"protocol":"freedom","settings":{},
+            "streamSettings":{"network":"kcp","kcpSettings":{},
+                "finalmask":{"udp":[{"type":"xdns","settings":{
+                    "domains":[{"names":["t.example.com"],"alphabet":alphabet}],
+                    "resolvers":[{"addrs":["1.1.1.1"]}]}}]}}}]})
+        .to_string()
+    };
+    for valid in [
+        json!(null),
+        json!(""),
+        json!("0123456789abcdefghijklmnopqrstuv"),
+        json!("ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"),
+    ] {
+        assert!(parse_xray_json(&base(valid.clone())).is_ok(), "{valid}");
+    }
+    for bad in [
+        json!("short"),
+        json!("0123456789abcdefghijklmnopqrstu!"),
+        json!("00000000000000000000000000000000"),
+    ] {
+        let error = parse_xray_json(&base(bad.clone())).unwrap_err();
+        assert!(
+            error.diagnostics.iter().any(|d| d.path.as_deref()
+                == Some(
+                    "$.outbounds[0].streamSettings.finalmask.udp[0].settings.domains[0].alphabet"
+                )),
+            "{bad}: {error:?}"
+        );
+    }
 }

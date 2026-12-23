@@ -24,7 +24,7 @@ fn shadowsocks(server: Value) -> Value {
     json!({
         "tag": "proxy",
         "protocol": "shadowsocks",
-        "settings": {"servers": [server]},
+        "settings": server,
         "streamSettings": {"network": "tcp", "security": "tls", "tlsSettings": {"serverName": "proxy.example"}}
     })
 }
@@ -141,10 +141,7 @@ fn uot_true_is_ignored_with_a_warning() {
         "UoTVersion",
         json!(1),
     )));
-    assert_eq!(
-        warning_paths(&raw),
-        ["$.outbounds[0].settings.servers[0].uot"]
-    );
+    assert_eq!(warning_paths(&raw), ["$.outbounds[0].settings.uot"]);
 
     let mut flat = shadowsocks(Value::Null);
     flat["settings"] = with(ss_server(), "uot", json!(true));
@@ -175,11 +172,11 @@ fn mistyped_labels_and_options_are_rejected() {
         ),
         (
             profile(shadowsocks(with(ss_server(), "uot", json!("false")))),
-            "$.outbounds[0].settings.servers[0].uot",
+            "$.outbounds[0].settings.uot",
         ),
         (
             profile(shadowsocks(with(ss_server(), "UoTVersion", json!(-1)))),
-            "$.outbounds[0].settings.servers[0].UoTVersion",
+            "$.outbounds[0].settings.UoTVersion",
         ),
     ];
     for (raw, path) in cases {

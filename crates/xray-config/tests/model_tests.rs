@@ -33,6 +33,7 @@ fn normalized_model_can_represent_vless_reality_vision() {
         tag: Some("proxy".to_owned()),
         proxy_settings: None,
         stream: StreamSettings {
+            tcp_proxy_protocol: None,
             network: Network::Tcp,
             transport: StreamTransport::Raw,
             security: StreamSecurity::Reality(RealitySettings {
@@ -59,6 +60,7 @@ fn normalized_model_can_represent_vless_reality_vision() {
             socket_options: None,
         },
         settings: OutboundSettings::Vless(VlessOutboundSettings {
+            multiplex: None,
             server: TargetAddr::Domain("server.example".to_owned()),
             port: 443,
             users: vec![VlessUser {
@@ -109,6 +111,7 @@ fn normalized_model_can_represent_vless_reality_vision() {
             tag: Some("proxy".to_owned()),
             proxy_settings: None,
             stream: StreamSettings {
+                tcp_proxy_protocol: None,
                 network: Network::Tcp,
                 transport: StreamTransport::Raw,
                 security: StreamSecurity::Reality(RealitySettings {
@@ -135,6 +138,7 @@ fn normalized_model_can_represent_vless_reality_vision() {
                 socket_options: None,
             },
             settings: OutboundSettings::Vless(VlessOutboundSettings {
+                multiplex: None,
                 server: TargetAddr::Domain("server.example".to_owned()),
                 port: 443,
                 users: vec![VlessUser {
@@ -184,6 +188,7 @@ fn normalized_model_can_represent_freedom_outbound() {
         tag: Some("direct".to_owned()),
         proxy_settings: None,
         stream: StreamSettings {
+            tcp_proxy_protocol: None,
             network: Network::Tcp,
             transport: StreamTransport::Raw,
             security: StreamSecurity::None,
@@ -306,6 +311,7 @@ fn routing_network_and_port_selectors_fail_closed_without_target_metadata() {
 #[test]
 fn normalized_model_uses_xray_happy_eyeballs_defaults() {
     let stream = StreamSettings {
+        tcp_proxy_protocol: None,
         network: Network::Tcp,
         transport: StreamTransport::Raw,
         security: StreamSecurity::None,

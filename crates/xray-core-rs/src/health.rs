@@ -141,6 +141,12 @@ impl FailureReports {
         }
     }
 
+    pub(crate) fn is_watched(&self, index: usize) -> bool {
+        self.slots
+            .get(index)
+            .is_some_and(|slot| slot.watched.load(Ordering::Acquire))
+    }
+
     fn is_pending(&self, index: usize) -> bool {
         self.slots
             .get(index)
@@ -151,6 +157,18 @@ impl FailureReports {
         if let Some(slot) = self.slots.get(index) {
             slot.pending.store(false, Ordering::Release);
         }
+    }
+
+    /// Takes every pending report and clears its slot, for an observer that
+    /// probes the reported leaves outside the classic cooldown state machine.
+    pub(crate) fn take_pending(&self) -> Vec<usize> {
+        let mut pending = Vec::new();
+        for (index, slot) in self.slots.iter().enumerate() {
+            if slot.pending.swap(false, Ordering::AcqRel) {
+                pending.push(index);
+            }
+        }
+        pending
     }
 
     fn notified(&self) -> Notified<'_> {
@@ -365,6 +383,11 @@ pub(crate) struct BurstObservatoryRuntime {
     selection: Arc<OutboundSelectionOverlay>,
     probes: BurstProbes,
     network_changes: watch::Receiver<u64>,
+    /// When each subject's last probe finished, scheduled or a re-probe.
+    reprobe_last_finished: Vec<Option<Instant>>,
+    /// Real traffic reported a failure for the subject since its last probe.
+    reprobe_pending: Vec<bool>,
+    reprobe_cooldown: Duration,
 }
 
 /// What one ping needs, shared by every ping task.
@@ -386,8 +409,15 @@ impl BurstObservatoryRuntime {
         bootstrap_resolver: Arc<dyn DnsResolver>,
         transport_dialer: Arc<TransportDialer>,
     ) -> Self {
+        let reprobe_last_finished = vec![None; nodes.len()];
+        for node in &nodes {
+            if let Some(slot) = selection.leaf_index(*node) {
+                selection.failure_reports().watch(slot, true);
+            }
+        }
         Self {
             ping: Arc::new(ping),
+            reprobe_pending: vec![false; nodes.len()],
             nodes,
             selection,
             network_changes: transport_dialer.network_changes().observe(),
@@ -397,6 +427,24 @@ impl BurstObservatoryRuntime {
                 bootstrap_resolver,
                 transport_dialer,
             },
+            reprobe_last_finished,
+            reprobe_cooldown: FAILURE_REPROBE_COOLDOWN,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_reprobe_cooldown(mut self, cooldown: Duration) -> Self {
+        self.reprobe_cooldown = cooldown;
+        self
+    }
+}
+
+impl Drop for BurstObservatoryRuntime {
+    fn drop(&mut self) {
+        for node in &self.nodes {
+            if let Some(slot) = self.selection.leaf_index(*node) {
+                self.selection.failure_reports().watch(slot, false);
+            }
         }
     }
 }
@@ -528,6 +576,16 @@ impl ConnectivityGate {
         self.pause = None;
     }
 
+    fn next_canary(&self) -> Option<tokio::time::Instant> {
+        self.pause.as_ref().map(|pause| pause.next_canary)
+    }
+
+    fn canary_in_flight(&self) -> bool {
+        self.pause
+            .as_ref()
+            .is_some_and(|pause| pause.canary_in_flight)
+    }
+
     /// The canary's task ended without a result.
     fn canary_lost(&mut self) {
         if let Some(pause) = &mut self.pause {
@@ -586,30 +644,133 @@ async fn run_burst_round(
     let deadline = started + period;
     let mut tasks = JoinSet::new();
     let mut next = 0;
+    let mut probe_in_flight = vec![0usize; runtime.nodes.len()];
+    let mut reprobe_running = vec![false; runtime.nodes.len()];
     // The previous round's canary, if any, was dropped with its tasks.
     gate.canary_lost();
     runtime
         .selection
         .expire_health_samples(std::time::Instant::now());
+    let failure_reports = runtime.selection.failure_reports();
 
-    loop {
-        let due = schedule.get(next).map(|ping| started + ping.offset);
+    let end = loop {
+        for slot in failure_reports.take_pending() {
+            if let Some(subject) = runtime
+                .nodes
+                .iter()
+                .position(|node| runtime.selection.leaf_index(*node) == Some(slot))
+            {
+                runtime.reprobe_pending[subject] = true;
+            }
+        }
+        let now = tokio::time::Instant::now();
+        for subject in 0..runtime.nodes.len() {
+            if tasks.len() >= MAX_CONCURRENT_HEALTH_PROBES {
+                break;
+            }
+            if probe_in_flight[subject] > 0 || !runtime.reprobe_pending[subject] {
+                continue;
+            }
+            if runtime.reprobe_last_finished[subject]
+                .is_some_and(|last| now < last + runtime.reprobe_cooldown)
+            {
+                continue;
+            }
+            let Some(role) = gate.admit(now) else {
+                break;
+            };
+            runtime.reprobe_pending[subject] = false;
+            probe_in_flight[subject] += 1;
+            reprobe_running[subject] = true;
+            let node = runtime.nodes[subject];
+            let probes = runtime.probes.clone();
+            let ping = Arc::clone(&runtime.ping);
+            tasks.spawn(async move {
+                (
+                    subject,
+                    node,
+                    role,
+                    true,
+                    burst_ping(&probes, &ping, node).await,
+                )
+            });
+        }
+        while let Some(ping) = schedule.get(next) {
+            let due = started + ping.offset;
+            if due > now || tasks.len() >= MAX_CONCURRENT_HEALTH_PROBES {
+                break;
+            }
+            let subject = ping.subject;
+            next += 1;
+            let Some(role) = gate.admit(now) else {
+                continue;
+            };
+            probe_in_flight[subject] += 1;
+            let node = runtime.nodes[subject];
+            let probes = runtime.probes.clone();
+            let ping = Arc::clone(&runtime.ping);
+            tasks.spawn(async move {
+                (
+                    subject,
+                    node,
+                    role,
+                    false,
+                    burst_ping(&probes, &ping, node).await,
+                )
+            });
+        }
+        let schedule_due = schedule.get(next).map(|ping| started + ping.offset);
+        let reprobe_due = if gate.canary_in_flight() {
+            None
+        } else {
+            (0..runtime.nodes.len())
+                .filter(|subject| {
+                    runtime.reprobe_pending[*subject] && probe_in_flight[*subject] == 0
+                })
+                .map(|subject| {
+                    let due = runtime.reprobe_last_finished[subject]
+                        .map_or(now, |last| last + runtime.reprobe_cooldown);
+                    gate.next_canary().map_or(due, |canary| due.max(canary))
+                })
+                .min()
+        };
+        let wake_at = match (schedule_due, reprobe_due) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
         tokio::select! {
             biased;
-            () = wait_for_shutdown(shutdown) => return BurstRoundEnd::Shutdown,
+            () = wait_for_shutdown(shutdown) => break BurstRoundEnd::Shutdown,
             () = network_changed(&mut runtime.network_changes) => {
-                return BurstRoundEnd::NetworkChanged;
+                break BurstRoundEnd::NetworkChanged;
             }
-            () = tokio::time::sleep_until(deadline) => return BurstRoundEnd::Elapsed,
+            () = tokio::time::sleep_until(deadline) => break BurstRoundEnd::Elapsed,
+            () = failure_reports.notified() => {}
+            () = sleep_until_due(wake_at), if wake_at.is_some() && tasks.len() < MAX_CONCURRENT_HEALTH_PROBES => {}
             Some(joined) = tasks.join_next(), if !tasks.is_empty() => {
-                let Ok((node, role, sample)) = joined else {
+                let Ok((subject, node, role, is_reprobe, sample)) = joined else {
+                    for subject in 0..runtime.nodes.len() {
+                        if reprobe_running[subject] {
+                            runtime.reprobe_pending[subject] = true;
+                        }
+                        reprobe_running[subject] = false;
+                        probe_in_flight[subject] = 0;
+                    }
                     gate.canary_lost();
                     continue;
                 };
+                probe_in_flight[subject] = probe_in_flight[subject].saturating_sub(1);
+                runtime.reprobe_last_finished[subject] = Some(tokio::time::Instant::now());
+                if is_reprobe {
+                    reprobe_running[subject] = false;
+                }
                 let outcome = match sample {
                     BurstSample::Rtt(delay) => Ok(delay),
                     BurstSample::Failed(failure) => Err(failure),
                     BurstSample::NetworkDown => {
+                        if is_reprobe {
+                            runtime.reprobe_pending[subject] = true;
+                        }
                         gate.network_down(
                             role,
                             tokio::time::Instant::now(),
@@ -626,19 +787,20 @@ async fn run_burst_round(
                     .selection
                     .record_health_probe(node, outcome, unix_ms_now(), std::time::Instant::now());
             }
-            () = sleep_until_due(due), if due.is_some() && tasks.len() < MAX_CONCURRENT_HEALTH_PROBES => {
-                let subject = schedule[next].subject;
-                next += 1;
-                let Some(role) = gate.admit(tokio::time::Instant::now()) else {
-                    continue;
-                };
-                let node = runtime.nodes[subject];
-                let probes = runtime.probes.clone();
-                let ping = Arc::clone(&runtime.ping);
-                tasks.spawn(async move { (node, role, burst_ping(&probes, &ping, node).await) });
-            }
+        }
+    };
+    // A round ending drops in-flight tasks; keep their failure reports alive
+    // for the next round instead of losing the requested re-probe.
+    for (pending, running) in runtime
+        .reprobe_pending
+        .iter_mut()
+        .zip(reprobe_running.iter().copied())
+    {
+        if running {
+            *pending = true;
         }
     }
+    end
 }
 
 /// One ping of `node`, as `healthping.go` `doCheck` judges it: a failure
@@ -718,7 +880,7 @@ async fn network_changed(changes: &mut watch::Receiver<u64>) {
     }
 }
 
-fn unix_ms_now() -> u64 {
+pub(crate) fn unix_ms_now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
@@ -2473,13 +2635,11 @@ mod tests {
         .expect("the probes finish in time");
     }
 
-    /// With `burstObservatory` alone nothing watches the failures of real
-    /// traffic: a failed open is dropped where it is reported and brings no
-    /// re-probe. A re-probe's result recorded all the same would leave the
-    /// `sampling` window, and the health read from it, as the pings left
-    /// them.
+    /// With `burstObservatory`, real traffic failures count as failed samples
+    /// of the window, and the failed outbound is re-probed after the cooldown
+    /// rather than waiting for its random scheduled ping.
     #[test]
-    fn traffic_failures_bring_no_reprobe_under_the_burst_observatory() {
+    fn traffic_failures_record_a_sample_and_arm_a_burst_reprobe() {
         let router = OutboundRouter::new(Arc::new(parse(&json!({
             "outbounds": [
                 {"tag": "direct", "protocol": "freedom"},
@@ -2505,23 +2665,121 @@ mod tests {
         let at = std::time::Instant::now();
         selection.record_health_probe(proxy_a, Ok(Duration::from_millis(20)), 1, at);
         selection.record_health_probe(proxy_a, Err(OutboundHealthFailure::Timeout), 2, at);
-        let pinged = selection.least_load_window_of(proxy_a).unwrap();
-        assert_eq!(pinged, (2, 1));
+        assert_eq!(selection.least_load_window_of(proxy_a), Some((2, 1)));
         assert_eq!(status().state, OutboundHealthState::Healthy);
         assert_eq!(status().delay_ms, Some(20));
 
-        // A flow fails to open through it. No observatory watches the slot,
-        // so nothing is left pending for anyone to probe.
-        selection.report_dial_failure(proxy_a);
+        // An outbound no burst observer watches records no sample and
+        // leaves no pending report.
+        let direct = router.graph().node_for_tag("direct").unwrap();
+        selection.report_dial_failure(direct);
+        assert_eq!(selection.least_load_window_of(direct), Some((0, 0)));
+        assert!(!selection
+            .failure_reports()
+            .is_pending(selection.leaf_index(direct).unwrap()));
+
+        // A watched flow fails to open through it: the report is a failed
+        // sample of the burst window even before any re-probe finishes.
         let slot = selection.leaf_index(proxy_a).unwrap();
-        assert!(!selection.failure_reports().is_pending(slot));
-
-        selection.record_reprobe_failure(proxy_a, OutboundHealthFailure::Transport, 3);
-        assert_eq!(selection.least_load_window_of(proxy_a).unwrap(), pinged);
+        selection.failure_reports().watch(slot, true);
+        selection.report_dial_failure(proxy_a);
+        assert_eq!(selection.least_load_window_of(proxy_a), Some((3, 2)));
         assert_eq!(status().state, OutboundHealthState::Healthy);
-        selection.record_reprobe_success(proxy_a, Duration::from_millis(5), 4);
-        assert_eq!(selection.least_load_window_of(proxy_a).unwrap(), pinged);
         assert_eq!(status().delay_ms, Some(20));
+        assert_eq!(
+            status().last_failure,
+            Some(OutboundHealthFailure::Transport)
+        );
+        assert_eq!(
+            selection.health_state_of(proxy_a),
+            OutboundHealthState::Healthy
+        );
+    }
+
+    /// The burst observatory watches FailureReports: two real failures make a
+    /// two-sample window unhealthy and move `leastPing` to the other member;
+    /// a re-probe after the cooldown restores the failed member and selection.
+    #[tokio::test]
+    async fn burst_reprobes_after_real_traffic_failure_and_recovers_selection() {
+        let server = ProbeServer::start().await;
+        let router = Arc::new(OutboundRouter::new(Arc::new(parse(&json!({
+            "outbounds": [
+                {"tag": "proxy-a", "protocol": "freedom"},
+                {"tag": "proxy-b", "protocol": "freedom"},
+            ],
+            "routing": {"balancers": [{"tag": "auto", "selector": ["proxy-"],
+                "strategy": {"type": "leastPing"}}]},
+        })))));
+        let selection = router.selection_handle();
+        selection.use_burst_health(crate::outbound::BurstHealthPolicy {
+            sampling: 2,
+            validity: Duration::from_secs(172_800),
+        });
+        let nodes = router
+            .graph()
+            .leaf_nodes_matching_prefixes(&["proxy-".to_owned()]);
+        let resolver = crate::system_dns_resolver(&xray_transport::NetworkChanges::default());
+        let ping = BurstPingConfig {
+            destination: server.url.clone(),
+            interval: Duration::from_secs(86_400),
+            sampling: 2,
+            ..BurstPingConfig::default()
+        };
+        let runtime = BurstObservatoryRuntime::new(
+            ping,
+            nodes,
+            Arc::clone(&router),
+            Arc::clone(&selection),
+            Arc::clone(&resolver),
+            resolver,
+            Arc::new(TransportDialer::system().expect("system dialer")),
+        )
+        .with_reprobe_cooldown(Duration::from_secs(1));
+        let proxy_a = router.graph().node_for_tag("proxy-a").unwrap();
+        let proxy_b = router.graph().node_for_tag("proxy-b").unwrap();
+        let (shutdown, shutdown_rx) = watch::channel(false);
+        let observer = tokio::spawn(run_burst_observatory(runtime, shutdown_rx));
+        server.wait_for_probes(2, Duration::from_secs(4)).await;
+        wait_for_state(&selection, proxy_a, OutboundHealthState::Healthy).await;
+        wait_for_state(&selection, proxy_b, OutboundHealthState::Healthy).await;
+        let initial = server.probes();
+
+        selection.report_dial_failure(proxy_a);
+        selection.report_dial_failure(proxy_a);
+        assert_eq!(selection.least_load_window_of(proxy_a), Some((2, 2)));
+        assert_eq!(
+            selection.health_state_of(proxy_a),
+            OutboundHealthState::Unhealthy
+        );
+        assert_eq!(selection.select("auto").unwrap(), Some(proxy_b));
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        assert_eq!(
+            server.probes(),
+            initial,
+            "a re-probe waits for the cooldown of the probe in flight"
+        );
+
+        server
+            .wait_for_probes(initial + 1, Duration::from_secs(4))
+            .await;
+        wait_for_state(&selection, proxy_a, OutboundHealthState::Healthy).await;
+        assert_eq!(selection.least_load_window_of(proxy_a), Some((2, 1)));
+        assert!(matches!(
+            selection.select("auto").unwrap(),
+            Some(node) if node == proxy_a || node == proxy_b
+        ));
+        shutdown.send(true).expect("observer listens");
+        observer.await.expect("observer stops");
+        let stopped_window = selection.least_load_window_of(proxy_a);
+        selection.report_dial_failure(proxy_a);
+        assert_eq!(
+            selection.least_load_window_of(proxy_a),
+            stopped_window,
+            "reports after the observer stops record nothing"
+        );
+        assert!(!selection
+            .failure_reports()
+            .is_pending(selection.leaf_index(proxy_a).unwrap()));
     }
 
     thread_local! {

@@ -74,7 +74,7 @@ func vectors() error {
 		Vectors  []vector    `json:"vectors"`
 		CTR      string      `json:"ctr"`
 		CTRCarry []ctrVector `json:"ctrCarry"`
-	}{Upstream: "676eaf66f8f05d4d558ee7a74b4736623d3feeb9"}
+	}{Upstream: "cb0b20ee851d7fd68a903756b0c6ae3cd6486349"}
 	material := pattern(96)
 	for _, n := range []int{0, 16, 63, 64, 65, 1023, 1024, 1025, 1120, 1216, 16645} {
 		context := pattern(n)

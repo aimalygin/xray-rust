@@ -350,7 +350,7 @@ impl ReferenceServer {
                 .contains(if independent_reference() {
                     "sing-box started ("
                 } else {
-                    "core: Xray 26.11.9 started"
+                    "core: Xray 26.12.22 started"
                 })
                 && tokio::net::TcpStream::connect(self.listen).await.is_ok()
             {

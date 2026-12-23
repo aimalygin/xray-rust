@@ -129,6 +129,12 @@ impl Parser<'_> {
             effective_path = extra_path;
         }
         let effective_settings = effective_storage.as_ref().unwrap_or(settings);
+        let upload_penetrate = !self.parsing_xhttp_download
+            && stream
+                .get("sockopt")
+                .and_then(|sockopt| sockopt.get("penetrate"))
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
 
         let download = match effective_settings.get("downloadSettings") {
             None | Some(Value::Null) => None,
@@ -152,6 +158,7 @@ impl Parser<'_> {
                     value,
                     index,
                     &download_path,
+                    upload_penetrate,
                 )?))
             }
         };
@@ -419,11 +426,16 @@ impl Parser<'_> {
                     format!("{settings_path}.noSSEHeader"),
                 )
                 .unwrap_or_default(),
-            sc_max_each_post_bytes: self.xhttp_range_at(
-                settings,
-                "scMaxEachPostBytes",
-                &settings_path,
-            )?,
+            sc_max_each_post_bytes: {
+                let range = self.xhttp_range_at(settings, "scMaxEachPostBytes", &settings_path)?;
+                if range.from < 0 || range.to < 0 || (range.to > 0 && range.from <= 0) {
+                    self.error(
+                        format!("{settings_path}.scMaxEachPostBytes"),
+                        "`scMaxEachPostBytes` must be greater than 0",
+                    );
+                }
+                range
+            },
             sc_min_posts_interval_ms: self.xhttp_range_at(
                 settings,
                 "scMinPostsIntervalMs",
@@ -785,6 +797,7 @@ impl Parser<'_> {
         value: &Value,
         index: usize,
         path: &str,
+        upload_penetrate: bool,
     ) -> Option<crate::XhttpDownloadSettings> {
         let Some(object) = value.as_object() else {
             self.error(path, "downloadSettings must be an object or null");
@@ -862,25 +875,44 @@ impl Parser<'_> {
             }
         }
         let stream = parsed?;
-        // The download leg dials with its own sockopt, as Xray-core's does,
-        // and chaining and domain strategies are read only on an outbound.
-        let sockopt_path = format!("{path}.sockopt");
-        if object
+        // Xray-core reads this `dialerProxy` on the download leg's own
+        // SocketConfig; `penetrate` on the upload outbound replaces that
+        // whole SocketConfig later, leaving the tag inert. Domain and address
+        // strategies that would resolve the destination before the redirect
+        // are not supported on a chained download leg yet, matching the
+        // outbound chain restriction.
+        let proxy_tag = object
             .get("sockopt")
             .and_then(|sockopt| sockopt.get("dialerProxy"))
             .and_then(Value::as_str)
-            .is_some_and(|tag| !tag.is_empty())
-        {
-            self.error(
-                format!("{sockopt_path}.dialerProxy"),
-                "downloadSettings dialerProxy is unsupported; set penetrate on the outbound's sockopt to dial the download leg through its chain",
-            );
-            return None;
+            .filter(|tag| !tag.is_empty())
+            .map(str::to_owned);
+        if proxy_tag.is_some() && !upload_penetrate {
+            if let Some(options) = &stream.socket_options {
+                if options.domain_strategy.has_strategy() {
+                    self.error(
+                        format!("{path}.sockopt.domainStrategy"),
+                        "sockopt.domainStrategy cannot be combined with downloadSettings dialerProxy: the chain receives the server's name, which the strategy would not resolve",
+                    );
+                    return None;
+                }
+                if options.address_port_strategy != AddressPortStrategy::None {
+                    self.error(
+                        format!("{path}.sockopt.addressPortStrategy"),
+                        "addressPortStrategy is unsupported on a chained download leg",
+                    );
+                    return None;
+                }
+            }
         }
         Some(crate::XhttpDownloadSettings {
             address,
             port,
             stream,
+            proxy_settings: proxy_tag.map(|tag| OutboundProxySettings {
+                tag,
+                transport_layer: true,
+            }),
         })
     }
 }

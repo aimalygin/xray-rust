@@ -9,11 +9,24 @@ fn vision(server: &trojan_support::ReferenceServer) -> bool {
         .is_some_and(|flow| !flow.is_empty())
 }
 
+/// Xray-core v26.12.22's `settings.multiplex` only exists on VLESS and VMess
+/// outbounds; the legacy root `mux` is ignored for every protocol.
+fn supports_multiplex(server: &trojan_support::ReferenceServer) -> bool {
+    matches!(
+        server.profile()["outbounds"][0]["protocol"].as_str(),
+        Some("vless" | "vmess")
+    )
+}
+
 fn mux_settings(server: &trojan_support::ReferenceServer) -> serde_json::Value {
     if server.stream["network"] == "xhttp" || vision(server) {
-        serde_json::json!({"enabled":true,"concurrency":-1,"xudpConcurrency":8})
+        serde_json::json!({
+            "maxInnerConns": 0,
+            "xudpMaxInnerConns": 8,
+            "xudpProxyUDP443": "allow"
+        })
     } else {
-        serde_json::json!({"enabled":true})
+        serde_json::json!({"maxInnerConns": 8, "xudpProxyUDP443": "allow"})
     }
 }
 
@@ -48,8 +61,9 @@ async fn tun_tcp_udp_and_host_close(server: trojan_support::ReferenceServer, mux
         let (udp_address, _udp) = trojan_support::udp_echo().await;
         let (_, protector, bootstrap, dialer) = server.core();
         let mut profile = server.profile();
-        if mux {
-            profile["outbounds"][0]["mux"] = mux_settings(&server);
+        let multiplex = mux && supports_multiplex(&server);
+        if multiplex {
+            profile["outbounds"][0]["settings"]["multiplex"] = mux_settings(&server);
         }
         let mut core = Core::with_runtime_dependencies(
             parse_xray_json(&profile.to_string()).unwrap().config,
@@ -96,7 +110,13 @@ async fn tun_tcp_udp_and_host_close(server: trojan_support::ReferenceServer, mux
             &udp_payload,
         );
         // Vision TCP stays native, so only its UDP flow joins a Mux parent.
-        let shared = mux && !vision(&server);
+        // Shadowsocks UDP keeps its own server-side socket, while Trojan over
+        // gRPC or XHTTP shares the carrier connection between its two streams.
+        let shared = match server.profile()["outbounds"][0]["protocol"].as_str() {
+            Some("shadowsocks") => false,
+            Some(_) if multiplex && !vision(&server) => true,
+            _ => matches!(server.stream["network"].as_str(), Some("grpc" | "xhttp")),
+        };
         assert_eq!(
             protector.0.load(Ordering::SeqCst),
             if shared { 1 } else { 2 }
@@ -137,7 +157,9 @@ async fn tun_dns_wire_and_managed_destination_lookup(
         let (echo_address, _tcp) = trojan_support::tcp_echo().await;
         let (_, protector, _, dialer) = server.core();
         let mut json = server.profile();
-        if mux { json["outbounds"][0]["mux"] = mux_settings(&server); }
+        if mux && supports_multiplex(&server) {
+            json["outbounds"][0]["settings"]["multiplex"] = mux_settings(&server);
+        }
         json["dns"] = serde_json::json!({
             "queryStrategy":"UseIPv4", "hosts":{"bootstrap.example":"127.0.0.1"},
             "servers":[{"address":"127.0.0.1","port":upstream.addr().port()}]

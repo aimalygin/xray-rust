@@ -12,41 +12,25 @@ use xray_routing::{Network, Target, TargetAddr};
 #[tokio::test]
 #[ignore = "requires pinned Xray; run scripts/check-mux-interop.sh"]
 async fn mux_runtime_selected_protocols_share_tcp_udp_and_close_children() {
-    for protocol in [
-        "vless",
-        "trojan",
-        "shadowsocks",
-        "shadowsocks-aead",
-        "vmess",
-    ] {
+    for protocol in ["vless", "vmess"] {
         for carrier in ["raw", "ws", "httpupgrade", "grpc", "xhttp"] {
             for separate_udp in [false, true] {
                 if carrier == "xhttp" && !separate_udp {
                     continue;
                 }
                 eprintln!("Mux {protocol}/{carrier}, separate UDP pool: {separate_udp}");
-                let server = match protocol {
-                    "vless" => ReferenceServer::start_vless(carrier, "", false).await,
-                    "trojan" => ReferenceServer::start(carrier).await,
-                    "shadowsocks" => {
-                        ReferenceServer::start_shadowsocks(
-                            carrier,
-                            "2022-blake3-aes-128-gcm",
-                            false,
-                        )
-                        .await
-                    }
-                    "shadowsocks-aead" => {
-                        ReferenceServer::start_shadowsocks(carrier, "aes-256-gcm", false).await
-                    }
-                    _ => ReferenceServer::start_vmess(carrier, "aes-128-gcm", "").await,
+                let server = if protocol == "vless" {
+                    ReferenceServer::start_vless(carrier, "", false).await
+                } else {
+                    ReferenceServer::start_vmess(carrier, "aes-128-gcm", "").await
                 };
                 timeout(DEADLINE,async {
                 let (tcp_addr,_tcp)=tcp_echo().await;
                 let (udp_addr,_udp)=udp_echo().await;
                 let (_,protector,bootstrap,dialer)=server.core();
                 let mut profile=server.profile();
-                profile["outbounds"][0]["mux"]=serde_json::json!({"enabled":true,"concurrency":if carrier == "xhttp" {-1} else {4},"xudpConcurrency":if separate_udp {4} else {0},"xudpProxyUDP443":"allow"});
+                profile["outbounds"][0]["settings"]["multiplex"] =
+                    serde_json::json!({"maxInnerConns": 8, "xudpMaxInnerConns": if separate_udp { 8 } else { 0 }, "xudpProxyUDP443": "allow"});
                 let config=xray_config::parse_xray_json(&profile.to_string()).unwrap().config;
                 let mut core=Core::with_runtime_dependencies(config,bootstrap,dialer).unwrap();
                 core.start().await.unwrap();
@@ -67,10 +51,9 @@ async fn mux_runtime_selected_protocols_share_tcp_udp_and_close_children() {
                     let reply=parse_socks5_udp_datagram(&bytes[..n]).unwrap();
                     assert_eq!(reply.payload.as_ref(),payload);assert_eq!(reply.target,target);
                 }
-                // Six TCP children share one Mux parent: like Xray-core's
-                // v26.11.9 handler, a concurrency of 4 runs as 128. A dedicated
-                // UDP pool adds one parent. H2 carriers share their protected
-                // socket.
+                // Six TCP children share one Mux parent while maxInnerConns
+                // leaves room for them. A dedicated UDP pool adds one parent.
+                // H2 carriers share their protected socket.
                 assert_eq!(protector.0.load(Ordering::SeqCst),if matches!(carrier, "grpc" | "xhttp") {1} else if separate_udp {2} else {1});
                 let id=core.connection_snapshot().connections.iter().find(|c|c.network==Network::Udp).unwrap().id;
                 core.close_connection(id).unwrap();
@@ -128,8 +111,9 @@ async fn mux_runtime_ipv6_and_domain_datagrams_preserve_destination_identity() {
                 let (udp_addr_v4, _udp_v4) = udp_echo().await;
                 let (_, _, bootstrap, dialer) = server.core();
                 let mut profile = server.profile();
-                if mux {
-                    profile["outbounds"][0]["mux"] = serde_json::json!({"enabled":true});
+                if mux && matches!(protocol, "vless" | "vmess") {
+                    profile["outbounds"][0]["settings"]["multiplex"] =
+                        serde_json::json!({"maxInnerConns": 8});
                 }
                 let mut core = Core::with_runtime_dependencies(
                     xray_config::parse_xray_json(&profile.to_string())
@@ -222,10 +206,9 @@ async fn mux_runtime_vless_vision_and_encryption_follow_the_pinned_inbound() {
             let (second_udp_addr, _second_udp) = udp_echo().await;
             let (_, protector, bootstrap, dialer) = server.core();
             let mut profile = server.profile();
-            profile["outbounds"][0]["mux"] = serde_json::json!({
-                "enabled": true,
-                "concurrency": if vision { -1 } else { 4 },
-                "xudpConcurrency": 4,
+            profile["outbounds"][0]["settings"]["multiplex"] = serde_json::json!({
+                "maxInnerConns": if vision { 0 } else { 8 },
+                "xudpMaxInnerConns": 4,
                 "xudpProxyUDP443": "allow",
             });
             let config = xray_config::parse_xray_json(&profile.to_string())
@@ -330,20 +313,15 @@ async fn mux_runtime_slow_reader_backpressures_bulk_download_without_reset() {
             });
         }
     }));
-    for protocol in ["trojan", "shadowsocks", "vmess"] {
+    for protocol in ["vmess"] {
         eprintln!("Mux slow reader {protocol}");
-        let server = match protocol {
-            "trojan" => ReferenceServer::start("raw").await,
-            "shadowsocks" => {
-                ReferenceServer::start_shadowsocks("raw", "2022-blake3-aes-128-gcm", false).await
-            }
-            _ => ReferenceServer::start_vmess("raw", "aes-128-gcm", "").await,
-        };
+        let server = ReferenceServer::start_vmess("raw", "aes-128-gcm", "").await;
         timeout(DEADLINE, async {
             let (tcp_addr, _tcp) = tcp_echo().await;
             let (_, protector, bootstrap, dialer) = server.core();
             let mut profile = server.profile();
-            profile["outbounds"][0]["mux"] = serde_json::json!({"enabled":true,"concurrency":8});
+            profile["outbounds"][0]["settings"]["multiplex"] =
+                serde_json::json!({"maxInnerConns": 8});
             let config = xray_config::parse_xray_json(&profile.to_string())
                 .unwrap()
                 .config;

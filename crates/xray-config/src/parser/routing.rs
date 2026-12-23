@@ -5,8 +5,8 @@ use super::{parse_xray_duration, Parser, U16SelectorKind, OBSERVATORY_PROBE_TIME
 use crate::surface;
 use crate::{
     DomainNameMode, RoutingAttributes, RoutingBalancer, RoutingBalancerStrategy, RoutingConfig,
-    RoutingDomainStrategy, RoutingLeastLoadCost, RoutingLeastLoadSettings, RoutingOrigin,
-    RoutingRule, RoutingRuleTarget, RoutingUsers,
+    RoutingDomainStrategy, RoutingLeastLoadCost, RoutingLeastLoadCostPattern,
+    RoutingLeastLoadSettings, RoutingOrigin, RoutingRule, RoutingRuleTarget, RoutingUsers,
 };
 use serde_json::Value;
 use std::collections::HashSet;
@@ -203,13 +203,12 @@ impl Parser<'_> {
                 .map(RoutingBalancerStrategy::LeastLoad);
         }
         if let Some(settings) = strategy.get("settings") {
-            match settings {
-                Value::Null => {}
-                Value::Object(settings) if settings.is_empty() => {}
-                _ => self.error(
+            if !settings.is_null() && !settings.is_object() {
+                self.error(
                     format!("{strategy_path}.settings"),
-                    "routing balancer strategy settings are only supported for leastLoad",
-                ),
+                    "routing balancer strategy settings must be an object or null",
+                );
+                return None;
             }
         }
         if kind.eq_ignore_ascii_case("random") {
@@ -392,20 +391,17 @@ impl Parser<'_> {
                     return None;
                 };
                 self.reject_unknown_fields(value, &item_path, &surface::LEAST_LOAD_COST);
-                if cost.get("regexp").and_then(Value::as_bool).unwrap_or(false) {
-                    self.error(
-                        format!("{item_path}.regexp"),
-                        "leastLoad regexp costs are not supported by the bounded mobile profile",
-                    );
-                    return None;
-                }
-                if cost.get("regexp").is_some_and(|value| !value.is_boolean()) {
-                    self.error(
-                        format!("{item_path}.regexp"),
-                        "leastLoad cost regexp must be a boolean",
-                    );
-                    return None;
-                }
+                let regexp = match cost.get("regexp") {
+                    None => false,
+                    Some(Value::Bool(regexp)) => *regexp,
+                    Some(_) => {
+                        self.error(
+                            format!("{item_path}.regexp"),
+                            "leastLoad cost regexp must be a boolean",
+                        );
+                        return None;
+                    }
+                };
                 let Some(tag_substring) = cost.get("match").and_then(Value::as_str) else {
                     self.error(
                         format!("{item_path}.match"),
@@ -420,23 +416,49 @@ impl Parser<'_> {
                     );
                     return None;
                 }
-                let Some(value) = cost.get("value").and_then(Value::as_f64) else {
-                    self.error(
-                        format!("{item_path}.value"),
-                        "leastLoad cost value must be a number",
-                    );
-                    return None;
+                let pattern = if regexp {
+                    match RegexMatcher::new(tag_substring) {
+                        Ok(pattern) => RoutingLeastLoadCostPattern::Regex(pattern),
+                        Err(error) => {
+                            self.error(
+                                format!("{item_path}.match"),
+                                format!("leastLoad cost regexp does not compile: {}", error.message),
+                            );
+                            return None;
+                        }
+                    }
+                } else {
+                    RoutingLeastLoadCostPattern::Substring(tag_substring.to_owned())
                 };
-                if !value.is_finite() || value <= 0.0 || value > MAX_LEAST_LOAD_COST {
-                    self.error(
-                        format!("{item_path}.value"),
-                        format!("leastLoad cost value must be greater than 0 and no greater than {MAX_LEAST_LOAD_COST}"),
-                    );
-                    return None;
-                }
+                let value_millionths = match cost.get("value") {
+                    None | Some(Value::Null) => None,
+                    Some(value) => match value.as_f64() {
+                        Some(value) if value.is_finite() => {
+                            if value > MAX_LEAST_LOAD_COST {
+                                self.error(
+                                    format!("{item_path}.value"),
+                                    format!("leastLoad cost value must be no greater than {MAX_LEAST_LOAD_COST}"),
+                                );
+                                return None;
+                            }
+                            if value > 0.0 {
+                                Some(((value * 1_000_000.0).round() as u64).max(1))
+                            } else {
+                                None
+                            }
+                        }
+                        _ => {
+                            self.error(
+                                format!("{item_path}.value"),
+                                "leastLoad cost value must be a number",
+                            );
+                            return None;
+                        }
+                    },
+                };
                 Some(RoutingLeastLoadCost {
-                    tag_substring: tag_substring.to_owned(),
-                    value_millionths: ((value * 1_000_000.0).round() as u64).max(1),
+                    pattern,
+                    value_millionths,
                 })
             })
             .collect()

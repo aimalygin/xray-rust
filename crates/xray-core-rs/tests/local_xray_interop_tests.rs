@@ -29,7 +29,7 @@ use xray_transport::{
 const TEST_UUID: &str = "00010203-0405-0607-0809-0a0b0c0d0e0f";
 const TLS_SERVER_NAME: &str = "vless.test";
 const XRAY_CORE_EXPECTED_REVISION_ENV: &str = "XRAY_CORE_EXPECTED_REVISION";
-const PINNED_XRAY_CORE_REVISION: &str = "676eaf66f8f05d4d558ee7a74b4736623d3feeb9";
+const PINNED_XRAY_CORE_REVISION: &str = "cb0b20ee851d7fd68a903756b0c6ae3cd6486349";
 // This external-origin legacy suite needs X25519MLKEM support. The hermetic
 // ML-DSA/Vision matrix uses its own local cover origin instead.
 const REALITY_SERVER_NAME: &str = "www.google.com";
@@ -2162,7 +2162,7 @@ async fn xray_start_tries_a_fresh_port_only_when_its_own_was_taken() {
     // Prints its argument, then runs on like a started Xray after a startup
     // record and exits 23, as Xray does when it fails to start, otherwise.
     const STAND_IN: &str = r#"echo "$1"; case "$1" in *started) exec sleep 60;; esac; exit 23"#;
-    const STARTED: &str = "[Warning] core: Xray 26.11.9 started";
+    const STARTED: &str = "[Warning] core: Xray 26.12.22 started";
     fn lost(port: u16) -> String {
         format!(
             "Failed to start: main: failed to start server > listen udp \
@@ -2389,6 +2389,7 @@ fn rust_vless_outbound(
         tag: Some(tag.to_owned()),
         proxy_settings: None,
         stream: StreamSettings {
+            tcp_proxy_protocol: None,
             network: Network::Tcp,
             transport,
             security,
@@ -2408,6 +2409,7 @@ fn rust_vless_outbound(
             socket_options: None,
         },
         settings: OutboundSettings::Vless(VlessOutboundSettings {
+            multiplex: None,
             server: TargetAddr::Ip(xray_addr.ip()),
             port: xray_addr.port(),
             users: vec![VlessUser {

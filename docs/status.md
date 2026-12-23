@@ -13,7 +13,7 @@ parity with every Xray-core release.
 
 The latest release is `0.11.0`: the core was published on 2026-12-01 and the
 mobile SDK, its Maven Central package and the KMP library on 2026-12-02, with
-C ABI 1.18 and Xray-core v26.11.9 as the compatibility reference; see the
+C ABI 1.18 and Xray-core v26.12.22 as the compatibility reference; see the
 [changelog](../CHANGELOG.md) and the [0.11.0 release record](v0110-release.md).
 After the `v0.7.0` baseline, which added Hysteria 2 and WireGuard
 ([0.7 performance record](v07-performance.md)), 0.8.0 added Trojan,
@@ -95,7 +95,7 @@ recorded with its original RC identity.
 | `xtls-rprx-vision` | Supported subset | TCP and XUDP paths; direct mode over raw-transport TLS and REALITY and over mKCP's TLS, with optional local Xray-core interop carrying a real inner TLS session through each direct switch; UDP/443 behavior follows the selected Vision flow |
 | Domain/IP/network/port routing | Supported subset | Ordered `field` rules with inbound tags, domain/CIDR/private/geodata matchers, network selectors, and numeric/range port selectors; populated selectors inside one rule are ANDed |
 | Routing-policy hot replacement | Supported | ABI 1.4 plus Swift/Kotlin atomically replace scoped ordered rules, `domainStrategy`, and compiled geodata matchers for new flows. Outbound/balancer topology and existing flows remain immutable; invalid updates retain the prior revision. |
-| Outbound selector groups and chaining | Supported subset | Xray `routing.balancers` prefix selectors, random/round-robin/`leastPing`, bounded rolling-window `leastLoad`, fallback tags, `balancerTag` rules, atomic validated host overrides, bounded `observatory` URL probes, typed health snapshots, and health-aware failover over shared handler pools; ABI 1.2 plus Swift/Kotlin expose capability-gated override and versioned selection/health snapshots. Explicit `proxySettings.transportLayer: true` adds validated cycle-free TCP Freedom/VLESS edges; 0.8.0 added Trojan/SS2022/VMess carrier edges. UDP/protocol-layer, REALITY, QUIC and independent XHTTP-download chaining remain unsupported. |
+| Outbound selector groups and chaining | Supported subset | Xray `routing.balancers` prefix selectors, random/round-robin/`leastPing`, bounded rolling-window `leastLoad`, fallback tags, `balancerTag` rules, atomic validated host overrides, bounded `observatory` URL probes, typed health snapshots, and health-aware failover over shared handler pools; ABI 1.2 plus Swift/Kotlin expose capability-gated override and versioned selection/health snapshots. Explicit `proxySettings.transportLayer: true` adds validated cycle-free TCP Freedom/VLESS edges; 0.8.0 added Trojan/SS2022/VMess carrier edges. Protocol-layer, mKCP, DNS, Hysteria, WireGuard, MASQUE, QUIC and XHTTP HTTP/3 chaining remain unsupported; XHTTP downloadSettings legs follow the outbound's chain under `sockopt.penetrate`, otherwise take their own independent `sockopt.dialerProxy` target or dial directly. |
 | Configured DNS | Supported subset | Static single/ordered-array hosts, global and per-server `UseIP`/`UseIPv4`/`UseIPv6`, and since 0.10.0 `UseSystem` with a protected per-lookup route probe, routed multi-address A/AAAA/CNAME resolution with one per-Core family-aware positive/negative TTL cache and single-flight shared by TUN/SOCKS/HTTP/probes, optional bounded positive stale-while-revalidate, injectable platform fallback with explicit non-recursive `System`/`StaticOnly` bootstrap roles, ordered upstream failover, classic UDP/TCP, routed certificate-verified `tls://` DoT, routed/local HTTP/2 DoH with bounded RFC 8484 POST bodies, and provider-local `quic+local://` DoQ with exact ALPN `doq`, all-IP `IPIfNonMatch`, and a hybrid TUN anchor with managed ordinary A/AAAA Hijack, raw DNSSEC/non-IP forwarding, bounded persistent RFC 7766/DoT connections, query-aware failover, and transparent zone-transfer fallback for IP/domain servers. Xray DNS-outbound Direct/Drop/Return/Hijack with `qType`/`rCode`, component rewrite, own-link recursion escape, TLS/REALITY stream security, and bounded UDP-to-TCP session reuse execute through one core-wide TUN/SOCKS/HTTP runtime. DoH and DoQ keep one connection per server and route between queries: parallel HTTP/2 streams or one QUIC stream per query, dropped on an error, a close, idleness (300 s for DoH, 30 s for DoQ) and an OS network change, at most 8 of each per Core. |
 | Fake IP | Supported subset | Bounded per-Core IPv4 pool with TTL-leased mappings and UDP/TCP synthesis shared by DNS outbound plus TUN/SOCKS/HTTP reverse routing |
 | `geosite.dat` / `geoip.dat` | Supported | Xray-style protobuf data is loaded on demand with size and matcher budgets |
@@ -122,9 +122,8 @@ Notable unsupported areas include:
 - Shadowsocks stream ciphers and `none`, legacy VMess authentication, and server-side proxy protocols;
 - generic HTTP/2 and QUIC transports, and stream transports beyond raw,
   WebSocket, HTTPUpgrade, gRPC, XHTTP, mKCP and MASQUE;
-- the reverse proxy's portal (server) side, observatory command/API services, regex `leastLoad`
-  costs, and outbound chaining outside the documented transport-layer TCP
-  subset;
+- the reverse proxy's portal (server) side, observatory command/API services, and outbound
+  chaining outside the documented transport-layer TCP subset;
 - HTTP inbound transparent proxy mode;
 - full Xray DNS, policy/statistics, sniffing, and routing semantics.
 
@@ -152,8 +151,8 @@ Packet Tunnel provider APIs require macOS 13.
 The default test suite is hermetic and does not require a network connection.
 Local tests that directly launch a user-supplied Go reference binary remain
 ignored by default. Release-candidate tags add a blocking `rc-interop` job that
-checks out exact Xray-core `v26.11.9` commit
-`676eaf66f8f05d4d558ee7a74b4736623d3feeb9`, builds the release xray-rust
+checks out exact Xray-core `v26.12.22` commit
+`cb0b20ee851d7fd68a903756b0c6ae3cd6486349`, builds the release xray-rust
 binary, and runs the bounded supported-surface matrix. A weekly pinned job runs
 the broader ignored matrix and resource checks; a separate warning-only weekly
 smoke records the resolved Xray-core `main` revision. Upstream-main evidence

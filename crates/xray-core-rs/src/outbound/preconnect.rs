@@ -51,7 +51,7 @@ const WAIT: Duration = Duration::from_secs(16);
 /// request's chain.
 pub(super) struct DialSpec {
     pub(super) server: Vec<SocketAddr>,
-    pub(super) download: Vec<SocketAddr>,
+    pub(super) download: super::ResolvedDownload,
     pub(super) dialer: TransportDialer,
 }
 

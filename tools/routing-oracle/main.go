@@ -11,8 +11,8 @@ import (
 	"github.com/xtls/xray-core/app/router"
 	"github.com/xtls/xray-core/common"
 	"github.com/xtls/xray-core/common/net"
-	"github.com/xtls/xray-core/features/dns"
-	"github.com/xtls/xray-core/features/routing"
+	"github.com/xtls/xray-core/app/dns/types"
+	"github.com/xtls/xray-core/app/routing"
 	"github.com/xtls/xray-core/infra/conf"
 )
 
@@ -77,7 +77,7 @@ type fakeDNS struct {
 	calls int
 }
 
-func (d *fakeDNS) LookupIP(domain string, option dns.IPOption) ([]net.IP, uint32, error) {
+func (d *fakeDNS) LookupIP(_ context.Context, domain string, option dns.IPOption) ([]net.IP, uint32, error) {
 	if domain != d.input.Target.Address || !option.IPv4Enable || !option.IPv6Enable || option.FakeEnable {
 		panic("unexpected routing DNS query")
 	}
@@ -108,7 +108,7 @@ func run() error {
 	if err = json.Unmarshal(raw, &f); err != nil {
 		return err
 	}
-	if f.SchemaVersion != 1 || f.XrayCoreCommit != "676eaf66f8f05d4d558ee7a74b4736623d3feeb9" || len(f.Cases) == 0 {
+	if f.SchemaVersion != 1 || f.XrayCoreCommit != "cb0b20ee851d7fd68a903756b0c6ae3cd6486349" || len(f.Cases) == 0 {
 		return fmt.Errorf("invalid fixture provenance or empty cases")
 	}
 	for _, c := range f.Cases {

@@ -2223,6 +2223,103 @@ fn parses_least_ping_routing_balancer_strategy() {
 }
 
 #[test]
+fn balancer_strategy_settings_outside_least_load_are_ignored_objects_or_null() {
+    for (kind, expected) in [
+        ("random", xray_config::RoutingBalancerStrategy::Random),
+        (
+            "roundRobin",
+            xray_config::RoutingBalancerStrategy::RoundRobin,
+        ),
+        ("leastPing", xray_config::RoutingBalancerStrategy::LeastPing),
+    ] {
+        for settings in [
+            "null",
+            "{}",
+            r#"{"unknownField":{"nested":[1,true]}}"#,
+            r#"{"expected":999,"maxRTT":"bad","costs":"not-array"}"#,
+        ] {
+            let raw = raw_with_routing(&format!(
+                r#""balancers": [{{
+                  "tag": "automatic",
+                  "selector": ["proxy"],
+                  "strategy": {{ "type": "{kind}", "settings": {settings} }}
+                }}]"#
+            ));
+            let parsed = parse_xray_json(&raw)
+                .unwrap_or_else(|error| panic!("{kind} {settings}: {error:?}"));
+            assert_eq!(
+                parsed.config.routing.balancers[0].strategy, expected,
+                "{kind} {settings}"
+            );
+        }
+        for settings in [
+            "[]",
+            r#""text""#,
+            r#""""#,
+            "1",
+            "3.5",
+            "-1",
+            "true",
+            "false",
+        ] {
+            let raw = raw_with_routing(&format!(
+                r#""balancers": [{{
+                  "tag": "automatic",
+                  "selector": ["proxy"],
+                  "strategy": {{ "type": "{kind}", "settings": {settings} }}
+                }}]"#
+            ));
+            let error = parse_xray_json(&raw).unwrap_err();
+            let diagnostic = error
+                .diagnostics
+                .iter()
+                .find(|diagnostic| diagnostic.severity == DiagnosticSeverity::Error)
+                .unwrap();
+            assert_eq!(
+                diagnostic.path.as_deref(),
+                Some("$.routing.balancers[0].strategy.settings"),
+                "{kind} {settings}"
+            );
+        }
+    }
+
+    for strategy in [
+        r#"{ "settings": { "anything": true } }"#,
+        r#"{ "type": null, "settings": null }"#,
+    ] {
+        let raw = raw_with_routing(&format!(
+            r#""balancers": [{{
+              "tag": "automatic",
+              "selector": ["proxy"],
+              "strategy": {strategy}
+            }}]"#
+        ));
+        let parsed = parse_xray_json(&raw).expect("default random settings should parse");
+        assert_eq!(
+            parsed.config.routing.balancers[0].strategy,
+            xray_config::RoutingBalancerStrategy::Random,
+            "{strategy}"
+        );
+    }
+
+    let two_balancers = raw_with_routing(
+        r#""balancers": [
+          {
+            "tag": "first",
+            "selector": ["proxy"],
+            "strategy": { "type": "random", "settings": { "ignored": true } }
+          },
+          {
+            "tag": "second",
+            "selector": ["proxy"],
+            "strategy": { "type": "leastPing", "settings": [] }
+          }
+        ]"#,
+    );
+    assert_parse_error_path(&two_balancers, "$.routing.balancers[1].strategy.settings");
+}
+
+#[test]
 fn parses_bounded_least_load_routing_balancer_strategy() {
     let raw = raw_with_routing(
         r#""balancers": [{
@@ -2258,12 +2355,15 @@ fn parses_bounded_least_load_routing_balancer_strategy() {
         settings.baselines,
         vec![Duration::from_millis(20), Duration::from_millis(100)]
     );
-    assert_eq!(settings.costs[0].tag_substring, "premium");
-    assert_eq!(settings.costs[0].value_millionths, 2_500_000);
+    assert_eq!(
+        settings.costs[0].pattern,
+        xray_config::RoutingLeastLoadCostPattern::Substring("premium".to_owned())
+    );
+    assert_eq!(settings.costs[0].value_millionths, Some(2_500_000));
 }
 
 #[test]
-fn least_load_defaults_are_bounded_and_regex_costs_fail_closed() {
+fn least_load_accepts_regex_and_automatic_costs_and_rejects_invalid_ones() {
     let defaults = raw_with_routing(
         r#""balancers": [{
           "tag": "automatic",
@@ -2296,14 +2396,86 @@ fn least_load_defaults_are_bounded_and_regex_costs_fail_closed() {
           "strategy": {
             "type": "leastLoad",
             "settings": {
-              "costs": [{ "regexp": true, "match": "proxy-.*", "value": 1 }]
+              "costs": [{
+                "regexp": true,
+                "match": "proxy-([0-9]+)",
+                "value": 2.5
+              }]
+            }
+          }
+        }]"#,
+    );
+    let parsed = parse_xray_json(&regex_cost).expect("regexp cost should parse");
+    let xray_config::RoutingBalancerStrategy::LeastLoad(settings) =
+        &parsed.config.routing.balancers[0].strategy
+    else {
+        panic!("expected leastLoad strategy");
+    };
+    assert_eq!(
+        settings.costs[0].pattern,
+        xray_config::RoutingLeastLoadCostPattern::Regex(
+            xray_config::RegexMatcher::new("proxy-([0-9]+)").unwrap()
+        )
+    );
+    assert_eq!(settings.costs[0].value_millionths, Some(2_500_000));
+
+    for automatic in [
+        r#"{"regexp": true, "match": "proxy-[0-9]+"}"#,
+        r#"{"match": "proxy", "value": null}"#,
+        r#"{"match": "proxy", "value": 0}"#,
+        r#"{"match": "proxy", "value": -1}"#,
+    ] {
+        let raw = raw_with_routing(&format!(
+            r#""balancers": [{{
+              "tag": "automatic",
+              "selector": ["proxy"],
+              "strategy": {{
+                "type": "leastLoad",
+                "settings": {{"costs": [{automatic}]}}
+              }}
+            }}]"#
+        ));
+        let parsed = parse_xray_json(&raw).expect("automatic cost should parse");
+        let xray_config::RoutingBalancerStrategy::LeastLoad(settings) =
+            &parsed.config.routing.balancers[0].strategy
+        else {
+            panic!("expected leastLoad strategy");
+        };
+        assert_eq!(settings.costs[0].value_millionths, None, "{automatic}");
+    }
+
+    let invalid_regex = raw_with_routing(
+        r#""balancers": [{
+          "tag": "automatic",
+          "selector": ["proxy"],
+          "strategy": {
+            "type": "leastLoad",
+            "settings": {
+              "costs": [{ "regexp": true, "match": "proxy-(", "value": 1 }]
             }
           }
         }]"#,
     );
     assert_parse_error_path(
-        &regex_cost,
-        "$.routing.balancers[0].strategy.settings.costs[0].regexp",
+        &invalid_regex,
+        "$.routing.balancers[0].strategy.settings.costs[0].match",
+    );
+
+    let too_large = raw_with_routing(
+        r#""balancers": [{
+          "tag": "automatic",
+          "selector": ["proxy"],
+          "strategy": {
+            "type": "leastLoad",
+            "settings": {
+              "costs": [{ "match": "proxy", "value": 1000.1 }]
+            }
+          }
+        }]"#,
+    );
+    assert_parse_error_path(
+        &too_large,
+        "$.routing.balancers[0].strategy.settings.costs[0].value",
     );
 }
 
@@ -2430,19 +2602,38 @@ fn rejects_socks_udp_non_bool_with_path() {
 }
 
 #[test]
-fn accepts_enabled_vless_mux_with_pinned_defaults() {
-    let raw = raw_with_outbound_extra(r#""mux": { "enabled": true }"#);
-
-    let config = parse_xray_json(&raw).expect("config should parse").config;
-    let mux = config.outbounds[0].mux.as_ref().expect("enabled Mux");
-    assert_eq!(mux.concurrency, 128);
+fn root_mux_is_ignored_like_v261222() {
+    let without = parse_xray_json(&raw_with_outbound_extra("")).expect("config should parse");
+    for extra in [
+        r#""mux": 42"#,
+        r#""mux": { "enabled": true }"#,
+        r#""mux": { "enabled": false, "concurrency": 8 }"#,
+        r#""mux": null"#,
+    ] {
+        let parsed = parse_xray_json(&raw_with_outbound_extra(extra)).expect("config should parse");
+        assert_eq!(parsed.config, without.config, "{extra}");
+        assert!(parsed.config.outbounds[0].mux.is_none(), "{extra}");
+        assert!(
+            parsed
+                .diagnostics
+                .iter()
+                .any(|d| d.severity == DiagnosticSeverity::Warning
+                    && d.path.as_deref() == Some("$.outbounds[0].mux")),
+            "{extra}"
+        );
+    }
 }
 
 #[test]
-fn accepts_disabled_mux_with_concurrency() {
-    let raw = raw_with_outbound_extra(r#""mux": { "enabled": false, "concurrency": 8 }"#);
-
-    parse_xray_json(&raw).expect("config should parse");
+fn settings_multiplex_parses_exact_values() {
+    let raw = raw_with_outbound_extra(
+        r#""settings": {"address":"127.0.0.1","port":443,"id":"00010203-0405-0607-0809-0a0b0c0d0e0f","encryption":"none","multiplex":{"maxInnerConns":4,"xudpMaxInnerConns":8,"maxReuseTimes":32,"xudpMaxReuseTimes":64,"xudpProxyUDP443":"allow"}}"#,
+    );
+    let config = parse_xray_json(&raw).expect("config should parse").config;
+    let mux = config.outbounds[0].mux.as_ref().expect("multiplex");
+    assert_eq!((mux.concurrency, mux.xudp_concurrency), (4, 8));
+    assert_eq!((mux.max_reuse_times, mux.xudp_max_reuse_times), (32, 64));
+    assert_eq!(mux.udp443, xray_config::MuxUdp443::Allow);
 }
 
 #[test]
@@ -6479,7 +6670,7 @@ fn finalmask_quic_params_full_v26_surface_is_normalized() {
         r#"
           "congestion": "BRUTAL",
           "bbrProfile": "AGGRESSIVE",
-          "brutalUp": "512 kbps",
+          "brutalUp": "640 kbps",
           "brutalDown": "8 Mbps",
           "udpHop": { "ports": "443, 1000-1002, 443", "interval": "30-10" },
           "initStreamReceiveWindow": 16384,
@@ -6508,8 +6699,8 @@ fn finalmask_quic_params_full_v26_surface_is_normalized() {
         Some(QuicParamsSettings {
             congestion: QuicCongestion::Brutal,
             bbr_profile: QuicBbrProfile::Aggressive,
-            brutal_up_bytes_per_sec: 65_536,
-            brutal_down_bytes_per_sec: 1_048_576,
+            brutal_up_bytes_per_sec: 80_000,
+            brutal_down_bytes_per_sec: 1_000_000,
             udp_hop: QuicUdpHopSettings {
                 ports: vec![443, 1000, 1001, 1002, 443],
                 interval: QuicIntervalRange { from: 10, to: 30 },
@@ -6624,7 +6815,7 @@ fn finalmask_accepts_every_upstream_congestion_name_case_insensitively() {
         ("force-brutal", QuicCongestion::ForceBrutal),
     ] {
         let parsed = parse_xray_json(&raw_with_quic_params(&format!(
-            r#""congestion": "{configured}", "brutalUp": "512kbps""#
+            r#""congestion": "{configured}", "brutalUp": "640kbps""#
         )))
         .expect("upstream congestion spelling should parse");
         assert_eq!(
@@ -8583,5 +8774,35 @@ fn reality_parses_on_either_end_of_a_dialer_proxy_chain() {
                 "{label}: outbound {index}"
             );
         }
+    }
+}
+
+#[test]
+fn tun_inbound_guid_is_validated_like_v261222() {
+    let config = |guid: serde_json::Value| {
+        serde_json::json!({"inbounds": [{"protocol": "tun", "settings": {"guid": guid}}]})
+            .to_string()
+    };
+    assert!(parse_xray_json(&config(serde_json::json!(
+        "00010203-0405-0607-0809-0a0b0c0d0e0f"
+    )))
+    .is_ok());
+    assert!(parse_xray_json(&config(serde_json::json!(""))).is_ok());
+    assert!(parse_xray_json(&config(serde_json::Value::Null)).is_ok());
+    for bad in [
+        serde_json::json!("not-a-guid"),
+        serde_json::json!("00010203-0405-0607-0809-0a0b0c0d0e0"),
+        serde_json::json!("00010203-0405-0607-0809-0a0b0c0d0e0zz"),
+        serde_json::json!(123),
+        serde_json::json!(true),
+    ] {
+        let error = parse_xray_json(&config(bad.clone())).unwrap_err();
+        assert!(
+            error
+                .diagnostics
+                .iter()
+                .any(|d| d.path.as_deref() == Some("$.inbounds[0].settings.guid")),
+            "{bad}: {error:?}"
+        );
     }
 }

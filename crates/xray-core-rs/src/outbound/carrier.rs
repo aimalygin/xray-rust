@@ -18,6 +18,12 @@ pub(super) const TROJAN_PATHS: ServerConfigPaths = ServerConfigPaths {
     endpoint: "settings.address/port or settings.servers[0].address/port",
 };
 
+#[derive(Debug, Clone, Default)]
+pub(super) struct ResolvedDownload {
+    pub(super) candidates: Vec<SocketAddr>,
+    pub(super) proxy_dialer: Option<TransportDialer>,
+}
+
 #[derive(Debug)]
 pub(super) struct StreamCarrier {
     pub(super) server: Target,
@@ -31,6 +37,8 @@ pub(super) struct StreamCarrier {
     pub(super) folded_fragment_rules: Option<Arc<[xray_config::FreedomFinalRule]>>,
     /// The `header-custom` TCP mask, run on every TCP carrier it opens.
     pub(super) header_custom: Option<Arc<xray_transport::header_custom::HeaderCustomTcpConfig>>,
+    /// The `proxy-protocol` TCP mask version, written before other masks.
+    pub(super) proxy_protocol: Option<u8>,
     /// The `sudoku` TCP mask, outermost on every TCP carrier it opens.
     pub(super) sudoku: Option<Arc<xray_transport::sudoku::SudokuConfig>>,
     /// The `xmc` TCP mask, outermost on every TCP carrier it opens.
@@ -58,6 +66,10 @@ impl StreamCarrier {
         super::validate_udp_noise(stream)?;
         let fragment = fragment_config(stream)?;
         let header_custom = header_custom_config(stream.tcp_header_custom.as_ref());
+        let proxy_protocol = stream.tcp_proxy_protocol.map(|version| match version {
+            xray_config::ProxyProtocolVersion::V1 => 1,
+            xray_config::ProxyProtocolVersion::V2 => 2,
+        });
         let sudoku = stream
             .tcp_sudoku
             .as_ref()
@@ -67,7 +79,10 @@ impl StreamCarrier {
         let transport_layer = build_transport_layer(stream, server, port, &transport, paths)?;
         // Only TCP carriers take TCP masks; a split XHTTP download keeps its
         // own dialer, which does not run the handshake.
-        if (header_custom.is_some() || sudoku.is_some() || xmc.is_some())
+        if (header_custom.is_some()
+            || proxy_protocol.is_some()
+            || sudoku.is_some()
+            || xmc.is_some())
             && (matches!(&transport_layer, TransportLayer::Xhttp(xhttp) if xhttp.http_version() == XhttpHttpVersion::Http3)
                 || matches!(transport_layer, TransportLayer::Kcp(_))
                 || matches!(&stream.transport, StreamTransport::Xhttp(xhttp) if xhttp.download.is_some()))
@@ -102,6 +117,7 @@ impl StreamCarrier {
                 .and_then(|fragment| fragment.folded_final_rules.as_deref())
                 .map(Arc::from),
             header_custom,
+            proxy_protocol,
             sudoku,
             xmc,
             transport,
@@ -122,6 +138,10 @@ impl StreamCarrier {
         };
         let dialer = match &self.header_custom {
             Some(header) => Cow::Owned(dialer.into_owned().with_tcp_header_custom(header.clone())),
+            None => dialer,
+        };
+        let dialer = match self.proxy_protocol {
+            Some(version) => Cow::Owned(dialer.into_owned().with_tcp_proxy_protocol(version)),
             None => dialer,
         };
         let dialer = match &self.sudoku {
@@ -172,27 +192,79 @@ impl StreamCarrier {
         address_port::resolve_server(&self.server, self.address_port, &resolver, dialer).await
     }
 
-    /// The XHTTP download server's candidates, after its leg's
-    /// `addressPortStrategy`.
+    /// The XHTTP download server's candidates and any independently prepared
+    /// `dialerProxy` dialer, after its leg's `addressPortStrategy`.
     pub(super) async fn resolve_download(
         &self,
         resolver: &dyn DnsResolver,
         dialer: &TransportDialer,
-    ) -> Result<Vec<SocketAddr>, CoreError> {
-        match &self.download {
-            Some(down) => {
-                let resolver = DomainStrategyResolver::new(resolver, down.domain_strategy);
-                address_port::resolve_server(&down.server, down.address_port, &resolver, dialer)
-                    .await
-            }
-            None => Ok(Vec::new()),
+    ) -> Result<ResolvedDownload, CoreError> {
+        let Some(down) = &self.download else {
+            return Ok(ResolvedDownload::default());
+        };
+        if let Some(proxy) = down.proxy.get() {
+            let raw_dialer = if dialer.carries_tcp_through_outbound() {
+                dialer.clone().without_resolved_tcp_connector()
+            } else {
+                dialer.clone()
+            };
+            let proxy_dialer =
+                prepare_outbound_proxy_dialer(proxy, resolver, &raw_dialer, None).await?;
+            let candidates = match &down.server.addr {
+                RoutingTargetAddr::Ip(ip) => vec![SocketAddr::new(*ip, down.server.port)],
+                RoutingTargetAddr::Domain(domain) => {
+                    if let Some(found) = proxy_dialer
+                        .lookup_chained_server(domain, down.server.port, resolver)
+                        .await
+                    {
+                        found.map_err(CoreError::from)?
+                    } else {
+                        let resolver = DomainStrategyResolver::new(resolver, down.domain_strategy);
+                        address_port::resolve_server(
+                            &down.server,
+                            down.address_port,
+                            &resolver,
+                            &proxy_dialer,
+                        )
+                        .await?
+                    }
+                }
+            };
+            return Ok(ResolvedDownload {
+                candidates,
+                proxy_dialer: Some(proxy_dialer),
+            });
         }
+        let resolver = DomainStrategyResolver::new(resolver, down.domain_strategy);
+        let candidates =
+            address_port::resolve_server(&down.server, down.address_port, &resolver, dialer)
+                .await?;
+        Ok(ResolvedDownload {
+            candidates,
+            proxy_dialer: None,
+        })
+    }
+
+    pub(super) fn set_download_proxy(&self, proxy: TcpOutbound) -> Result<(), CoreError> {
+        let Some(down) = &self.download else {
+            return Err(invalid_xhttp_configuration(
+                "downloadSettings proxy requires an XHTTP download leg",
+            ));
+        };
+        let _ = down.proxy.set(Box::new(proxy));
+        Ok(())
+    }
+
+    pub(super) fn download_dials_directly(&self) -> bool {
+        self.download
+            .as_ref()
+            .is_some_and(|download| download.dials_directly())
     }
 
     pub(super) async fn open(
         &self,
         candidates: &[SocketAddr],
-        download_candidates: &[SocketAddr],
+        download: &ResolvedDownload,
         dialer: &TransportDialer,
     ) -> Result<BoxedTransportStream, CoreError> {
         let base = dialer;
@@ -213,7 +285,7 @@ impl StreamCarrier {
                     "split download requires XHTTP upload",
                 ));
             };
-            let down_dialer = down.dialer(base, dialer);
+            let down_dialer = down.dialer(base, dialer, download.proxy_dialer.as_ref());
             return up
                 .open_split_stream(
                     dialer,
@@ -228,7 +300,7 @@ impl StreamCarrier {
                     XhttpConnectTarget {
                         connector: &down.connector,
                         target: &down.server,
-                        candidates: download_candidates,
+                        candidates: &download.candidates,
                         happy_eyeballs: down.happy_eyeballs.as_ref(),
                     },
                 )
@@ -458,17 +530,17 @@ fn kcp_config(
 // The config keys the derived half of the `:authority` chain can come from, as
 // `CoreError::UnrepresentableGrpcAuthority` names them.
 //
-// Spelled as the paths the config parser reports its own errors under — the
+// Spelled as the paths the config parser reports its own errors under вЂ” the
 // address key verbatim (`crates/xray-config/src/parser.rs:2440`), and the TLS
 // server name as the object path the parser uses plus the key it accepts
-// inside it (`parser.rs:3211,3220`) — minus the `$.outbounds[N]` prefix this
+// inside it (`parser.rs:3211,3220`) вЂ” minus the `$.outbounds[N]` prefix this
 // layer no longer knows, so the message is something to search a profile for
 // rather than a description of it. `realitySettings.serverName` is not among
 // them on purpose: `dial.go:162` never reads it, for the reason `grpc_authority`
 // gives.
 //
 // `SERVER_ENDPOINT_KEYS` names a pair because the last-resort branch *composes*
-// its value out of two keys, and printing one of them next to `例え.jp:443`
+// its value out of two keys, and printing one of them next to `дѕ‹гЃ€.jp:443`
 // would send the user looking for a `:443` that key does not hold.
 const TLS_SERVER_NAME_KEY: &str = "streamSettings.tlsSettings.serverName";
 
@@ -495,7 +567,7 @@ const TLS_SERVER_NAME_KEY: &str = "streamSettings.tlsSettings.serverName";
 ///   empty (`grpc@v1.81.0/credentials/insecure/insecure.go:51-53`); the
 ///   passthrough resolver is no `AuthorityOverrider` either, so the chain ends
 ///   at `encodeAuthority(endpoint)` (`clientconn.go:1976-1986`) over the target
-///   Xray built as `passthrough:///host:port` (`dial.go:181-191`) — port
+///   Xray built as `passthrough:///host:port` (`dial.go:181-191`) вЂ” port
 ///   included. Verified on the wire against grpc-go v1.81.0 for a domain, an
 ///   IPv4 and an IPv6 destination. `encodeAuthority` leaves `:`, `[`, `]` and
 ///   `@` unescaped (`clientconn.go:1889-1942`), which is why an IPv6 literal
@@ -517,15 +589,15 @@ const TLS_SERVER_NAME_KEY: &str = "streamSettings.tlsSettings.serverName";
 /// actually produced the value.
 ///
 /// **Both still refuse, because nothing else is reachable.** An IDN
-/// destination is the case that provokes the question — `Authority` rejects
+/// destination is the case that provokes the question вЂ” `Authority` rejects
 /// every byte above `0x7f` (`http-1.5.0/src/uri/authority.rs:493-516`), and
-/// grpc-go sends `例え.jp` verbatim, verified on the wire against v1.81.0 — and
+/// grpc-go sends `дѕ‹гЃ€.jp` verbatim, verified on the wire against v1.81.0 вЂ” and
 /// none of the alternatives survive contact with it:
 ///
 /// * **Falling through the chain does not rescue it, it moves it.** The step
 ///   after the destination domain is [`host_and_port`], which is that same
 ///   domain with a `:443` appended, so it fails identically. The step after
-///   `tlsSettings.serverName` is the destination, which would answer — with a
+///   `tlsSettings.serverName` is the destination, which would answer вЂ” with a
 ///   *different* authority than Xray sends, on a stream whose TLS layer is
 ///   about to refuse the same name anyway (`TransportError::InvalidTlsServerName`).
 ///   Sending the wrong authority to buy one extra failed handshake is not a
@@ -540,13 +612,13 @@ const TLS_SERVER_NAME_KEY: &str = "streamSettings.tlsSettings.serverName";
 /// * **Reproducing grpc-go's escaping does not help either.** `encodeAuthority`
 ///   percent-escapes the `host:port` fallback, so upstream really does put
 ///   `%E4%BE%8B%E3%81%88.jp:443` on the wire for an IDN destination under
-///   REALITY — also verified — and that form is *pure ASCII*. It still will not
+///   REALITY вЂ” also verified вЂ” and that form is *pure ASCII*. It still will not
 ///   parse: `http` allows `%` only in userinfo or an IPv6 zone id and rejects
 ///   it in a host (`authority.rs:503-514,564-567`).
 /// * **The IDNA A-label is the one form that would parse, and nothing here can
 ///   build it.** `Authority::try_from("xn--r8jz45g.jp")` is `Ok` where the raw
-///   `例え.jp` is `InvalidUriChar` and grpc-go's escaping is
-///   `InvalidAuthority`, all three checked against `http` 1.5.0 — so punycode
+///   `дѕ‹гЃ€.jp` is `InvalidUriChar` and grpc-go's escaping is
+///   `InvalidAuthority`, all three checked against `http` 1.5.0 вЂ” so punycode
 ///   is a real escape hatch and it is still not reachable: no `idna` crate
 ///   appears anywhere in this workspace's dependency graph. Adding one to
 ///   convert silently would put an authority on the wire that upstream does
@@ -594,7 +666,7 @@ fn grpc_authority(
 /// A wrapper over [`resolve_user_agent`] and not much else: what it adds is the
 /// error, and the error is the reason the resolution happens here rather than
 /// at the dial. [`xray_transport::stream::GrpcConfig::user_agent`] has why the
-/// value is refused at all — measured against grpc-go rather than reasoned
+/// value is refused at all вЂ” measured against grpc-go rather than reasoned
 /// about, and the short version is that every value refused here is a value
 /// whose every stream a grpc-go peer resets, so no profile that ran upstream
 /// stops running.
@@ -619,8 +691,8 @@ fn grpc_user_agent(configured: Option<&str>) -> Result<HeaderValue, CoreError> {
 ///
 /// The distinction has no effect on the resolved authority and every effect on
 /// which key gets blamed for it. `ConnectorConfig::Tls::server_name` is already
-/// the destination domain when the key is absent — `build_vless_tcp_outbound`
-/// substitutes it — where Xray's `tls.ConfigFromStreamSettings` hands
+/// the destination domain when the key is absent вЂ” `build_vless_tcp_outbound`
+/// substitutes it вЂ” where Xray's `tls.ConfigFromStreamSettings` hands
 /// `dial.go:162` the raw proto field, which is empty; the mutation that copies
 /// the domain in happens later, inside the dial closure, on a `*gotls.Config`
 /// the authority chain never sees (`dial.go:136-142`). Reading the connector
@@ -644,7 +716,7 @@ fn configured_tls_server_name(security: &StreamSecurity) -> Option<&str> {
 }
 
 /// grpc-go's resolver-endpoint fallback, i.e. Go's `net.JoinHostPort` over the
-/// destination — which brackets an IPv6 literal, as `SocketAddr` does.
+/// destination вЂ” which brackets an IPv6 literal, as `SocketAddr` does.
 ///
 /// `to_canonical` is what makes the IPv4-mapped case agree: Go builds the host
 /// from `dest.Address.IP().String()` (`dial.go:181-186`), and `net.IP.String`
@@ -693,9 +765,15 @@ pub(super) fn xmc_config(
             textures_signature: profile.textures_signature.clone(),
         })
         .collect();
-    xray_transport::xmc::XmcConfig::new(mask.hostname.clone(), profiles, mask.password.as_str())
-        .map(Arc::new)
-        .map_err(|_| CoreError::UnsupportedOutboundNetwork)
+    xray_transport::xmc::XmcConfig::with_options(
+        mask.hostname.clone(),
+        profiles,
+        mask.password.as_str(),
+        mask.protocol_version,
+        mask.no_padding,
+    )
+    .map(Arc::new)
+    .map_err(|_| CoreError::UnsupportedOutboundNetwork)
 }
 
 /// The `sudoku` mask's settings, for either network.
@@ -736,6 +814,7 @@ pub(super) fn xdns_config(xdns: &xray_config::XdnsMask) -> Arc<xray_transport::x
                 label_limit: domain.label_limit,
                 types: domain.types.clone(),
                 edns0: domain.edns0,
+                alphabet: domain.alphabet.clone(),
             })
             .collect(),
         resolvers: xdns

@@ -1,0 +1,100 @@
+{
+ "comment": "Shadowsocks outbound settings verdicts of `xray run -test` from Xray-core v26.12.22, rechecked by scripts/check-config-verdicts.py in scripts/check-xray-verdicts.sh. Any presence of settings.servers (alone, mixed with flat fields, null or empty) is refused with the removed-feature error; only the flat form is accepted.",
+ "cases": [
+  {
+   "name": "flat-only",
+   "outbound": {
+    "tag": "proxy",
+    "protocol": "shadowsocks",
+    "settings": {
+     "address": "127.0.0.1",
+     "port": 8388,
+     "method": "2022-blake3-aes-128-gcm",
+     "password": "AQEBAQEBAQEBAQEBAQEBAQ=="
+    }
+   },
+   "xray": "ok"
+  },
+  {
+   "name": "servers-only",
+   "outbound": {
+    "tag": "proxy",
+    "protocol": "shadowsocks",
+    "settings": {
+     "servers": [
+      {
+       "address": "127.0.0.1",
+       "port": 8388,
+       "method": "2022-blake3-aes-128-gcm",
+       "password": "AQEBAQEBAQEBAQEBAQEBAQ=="
+      }
+     ]
+    }
+   },
+   "xray": "common/errors: The feature Shadowsocks outbound \"settings.servers\" has been removed and migrated to flat \"settings\" (\"address\", \"port\", ... directly in \"settings\"). Please update your config(s) according to release note and documentation."
+  },
+  {
+   "name": "mixed-flat-and-servers",
+   "outbound": {
+    "tag": "proxy",
+    "protocol": "shadowsocks",
+    "settings": {
+     "address": "127.0.0.1",
+     "port": 8388,
+     "method": "2022-blake3-aes-128-gcm",
+     "password": "AQEBAQEBAQEBAQEBAQEBAQ==",
+     "servers": [
+      {
+       "address": "127.0.0.1",
+       "port": 8388,
+       "method": "2022-blake3-aes-128-gcm",
+       "password": "AQEBAQEBAQEBAQEBAQEBAQ=="
+      }
+     ]
+    }
+   },
+   "xray": "common/errors: The feature Shadowsocks outbound \"settings.servers\" has been removed and migrated to flat \"settings\" (\"address\", \"port\", ... directly in \"settings\"). Please update your config(s) according to release note and documentation."
+  },
+  {
+   "name": "mixed-flat-and-null-servers",
+   "outbound": {
+    "tag": "proxy",
+    "protocol": "shadowsocks",
+    "settings": {
+     "address": "127.0.0.1",
+     "port": 8388,
+     "method": "2022-blake3-aes-128-gcm",
+     "password": "AQEBAQEBAQEBAQEBAQEBAQ==",
+     "servers": null
+    }
+   },
+   "xray": "common/errors: The feature Shadowsocks outbound \"settings.servers\" has been removed and migrated to flat \"settings\" (\"address\", \"port\", ... directly in \"settings\"). Please update your config(s) according to release note and documentation."
+  },
+  {
+   "name": "mixed-flat-and-empty-servers",
+   "outbound": {
+    "tag": "proxy",
+    "protocol": "shadowsocks",
+    "settings": {
+     "address": "127.0.0.1",
+     "port": 8388,
+     "method": "2022-blake3-aes-128-gcm",
+     "password": "AQEBAQEBAQEBAQEBAQEBAQ==",
+     "servers": []
+    }
+   },
+   "xray": "common/errors: The feature Shadowsocks outbound \"settings.servers\" has been removed and migrated to flat \"settings\" (\"address\", \"port\", ... directly in \"settings\"). Please update your config(s) according to release note and documentation."
+  },
+  {
+   "name": "servers-null-only",
+   "outbound": {
+    "tag": "proxy",
+    "protocol": "shadowsocks",
+    "settings": {
+     "servers": null
+    }
+   },
+   "xray": "common/errors: The feature Shadowsocks outbound \"settings.servers\" has been removed and migrated to flat \"settings\" (\"address\", \"port\", ... directly in \"settings\"). Please update your config(s) according to release note and documentation."
+  }
+ ]
+}

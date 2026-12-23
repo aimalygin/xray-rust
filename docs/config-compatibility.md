@@ -14,8 +14,8 @@ See [Xray-core differences and verification gaps](xray-core-differences.md)
 for the reference revision, deliberate SOCKS restrictions, mobile integration
 gaps, and the decisions on issues #79 and #81 (both closed).
 
-The active compatibility reference is **Xray-core v26.11.9**; see the
-[migration record](xray-core-v26.11.9-migration.md) for checks and limitations.
+The active compatibility reference is **Xray-core v26.12.22**; see the
+[migration record](xray-core-v26.12.22-migration.md) for checks and limitations.
 References to earlier versions below describe the origin of unchanged behavior.
 
 ## v0.8 Hysteria carrier additions
@@ -758,7 +758,7 @@ routing. REDIRECT mode, UNIX sockets, port ranges and lists stay unsupported.
 Release 0.8.0 added Trojan, Shadowsocks 2022 and VMess AEAD; 0.9.0 added the
 classic Shadowsocks AEAD methods to the same outbound. See the
 [implementation evidence](v08-implementation-plan.md) for verified combinations,
-resource bounds and the 0.8 release gates. The active reference is Xray-core v26.11.9; unsupported options fail closed.
+resource bounds and the 0.8 release gates. The active reference is Xray-core v26.12.22; unsupported options fail closed.
 
 | Outbound | Settings | Import |
 | --- | --- | --- |
@@ -836,7 +836,8 @@ UDP uses per-association XUDP except destinations on ports 53/443. Outer TLS
 verification cannot be disabled. Live tests cover REALITY over raw/gRPC/XHTTP,
 XHTTP H1/H2/H3 with independent downloads, and transport-layer chains among
 the three protocols, with REALITY on either end of a chain. Chained split
-downloads and QUIC chaining retain the existing explicit graph restrictions.
+downloads follow the outbound's `penetrate` rule; QUIC and XHTTP HTTP/3
+chaining retain the existing explicit graph restrictions.
 
 Both pinned SS2022 reference servers retain a UDP session's first return
 address. A network change that changes the client's external UDP port requires
@@ -845,53 +846,37 @@ Keeping the old cryptographic session does not provide seamless NAT rebinding.
 Server restart with unchanged keys is verified on an existing client session;
 forged, misbound and replayed replies remain rejected.
 
-`mux.enabled: true` activates bounded shared Mux for these three outbounds and
-for VLESS ([below](#vless-mux)). Both concurrencies are 16-bit integers, as in
-Xray-core. TCP `concurrency` from zero up to 128 runs as 128 children per
-parent, as Xray-core v26.11.9 runs it, a larger value stays, and a negative
-value disables TCP multiplexing. `xudpConcurrency: 0` shares the TCP pool, a
-positive value creates a separate UDP pool with that many children per
-parent, and a negative value uses the native protocol UDP path.
-`xudpProxyUDP443` is `reject` by default,
-or `allow`/`skip`; `skip` bypasses Mux for UDP/443. Each pool opens children
-on at most four parents, with 1024 lifetime child IDs per parent, Xray-core
-v26.11.9's `maxReuseTimes`. A parent that
-has used all 1024 IDs keeps serving its remaining children without counting
-toward the four, so a long-lived child does not block new connections; a pool
-holds at most 16 parents in all. Per-child queues are bounded (eight frames, at
-most 64 KiB, per direction) and an empty parent times out after 30 seconds.
-A child whose receive queue is full pauses its parent's reader until the child
-drains, ends or is closed, as Xray-core's Mux client blocks on the session
-pipe. A slow child is therefore never reset, but, as in Xray-core, it delays
-its siblings' downloads on the same parent. Parent failure terminates its
-children without replay. This Mux is distinct from XHTTP's existing `xmux`
-transport pooling.
+Xray-core v26.12.22 configures shared Mux only through
+`settings.multiplex` on VLESS and VMess outbounds (`maxInnerConns`,
+`xudpMaxInnerConns`, `maxReuseTimes`, `xudpMaxReuseTimes`,
+`xudpProxyUDP443`). `maxInnerConns` and `xudpMaxInnerConns` are non-negative
+int16 values; both zero disable Mux. `maxReuseTimes` and
+`xudpMaxReuseTimes` are non-negative, zero meaning 1024, and cap the child IDs
+a parent hands out. `xudpProxyUDP443` is `reject` by default, or
+`allow`/`skip`; `skip` bypasses Mux for UDP/443. The legacy top-level outbound
+`mux` (any JSON value, including null, numbers or objects) is accepted with
+Xray's deprecation warning and ignored; Trojan and Shadowsocks have no Mux.
 
-The pinned Xray XHTTP inbound permits only UDP Mux children. XHTTP therefore
-requires `mux.concurrency: -1`; use positive `xudpConcurrency` for UDP pooling.
-Enabling TCP Mux on XHTTP is rejected before dialing, including configurations
-built through the Rust API. Ordinary TCP still uses XHTTP's own transport pool.
+Each pool opens children on at most four parents; exhausted parents finish
+their children without counting toward the active four, up to 16 parents in
+all. Per-child queues are bounded (eight frames, at most 64 KiB, per
+direction), and an empty parent times out after 30 seconds. A child whose
+receive queue is full pauses its parent's reader until the child drains, ends
+or is closed; a slow child therefore delays siblings on that parent without
+being reset. Parent failure terminates its children without replay. This Mux
+is distinct from XHTTP's `xmux` transport pooling.
 
 <a id="vless-mux"></a>
-VLESS uses the same pools and limits. As in Xray-core's outbound handler, a
-parent is the VLESS Mux command to `v1.mux.cool:9527`, carrying the user's flow
-and VLESS encryption, over any supported carrier and security (raw,
-WebSocket, HTTPUpgrade, gRPC, XHTTP; none, TLS or REALITY). UDP follows the
-handler's order: `xudpProxyUDP443` first, then the XUDP pool, then the TCP
-pool; only a flow no pool takes uses the VLESS UDP command, and only that
-flow is subject to Vision's UDP/443 refusal. A pooled UDP/443 flow under
-`allow` therefore reaches the server even with `xtls-rprx-vision`, exactly as
-in Xray.
-
-The pinned VLESS inbound restricts a Vision account's Mux connection to UDP
-children and drops the whole connection on the first TCP child — the same
-rule its XHTTP inbound applies. Xray's client still sends TCP children there;
-xray-rust refuses the combination up front instead: with
-`xtls-rprx-vision` or `xtls-rprx-vision-udp443`, `mux.concurrency` must be
-negative (`$.outbounds[i].mux.concurrency` otherwise), and
-`xudpConcurrency` pools XUDP while every TCP stream keeps its own Vision
-connection. Without a flow, VLESS encryption pools both. Share links carry no
-Mux settings, so the importer is unchanged.
+VLESS and VMess use the same pools and limits. A parent is the VLESS Mux
+command to `v1.mux.cool:9527`, carrying the user's flow and VLESS encryption,
+over any supported carrier and security (raw, WebSocket, HTTPUpgrade, gRPC,
+XHTTP; none, TLS or REALITY). UDP follows the handler's order:
+`xudpProxyUDP443` first, then the XUDP pool, then the TCP pool; only a flow no
+pool takes uses the protocol's native UDP path. The v26.11.9 Vision/XHTTP
+UDP-only Mux restrictions were removed in v26.12.22. An XDRIVE VLESS outbound
+without `settings.multiplex` receives Xray's default 128-child pool and
+rejects `xudpProxyUDP443: "skip"`. Share links carry no Mux settings, so the
+importer is unchanged.
 
 The shared Rust importer, protocol capability discovery introduced in C ABI 1.8,
 Swift adapter and Kotlin adapter expose all three formats. Host applications still own secure
@@ -2323,7 +2308,20 @@ TLS/REALITY identity, HTTP version, XHTTP settings, QUIC policy and XMUX pool.
 The download request uses the upload's session ID. Upload modes are `packet-up`
 and `stream-up`; REALITY `auto` becomes `stream-up` when downloadSettings exists.
 `stream-one`, effective nested downloads, protected-upload/plaintext-download
-combinations, and transport-layer chaining with downloads are refused. Without
+combinations remain refused. Transport-layer chaining with downloads follows
+the outbound's own chain for the upload leg and `penetrate` or the download
+leg's `sockopt.dialerProxy` for the download leg: with
+`sockopt.penetrate: true` both legs use the upload outbound's chain and the
+download leg's own `sockopt` (including its `dialerProxy`) is replaced;
+otherwise the download leg dials with its own options and chains through its
+independent `downloadSettings.sockopt.dialerProxy` target. A split-download
+outbound is accepted as a chain entry or proxy target once all upload and
+download chain edges are cycle-free and targets exist. A download leg whose
+download stream selects exact H3 ALPN is refused before dialing when it has an
+effective chain because QUIC cannot ride a TCP carrier. `domainStrategy` and
+`addressPortStrategy` cannot be combined with `downloadSettings.sockopt.dialerProxy`
+yet (the chain receives the server's name instead of a resolved address).
+Without
 VLESS encryption the independent plaintext destination must satisfy the same
 private/test address exemption as the upload. Unknown fields and `allowInsecure`
 remain errors. The endpoints must converge on the same server session namespace.
@@ -4024,7 +4022,8 @@ replaced the server: the same families, order and `Use`/`Force` fallback as
 on freedom, through the bootstrap resolver that looks the server up without
 a strategy (`dns.hosts`, then the platform resolver or nothing more under
 `StaticOnly`). An XHTTP download leg takes the strategy of its own `sockopt`,
-or of the outbound's under `penetrate`. A server written as an IP address is
+or of the outbound's under `penetrate`; combining it with the download leg's
+own `dialerProxy` fails parsing yet. A server written as an IP address is
 dialed as it is. Such an outbound refuses a strategy beside `dialerProxy` or
 `proxySettings`: Xray-core resolves the server and hands the chain an
 address, while a chain here carries the server's name.
@@ -4153,10 +4152,15 @@ after it, as in Xray-core.
 - An empty `opt` or another `type` fails, which stops the options after it.
 
 **`penetrate`** makes an XHTTP `downloadSettings` leg dial with the
-outbound's own `sockopt`, chaining included. Without it, the download leg
-dials with its own `sockopt` and never chains. The outbound's `dialerProxy`
-carries only the upload leg, as in Xray-core. A `dialerProxy`, or a
-`domainStrategy` other than `AsIs`, inside `downloadSettings` fails parsing.
+outbound's own `sockopt`, chaining included, replacing the download leg's
+entire own `sockopt`. Without it, the download leg dials with its own
+`sockopt` and chains independently through its own `dialerProxy` when one is
+set; the outbound's top-level `dialerProxy` still carries only the upload
+leg, as in Xray-core. A `domainStrategy` other than `AsIs` or a non-`None`
+`addressPortStrategy` inside `downloadSettings` cannot be combined with its
+`dialerProxy` yet and fails parsing. Without its own `dialerProxy`, a
+`domainStrategy` other than `AsIs` inside `downloadSettings` applies to the
+download leg's own resolution.
 
 **`addressPortStrategy`** replaces a domain server's address, its port or
 both with what a DNS lookup of its name finds, before each dial, as
@@ -4379,11 +4383,18 @@ periods, an outbound is alive while that window holds one success, and its
 delay, which `leastPing` and `maxRTT` compare, is the window's average. It
 accepts `expected` from 0 through 16, `maxRTT` up to the 5-second probe timeout,
 `tolerance` from 0 through 1, at most 16 positive duration `baselines`, and at
-most 64 positive literal-substring `costs`. The cost multiplier is applied to
+most 64 `costs`. A cost matches an outbound tag in declaration order: a literal
+substring (absent or false `regexp`), or Rust's bounded `regex` engine when
+`regexp` is true, matching as Go's `regexp.FindString` finds the first match
+(an invalid pattern fails the config). The first matching cost decides. A
+positive `value` up to 1000 is its multiplier; an absent, null or non-positive
+`value` selects Xray's automatic weight, the first decimal number in the
+matched text (`\d+(\.\d+)?`, the literal pattern or the regex match), or 1
+when none parses, with zero applying no multiplier. The cost multiplier is applied to
 the squared deviation, which is ordering-equivalent to Xray's
 `deviation * sqrt(cost)`. New flows are randomly distributed inside the
-resulting bounded top-N. Regex costs and the undocumented zero-value automatic
-cost coefficient fail closed.
+resulting bounded top-N. Explicit values above 1000 remain refused by the
+bounded mobile profile.
 
 If the strategy picks no candidate, `fallbackTag` is used. A `fallbackTag`
 that names no outbound fails the connection. Without a `fallbackTag` the
@@ -4393,8 +4404,13 @@ healthy, for `random` and `roundRobin` only when the selectors match no
 outbound. The core API can install or clear a validated
 per-group override atomically. An explicit override is authoritative even when
 that member is currently unhealthy. It affects only new flows, while already
-opened flows and lazy handler/transport pools remain intact. Non-empty strategy
-`settings` remain unsupported outside `leastLoad`.
+opened flows and lazy handler/transport pools remain intact. For `random`,
+`roundRobin` and `leastPing`, strategy `settings` accepts an object (including
+unknown fields) or `null` and is ignored, as Xray-core decodes it into an
+empty strategy config; any other JSON type is refused with its path. Only
+`leastLoad` interprets `settings`. `tests/fixtures/balancer/config-verdicts.json`
+records Xray-core's verdicts for these forms and is rechecked by
+`scripts/check-config-verdicts.py` from `scripts/check-xray-verdicts.sh`.
 
 ABI 1.4 can reparse and atomically publish a scoped top-level `routing` object
 for new flows. Ordered rules, `domainStrategy`, and their compiled
@@ -4532,6 +4548,14 @@ recorded for the outbound. xray-rust then holds the scheduled pings back and
 lets one through after 5 seconds, doubling up to `interval`, until a ping
 produces a sample again. A sample older than two periods no longer counts; an
 outbound whose samples have all expired is not alive until a ping succeeds.
+
+A real-traffic failure reported through an observed outbound is also recorded
+as one failed sample of that outbound's burst window and wakes the observer to
+re-probe it once a 10-second cooldown has passed since its last probe. A
+report arriving during a probe leaves a re-probe pending for the next
+cooldown; the re-probe result is another burst sample. Real failure reports
+use the generic `Transport` failure category in health snapshots. Xray-core's
+burst observer does not consume real-traffic failures.
 
 When the host reports a network change (`rebind_quic`), xray-rust starts a new
 period. Each subject gets a re-probe scheduled 1 to 3 seconds later. Its

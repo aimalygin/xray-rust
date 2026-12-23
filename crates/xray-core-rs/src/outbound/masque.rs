@@ -542,7 +542,9 @@ impl MasqueOutbound {
                     },
                     Endpoint::Tcp(candidates),
                 ) => {
-                    let stream = carrier.open(&candidates, &[], base).await?;
+                    let stream = carrier
+                        .open(&candidates, &ResolvedDownload::default(), base)
+                        .await?;
                     let (mut stream, addresses) = match warp {
                         None => {
                             negotiated_h2(stream.negotiated_alpn())?;

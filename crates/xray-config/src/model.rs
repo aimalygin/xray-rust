@@ -199,10 +199,21 @@ pub struct RoutingLeastLoadSettings {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RoutingLeastLoadCost {
-    /// Literal substring matched against an outbound tag.
-    pub tag_substring: String,
-    /// Positive cost multiplier normalized to millionths.
-    pub value_millionths: u64,
+    /// How the cost is matched against an outbound tag.
+    pub pattern: RoutingLeastLoadCostPattern,
+    /// Explicit positive cost multiplier normalized to millionths. `None`
+    /// selects Xray's automatic weight from the first decimal number in the
+    /// matched text.
+    pub value_millionths: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RoutingLeastLoadCostPattern {
+    /// Literal substring matched against the outbound tag.
+    Substring(String),
+    /// Regular expression matched against the outbound tag with Rust's
+    /// bounded `regex` engine, as Go's `regexp.FindString` matches it.
+    Regex(RegexMatcher),
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -1092,14 +1103,20 @@ pub struct OutboundConfig {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MuxSettings {
-    /// Children a parent carries at once. Zero up to 128 is normalized to
-    /// 128, see [`mux_tcp_concurrency`]; a negative value disables TCP
-    /// multiplexing.
+    /// Children a parent carries at once. Legacy top-level `mux` values zero
+    /// through 128 are normalized to 128, see [`mux_tcp_concurrency`]; for
+    /// `settings.multiplex` this is the configured `maxInnerConns` and zero
+    /// disables TCP multiplexing.
     pub concurrency: i16,
-    /// Zero shares the TCP pool; a negative value uses native UDP; a
-    /// positive one is a UDP pool's children per parent, taken as it is.
+    /// Legacy top-level `mux`: zero shares the TCP pool; a negative value
+    /// uses native UDP; a positive one is a UDP pool's children per parent.
+    /// `settings.multiplex`: `xudpMaxInnerConns`, positive enables the pool.
     pub xudp_concurrency: i16,
     pub udp443: MuxUdp443,
+    /// Children a parent hands out over its life. Zero reads as 1024.
+    pub max_reuse_times: u32,
+    /// UDP pool child lifetime. Zero reads as 1024.
+    pub xudp_max_reuse_times: u32,
 }
 
 /// The TCP `concurrency` Xray-core's outbound handler runs a Mux pool with:
@@ -1179,6 +1196,9 @@ pub enum ProxyProtocolVersion {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FreedomFinalRule {
     pub action: FreedomRuleAction,
+    /// The `reply` a block rule sends before holding the connection open.
+    /// `None` sends nothing.
+    pub reply: FreedomFinalReply,
     /// The networks the rule applies to; `None` applies to every network.
     /// Xray-core keeps a name it doesn't know as a network nothing travels
     /// over, so a list of only such names applies to nothing.
@@ -1196,6 +1216,17 @@ pub struct FreedomFinalRule {
     /// The rule's `logLevel`. Only a block rule sets one; an allow rule keeps
     /// the default.
     pub log_level: FreedomRuleLogLevel,
+}
+
+/// The reply a blocking freedom final rule sends before blocking.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum FreedomFinalReply {
+    #[default]
+    None,
+    /// Xray-core's fixed HTTP/1.1 403 response.
+    Http,
+    /// Custom bytes decoded from standard base64.
+    Custom(Vec<u8>),
 }
 
 /// What a matching final rule does.
@@ -1823,6 +1854,8 @@ impl DnsQTypeRange {
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct VmessOutboundSettings {
+    /// `settings.multiplex`; the legacy top-level `mux` is read as well.
+    pub multiplex: Option<MuxSettings>,
     pub server: TargetAddr,
     pub port: u16,
     pub user_id: zeroize::Zeroizing<[u8; 16]>,
@@ -1918,6 +1951,8 @@ impl fmt::Debug for Shadowsocks2022OutboundSettings {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VlessOutboundSettings {
+    /// `settings.multiplex`; the legacy top-level `mux` is read as well.
+    pub multiplex: Option<MuxSettings>,
     pub server: TargetAddr,
     pub port: u16,
     pub users: Vec<VlessUser>,
@@ -2007,6 +2042,9 @@ pub struct StreamSettings {
     /// The `header-custom` TCP mask: the handshake every TCP carrier sends
     /// and checks before anything else.
     pub tcp_header_custom: Option<HeaderCustomTcp>,
+    /// The `proxy-protocol` TCP mask: version 1 or 2 header written before
+    /// other TCP masks.
+    pub tcp_proxy_protocol: Option<ProxyProtocolVersion>,
     /// RAW's `http` header obfuscation; only the raw transport has one.
     pub raw_http_header: Option<RawHttpHeader>,
     /// The `header-custom` UDP mask, at its place among the stream's UDP
@@ -2202,6 +2240,9 @@ pub struct XdnsDomain {
     pub types: Vec<u16>,
     /// The UDP size the client's OPT record advertises, 0 for none.
     pub edns0: u16,
+    /// Custom base32 alphabet, 32 lower-case ASCII letters/digits, or empty
+    /// for the standard alphabet. Applied by the runtime encoder.
+    pub alphabet: String,
 }
 
 /// A resolver the client sends its queries to.
@@ -2318,6 +2359,44 @@ pub struct XmcMask {
     pub hostname: String,
     pub password: zeroize::Zeroizing<String>,
     pub profiles: Vec<XmcProfile>,
+    /// `noPadding` or an explicit empty `paddings` array.
+    pub no_padding: bool,
+    /// Configured startup padding turns, each with its length range, direction
+    /// and optional delay range.
+    pub paddings: Vec<XmcPaddingTurn>,
+    pub data_channel: String,
+    pub padding_channel: String,
+    /// Minecraft protocol release; zero selects the newest known version.
+    pub protocol_version: u32,
+    /// Third-party Yggdrasil login; runtime support is not implemented yet.
+    pub yggdrasil: Option<XmcYggdrasil>,
+}
+
+/// One configured XMC startup padding turn.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct XmcPaddingTurn {
+    pub length_min: i64,
+    pub length_max: i64,
+    /// `c2s` or `s2c`.
+    pub direction: u8,
+    pub delay_min: i64,
+    pub delay_max: i64,
+}
+
+/// XMC Yggdrasil configuration, validated and carried for future runtime use.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct XmcYggdrasil {
+    pub api: String,
+    pub username: String,
+    pub password: zeroize::Zeroizing<String>,
+    pub player: String,
+    pub allow: Vec<XmcYggdrasilAllow>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct XmcYggdrasilAllow {
+    pub uuid: [u8; 16],
+    pub name: String,
 }
 
 impl fmt::Debug for XmcMask {
@@ -2702,6 +2781,11 @@ pub struct XhttpDownloadSettings {
     pub address: TargetAddr,
     pub port: u16,
     pub stream: StreamSettings,
+    /// `downloadSettings.sockopt.dialerProxy`: the outbound whose carrier
+    /// carries the download leg's TCP dial. When the upload outbound's own
+    /// `sockopt.penetrate` is true, Xray-core replaces the download leg's
+    /// socket options with the upload's, so this tag is inert as well.
+    pub proxy_settings: Option<OutboundProxySettings>,
 }
 
 /// `grpcSettings`. Key spellings are Xray's, inconsistencies included: five of

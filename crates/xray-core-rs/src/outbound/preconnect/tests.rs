@@ -62,7 +62,7 @@ impl Fake {
 fn spec(port: u16) -> DialSpec {
     DialSpec {
         server: vec![SocketAddr::from(([192, 0, 2, 1], port))],
-        download: Vec::new(),
+        download: super::super::ResolvedDownload::default(),
         dialer: TransportDialer::system().unwrap(),
     }
 }

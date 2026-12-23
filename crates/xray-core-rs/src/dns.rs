@@ -1403,6 +1403,7 @@ mod tests {
             settings,
             dns,
             StreamSettings {
+                tcp_proxy_protocol: None,
                 network: Network::Tcp,
                 transport: StreamTransport::Raw,
                 security: StreamSecurity::None,
@@ -1458,6 +1459,7 @@ mod tests {
             tag: Some("direct".to_owned()),
             proxy_settings: None,
             stream: StreamSettings {
+                tcp_proxy_protocol: None,
                 network: Network::Tcp,
                 transport: StreamTransport::Raw,
                 security: StreamSecurity::None,
@@ -1483,6 +1485,7 @@ mod tests {
             tag: Some("dns-out".to_owned()),
             proxy_settings: None,
             stream: StreamSettings {
+                tcp_proxy_protocol: None,
                 network: Network::Tcp,
                 transport: StreamTransport::Raw,
                 security: StreamSecurity::None,
@@ -1548,6 +1551,7 @@ mod tests {
         selected_dns_outbound_with_stream(
             settings,
             StreamSettings {
+                tcp_proxy_protocol: None,
                 network: Network::Tcp,
                 transport: StreamTransport::Raw,
                 security: StreamSecurity::None,
@@ -2018,6 +2022,7 @@ mod tests {
                 tag: Some("direct".to_owned()),
                 proxy_settings: None,
                 stream: StreamSettings {
+                    tcp_proxy_protocol: None,
                     network: Network::Tcp,
                     transport: StreamTransport::Raw,
                     security: StreamSecurity::None,
@@ -2264,6 +2269,7 @@ mod tests {
                     tag: Some("direct".to_owned()),
                     proxy_settings: None,
                     stream: StreamSettings {
+                        tcp_proxy_protocol: None,
                         network: Network::Tcp,
                         transport: StreamTransport::Raw,
                         security: StreamSecurity::None,
@@ -2596,6 +2602,7 @@ mod tests {
                 ..DnsOutboundSettings::default()
             },
             StreamSettings {
+                tcp_proxy_protocol: None,
                 network: Network::Tcp,
                 transport: StreamTransport::Raw,
                 security: StreamSecurity::Tls(TlsSettings {
@@ -2666,6 +2673,7 @@ mod tests {
                 ..DnsOutboundSettings::default()
             },
             StreamSettings {
+                tcp_proxy_protocol: None,
                 network: Network::Tcp,
                 transport: StreamTransport::Raw,
                 security: StreamSecurity::Tls(TlsSettings {
@@ -2787,6 +2795,7 @@ mod tests {
                 ..DnsOutboundSettings::default()
             },
             StreamSettings {
+                tcp_proxy_protocol: None,
                 network: Network::Tcp,
                 transport: StreamTransport::Raw,
                 security: StreamSecurity::Tls(TlsSettings {
@@ -2866,6 +2875,7 @@ mod tests {
                 ..DnsOutboundSettings::default()
             },
             StreamSettings {
+                tcp_proxy_protocol: None,
                 network: Network::Tcp,
                 transport: StreamTransport::Raw,
                 security: StreamSecurity::Tls(TlsSettings {
@@ -3333,6 +3343,7 @@ mod tests {
                 tag: Some("direct".to_owned()),
                 proxy_settings: None,
                 stream: StreamSettings {
+                    tcp_proxy_protocol: None,
                     network: Network::Tcp,
                     transport: StreamTransport::Raw,
                     security: StreamSecurity::None,
@@ -3645,6 +3656,7 @@ mod tests {
                 tag: Some("direct".to_owned()),
                 proxy_settings: None,
                 stream: StreamSettings {
+                    tcp_proxy_protocol: None,
                     network: Network::Tcp,
                     transport: StreamTransport::Raw,
                     security: StreamSecurity::None,
@@ -3730,6 +3742,7 @@ mod tests {
                 tag: Some("direct".to_owned()),
                 proxy_settings: None,
                 stream: StreamSettings {
+                    tcp_proxy_protocol: None,
                     network: Network::Tcp,
                     transport: StreamTransport::Raw,
                     security: StreamSecurity::None,
@@ -3877,6 +3890,7 @@ mod tests {
                 tag: Some("direct".to_owned()),
                 proxy_settings: None,
                 stream: StreamSettings {
+                    tcp_proxy_protocol: None,
                     raw_http_header: None,
                     network: Network::Tcp,
                     transport: StreamTransport::Raw,

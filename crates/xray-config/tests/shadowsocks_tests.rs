@@ -9,10 +9,8 @@ fn server() -> Value {
 }
 
 #[test]
-fn flattened_and_legacy_forms_normalize_with_redacted_credentials() {
+fn flattened_form_parses_with_redacted_credentials() {
     let flat = parse_xray_json(&profile(server()).to_string()).unwrap();
-    let legacy = parse_xray_json(&profile(json!({"servers":[server()]})).to_string()).unwrap();
-    assert_eq!(flat.config, legacy.config);
     let OutboundSettings::Shadowsocks2022(settings) = &flat.config.outbounds[0].settings else {
         panic!("Shadowsocks2022")
     };
@@ -22,16 +20,44 @@ fn flattened_and_legacy_forms_normalize_with_redacted_credentials() {
 }
 
 #[test]
+fn legacy_servers_is_removed_in_v261222() {
+    let message = "The feature Shadowsocks outbound \"settings.servers\" has been removed";
+    for settings in [
+        json!({"servers": [server()]}),
+        json!({"servers": null}),
+        json!({"servers": []}),
+        {
+            let mut mixed = server();
+            mixed["servers"] = json!([server()]);
+            mixed
+        },
+        {
+            let mut mixed = server();
+            mixed["servers"] = Value::Null;
+            mixed
+        },
+    ] {
+        let error = parse_xray_json(&profile(settings.clone()).to_string()).unwrap_err();
+        let diagnostic = error
+            .diagnostics
+            .iter()
+            .find(|d| d.severity == xray_config::DiagnosticSeverity::Error)
+            .unwrap_or_else(|| panic!("{settings} should be rejected: {error:?}"));
+        assert_eq!(
+            diagnostic.path.as_deref(),
+            Some("$.outbounds[0].settings.servers"),
+            "{settings}"
+        );
+        assert!(
+            diagnostic.message.contains(message),
+            "{settings}: {diagnostic:?}"
+        );
+    }
+}
+
+#[test]
 fn invalid_credentials_shapes_and_options_are_rejected_without_secrets() {
-    let mut cases = vec![
-        json!(null),
-        json!({"servers":[]}),
-        json!({"servers":[server(),server()]}),
-        json!({"servers":[null]}),
-    ];
-    let mut mixed = server();
-    mixed["servers"] = json!([server()]);
-    cases.push(mixed);
+    let mut cases = vec![json!(null)];
     for (key, value) in [
         ("password", json!("")),
         ("password", json!("a".repeat(8193))),
@@ -107,13 +133,10 @@ fn methods_follow_xray_names_and_public_encrypted_transport() {
             "{method}"
         );
     }
-    let mut settings = json!({"servers":[server()]});
-    settings["servers"][0]["method"] = json!("aes-128-gcm");
-    settings["servers"][0]["password"] = json!("");
-    assert_eq!(
-        error_paths(settings),
-        ["$.outbounds[0].settings.servers[0].password"]
-    );
+    let mut settings = server();
+    settings["method"] = json!("aes-128-gcm");
+    settings["password"] = json!("");
+    assert_eq!(error_paths(settings), ["$.outbounds[0].settings.password"]);
     let mut value = profile(server());
     value["outbounds"][0]
         .as_object_mut()
@@ -131,9 +154,43 @@ fn aead_passwords_are_free_text_redacted_and_mux_is_allowed() {
     let mut value = profile(settings);
     value["outbounds"][0]["mux"] = json!({"enabled": true, "concurrency": 4});
     let parsed = parse_xray_json(&value.to_string()).unwrap();
+    assert!(parsed.config.outbounds[0].mux.is_none());
+    assert!(parsed
+        .diagnostics
+        .iter()
+        .any(|d| d.path.as_deref() == Some("$.outbounds[0].mux")));
     assert!(!format!("{:?}", parsed.config).contains("пароль"));
     let OutboundSettings::Shadowsocks2022(settings) = &parsed.config.outbounds[0].settings else {
         panic!("Shadowsocks")
     };
     assert_eq!(settings.password.as_str(), password);
+}
+
+/// Every case of the corpus gets Xray-core v26.12.22's verdict: the
+/// `servers` key is removed in every spelling (alone, mixed with flat fields,
+/// null or empty), while only the flat form is accepted.
+#[test]
+fn config_verdicts_match_xray_core() {
+    let corpus: Value = serde_json::from_str(include_str!(
+        "../../../tests/fixtures/shadowsocks/config-verdicts.json"
+    ))
+    .unwrap();
+    let mut mismatches = Vec::new();
+    for case in corpus["cases"].as_array().unwrap() {
+        let raw = json!({"outbounds": [case["outbound"].clone()]}).to_string();
+        let parsed = parse_xray_json(&raw);
+        let expected_ok = match case.get("ours").and_then(Value::as_str) {
+            Some(ours) => ours == "ok",
+            None => case["xray"] == "ok",
+        };
+        if parsed.is_ok() != expected_ok {
+            mismatches.push(format!(
+                "{}: expected {}, got {:?}",
+                case["name"],
+                if expected_ok { "ok" } else { "an error" },
+                parsed.err().map(|e| e.diagnostics)
+            ));
+        }
+    }
+    assert!(mismatches.is_empty(), "{mismatches:#?}");
 }

@@ -1,5 +1,5 @@
 {
- "comment": "XDRIVE configurations and what `xray run -test` of Xray-core v26.11.9 says of each: \"ok\" or a substring of its error. \"ours\" records a deliberate difference of the parser, \"core\" a refusal when the core starts (a substring of its error). Rechecked by scripts/check-config-verdicts.py in scripts/check-xdrive-interop.sh.",
+ "comment": "XDRIVE configurations and what `xray run -test` of Xray-core v26.12.22 says of each: \"ok\" or a substring of its error. \"ours\" records a deliberate difference of the parser, \"core\" a refusal when the core starts (a substring of its error). Rechecked by scripts/check-config-verdicts.py in scripts/check-xdrive-interop.sh.",
  "cases": [
   {
    "name": "minimal local",
@@ -55,7 +55,9 @@
      "enabled": true
     }
    },
-   "xray": "ok"
+   "xray": "common/errors: The feature VLESS outbound \"settings.vnext\" has been removed and migrated to flat \"settings\" (\"address\", \"port\", ... directly in \"settings\"). Please update your config(s) according to release note and documentation.",
+   "ours": "ok",
+   "why": "Deliberate compatibility extension: xray-rust still accepts legacy VLESS settings.vnext"
   },
   {
    "name": "method instead of network",
@@ -4693,7 +4695,7 @@
      "enabled": true
     }
    },
-   "xray": "infra/conf: VLESS users: please add/set \"encryption\":\"none\" for every user"
+   "xray": "infra/conf: VLESS users: please add/set \"encryption\":\"none\""
   },
   {
    "name": "mux absent",
@@ -4714,7 +4716,7 @@
      }
     }
    },
-   "xray": "infra/conf: the xdrive transport needs \"mux\" enabled, with no negative \"concurrency\" or \"xudpConcurrency\" and no \"xudpProxyUDP443\":\"skip\""
+   "xray": "ok"
   },
   {
    "name": "mux disabled",
@@ -4738,7 +4740,7 @@
      "enabled": false
     }
    },
-   "xray": "infra/conf: the xdrive transport needs \"mux\" enabled, with no negative \"concurrency\" or \"xudpConcurrency\" and no \"xudpProxyUDP443\":\"skip\""
+   "xray": "ok"
   },
   {
    "name": "mux negative concurrency",
@@ -4763,7 +4765,7 @@
      "concurrency": -1
     }
    },
-   "xray": "infra/conf: the xdrive transport needs \"mux\" enabled, with no negative \"concurrency\" or \"xudpConcurrency\" and no \"xudpProxyUDP443\":\"skip\""
+   "xray": "ok"
   },
   {
    "name": "mux negative xudp",
@@ -4788,7 +4790,7 @@
      "xudpConcurrency": -1
     }
    },
-   "xray": "infra/conf: the xdrive transport needs \"mux\" enabled, with no negative \"concurrency\" or \"xudpConcurrency\" and no \"xudpProxyUDP443\":\"skip\""
+   "xray": "ok"
   },
   {
    "name": "mux udp443 skip",
@@ -4813,7 +4815,7 @@
      "xudpProxyUDP443": "skip"
     }
    },
-   "xray": "infra/conf: the xdrive transport needs \"mux\" enabled, with no negative \"concurrency\" or \"xudpConcurrency\" and no \"xudpProxyUDP443\":\"skip\""
+   "xray": "ok"
   },
   {
    "name": "mux udp443 allow",
@@ -4975,7 +4977,7 @@
      "concurrency": -1
     }
    },
-   "xray": "infra/conf: the xdrive transport doesn't support VLESS \"flow\""
+   "xray": "common/errors: The feature VLESS outbound \"settings.vnext\" has been removed and migrated to flat \"settings\" (\"address\", \"port\", ... directly in \"settings\"). Please update your config(s) according to release note and documentation."
   },
   {
    "name": "testpre",
@@ -5049,8 +5051,7 @@
      }
     }
    },
-   "xray": "ok",
-   "ours": "error"
+   "xray": "ok"
   },
   {
    "name": "vmess",

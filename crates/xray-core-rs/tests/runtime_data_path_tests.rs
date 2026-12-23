@@ -159,6 +159,7 @@ fn vless_outbound(security: StreamSecurity, server: TargetAddr, port: u16) -> Ou
         tag: Some("proxy".to_owned()),
         proxy_settings: None,
         stream: StreamSettings {
+            tcp_proxy_protocol: None,
             network: Network::Tcp,
             transport: StreamTransport::Raw,
             security,
@@ -178,6 +179,7 @@ fn vless_outbound(security: StreamSecurity, server: TargetAddr, port: u16) -> Ou
             socket_options: None,
         },
         settings: OutboundSettings::Vless(VlessOutboundSettings {
+            multiplex: None,
             server,
             port,
             users: vec![VlessUser {
@@ -199,6 +201,7 @@ fn freedom_outbound() -> OutboundConfig {
         tag: Some("direct".to_owned()),
         proxy_settings: None,
         stream: StreamSettings {
+            tcp_proxy_protocol: None,
             network: Network::Tcp,
             transport: StreamTransport::Raw,
             security: StreamSecurity::None,
@@ -227,6 +230,7 @@ fn dns_outbound(settings: DnsOutboundSettings) -> OutboundConfig {
         tag: Some("dns-out".to_owned()),
         proxy_settings: None,
         stream: StreamSettings {
+            tcp_proxy_protocol: None,
             network: Network::Tcp,
             transport: StreamTransport::Raw,
             security: StreamSecurity::None,

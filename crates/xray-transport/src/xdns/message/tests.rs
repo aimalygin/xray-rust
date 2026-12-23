@@ -7,6 +7,7 @@ fn domain() -> Domain {
         63,
         &[TYPE_A, TYPE_CNAME, TYPE_TXT, TYPE_AAAA],
         0,
+        "",
     )
     .unwrap()
 }

@@ -731,7 +731,7 @@ fn resolve_xray_checkout() -> PathBuf {
             .expect("crate lives under workspace/crates/xray-core-rs")
             .join("Xray-core")
     };
-    const EXPECTED: &str = "676eaf66f8f05d4d558ee7a74b4736623d3feeb9";
+    const EXPECTED: &str = "cb0b20ee851d7fd68a903756b0c6ae3cd6486349";
     let output = Command::new("git")
         .args(["rev-parse", "HEAD"])
         .current_dir(&checkout)
@@ -744,7 +744,7 @@ fn resolve_xray_checkout() -> PathBuf {
     assert_eq!(
         String::from_utf8_lossy(&output.stdout).trim(),
         EXPECTED,
-        "live REALITY oracle checkout must be pinned to v26.11.9"
+        "live REALITY oracle checkout must be pinned to v26.12.22"
     );
     checkout
 }

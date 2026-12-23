@@ -106,7 +106,7 @@ func main() {
 	encoder.SetIndent("", "  ")
 	encoder.SetEscapeHTML(false)
 	must(encoder.Encode(map[string]any{
-		"xrayCoreCommit":  "676eaf66f8f05d4d558ee7a74b4736623d3feeb9",
+		"xrayCoreCommit":  "cb0b20ee851d7fd68a903756b0c6ae3cd6486349",
 		"vmess":           vmessFixtures(),
 		"mux":             muxFixtures(),
 		"shadowsocks2022": ss2022Fixtures(),

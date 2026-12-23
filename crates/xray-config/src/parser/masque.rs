@@ -43,18 +43,14 @@ impl Parser<'_> {
         };
         self.reject_unknown_fields(settings, &path, &surface::MASQUE);
         let server = match settings.get("address") {
-            None | Some(Value::Null) => {
-                self.error(format!("{path}.address"), r#"MASQUE: "address" is not set"#);
-                None
-            }
+            // Xray-core v26.12.22's `Address` value defaults to AnyIP when
+            // absent, null or empty.
+            None | Some(Value::Null) => Some(TargetAddr::Ip(IpAddr::V4(Ipv4Addr::UNSPECIFIED))),
             Some(Value::String(address)) => {
                 let address = normalize_xray_address_text(address);
-                // Xray-core takes an empty or blank address as a domain and
-                // fails every dial to it.
-                if address.is_empty()
-                    || address.len() > 253
-                    || address.chars().any(char::is_whitespace)
-                {
+                if address.is_empty() {
+                    Some(TargetAddr::Ip(IpAddr::V4(Ipv4Addr::UNSPECIFIED)))
+                } else if address.len() > 253 || address.chars().any(char::is_whitespace) {
                     self.error(format!("{path}.address"), "invalid MASQUE server address");
                     None
                 } else {

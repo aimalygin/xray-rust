@@ -9,7 +9,7 @@ use rand::RngCore;
 use std::{io, net::SocketAddr};
 use tokio::io::{AsyncRead, AsyncWrite};
 
-/// Minecraft 26.1.2's protocol number.
+/// The default protocol row when the configuration names none.
 const PROTOCOL_VERSION: i32 = 775;
 /// The handshake's next state: login.
 const LOGIN: i32 = 2;
@@ -33,7 +33,12 @@ pub(crate) async fn client<S: AsyncRead + AsyncWrite + Unpin>(
     schedule: &[Turn],
 ) -> io::Result<()> {
     let mut handshake = Vec::new();
-    varint(&mut handshake, PROTOCOL_VERSION);
+    let protocol_version = if config.protocol_version == 0 {
+        PROTOCOL_VERSION
+    } else {
+        config.protocol_version as i32
+    };
+    varint(&mut handshake, protocol_version);
     string(&mut handshake, &server_address(config, remote));
     handshake.extend_from_slice(&remote.port().to_be_bytes());
     varint(&mut handshake, LOGIN);

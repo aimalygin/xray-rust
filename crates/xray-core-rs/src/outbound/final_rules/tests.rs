@@ -164,3 +164,19 @@ async fn udp_destinations_resolve_every_address_only_for_rules() {
     assert_eq!(first, address([192, 0, 2, 9], 53));
     assert_eq!(all, [first]);
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_blocked_stream_sends_the_rule_reply_then_holds() {
+    let rules = rules(
+        r#"[{"action":"block","delay":2,"reply":{"type":"custom","customResponseData":"aGVsbG8="}}]"#,
+    );
+    let mut stream = BlockedStream::with_reply(Duration::from_secs(2), reply_bytes(&rules[0]));
+    let mut buffer = [0; 16];
+    let n = stream.read(&mut buffer).await.unwrap();
+    assert_eq!(&buffer[..n], b"hello");
+    stream.write_all(b"ignored").await.unwrap();
+    let started = Instant::now();
+    let error = stream.read(&mut buffer).await.unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::ConnectionAborted);
+    assert!(started.elapsed() <= Duration::from_secs(2));
+}

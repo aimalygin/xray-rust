@@ -20,6 +20,8 @@ pub(crate) const SEG_SUFFIX: &str = ".seg";
 pub(crate) const END_SUFFIX: &str = ".end";
 /// The writer could not store the segment of this number.
 pub(crate) const ERR_SUFFIX: &str = ".err";
+/// A template storage's commitment to the segment of this number.
+pub(crate) const COMMIT_SUFFIX: &str = ".commit";
 
 /// Xray-core's `newSessionID`: sixteen random bytes in lowercase hex.
 pub(crate) fn new_session_id() -> String {
@@ -81,6 +83,13 @@ pub(crate) fn parse_entry(name: &str) -> Option<(i64, EntryKind)> {
     };
     let seq = go_parse_int(&name[..dot])?;
     (seq >= 0).then_some((seq, kind))
+}
+
+/// `parseEntry`'s reading of a `.commit` entry's number, as Xray-core
+/// v26.12.22's `wal.go` derives it from the matching segment name.
+pub(crate) fn parse_commit_entry(name: &str) -> Option<i64> {
+    let base = name.strip_suffix(COMMIT_SUFFIX)?;
+    parse_entry(&format!("{base}{SEG_SUFFIX}")).map(|(seq, _)| seq)
 }
 
 /// Go's `strconv.ParseInt(s, 10, 64)`: an optional sign, then at least one

@@ -55,4 +55,9 @@ pub(crate) trait Storage: Send + Sync + fmt::Debug {
     /// Deletes the object and everything under it; a missing one is fine.
     async fn delete(&self, name: &str) -> Result<(), StorageError>;
     async fn list(&self, prefix: &str) -> Result<Vec<Entry>, StorageError>;
+    /// `requiresWALCommit`: whether writers must put a `.commit` object after
+    /// each segment, as Xray-core v26.12.22 asks of template storages.
+    fn requires_wal_commit(&self) -> bool {
+        false
+    }
 }

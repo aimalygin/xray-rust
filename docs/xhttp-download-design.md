@@ -31,8 +31,14 @@ stream configuration. Only one additional transport and pool may exist per
 outbound. A protected upload cannot select a plaintext download. Without VLESS
 encryption, plaintext download destinations follow the existing private/test
 server exemption. Unsupported fields and insecure TLS remain fail closed.
-Transport-layer chaining with split downloads is deferred and rejected for
-both a chain's source and target, before resolution or sockets.
+Transport-layer chaining with split downloads follows the outbound's chain:
+the upload leg always uses it, while the download leg uses it under
+`sockopt.penetrate` and otherwise dials with its own options and independent
+`downloadSettings.sockopt.dialerProxy` target. A split-download outbound is
+accepted as a chain entry or proxy target once all upload and download chain
+edges are cycle-free and targets exist. Download proxy edges are validated for
+unsupported carriers and H3 QUIC; `domainStrategy` and `addressPortStrategy`
+combinations inside a chained download leg remain refused.
 
 ## Ownership and resource contract
 
@@ -45,9 +51,16 @@ dropping a flow aborts its workers, releases both leases and stream reservations
 Packet upload rollover uses only the upload pool. Failure never falls back to
 the upload endpoint or automatically replays application data.
 
-Both destinations resolve through the managed resolver before opening the flow;
-all TCP/QUIC sockets use the host's protector and existing Happy Eyeballs path.
-No global resolver or hidden unprotected dial is introduced. Existing request,
+Both destinations resolve through the managed resolver before opening the flow
+when the split outbound is direct and the download leg has no `dialerProxy`.
+A direct download leg with its own `downloadSettings.sockopt.dialerProxy`
+prepares that target outbound's own server candidates, leaves a non-freedom
+target's destination name to the target as top-level chaining does, and keeps
+the download leg's TLS/REALITY and HTTP version above the proxy carrier. A
+`penetrate` leg leaves lookup to the hop as top-level chaining does, while a
+direct download leg resolves locally. All TCP/QUIC sockets use the host's
+protector and existing Happy Eyeballs path. No global resolver or hidden
+unprotected dial is introduced. Existing request,
 record, header, packet worker, H3 stream and receive-window bounds remain in
 force; split downloads add at most one additional existing pool per outbound.
 Adaptive H3 windows and concurrent H3 requests remain conditional experiments.
@@ -92,6 +105,32 @@ entry point; no new share-link syntax is claimed by this increment.
 - The test frontend enables HTTP/1 full duplex and disables backend keepalive,
   following the pinned Xray client's H1 download limitation. Rust frontend
   connection pooling remains enabled and is exercised by the tests.
+- Real-Xray split-download chaining integration test
+  (`split_download_chain_runs_through_hop_without_direct_bypass`) passed
+  against the official Xray 26.11.9 binary: `penetrate: true` carries both
+  upload and download through the hop for repeated flows without local DNS
+  resolution; blocking the hop's upload or download target fails promptly
+  without a direct fallback, and blocking download after the first completed
+  flow also tears down the already-open hop tunnel, so the next flow must
+  attempt a fresh hop CONNECT and fail promptly without local resolution;
+  `penetrate: false` carries upload through the hop while the download leg
+  dials directly and resolves locally. The test is part of
+  `scripts/check-xhttp-download-oracle.sh`.
+- The download leg's independent `downloadSettings.sockopt.dialerProxy` was
+  exercised against official Xray 26.11.9 through a local SOCKS hop: with a
+  direct upload only the download leg traverses the hop while `upload.test`
+  alone resolves locally; separate upload and download hops (tags A and B)
+  stay independent with no local DNS, with `SocksHop.targets` showing only
+  `upload.test` through A and only `download.test` through B; blocking the
+  download hop fails promptly without a local resolution or direct fallback;
+  and upload `penetrate: true` ignores a missing download dialerProxy tag and
+  carries both legs through A while B stays unused.
+- The real-Xray split-download chaining test is also exercised across TLS
+  HTTP/1.1, TLS HTTP/2 and REALITY, with penetrated upload/download blocked
+  and direct-download branches. The same test covers a freedom outbound using
+  the split-download outbound as its `dialerProxy` proxy target for plaintext,
+  TLS HTTP/1.1, TLS HTTP/2 and REALITY, resolving both carrier servers locally
+  and echoing application data through the real Xray server.
 
 These are local development results, not clean-candidate device or performance
 reports. No changes to cryptographic primitives, unsafe code or C ABI layouts

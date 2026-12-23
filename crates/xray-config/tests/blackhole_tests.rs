@@ -171,6 +171,15 @@ fn rejects_responses_xray_rejects_and_unknown_fields_with_paths() {
             error.diagnostics
         );
     }
+    let mut block = json!({"tag": "block", "protocol": "blackhole", "mux": 42});
+    let parsed = parse_xray_json(&subscription(block.clone()).to_string()).unwrap();
+    assert!(parsed.config.outbounds[1].mux.is_none());
+    assert!(parsed
+        .diagnostics
+        .iter()
+        .any(|d| d.path.as_deref() == Some("$.outbounds[1].mux")));
+    block["mux"] = json!({"enabled": true});
+    assert!(parse_xray_json(&subscription(block).to_string()).is_ok());
 }
 
 #[test]
@@ -201,7 +210,6 @@ fn custom_response_size_bound_is_inclusive() {
 fn blackhole_keeps_the_generic_outbound_guards() {
     for (field, value) in [
         ("sendThrough", json!("192.0.2.1")),
-        ("mux", json!({"enabled": true})),
         ("unknownField", json!(true)),
     ] {
         let mut block = json!({"tag": "block", "protocol": "blackhole"});

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-readonly EXPECTED_XRAY_CORE_REVISION="676eaf66f8f05d4d558ee7a74b4736623d3feeb9"
+readonly EXPECTED_XRAY_CORE_REVISION="cb0b20ee851d7fd68a903756b0c6ae3cd6486349"
 readonly WORKSPACE_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 readonly OUTPUT_ARGUMENT="${1:-target/benchmarks/v05-controlled-network}"
 readonly DELAY_MS="${XRAY_NETEM_DELAY_MS:-40}"

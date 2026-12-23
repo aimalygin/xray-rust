@@ -90,7 +90,7 @@ impl SocksOutbound {
         &self,
         target: &Target,
         candidates: &[SocketAddr],
-        download: &[SocketAddr],
+        download: &ResolvedDownload,
         dialer: &TransportDialer,
     ) -> Result<BoxedTransportStream, CoreError> {
         validate_connect_target(target)?;
@@ -210,7 +210,11 @@ impl SocksOutbound {
         dialer: &TransportDialer,
         global_id: [u8; 8],
     ) -> Result<UdpSession, CoreError> {
-        let mut control = self.0.carrier.open(&[], &[], dialer).await?;
+        let mut control = self
+            .0
+            .carrier
+            .open(&[], &ResolvedDownload::default(), dialer)
+            .await?;
         control.release_record_alignment();
         let unspecified = IpAddr::from([0, 0, 0, 0]);
         let relay = socks5_udp_associate(
@@ -247,7 +251,7 @@ impl SocksOutbound {
     async fn open_control(
         &self,
         family: &[SocketAddr],
-        download: &[SocketAddr],
+        download: &ResolvedDownload,
         dialer: &TransportDialer,
     ) -> Result<(BoxedTransportStream, IpAddr), CoreError> {
         let carrier = &self.0.carrier;

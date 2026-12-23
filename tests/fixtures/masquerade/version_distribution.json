@@ -1,60 +1,68 @@
 {
-  "unix": 1786060800,
+  "unix": 1797984000,
   "installs": 25600,
   "chrome": [
     {
-      "version": "145",
-      "share": 0.0146
+      "version": "156",
+      "share": 0.0738
     },
     {
-      "version": "146",
-      "share": 0.1863
+      "version": "157",
+      "share": 0.2349
     },
     {
-      "version": "147",
-      "share": 0.2439
+      "version": "158",
+      "share": 0.3816
     },
     {
-      "version": "148",
-      "share": 0.5552
+      "version": "159",
+      "share": 0.3097
     }
   ],
   "firefox": [
     {
-      "version": "150",
-      "share": 0.2913
+      "version": "159",
+      "share": 0.1957
     },
     {
-      "version": "151",
-      "share": 0.7087
+      "version": "160",
+      "share": 0.2898
+    },
+    {
+      "version": "161",
+      "share": 0.5145
     }
   ],
   "safari": [
     {
-      "version": "26.5",
-      "share": 0.6281
+      "version": "27.0",
+      "share": 0.1422
     },
     {
-      "version": "26.6",
-      "share": 0.3719
+      "version": "27.1",
+      "share": 0.5625
+    },
+    {
+      "version": "27.2",
+      "share": 0.2953
     }
   ],
   "curl": [
     {
-      "version": "8.17.0",
-      "share": 0.0435
-    },
-    {
-      "version": "8.18.0",
-      "share": 0.2052
-    },
-    {
-      "version": "8.19.0",
-      "share": 0.2785
-    },
-    {
       "version": "8.20.0",
-      "share": 0.4728
+      "share": 0.156
+    },
+    {
+      "version": "8.21.0",
+      "share": 0.2398
+    },
+    {
+      "version": "8.22.0",
+      "share": 0.4509
+    },
+    {
+      "version": "8.23.0",
+      "share": 0.1533
     }
   ]
 }

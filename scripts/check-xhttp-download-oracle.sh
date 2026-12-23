@@ -43,7 +43,7 @@ XRAY_VLESS_FULL_BINARY="$TEST_ROOT/xray" XRAY_CORE_CHECKOUT="$CHECKOUT" \
   cargo test --locked -p xray-core-rs --test local_xray_interop_tests \
     xhttp_download::full_xray_download_carrier_matrix -- --ignored --nocapture
 
-# Xray-core v26.11.9 reads an OPTIONS request without a CORS preflight header
+# Xray-core v26.12.22 reads an OPTIONS request without a CORS preflight header
 # as an uplink; earlier servers answered it without reading the upload.
 XRAY_VLESS_FULL_BINARY="$TEST_ROOT/xray" XRAY_CORE_CHECKOUT="$CHECKOUT" \
   cargo test --locked -p xray-core-rs --test local_xray_interop_tests \
@@ -54,3 +54,13 @@ XRAY_VLESS_FULL_BINARY="$TEST_ROOT/xray" XRAY_CORE_CHECKOUT="$CHECKOUT" \
 XRAY_VLESS_FULL_BINARY="$TEST_ROOT/xray" XRAY_CORE_CHECKOUT="$CHECKOUT" \
   cargo test --locked -p xray-core-rs --test local_xray_interop_tests \
     xhttp_packet_up_uplink_in_headers_and_cookies_interop -- --ignored --nocapture
+
+# Real Xray split-download chaining through a local SOCKS hop across plain,
+# TLS H1/H2 and REALITY, including independent downloadSettings dialerProxy
+# chains and penetrate overriding them. Covers penetrated upload/download,
+# direct download beside a chained upload, and blocked-chain checks requiring
+# prompt failure without a direct fallback.
+XRAY_VLESS_ENCRYPTION_ORACLE="$TEST_ROOT/encryption-oracle" \
+XRAY_VLESS_FULL_BINARY="$TEST_ROOT/xray" XRAY_CORE_CHECKOUT="$CHECKOUT" \
+  cargo test --locked -p xray-core-rs --test local_xray_interop_tests \
+    split_download -- --ignored --nocapture
