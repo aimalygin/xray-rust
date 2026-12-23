@@ -71,6 +71,7 @@ use xray_transport::{
 };
 use xray_tun::{TunEndpoint, TunError, TunStats};
 
+mod loopback_ports;
 #[path = "runtime_data_path_tests/tun_admission.rs"]
 mod tun_admission;
 

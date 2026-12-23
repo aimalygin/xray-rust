@@ -1,5 +1,6 @@
 #[path = "hysteria_runtime/support.rs"]
 mod hysteria_support;
+mod loopback_ports;
 #[path = "trojan_runtime/support.rs"]
 mod support;
 use std::sync::atomic::Ordering;
