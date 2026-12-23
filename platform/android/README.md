@@ -731,11 +731,14 @@ data out of backups:
   keep a generation until no core uses it and switch generations by creating a
   new core.
 
-Each load scans the whole referenced file once to index its codes and then
-decodes only the referenced entries; nothing is cached between loads. Parsing
-enforces per-entry budgets of 250,000 domains, 500,000 CIDRs and 32 MiB, a
-128 MiB file limit, and per-config budgets of 500,000 domain matchers and
-750,000 IP matchers. A code over a budget fails the load with a config error.
+Each load scans each referenced file (up to 128 MiB) once to index its codes
+without buffering whole entry bodies. Only selected entries are decoded;
+nothing is cached between loads. A selected entry larger than 32 MiB fails
+the load before the core allocates its body buffer. Larger unselected entries
+do not prevent other categories from loading. Parsing also limits each selected
+entry to 250,000 domains or 500,000 CIDRs and each config to 500,000 domain
+matchers and 750,000 IP matchers.
+
 For example, in the October 2026 runetfreedom `geosite.dat`, `ru-blocked-all`
 and `antifilter-download` (about 1.37 million domains each) exceed these
 limits, while `ru-blocked` (about 75,000 domains), `category-ru` and

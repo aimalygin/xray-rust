@@ -5362,8 +5362,11 @@ with `xray_core_set_geodata_search_dir` before loading the config. The Swift and
 Kotlin adapters expose it as `geodataSearchDirectory`.
 
 File names must be relative and cannot escape a configured search directory.
-Parsing enforces file, entry, matcher, rule, attribute, domain, and CIDR budgets
-to bound untrusted input.
+The parser accepts files up to 128 MiB and scans them to index category codes
+without buffering whole entry bodies. When reading a selected entry, it rejects
+bodies larger than 32 MiB before allocating the body buffer. An oversized
+entry that the configuration does not select leaves other categories usable.
+Separate matcher, rule, attribute, domain, and CIDR budgets bound expansion.
 
 A selected GeoIP entry may contain up to 500,000 CIDRs. The entry is checked
 before protobuf decoding. Every expansion is charged against the shared
