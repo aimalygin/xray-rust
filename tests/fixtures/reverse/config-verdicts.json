@@ -1834,7 +1834,7 @@
      ]
     }
    },
-   "xray": "infra/conf: VLESS users: please use simplified outbound's config style to use \"reverse\""
+   "xray": "common/errors: The feature VLESS outbound \"settings.vnext\" has been removed and migrated to flat \"settings\" (\"address\", \"port\", ... directly in \"settings\"). Please update your config(s) according to release note and documentation."
   },
   {
    "name": "vnext user null reverse",
@@ -1886,7 +1886,9 @@
      ]
     }
    },
-   "xray": "ok"
+   "xray": "common/errors: The feature VLESS outbound \"settings.vnext\" has been removed and migrated to flat \"settings\" (\"address\", \"port\", ... directly in \"settings\"). Please update your config(s) according to release note and documentation.",
+   "ours": "ok",
+   "why": "Deliberate: xray-rust still accepts legacy settings.vnext for VLESS/VMess outbounds; no reverse configured."
   },
   {
    "name": "vnext form leaves the flat reverse unread",
@@ -1940,7 +1942,9 @@
      ]
     }
    },
-   "xray": "ok"
+   "xray": "common/errors: The feature VLESS outbound \"settings.vnext\" has been removed and migrated to flat \"settings\" (\"address\", \"port\", ... directly in \"settings\"). Please update your config(s) according to release note and documentation.",
+   "ours": "ok",
+   "why": "Deliberate: xray-rust still accepts legacy settings.vnext; the flat reverse field is left unread as before."
   },
   {
    "name": "vnext form still decodes the flat reverse",
@@ -2287,7 +2291,7 @@
     },
     "reverse": "bridge"
    },
-   "xray": "json: cannot unmarshal string into Go struct field Config.reverse of type conf.ReverseConfig"
+   "xray": "common/errors: The feature \"legacy reverse\" has been removed and migrated to \"VLESS Reverse Proxy\". Please update your config(s) according to release note and documentation."
   },
   {
    "name": "vless inbound user with reverse",

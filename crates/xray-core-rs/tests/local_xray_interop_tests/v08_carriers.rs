@@ -279,13 +279,15 @@ async fn v08_carrier_xhttp_h1_h2_h3_upload_and_independent_download() {
                     if let Some(down) = down {
                         stream["xhttpSettings"]["downloadSettings"] = endpoint(down, true);
                     }
-                    let mut config = profile(protocol, port, stream);
-                    // SS native UDP goes directly to Xray's UDP listener, not
-                    // the HTTP frontend. A dedicated XUDP pool exercises both
-                    // selected HTTP carriers for UDP with all three protocols.
-                    config["outbounds"][0]["mux"] =
-                        json!({"enabled":true,"concurrency":-1,"xudpConcurrency":4});
-                    let result = timeout(Duration::from_secs(30), exercise(config, true)).await;
+                    let config = profile(protocol, port, stream);
+                    // Xray-core v26.12.22 multiplexes only VLESS and VMess
+                    // stream outbounds; Shadowsocks native UDP would bypass
+                    // the HTTP frontend to this port and cannot ride it.
+                    let result = timeout(
+                        Duration::from_secs(30),
+                        exercise(config, protocol != "shadowsocks"),
+                    )
+                    .await;
                     assert!(
                         matches!(result, Ok(Ok(()))),
                         "{protocol}/{mode}/{up}->{down:?}: {result:?}; {}",

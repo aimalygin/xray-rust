@@ -55,13 +55,13 @@ fn data_is_split_into_labels_of_the_limit() {
 }
 
 #[test]
-fn a_domain_go_accepts_and_then_cannot_pack_is_refused() {
+fn domains_follow_go_idna_and_domain_checks() {
     for name in [
         "",
         ".",
-        "a.",
-        ".a",
         "a..b",
+        "xn--zz9.example",
+        "a\u{FFFD}b.example",
         &format!("{}.com", "a".repeat(64)),
     ] {
         assert!(
@@ -73,6 +73,26 @@ fn a_domain_go_accepts_and_then_cannot_pack_is_refused() {
     assert!(Domain::new("t.example.com", 255, 63, &[15], 0, "").is_err());
     assert!(Domain::new("t.example.com", 255, 63, &[TYPE_TXT], 511, "").is_err());
     assert!(Domain::new("t.example.com", 255, 63, &[TYPE_TXT], 4097, "").is_err());
+    // Edge dots are trimmed and non-ASCII labels become punycode.
+    let plain = Domain::new("t.example.com", 255, 63, &[TYPE_TXT], 0, "").unwrap();
+    for name in ["t.example.com.", ".t.example.com"] {
+        let domain = Domain::new(name, 255, 63, &[TYPE_TXT], 0, "").unwrap();
+        assert_eq!(domain.encode(b"data"), plain.encode(b"data"), "{name:?}");
+    }
+    let upper = Domain::new("T.Example.COM", 255, 63, &[TYPE_TXT], 0, "").unwrap();
+    assert_eq!(upper.capacity(), plain.capacity());
+    assert!(upper.encode(b"data").ends_with(b".T.Example.COM."));
+    let unicode = Domain::new(
+        "\u{0442}\u{0435}\u{0441}\u{0442}.\u{0440}\u{0444}",
+        255,
+        63,
+        &[TYPE_TXT],
+        0,
+        "",
+    )
+    .unwrap();
+    let ascii = Domain::new("xn--e1aybc.xn--p1ai", 255, 63, &[TYPE_TXT], 0, "").unwrap();
+    assert_eq!(unicode.encode(b"data"), ascii.encode(b"data"));
 }
 
 #[test]

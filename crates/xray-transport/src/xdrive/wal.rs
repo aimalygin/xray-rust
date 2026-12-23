@@ -12,16 +12,44 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use futures_util::future::join_all;
+use sha2::{Digest, Sha256};
 use tokio::sync::{mpsc, Notify, Semaphore};
 use tokio::time::{sleep, Instant, MissedTickBehavior};
 
-use super::names::{object_name, parse_entry, EntryKind, END_SUFFIX, ERR_SUFFIX, SEG_SUFFIX};
-use super::params::Params;
+use super::names::{
+    object_name, parse_commit_entry, parse_entry, EntryKind, COMMIT_SUFFIX, END_SUFFIX, ERR_SUFFIX,
+    SEG_SUFFIX,
+};
+use super::params::{Params, MAX_SEGMENT_BYTES};
 use super::storage::{Entry, Storage, StorageError};
 
 /// A writer holds back a growing buffer for at most this many flush ticks,
 /// so that a burst goes out in one segment instead of many.
 const MAX_COALESCED_TICKS: u32 = 8;
+/// Xray-core v26.12.22's WAL commit object: a magic, the segment's length as
+/// a big-endian `uint64`, and its SHA-256.
+const WAL_COMMIT_MAGIC: &[u8; 8] = b"XDWALC01";
+const WAL_COMMIT_BYTES: usize = 8 + 8 + 32;
+
+fn encode_wal_commit(data: &[u8]) -> Bytes {
+    let mut commit = Vec::with_capacity(WAL_COMMIT_BYTES);
+    commit.extend_from_slice(WAL_COMMIT_MAGIC);
+    commit.extend_from_slice(&(data.len() as u64).to_be_bytes());
+    commit.extend_from_slice(&Sha256::digest(data));
+    Bytes::from(commit)
+}
+
+fn valid_wal_commit(commit: &[u8], data: &[u8]) -> bool {
+    if commit.len() != WAL_COMMIT_BYTES
+        || &commit[..8] != WAL_COMMIT_MAGIC
+        || data.is_empty()
+        || data.len() > MAX_SEGMENT_BYTES
+    {
+        return false;
+    }
+    u64::from_be_bytes(commit[8..16].try_into().expect("eight bytes")) == data.len() as u64
+        && commit[16..] == Sha256::digest(data)[..]
+}
 
 /// A signal that stops a direction's tasks.
 #[derive(Clone, Debug, Default)]
@@ -253,7 +281,17 @@ async fn upload(inner: Arc<WriterInner>, seq: i64, chunk: Bytes) {
         let name = object_name(&inner.prefix, seq, SEG_SUFFIX);
         let stored = tokio::select! {
             () = inner.cancel.cancelled() => Ok(()),
-            result = inner.storage.put(&name, chunk) => result,
+            result = async {
+                inner.storage.put(&name, chunk.clone()).await?;
+                if inner.storage.requires_wal_commit() {
+                    let commit_name = object_name(&inner.prefix, seq, COMMIT_SUFFIX);
+                    inner
+                        .storage
+                        .put(&commit_name, encode_wal_commit(&chunk))
+                        .await?;
+                }
+                Ok::<(), StorageError>(())
+            } => result,
         };
         if let Err(error) = stored {
             fail(&inner, format!("failed to store segment > {error}"));
@@ -495,10 +533,16 @@ impl WalReader {
         if listed.is_empty() {
             return polled;
         }
+        let requires_commit = self.storage.requires_wal_commit();
         let mut pending: HashMap<i64, (EntryKind, Entry)> = HashMap::with_capacity(listed.len());
         let mut ahead = false;
         for entry in listed {
             let Some((seq, kind)) = parse_entry(&entry.name) else {
+                if requires_commit {
+                    if let Some(seq) = parse_commit_entry(&entry.name) {
+                        ahead |= seq > self.seq;
+                    }
+                }
                 continue;
             };
             ahead |= seq > self.seq;
@@ -528,13 +572,13 @@ impl WalReader {
                 Batch::Segments(batch) if batch.is_empty() => return polled,
                 Batch::Segments(batch) => batch,
             };
-            let chunks = match self.fetch(&batch).await {
-                Ok(chunks) => chunks,
+            let fetched = match self.fetch(&batch).await {
+                Ok(fetched) => fetched,
                 // Listed but gone or not there yet: the next poll sees.
                 Err(StorageError::NotFound) => return polled,
                 Err(error) => return polled.fail(error.to_string()),
             };
-            for (chunk, entry) in chunks.into_iter().zip(&batch) {
+            for (chunk, entry) in fetched.chunks.into_iter().zip(&batch) {
                 tokio::select! {
                     () = self.cancel.cancelled() => return polled.end(),
                     sent = self.chunks.send(chunk) => {
@@ -543,9 +587,29 @@ impl WalReader {
                         }
                     }
                 }
+                let delivered = self.seq;
                 self.seq += 1;
+                self.hole_since = None;
                 polled.advanced = true;
                 self.discard(&entry.name);
+                if requires_commit {
+                    self.discard(&object_name(&self.prefix, delivered, COMMIT_SUFFIX));
+                }
+            }
+            if fetched.missing {
+                if requires_commit {
+                    match self.hole_since {
+                        None => self.hole_since = Some(Instant::now()),
+                        Some(since) if since.elapsed() >= self.params.hole_timeout => {
+                            return polled.fail(format!(
+                                "segment {} did not complete before the stream progress timeout",
+                                self.seq
+                            ));
+                        }
+                        Some(_) => {}
+                    }
+                }
+                return polled;
             }
         }
     }
@@ -571,8 +635,9 @@ impl WalReader {
     }
 
     /// `fetch`: the batch's segments, all asked for at once; the first
-    /// failure in order wins.
-    async fn fetch(&self, batch: &[Entry]) -> Result<Vec<Bytes>, StorageError> {
+    /// failure in order wins. Template storages also fetch and check each
+    /// segment's `.commit` object, as Xray-core v26.12.22 does.
+    async fn fetch(&self, batch: &[Entry]) -> Result<Fetched, StorageError> {
         let requests = batch.iter().map(|entry| async move {
             match &entry.inline {
                 Some(inline) => Ok(inline.clone()),
@@ -586,7 +651,98 @@ impl WalReader {
             () = self.cancel.cancelled() => return Err(StorageError::Failed("the session is closed".to_owned())),
             fetched = join_all(requests) => fetched,
         };
-        fetched.into_iter().collect()
+        if !self.storage.requires_wal_commit() {
+            let mut chunks = Vec::with_capacity(batch.len());
+            for result in fetched {
+                match result {
+                    Ok(chunk) => chunks.push(chunk),
+                    Err(StorageError::NotFound) => {
+                        return Ok(Fetched {
+                            chunks: Vec::new(),
+                            missing: true,
+                        })
+                    }
+                    Err(error) => return Err(error),
+                }
+            }
+            for chunk in &chunks {
+                if chunk.len() > MAX_SEGMENT_BYTES {
+                    return Err(StorageError::Failed(
+                        "segment exceeds the maximum size".to_owned(),
+                    ));
+                }
+            }
+            return Ok(Fetched {
+                chunks,
+                missing: false,
+            });
+        }
+
+        let mut segments: Vec<Option<Bytes>> = Vec::with_capacity(batch.len());
+        for result in fetched {
+            match result {
+                Ok(chunk) => segments.push(Some(chunk)),
+                Err(StorageError::NotFound) => segments.push(None),
+                Err(error) => return Err(error),
+            }
+        }
+        for chunk in segments.iter().flatten() {
+            if chunk.len() > MAX_SEGMENT_BYTES {
+                return Err(StorageError::Failed(
+                    "segment exceeds the maximum size".to_owned(),
+                ));
+            }
+        }
+
+        let commits = batch.iter().enumerate().map(|(offset, _)| async move {
+            let name = object_name(&self.prefix, self.seq + offset as i64, COMMIT_SUFFIX);
+            self.storage.get(&name).await
+        });
+        let commits = tokio::select! {
+            () = self.cancel.cancelled() => return Err(StorageError::Failed("the session is closed".to_owned())),
+            commits = join_all(commits) => commits,
+        };
+        let mut commit_values: Vec<Option<Bytes>> = Vec::with_capacity(batch.len());
+        for result in commits {
+            match result {
+                Ok(commit) => commit_values.push(Some(commit)),
+                Err(StorageError::NotFound) => commit_values.push(None),
+                Err(error) => return Err(error),
+            }
+        }
+
+        let mut chunks = Vec::with_capacity(batch.len());
+        for index in 0..batch.len() {
+            let Some(chunk) = segments[index].take() else {
+                return Ok(Fetched {
+                    chunks,
+                    missing: true,
+                });
+            };
+            if chunk.is_empty() {
+                return Ok(Fetched {
+                    chunks,
+                    missing: true,
+                });
+            }
+            let Some(commit) = commit_values[index].take() else {
+                return Ok(Fetched {
+                    chunks,
+                    missing: true,
+                });
+            };
+            if !valid_wal_commit(&commit, &chunk) {
+                return Ok(Fetched {
+                    chunks,
+                    missing: true,
+                });
+            }
+            chunks.push(chunk);
+        }
+        Ok(Fetched {
+            chunks,
+            missing: false,
+        })
     }
 
     /// `discard`: deletes an object it read, in the background; when too
@@ -594,6 +750,13 @@ impl WalReader {
     fn discard(&self, name: &str) {
         let _ = self.discards.try_send(format!("{}/{name}", self.prefix));
     }
+}
+
+/// Segments a fetch delivered, and whether it stopped before the batch's end
+/// on an object that is missing or not valid yet.
+struct Fetched {
+    chunks: Vec<Bytes>,
+    missing: bool,
 }
 
 /// What one poll did: whether it took a segment, whether the direction

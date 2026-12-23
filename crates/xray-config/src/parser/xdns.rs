@@ -241,7 +241,7 @@ impl Parser<'_> {
 /// query, is refused: an empty label or one longer than 63 bytes.
 fn check_domain(name: &str, len_limit: i32, label_limit: i32, edns0: u16) -> Result<(), String> {
     if name.contains("..") {
-        return Err("an xdns domain cannot have an empty label".into());
+        return Err("invalid domain".into());
     }
     if !(0..=255).contains(&len_limit) {
         return Err("lenLimit must be 0 to 255".into());
@@ -252,23 +252,20 @@ fn check_domain(name: &str, len_limit: i32, label_limit: i32, edns0: u16) -> Res
     if edns0 != 0 && !(512..=4096).contains(&edns0) {
         return Err("edns0 must be 0 or 512 to 4096".into());
     }
-    if let Err(label) = idna_to_ascii(name) {
-        return Err(format!("the label {label:?} is not valid IDNA"));
+    let ascii = idna_to_ascii(name)?;
+    let ascii = ascii.trim_matches('.');
+    if ascii.is_empty() {
+        return Err("empty domain".into());
     }
-    if name
+    if ascii
         .split('.')
         .any(|label| label.is_empty() || label.len() > 63)
+        || ascii.len() + 1 > 255
     {
-        return Err(
-            "every label of an xdns domain must be 1 to 63 bytes: Xray-core accepts this one and its client panics at the first query"
-                .into(),
-        );
+        return Err("invalid domain".into());
     }
     // The name on the wire, with its trailing dot.
-    let length = name.len() + 1;
-    if length > 255 {
-        return Err("the xdns domain is longer than 254 bytes".into());
-    }
+    let length = ascii.len() + 1;
     let len_limit = len_limit as usize;
     let label_limit = label_limit as usize;
     if len_limit < length + 1 {
@@ -286,27 +283,116 @@ fn check_domain(name: &str, len_limit: i32, label_limit: i32, edns0: u16) -> Res
     Ok(())
 }
 
-/// `idna.ToASCII` as the Punycode profile runs it, for whether it fails:
-/// an `xn--` label that does not decode, or decodes to ASCII alone, and a
-/// label holding U+FFFD, which it will not encode. The failing label is
-/// returned.
-fn idna_to_ascii(name: &str) -> Result<(), String> {
-    for label in name.split('.') {
-        let unicode = match label.strip_prefix("xn--") {
-            Some(encoded) => {
-                let decoded = punycode_decode(encoded).ok_or_else(|| encoded.to_owned())?;
-                if !decoded.is_empty() && decoded.is_ascii() {
-                    return Err(encoded.to_owned());
-                }
-                decoded
+/// Go's `idna.Punycode.ToASCII`: raw punycode processing with label
+/// validation but no UTS #46 mapping. Empty labels are left in place; the
+/// caller trims and checks them. A label that is ASCII is kept as written;
+/// a non-ASCII label is encoded with the `xn--` prefix, and an `xn--` label
+/// must decode to non-ASCII text.
+fn idna_to_ascii(name: &str) -> Result<String, String> {
+    let mut parts: Vec<String> = name.split('.').map(str::to_owned).collect();
+    for part in &mut parts {
+        if part.is_empty() {
+            continue;
+        }
+        if let Some(encoded) = part.strip_prefix("xn--") {
+            let decoded = punycode_decode(encoded)
+                .ok_or_else(|| format!("idna: invalid label {encoded:?}"))?;
+            if decoded.is_ascii() {
+                return Err(format!("idna: invalid label {encoded:?}"));
             }
-            None => label.to_owned(),
-        };
-        if unicode.contains('\u{FFFD}') {
-            return Err(unicode);
+            *part = decoded;
+        }
+        if !part.is_ascii() {
+            let label = part.clone();
+            *part =
+                punycode_encode(&label).map_err(|_| format!("idna: invalid label {label:?}"))?;
         }
     }
-    Ok(())
+    Ok(parts.join("."))
+}
+
+/// Go's `idna` punycode encoder over a label, with the `xn--` prefix.
+fn punycode_encode(label: &str) -> Result<String, ()> {
+    const BASE: i64 = 36;
+    const TMIN: i64 = 1;
+    const TMAX: i64 = 26;
+    const INITIAL_BIAS: i64 = 72;
+    const INITIAL_N: i64 = 128;
+    let mut output = String::new();
+    for c in label.chars() {
+        if c == '\u{FFFD}' {
+            return Err(());
+        }
+        if c.is_ascii() {
+            output.push(c);
+        }
+    }
+    let mut input: Vec<i64> = label.chars().map(|c| c as i64).collect();
+    let b = output.len() as i64;
+    if b > 0 {
+        output.push('-');
+    }
+    let total = input.len() as i64;
+    let mut h = b;
+    let mut n = INITIAL_N;
+    let mut delta: i64 = 0;
+    let mut bias = INITIAL_BIAS;
+    while h < total {
+        let m = input.iter().copied().filter(|&c| c >= n).min().ok_or(())?;
+        delta = delta
+            .checked_add((m - n).checked_mul(h + 1).ok_or(())?)
+            .ok_or(())?;
+        n = m;
+        for c in &mut input {
+            if *c < n {
+                delta = delta.checked_add(1).ok_or(())?;
+            } else if *c == n {
+                let mut q = delta;
+                let mut k = BASE;
+                loop {
+                    let t = if k <= bias {
+                        TMIN
+                    } else if k >= bias + TMAX {
+                        TMAX
+                    } else {
+                        k - bias
+                    };
+                    if q < t {
+                        break;
+                    }
+                    output.push(encode_digit(t + (q - t) % (BASE - t)));
+                    q = (q - t) / (BASE - t);
+                    k += BASE;
+                }
+                output.push(encode_digit(q));
+                bias = adapt(delta, h + 1, h == b);
+                delta = 0;
+                h += 1;
+            }
+        }
+        delta = delta.checked_add(1).ok_or(())?;
+        n = n.checked_add(1).ok_or(())?;
+    }
+    Ok(format!("xn--{output}"))
+}
+
+fn encode_digit(digit: i64) -> char {
+    if digit < 26 {
+        (b'a' + digit as u8) as char
+    } else {
+        (b'0' + (digit - 26) as u8) as char
+    }
+}
+
+fn adapt(mut delta: i64, num_points: i64, first: bool) -> i64 {
+    delta /= if first { 700 } else { 2 };
+    delta += delta / num_points;
+    let mut k = 0;
+    while delta > ((36 - 1) * 26) / 2 {
+        delta /= 36 - 1;
+        k += 36;
+    }
+    k + (36 - 1 + 1) * delta / (delta + 38)
 }
 
 /// Go's `idna` punycode decoder.
@@ -373,7 +459,7 @@ fn punycode_decode(encoded: &str) -> Option<String> {
             w = madd(0, w, BASE - t)?;
             k += BASE;
         }
-        if output.len() >= 1024 {
+        if output.len() >= 256 {
             return None;
         }
         let x = output.len() as i32 + 1;

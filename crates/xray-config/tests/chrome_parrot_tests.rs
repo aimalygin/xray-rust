@@ -24,7 +24,11 @@ fn every_xray_verdict_is_ours() {
         let name = case["name"].as_str().unwrap();
         let raw = json!({"outbounds":[case["outbound"]]}).to_string();
         let parsed = parse_xray_json(&raw);
-        let xray_accepts = case["xray"] == "ok";
+        let expected_ok = match case.get("ours").and_then(Value::as_str) {
+            Some(ours) => ours == "ok",
+            None => case["xray"] == "ok",
+        };
+        let xray_accepts = expected_ok;
         match parsed {
             Ok(parsed) => {
                 assert!(xray_accepts, "{name}: Xray refuses it, we took it");

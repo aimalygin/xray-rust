@@ -472,18 +472,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "xhttp.example",
-       "port": 443,
-       "users": [
-        {
-         "id": "00010203-0405-0607-0809-0a0b0c0d0e0f",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "xhttp.example",
+     "port": 443,
+     "id": "00010203-0405-0607-0809-0a0b0c0d0e0f",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "xhttp",
@@ -508,18 +500,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "xhttp.example",
-       "port": 443,
-       "users": [
-        {
-         "id": "00010203-0405-0607-0809-0a0b0c0d0e0f",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "xhttp.example",
+     "port": 443,
+     "id": "00010203-0405-0607-0809-0a0b0c0d0e0f",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "xhttp",
@@ -549,18 +533,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "xhttp.example",
-       "port": 443,
-       "users": [
-        {
-         "id": "00010203-0405-0607-0809-0a0b0c0d0e0f",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "xhttp.example",
+     "port": 443,
+     "id": "00010203-0405-0607-0809-0a0b0c0d0e0f",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "xhttp",
@@ -590,18 +566,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "xhttp.example",
-       "port": 443,
-       "users": [
-        {
-         "id": "00010203-0405-0607-0809-0a0b0c0d0e0f",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "xhttp.example",
+     "port": 443,
+     "id": "00010203-0405-0607-0809-0a0b0c0d0e0f",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "xhttp",
@@ -631,18 +599,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "xhttp.example",
-       "port": 443,
-       "users": [
-        {
-         "id": "00010203-0405-0607-0809-0a0b0c0d0e0f",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "xhttp.example",
+     "port": 443,
+     "id": "00010203-0405-0607-0809-0a0b0c0d0e0f",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "xhttp",
@@ -672,18 +632,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "xhttp.example",
-       "port": 443,
-       "users": [
-        {
-         "id": "00010203-0405-0607-0809-0a0b0c0d0e0f",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "xhttp.example",
+     "port": 443,
+     "id": "00010203-0405-0607-0809-0a0b0c0d0e0f",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "xhttp",
@@ -713,18 +665,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "xhttp.example",
-       "port": 443,
-       "users": [
-        {
-         "id": "00010203-0405-0607-0809-0a0b0c0d0e0f",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "xhttp.example",
+     "port": 443,
+     "id": "00010203-0405-0607-0809-0a0b0c0d0e0f",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "xhttp",
@@ -763,18 +707,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "xhttp.example",
-       "port": 443,
-       "users": [
-        {
-         "id": "00010203-0405-0607-0809-0a0b0c0d0e0f",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "xhttp.example",
+     "port": 443,
+     "id": "00010203-0405-0607-0809-0a0b0c0d0e0f",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "xhttp",
@@ -804,18 +740,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "xhttp.example",
-       "port": 443,
-       "users": [
-        {
-         "id": "00010203-0405-0607-0809-0a0b0c0d0e0f",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "xhttp.example",
+     "port": 443,
+     "id": "00010203-0405-0607-0809-0a0b0c0d0e0f",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "xhttp",
@@ -845,18 +773,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "xhttp.example",
-       "port": 443,
-       "users": [
-        {
-         "id": "00010203-0405-0607-0809-0a0b0c0d0e0f",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "xhttp.example",
+     "port": 443,
+     "id": "00010203-0405-0607-0809-0a0b0c0d0e0f",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "xhttp",
@@ -886,18 +806,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "tcp.example",
-       "port": 443,
-       "users": [
-        {
-         "id": "00010203-0405-0607-0809-0a0b0c0d0e0f",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "tcp.example",
+     "port": 443,
+     "id": "00010203-0405-0607-0809-0a0b0c0d0e0f",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "tcp",
@@ -921,18 +833,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "tcp.example",
-       "port": 443,
-       "users": [
-        {
-         "id": "00010203-0405-0607-0809-0a0b0c0d0e0f",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "tcp.example",
+     "port": 443,
+     "id": "00010203-0405-0607-0809-0a0b0c0d0e0f",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "tcp",

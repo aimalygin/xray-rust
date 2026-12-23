@@ -242,7 +242,7 @@
      ]
     }
    },
-   "xray": "infra/conf: unknown finalRules.logLevel: warn"
+   "xray": "infra/conf: unknown firewall.logLevel: warn"
   },
   {
    "name": "block-loglevel-unknown",
@@ -257,7 +257,7 @@
      ]
     }
    },
-   "xray": "infra/conf: unknown finalRules.logLevel: loud"
+   "xray": "infra/conf: unknown firewall.logLevel: loud"
   },
   {
    "name": "block-loglevel-number",
@@ -316,7 +316,7 @@
      ]
     }
    },
-   "xray": "infra/conf: delay and logLevel are only supported for block finalRules"
+   "xray": "infra/conf: delay, logLevel and reply are only supported for firewall action block"
   },
   {
    "name": "allow-blockDelay",
@@ -331,7 +331,7 @@
      ]
     }
    },
-   "xray": "infra/conf: delay and logLevel are only supported for block finalRules"
+   "xray": "infra/conf: delay, logLevel and reply are only supported for firewall action block"
   },
   {
    "name": "allow-loglevel",
@@ -346,7 +346,7 @@
      ]
     }
    },
-   "xray": "infra/conf: delay and logLevel are only supported for block finalRules"
+   "xray": "infra/conf: delay, logLevel and reply are only supported for firewall action block"
   },
   {
    "name": "allow-unknown-loglevel",
@@ -361,7 +361,7 @@
      ]
     }
    },
-   "xray": "infra/conf: delay and logLevel are only supported for block finalRules"
+   "xray": "infra/conf: delay, logLevel and reply are only supported for firewall action block"
   },
   {
    "name": "allow-then-block-with-both",

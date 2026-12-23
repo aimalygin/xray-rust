@@ -125,7 +125,11 @@ func TestXrayRustWarpServer(t *testing.T) {
 			w.WriteHeader(http.StatusOK)
 			w.(http.Flusher).Flush()
 			xrayRustWarpAppend(dir, "tunnels", mode)
-			str := w.(http3.HTTPStreamer).HTTPStream()
+			str, err := w.(http3.HTTPStreamer).HTTPStream()
+			if err != nil {
+				fail("HTTPStream: %v", err)
+				return
+			}
 			go func() {
 				if types := readCapsuleTypes(str, nil); len(types) > 0 {
 					for _, typ := range types {

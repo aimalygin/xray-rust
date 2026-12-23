@@ -622,6 +622,10 @@ fn answered(what: &str, name: &str, answer: &ServiceResponse) -> StorageError {
 
 #[async_trait]
 impl Storage for TemplateStorage {
+    fn requires_wal_commit(&self) -> bool {
+        true
+    }
+
     async fn put(&self, name: &str, data: Bytes) -> Result<(), StorageError> {
         let mut vars = self.vars_with("name", self.shared.stored_name(name));
         let template = &self.shared.template;

@@ -12,7 +12,7 @@ const DEFAULT_HOLE_TIMEOUT: Duration = Duration::from_secs(30);
 const DEFAULT_SESSION_TTL: Duration = Duration::from_secs(5 * 60);
 const DEFAULT_CONCURRENCY: usize = 8;
 
-const MAX_SEGMENT_BYTES: usize = 16 * 1024 * 1024;
+pub(crate) const MAX_SEGMENT_BYTES: usize = 16 * 1024 * 1024;
 pub(crate) const MAX_CONCURRENCY: usize = 256;
 
 /// The numbers of `xdriveSettings`, as configured; zero takes the default.

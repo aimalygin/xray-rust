@@ -24,7 +24,7 @@ import (
 	"time"
 
 	xnet "github.com/xtls/xray-core/common/net"
-	"github.com/xtls/xray-core/transport/internet/finalmask"
+	xinternet "github.com/xtls/xray-core/transport/internet"
 	"github.com/xtls/xray-core/transport/internet/finalmask/mkcp/aes128gcm"
 	"github.com/xtls/xray-core/transport/internet/finalmask/mkcp/header"
 	"github.com/xtls/xray-core/transport/internet/finalmask/mkcp/original"
@@ -32,39 +32,64 @@ import (
 	"github.com/xtls/xray-core/transport/internet/finalmask/salamander"
 )
 
-type capture struct {
-	sent     [][]byte
-	incoming [][]byte
+type exchange struct {
+	conn net.Conn
+	peer *net.UDPConn
 }
 
-func (c *capture) ReadFrom(p []byte) (int, net.Addr, error) {
-	if len(c.incoming) == 0 {
-		return 0, nil, fmt.Errorf("eof")
-	}
-	n := copy(p, c.incoming[0])
-	c.incoming = c.incoming[1:]
-	return n, &net.UDPAddr{IP: net.IPv4(192, 0, 2, 1), Port: 1}, nil
-}
-func (c *capture) WriteTo(p []byte, addr net.Addr) (int, error) {
-	c.sent = append(c.sent, append([]byte(nil), p...))
-	return len(p), nil
-}
-func (c *capture) Close() error                       { return nil }
-func (c *capture) LocalAddr() net.Addr                { return &net.UDPAddr{} }
-func (c *capture) SetDeadline(t time.Time) error      { return nil }
-func (c *capture) SetReadDeadline(t time.Time) error  { return nil }
-func (c *capture) SetWriteDeadline(t time.Time) error { return nil }
-
-func dial(masks []finalmask.UDPMask, c *capture) net.Conn {
-	fm := finalmask.NewFinalMask(nil, masks, nil, nil,
-		func(ctx context.Context, dest xnet.Destination) (net.PacketConn, net.Addr, error) {
-			return c, &net.UDPAddr{IP: net.IPv4(192, 0, 2, 1), Port: 1}, nil
-		}, nil)
-	conn, err := fm.DialUDP(context.Background(), xnet.UDPDestination(xnet.ParseAddress("192.0.2.1"), 1))
+func dial(masks []xinternet.UDPMask) *exchange {
+	peer, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
 	if err != nil {
 		panic(err)
 	}
-	return conn
+	fm := xinternet.NewFinalMask(nil, masks, nil)
+	conn, err := fm.DialUDP(context.Background(), xnet.UDPDestination(xnet.ParseAddress("127.0.0.1"), xnet.Port(peer.LocalAddr().(*net.UDPAddr).Port)))
+	if err != nil {
+		panic(err)
+	}
+	return &exchange{conn: conn, peer: peer}
+}
+
+func (e *exchange) close() {
+	_ = e.conn.Close()
+	_ = e.peer.Close()
+}
+
+func (e *exchange) sent(timeout time.Duration) [][]byte {
+	e.peer.SetReadDeadline(time.Now().Add(timeout))
+	var out [][]byte
+	for {
+		b := make([]byte, 65536)
+		n, _, err := e.peer.ReadFromUDP(b)
+		if err != nil {
+			break
+		}
+		out = append(out, append([]byte(nil), b[:n]...))
+		e.peer.SetReadDeadline(time.Now().Add(2 * time.Millisecond))
+	}
+	return out
+}
+
+func (e *exchange) write(payload []byte, timeout time.Duration) [][]byte {
+	_, _ = e.conn.Write(payload)
+	return e.sent(timeout)
+}
+
+func (e *exchange) writeIncoming(incoming []byte) ([]byte, bool) {
+	local, ok := e.conn.LocalAddr().(*net.UDPAddr)
+	if !ok {
+		panic("client local address is not UDP")
+	}
+	if _, err := e.peer.WriteToUDP(incoming, &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: local.Port}); err != nil {
+		panic(err)
+	}
+	_ = e.conn.SetReadDeadline(time.Now().Add(100 * time.Millisecond))
+	buf := make([]byte, 8192)
+	n, err := e.conn.Read(buf)
+	if err != nil {
+		return nil, false
+	}
+	return buf[:n], true
 }
 
 type write struct {
@@ -88,7 +113,7 @@ type dnsCase struct {
 	Error  string  `json:"error"`
 }
 
-func mask(name string) finalmask.UDPMask {
+func mask(name string) xinternet.UDPMask {
 	switch {
 	case name == "original":
 		return &original.Config{}
@@ -111,22 +136,20 @@ func main() {
 	connection := 0
 	addWrite := func(names []string, payloads ...[]byte) {
 		connection++
-		var masks []finalmask.UDPMask
+		var masks []xinternet.UDPMask
 		for _, name := range names {
 			masks = append(masks, mask(name))
 		}
-		c := &capture{}
-		conn := dial(masks, c)
+		e := dial(masks)
 		for _, payload := range payloads {
-			c.sent = nil
-			conn.Write(payload)
+			sent := e.write(payload, 100*time.Millisecond)
 			w := write{Connection: connection, Masks: names, Payload: hex.EncodeToString(payload)}
 			// AES draws its nonce and Salamander its salt at random.
 			random := false
 			for _, name := range names {
 				random = random || strings.HasPrefix(name, "aes:") || strings.HasPrefix(name, "salamander:")
 			}
-			for _, s := range c.sent {
+			for _, s := range sent {
 				if random {
 					w.Sent = append(w.Sent, fmt.Sprintf("len:%d", len(s)))
 				} else {
@@ -135,6 +158,7 @@ func main() {
 			}
 			writes = append(writes, w)
 		}
+		e.close()
 	}
 	for _, p := range []string{"", "a", "abc", "abcd", "hello, mKCP", "0123456789abcdef0123456789abcdef"} {
 		addWrite([]string{"original"}, []byte(p))
@@ -173,20 +197,29 @@ func main() {
 					d.Error = "panic"
 				}
 			}()
-			c := &capture{}
-			var masks []finalmask.UDPMask
+			var masks []xinternet.UDPMask
 			masks = append(masks, &header.Config{ID: 0, Domain: domain})
-			fm := finalmask.NewFinalMask(nil, masks, nil, nil,
-				func(ctx context.Context, dest xnet.Destination) (net.PacketConn, net.Addr, error) {
-					return c, &net.UDPAddr{IP: net.IPv4(192, 0, 2, 1), Port: 1}, nil
-				}, nil)
-			conn, err := fm.DialUDP(context.Background(), xnet.UDPDestination(xnet.ParseAddress("192.0.2.1"), 1))
+			peer, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
 			if err != nil {
+				panic(err)
+			}
+			fm := xinternet.NewFinalMask(nil, masks, nil)
+			conn, err := fm.DialUDP(context.Background(), xnet.UDPDestination(xnet.ParseAddress("127.0.0.1"), xnet.Port(peer.LocalAddr().(*net.UDPAddr).Port)))
+			if err != nil {
+				_ = peer.Close()
 				d.Error = err.Error()
 				return
 			}
-			conn.Write([]byte{})
-			h := c.sent[0]
+			_, _ = conn.Write([]byte{})
+			peer.SetReadDeadline(time.Now().Add(time.Second))
+			h := make([]byte, 65536)
+			n, _, err := peer.ReadFromUDP(h)
+			_ = conn.Close()
+			_ = peer.Close()
+			if err != nil {
+				panic(err)
+			}
+			h = h[:n]
 			h[0], h[1] = 0, 0
 			s := hex.EncodeToString(h)
 			d.Header = &s
@@ -198,29 +231,31 @@ func main() {
 	// Reads: what each mask group hands KCP, or null for a drop.
 	var reads []read
 	addRead := func(names []string, incoming []byte) {
-		var masks []finalmask.UDPMask
+		var masks []xinternet.UDPMask
 		for _, name := range names {
 			masks = append(masks, mask(name))
 		}
-		c := &capture{incoming: [][]byte{incoming}}
-		conn := dial(masks, c)
-		buf := make([]byte, 8192)
+		e := dial(masks)
 		r := read{Masks: names, Incoming: hex.EncodeToString(incoming)}
-		n, err := conn.Read(buf)
-		if err == nil {
-			s := hex.EncodeToString(buf[:n])
+		if payload, ok := e.writeIncoming(incoming); ok {
+			s := hex.EncodeToString(payload)
 			r.Payload = &s
 		}
+		e.close()
 		reads = append(reads, r)
 	}
 	sealed := func(names []string, payload []byte) []byte {
-		var masks []finalmask.UDPMask
+		var masks []xinternet.UDPMask
 		for _, name := range names {
 			masks = append(masks, mask(name))
 		}
-		c := &capture{}
-		dial(masks, c).Write(payload)
-		return c.sent[len(c.sent)-1]
+		e := dial(masks)
+		sent := e.write(payload, time.Second)
+		e.close()
+		if len(sent) == 0 {
+			return nil
+		}
+		return sent[len(sent)-1]
 	}
 	good := sealed([]string{"original"}, []byte("hello"))
 	addRead([]string{"original"}, good)

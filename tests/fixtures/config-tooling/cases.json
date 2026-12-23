@@ -5638,7 +5638,7 @@
       "accepted": false,
       "base": "xdns-udp-kcp",
       "set": {
-        "/outbounds/0/streamSettings/finalmask/udp/1/settings/domains/0/names/0": "t.example.com."
+        "/outbounds/0/streamSettings/finalmask/udp/1/settings/domains/0/names/0": "t..example.com"
       },
       "errorPath": "$.outbounds[0].streamSettings.finalmask.udp[1].settings.domains[0].names[0]"
     },

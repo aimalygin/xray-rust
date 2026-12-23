@@ -11,8 +11,8 @@ import (
 	"github.com/xtls/xray-core/app/router"
 	"github.com/xtls/xray-core/common"
 	"github.com/xtls/xray-core/common/net"
-	"github.com/xtls/xray-core/features/dns"
-	"github.com/xtls/xray-core/features/routing"
+	"github.com/xtls/xray-core/app/dns/types"
+	"github.com/xtls/xray-core/app/routing"
 	"github.com/xtls/xray-core/infra/conf"
 )
 
@@ -77,7 +77,7 @@ type fakeDNS struct {
 	calls int
 }
 
-func (d *fakeDNS) LookupIP(domain string, option dns.IPOption) ([]net.IP, uint32, error) {
+func (d *fakeDNS) LookupIP(_ context.Context, domain string, option dns.IPOption) ([]net.IP, uint32, error) {
 	if domain != d.input.Target.Address || !option.IPv4Enable || !option.IPv6Enable || option.FakeEnable {
 		panic("unexpected routing DNS query")
 	}

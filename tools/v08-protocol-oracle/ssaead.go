@@ -27,7 +27,7 @@ func (discardLog) Handle(xlog.Message) {}
 
 func ssAeadMethodClass(method string) string {
 	config, err := (&conf.ShadowsocksClientConfig{
-		Address:  &conf.Address{Address: net.ParseAddress("192.0.2.1")},
+		Address:  conf.Address{Address: net.ParseAddress("192.0.2.1")},
 		Port:     8388,
 		Cipher:   method,
 		Password: "synthetic-password",
@@ -65,7 +65,7 @@ func ssAeadFixtures() map[string]any {
 		methods = append(methods, map[string]any{"method": method, "class": ssAeadMethodClass(method)})
 	}
 	if _, err := (&conf.ShadowsocksClientConfig{
-		Address: &conf.Address{Address: net.ParseAddress("192.0.2.1")},
+		Address: conf.Address{Address: net.ParseAddress("192.0.2.1")},
 		Port:    8388, Cipher: "aes-128-gcm",
 	}).Build(); err == nil {
 		panic("empty Shadowsocks password accepted")

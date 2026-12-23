@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/xtls/xray-core/infra/conf"
+	_ "github.com/xtls/xray-core/core"
 	"github.com/xtls/xray-core/transport/internet/splithttp"
 	"os"
 )

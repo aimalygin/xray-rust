@@ -146,7 +146,7 @@ func TestXrayRustChromeParrotOracle(t *testing.T) {
 	}
 	fixture := oracleFixture{
 		XrayCore:   "cb0b20ee851d7fd68a903756b0c6ae3cd6486349",
-		QuicGo:     "github.com/apernet/quic-go v0.61.1-0.20260806010916-184d081eef3e",
+		QuicGo:     "github.com/apernet/quic-go v0.65.1-0.20261109005002-2895f039137a",
 		ServerName: oracleServerName,
 	}
 	for _, seed := range []uint64{1, 2, 3, 4, 5, 6, 7, 8} {

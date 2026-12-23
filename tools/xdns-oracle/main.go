@@ -205,7 +205,7 @@ func domains() []domainCase {
 	var out []domainCase
 	for _, in := range inputs {
 		c := domainCase{Name: in.name, LenLimit: in.lenLimit, LabelLimit: in.labelLimit, Edns0: in.edns}
-		domain, err := xdns.NewDomain(in.name, in.lenLimit, in.labelLimit, allTypes, uint16(in.edns))
+		domain, err := xdns.NewDomain(in.name, in.lenLimit, in.labelLimit, allTypes, uint16(in.edns), "")
 		if err != nil {
 			c.Error = err.Error()
 		} else {
@@ -218,7 +218,7 @@ func domains() []domainCase {
 }
 
 func newDomain(name string, lenLimit, labelLimit int, types []uint16, edns0 uint16) *xdns.Domain {
-	return must(xdns.NewDomain(name, lenLimit, labelLimit, types, edns0))
+	return must(xdns.NewDomain(name, lenLimit, labelLimit, types, edns0, ""))
 }
 
 // names decodes names under t.example.com.

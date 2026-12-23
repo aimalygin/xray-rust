@@ -107,7 +107,7 @@ fn xdns_is_the_outermost_of_mkcps_masks() {
 #[test]
 fn domains_are_checked_as_new_domain_checks_them() {
     for (domain, expected) in [
-        (json!({"names":["a..b"]}), "empty label"),
+        (json!({"names":["a..b"]}), "invalid domain"),
         (
             json!({"names":["t.example.com"],"lenLimit":256}),
             "lenLimit must be 0 to 255",
@@ -128,13 +128,16 @@ fn domains_are_checked_as_new_domain_checks_them() {
             json!({"names":["t.example.com"],"lenLimit":14}),
             "shorter than the domain",
         ),
-        (json!({"names":["xn--zz9.example"]}), "not valid IDNA"),
-        // Go accepts these and its client panics at the first query.
-        (json!({"names":["t.example.com."]}), "1 to 63 bytes"),
-        (json!({"names":[""]}), "1 to 63 bytes"),
+        (json!({"names":["xn--zz9.example"]}), "idna: invalid label"),
+        (json!({"names":[""]}), "empty domain"),
+        (json!({"names":["."]}), "empty domain"),
+        (
+            json!({"names":["a\u{FFFD}b.example"]}),
+            "idna: invalid label",
+        ),
         (
             json!({"names":[format!("{}.com", "a".repeat(64))]}),
-            "1 to 63 bytes",
+            "invalid domain",
         ),
         // Xray reads types at dial, where one it does not know fails it.
         (
@@ -152,6 +155,20 @@ fn domains_are_checked_as_new_domain_checks_them() {
     ] {
         let settings = json!({"domains":[domain],"resolvers":[{"addrs":["1.1.1.1"]}]});
         refused(&kcp(json!([xdns(settings)])), expected);
+    }
+    // Punycode-profile IDNA trims edge dots and encodes non-ASCII labels.
+    for name in [
+        "t.example.com.",
+        ".t.example.com",
+        "тест.рф",
+        "😀.example",
+        "A.Example.COM",
+    ] {
+        let settings = json!({"domains":[{"names":[name]}],"resolvers":[{"addrs":["1.1.1.1"]}]});
+        assert!(
+            parse_xray_json(&kcp(json!([xdns(settings)]))).is_ok(),
+            "{name}"
+        );
     }
     // Xray builds an empty list and fails every dial.
     refused(

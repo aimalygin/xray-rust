@@ -18,7 +18,7 @@ import (
 
 	xnet "github.com/xtls/xray-core/common/net"
 	"github.com/xtls/xray-core/infra/conf"
-	"github.com/xtls/xray-core/transport/internet/finalmask"
+	xinternet "github.com/xtls/xray-core/transport/internet"
 	"github.com/xtls/xray-core/transport/internet/finalmask/noise"
 )
 
@@ -133,7 +133,7 @@ func main() {
 		{"<c><c><c>"},
 		{"<b 00 11 22 33 44 55 66 77 88 99 aa bb cc dd ee ff>"},
 	} {
-		var masks []finalmask.UDPMask
+		var masks []xinternet.UDPMask
 		s := send{Payload: hex.EncodeToString([]byte("payload"))}
 		config := &noise.Config{}
 		for _, exp := range exps {
@@ -145,21 +145,30 @@ func main() {
 			s.Items = append(s.Items, item{Exp: exp, Segments: segments(one)})
 		}
 		masks = append(masks, config)
-		c := &capture{}
-		fm := finalmask.NewFinalMask(nil, masks, nil, nil,
-			func(ctx context.Context, dest xnet.Destination) (net.PacketConn, net.Addr, error) {
-				return c, &net.UDPAddr{IP: net.IPv4(192, 0, 2, 1), Port: 1}, nil
-			}, nil)
-		conn, err := fm.DialUDP(context.Background(), xnet.UDPDestination(xnet.ParseAddress("192.0.2.1"), 1))
+		peer, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+		if err != nil {
+			panic(err)
+		}
+		fm := xinternet.NewFinalMask(nil, masks, nil)
+		conn, err := fm.DialUDP(context.Background(), xnet.UDPDestination(xnet.ParseAddress("127.0.0.1"), xnet.Port(peer.LocalAddr().(*net.UDPAddr).Port)))
 		if err != nil {
 			panic(err)
 		}
 		if _, err := conn.Write([]byte("payload")); err != nil {
 			panic(err)
 		}
-		for _, sent := range c.sent {
-			s.Sent = append(s.Sent, hex.EncodeToString(sent))
+		peer.SetReadDeadline(time.Now().Add(time.Second))
+		for {
+			b := make([]byte, 65536)
+			n, _, err := peer.ReadFromUDP(b)
+			if err != nil {
+				break
+			}
+			s.Sent = append(s.Sent, hex.EncodeToString(b[:n]))
+			peer.SetReadDeadline(time.Now().Add(2 * time.Millisecond))
 		}
+		_ = conn.Close()
+		_ = peer.Close()
 		sends = append(sends, s)
 	}
 

@@ -5418,14 +5418,10 @@ fn build_vless_tcp_outbound(outbound: &OutboundConfig) -> Result<VlessTcpOutboun
         carrier::VLESS_PATHS,
     )?;
     // Xray's VLESS inbound restricts a Vision account's Mux.Cool connection to
-    // UDP children and breaks the whole connection on a TCP child, so the
-    // parser's Vision rule is repeated for configs built without it.
-    if user.flow.is_some()
-        && outbound
-            .mux
-            .as_ref()
-            .is_some_and(|mux| mux.concurrency >= 0)
-    {
+    // UDP children and breaks the whole connection on a TCP child, so a
+    // Vision TCP outbound refuses a TCP Mux pool. An XUDP-only pool
+    // (maxInnerConns 0, xudpMaxInnerConns > 0) is allowed.
+    if user.flow.is_some() && outbound.mux.as_ref().is_some_and(|mux| mux.concurrency > 0) {
         return Err(CoreError::UnsupportedOutboundFlow);
     }
     let mux = mux::Runtime::new(&outbound.mux, &outbound.stream.transport)?;
@@ -12626,7 +12622,7 @@ mod tests {
                 Err(CoreError::UnsupportedOutboundFlow)
             ));
         }
-        config.mux = vless_mux(-1, 4, xray_config::MuxUdp443::Allow);
+        config.mux = vless_mux(0, 4, xray_config::MuxUdp443::Allow);
         let outbound = build_vless_tcp_outbound(&config).unwrap();
         // Vision still refuses native UDP/443 only when the flow forbids it;
         // a pooled XUDP child is outside VLESS's UDP command entirely.
