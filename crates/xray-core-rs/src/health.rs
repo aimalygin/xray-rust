@@ -2718,7 +2718,7 @@ mod tests {
         let nodes = router
             .graph()
             .leaf_nodes_matching_prefixes(&["proxy-".to_owned()]);
-        let resolver = crate::system_dns_resolver();
+        let resolver = crate::system_dns_resolver(&xray_transport::NetworkChanges::default());
         let ping = BurstPingConfig {
             destination: server.url.clone(),
             interval: Duration::from_secs(86_400),
