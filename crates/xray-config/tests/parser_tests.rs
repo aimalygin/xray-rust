@@ -6651,7 +6651,7 @@ fn finalmask_quic_params_full_v26_surface_is_normalized() {
         r#"
           "congestion": "BRUTAL",
           "bbrProfile": "AGGRESSIVE",
-          "brutalUp": "512 kbps",
+          "brutalUp": "640 kbps",
           "brutalDown": "8 Mbps",
           "udpHop": { "ports": "443, 1000-1002, 443", "interval": "30-10" },
           "initStreamReceiveWindow": 16384,
@@ -6680,8 +6680,8 @@ fn finalmask_quic_params_full_v26_surface_is_normalized() {
         Some(QuicParamsSettings {
             congestion: QuicCongestion::Brutal,
             bbr_profile: QuicBbrProfile::Aggressive,
-            brutal_up_bytes_per_sec: 65_536,
-            brutal_down_bytes_per_sec: 1_048_576,
+            brutal_up_bytes_per_sec: 80_000,
+            brutal_down_bytes_per_sec: 1_000_000,
             udp_hop: QuicUdpHopSettings {
                 ports: vec![443, 1000, 1001, 1002, 443],
                 interval: QuicIntervalRange { from: 10, to: 30 },
@@ -6796,7 +6796,7 @@ fn finalmask_accepts_every_upstream_congestion_name_case_insensitively() {
         ("force-brutal", QuicCongestion::ForceBrutal),
     ] {
         let parsed = parse_xray_json(&raw_with_quic_params(&format!(
-            r#""congestion": "{configured}", "brutalUp": "512kbps""#
+            r#""congestion": "{configured}", "brutalUp": "640kbps""#
         )))
         .expect("upstream congestion spelling should parse");
         assert_eq!(
@@ -8755,5 +8755,35 @@ fn reality_parses_on_either_end_of_a_dialer_proxy_chain() {
                 "{label}: outbound {index}"
             );
         }
+    }
+}
+
+#[test]
+fn tun_inbound_guid_is_validated_like_v261222() {
+    let config = |guid: serde_json::Value| {
+        serde_json::json!({"inbounds": [{"protocol": "tun", "settings": {"guid": guid}}]})
+            .to_string()
+    };
+    assert!(parse_xray_json(&config(serde_json::json!(
+        "00010203-0405-0607-0809-0a0b0c0d0e0f"
+    )))
+    .is_ok());
+    assert!(parse_xray_json(&config(serde_json::json!(""))).is_ok());
+    assert!(parse_xray_json(&config(serde_json::Value::Null)).is_ok());
+    for bad in [
+        serde_json::json!("not-a-guid"),
+        serde_json::json!("00010203-0405-0607-0809-0a0b0c0d0e0"),
+        serde_json::json!("00010203-0405-0607-0809-0a0b0c0d0e0zz"),
+        serde_json::json!(123),
+        serde_json::json!(true),
+    ] {
+        let error = parse_xray_json(&config(bad.clone())).unwrap_err();
+        assert!(
+            error
+                .diagnostics
+                .iter()
+                .any(|d| d.path.as_deref() == Some("$.inbounds[0].settings.guid")),
+            "{bad}: {error:?}"
+        );
     }
 }

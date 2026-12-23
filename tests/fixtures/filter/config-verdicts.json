@@ -1,5 +1,5 @@
 {
- "comment": "FinalMask filter cases with what `xray run -test` of Xray-core v26.11.9 says of each: \"ok\" or a substring of its error. A client validates a filter and then ignores it, as Xray-core's does. \"ours\" records a deliberate difference of the parser, for the reason in \"why\"; \"core\" a refusal of the core when it is built. The geodata cases assume no geoip.dat beside the binary or in Xray-core's asset directories. Rechecked by scripts/check-config-verdicts.py in scripts/check-xray-verdicts.sh.",
+ "comment": "FinalMask filter cases with what `xray run -test` of Xray-core v26.12.22 says of each: \"ok\" or a substring of its error. A client validates a filter and then ignores it, as Xray-core's does. \"ours\" records a deliberate difference of the parser, for the reason in \"why\"; \"core\" a refusal of the core when it is built. The geodata cases assume no geoip.dat beside the binary or in Xray-core's asset directories. Rechecked by scripts/check-config-verdicts.py in scripts/check-xray-verdicts.sh.",
  "cases": [
   {
    "name": "raw tls tcp filter",
@@ -7,18 +7,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "server.example",
-       "port": 443,
-       "users": [
-        {
-         "id": "27848739-7e62-4138-9fd3-098a63964b6b",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "server.example",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "raw",
@@ -52,18 +44,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "server.example",
-       "port": 443,
-       "users": [
-        {
-         "id": "27848739-7e62-4138-9fd3-098a63964b6b",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "server.example",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "raw",
@@ -97,18 +81,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "server.example",
-       "port": 443,
-       "users": [
-        {
-         "id": "27848739-7e62-4138-9fd3-098a63964b6b",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "server.example",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "raw",
@@ -159,18 +135,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "server.example",
-       "port": 443,
-       "users": [
-        {
-         "id": "27848739-7e62-4138-9fd3-098a63964b6b",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "server.example",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "ws",
@@ -207,18 +175,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "server.example",
-       "port": 443,
-       "users": [
-        {
-         "id": "27848739-7e62-4138-9fd3-098a63964b6b",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "server.example",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "grpc",
@@ -255,18 +215,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "server.example",
-       "port": 443,
-       "users": [
-        {
-         "id": "27848739-7e62-4138-9fd3-098a63964b6b",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "server.example",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "xhttp",
@@ -303,18 +255,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "server.example",
-       "port": 443,
-       "users": [
-        {
-         "id": "27848739-7e62-4138-9fd3-098a63964b6b",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "server.example",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "xhttp",
@@ -377,18 +321,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "server.example",
-       "port": 443,
-       "users": [
-        {
-         "id": "27848739-7e62-4138-9fd3-098a63964b6b",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "server.example",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "xhttp",
@@ -428,18 +364,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "server.example",
-       "port": 443,
-       "users": [
-        {
-         "id": "27848739-7e62-4138-9fd3-098a63964b6b",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "server.example",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "xhttp",
@@ -630,18 +558,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "10.0.0.9",
-       "port": 443,
-       "users": [
-        {
-         "id": "27848739-7e62-4138-9fd3-098a63964b6b",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "10.0.0.9",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "kcp",
@@ -671,18 +591,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "10.0.0.9",
-       "port": 443,
-       "users": [
-        {
-         "id": "27848739-7e62-4138-9fd3-098a63964b6b",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "10.0.0.9",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "kcp",
@@ -712,18 +624,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "10.0.0.9",
-       "port": 443,
-       "users": [
-        {
-         "id": "27848739-7e62-4138-9fd3-098a63964b6b",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "10.0.0.9",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "kcp",
@@ -956,13 +860,9 @@
     "tag": "proxy",
     "protocol": "trojan",
     "settings": {
-     "servers": [
-      {
-       "address": "server.example",
-       "port": 443,
-       "password": "filter-verdict"
-      }
-     ]
+     "address": "server.example",
+     "port": 443,
+     "password": "filter-verdict"
     },
     "streamSettings": {
      "network": "raw",
@@ -996,18 +896,10 @@
     "tag": "proxy",
     "protocol": "vmess",
     "settings": {
-     "vnext": [
-      {
-       "address": "server.example",
-       "port": 443,
-       "users": [
-        {
-         "id": "27848739-7e62-4138-9fd3-098a63964b6b",
-         "security": "auto"
-        }
-       ]
-      }
-     ]
+     "address": "server.example",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "security": "auto"
     },
     "streamSettings": {
      "network": "ws",
@@ -1054,12 +946,8 @@
     "tag": "proxy",
     "protocol": "socks",
     "settings": {
-     "servers": [
-      {
-       "address": "10.0.0.9",
-       "port": 1080
-      }
-     ]
+     "address": "10.0.0.9",
+     "port": 1080
     },
     "streamSettings": {
      "finalmask": {
@@ -1331,18 +1219,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "server.example",
-       "port": 443,
-       "users": [
-        {
-         "id": "27848739-7e62-4138-9fd3-098a63964b6b",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "server.example",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "raw",
@@ -1450,18 +1330,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "server.example",
-       "port": 443,
-       "users": [
-        {
-         "id": "27848739-7e62-4138-9fd3-098a63964b6b",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "server.example",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "raw",
@@ -1501,18 +1373,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "server.example",
-       "port": 443,
-       "users": [
-        {
-         "id": "27848739-7e62-4138-9fd3-098a63964b6b",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "server.example",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "raw",
@@ -1552,18 +1416,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "server.example",
-       "port": 443,
-       "users": [
-        {
-         "id": "27848739-7e62-4138-9fd3-098a63964b6b",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "server.example",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "raw",
@@ -1842,18 +1698,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "10.0.0.9",
-       "port": 443,
-       "users": [
-        {
-         "id": "27848739-7e62-4138-9fd3-098a63964b6b",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "10.0.0.9",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "kcp",
@@ -1892,18 +1740,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "server.example",
-       "port": 443,
-       "users": [
-        {
-         "id": "27848739-7e62-4138-9fd3-098a63964b6b",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "server.example",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "raw",
@@ -1929,18 +1769,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "server.example",
-       "port": 443,
-       "users": [
-        {
-         "id": "27848739-7e62-4138-9fd3-098a63964b6b",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "server.example",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "raw",
@@ -1966,18 +1798,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "server.example",
-       "port": 443,
-       "users": [
-        {
-         "id": "27848739-7e62-4138-9fd3-098a63964b6b",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "server.example",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "raw",
@@ -2037,18 +1861,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "server.example",
-       "port": 443,
-       "users": [
-        {
-         "id": "27848739-7e62-4138-9fd3-098a63964b6b",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "server.example",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "raw",
@@ -2074,18 +1890,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "server.example",
-       "port": 443,
-       "users": [
-        {
-         "id": "27848739-7e62-4138-9fd3-098a63964b6b",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "server.example",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "raw",
@@ -2111,18 +1919,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "server.example",
-       "port": 443,
-       "users": [
-        {
-         "id": "27848739-7e62-4138-9fd3-098a63964b6b",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "server.example",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "raw",
@@ -2148,18 +1948,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "server.example",
-       "port": 443,
-       "users": [
-        {
-         "id": "27848739-7e62-4138-9fd3-098a63964b6b",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "server.example",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "raw",
@@ -2220,18 +2012,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "server.example",
-       "port": 443,
-       "users": [
-        {
-         "id": "27848739-7e62-4138-9fd3-098a63964b6b",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "server.example",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "raw",
@@ -2292,18 +2076,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "server.example",
-       "port": 443,
-       "users": [
-        {
-         "id": "27848739-7e62-4138-9fd3-098a63964b6b",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "server.example",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "raw",
@@ -2329,18 +2105,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "server.example",
-       "port": 443,
-       "users": [
-        {
-         "id": "27848739-7e62-4138-9fd3-098a63964b6b",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "server.example",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "raw",
@@ -2369,18 +2137,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "server.example",
-       "port": 443,
-       "users": [
-        {
-         "id": "27848739-7e62-4138-9fd3-098a63964b6b",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "server.example",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "raw",
@@ -2409,18 +2169,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "server.example",
-       "port": 443,
-       "users": [
-        {
-         "id": "27848739-7e62-4138-9fd3-098a63964b6b",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "server.example",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "raw",
@@ -2448,18 +2200,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "server.example",
-       "port": 443,
-       "users": [
-        {
-         "id": "27848739-7e62-4138-9fd3-098a63964b6b",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "server.example",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "raw",
@@ -2487,18 +2231,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "server.example",
-       "port": 443,
-       "users": [
-        {
-         "id": "27848739-7e62-4138-9fd3-098a63964b6b",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "server.example",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "raw",
@@ -2526,18 +2262,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "server.example",
-       "port": 443,
-       "users": [
-        {
-         "id": "27848739-7e62-4138-9fd3-098a63964b6b",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "server.example",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "raw",
@@ -2567,18 +2295,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "server.example",
-       "port": 443,
-       "users": [
-        {
-         "id": "27848739-7e62-4138-9fd3-098a63964b6b",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "server.example",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "raw",
@@ -2608,18 +2328,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "server.example",
-       "port": 443,
-       "users": [
-        {
-         "id": "27848739-7e62-4138-9fd3-098a63964b6b",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "server.example",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "raw",
@@ -2691,18 +2403,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "server.example",
-       "port": 443,
-       "users": [
-        {
-         "id": "27848739-7e62-4138-9fd3-098a63964b6b",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "server.example",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "raw",
@@ -2732,18 +2436,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "server.example",
-       "port": 443,
-       "users": [
-        {
-         "id": "27848739-7e62-4138-9fd3-098a63964b6b",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "server.example",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "raw",
@@ -2773,18 +2469,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "server.example",
-       "port": 443,
-       "users": [
-        {
-         "id": "27848739-7e62-4138-9fd3-098a63964b6b",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "server.example",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "raw",
@@ -2814,18 +2502,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "server.example",
-       "port": 443,
-       "users": [
-        {
-         "id": "27848739-7e62-4138-9fd3-098a63964b6b",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "server.example",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "raw",
@@ -2855,18 +2535,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "server.example",
-       "port": 443,
-       "users": [
-        {
-         "id": "27848739-7e62-4138-9fd3-098a63964b6b",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "server.example",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "raw",
@@ -2896,18 +2568,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "server.example",
-       "port": 443,
-       "users": [
-        {
-         "id": "27848739-7e62-4138-9fd3-098a63964b6b",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "server.example",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "raw",
@@ -2937,18 +2601,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "server.example",
-       "port": 443,
-       "users": [
-        {
-         "id": "27848739-7e62-4138-9fd3-098a63964b6b",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "server.example",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "raw",
@@ -2978,18 +2634,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "server.example",
-       "port": 443,
-       "users": [
-        {
-         "id": "27848739-7e62-4138-9fd3-098a63964b6b",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "server.example",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "raw",
@@ -3019,18 +2667,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "server.example",
-       "port": 443,
-       "users": [
-        {
-         "id": "27848739-7e62-4138-9fd3-098a63964b6b",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "server.example",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "raw",
@@ -3060,18 +2700,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "server.example",
-       "port": 443,
-       "users": [
-        {
-         "id": "27848739-7e62-4138-9fd3-098a63964b6b",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "server.example",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "raw",
@@ -3101,18 +2733,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "server.example",
-       "port": 443,
-       "users": [
-        {
-         "id": "27848739-7e62-4138-9fd3-098a63964b6b",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "server.example",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "raw",
@@ -3142,18 +2766,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "server.example",
-       "port": 443,
-       "users": [
-        {
-         "id": "27848739-7e62-4138-9fd3-098a63964b6b",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "server.example",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "raw",
@@ -3183,18 +2799,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "server.example",
-       "port": 443,
-       "users": [
-        {
-         "id": "27848739-7e62-4138-9fd3-098a63964b6b",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "server.example",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "raw",
@@ -3224,18 +2832,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "server.example",
-       "port": 443,
-       "users": [
-        {
-         "id": "27848739-7e62-4138-9fd3-098a63964b6b",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "server.example",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "raw",
@@ -3265,18 +2865,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "server.example",
-       "port": 443,
-       "users": [
-        {
-         "id": "27848739-7e62-4138-9fd3-098a63964b6b",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "server.example",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "raw",
@@ -3306,18 +2898,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "server.example",
-       "port": 443,
-       "users": [
-        {
-         "id": "27848739-7e62-4138-9fd3-098a63964b6b",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "server.example",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "raw",
@@ -3347,18 +2931,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "server.example",
-       "port": 443,
-       "users": [
-        {
-         "id": "27848739-7e62-4138-9fd3-098a63964b6b",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "server.example",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "raw",
@@ -3388,18 +2964,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "server.example",
-       "port": 443,
-       "users": [
-        {
-         "id": "27848739-7e62-4138-9fd3-098a63964b6b",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "server.example",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "raw",
@@ -3429,18 +2997,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "server.example",
-       "port": 443,
-       "users": [
-        {
-         "id": "27848739-7e62-4138-9fd3-098a63964b6b",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "server.example",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "raw",
@@ -3470,18 +3030,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "server.example",
-       "port": 443,
-       "users": [
-        {
-         "id": "27848739-7e62-4138-9fd3-098a63964b6b",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "server.example",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "raw",
@@ -3511,18 +3063,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "server.example",
-       "port": 443,
-       "users": [
-        {
-         "id": "27848739-7e62-4138-9fd3-098a63964b6b",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "server.example",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "raw",
@@ -3552,18 +3096,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "server.example",
-       "port": 443,
-       "users": [
-        {
-         "id": "27848739-7e62-4138-9fd3-098a63964b6b",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "server.example",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "raw",
@@ -3593,18 +3129,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "server.example",
-       "port": 443,
-       "users": [
-        {
-         "id": "27848739-7e62-4138-9fd3-098a63964b6b",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "server.example",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "raw",
@@ -3634,18 +3162,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "server.example",
-       "port": 443,
-       "users": [
-        {
-         "id": "27848739-7e62-4138-9fd3-098a63964b6b",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "server.example",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "raw",
@@ -3675,18 +3195,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "server.example",
-       "port": 443,
-       "users": [
-        {
-         "id": "27848739-7e62-4138-9fd3-098a63964b6b",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "server.example",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "raw",
@@ -3716,18 +3228,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "server.example",
-       "port": 443,
-       "users": [
-        {
-         "id": "27848739-7e62-4138-9fd3-098a63964b6b",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "server.example",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "raw",
@@ -3757,18 +3261,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "server.example",
-       "port": 443,
-       "users": [
-        {
-         "id": "27848739-7e62-4138-9fd3-098a63964b6b",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "server.example",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "raw",
@@ -3798,18 +3294,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "server.example",
-       "port": 443,
-       "users": [
-        {
-         "id": "27848739-7e62-4138-9fd3-098a63964b6b",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "server.example",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "raw",
@@ -3839,18 +3327,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "server.example",
-       "port": 443,
-       "users": [
-        {
-         "id": "27848739-7e62-4138-9fd3-098a63964b6b",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "server.example",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "raw",
@@ -3880,18 +3360,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "server.example",
-       "port": 443,
-       "users": [
-        {
-         "id": "27848739-7e62-4138-9fd3-098a63964b6b",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "server.example",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "raw",
@@ -3921,18 +3393,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "server.example",
-       "port": 443,
-       "users": [
-        {
-         "id": "27848739-7e62-4138-9fd3-098a63964b6b",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "server.example",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "raw",
@@ -3962,18 +3426,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "server.example",
-       "port": 443,
-       "users": [
-        {
-         "id": "27848739-7e62-4138-9fd3-098a63964b6b",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "server.example",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "raw",
@@ -4003,18 +3459,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "server.example",
-       "port": 443,
-       "users": [
-        {
-         "id": "27848739-7e62-4138-9fd3-098a63964b6b",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "server.example",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "raw",
@@ -4044,18 +3492,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "server.example",
-       "port": 443,
-       "users": [
-        {
-         "id": "27848739-7e62-4138-9fd3-098a63964b6b",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "server.example",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "raw",
@@ -4085,18 +3525,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "server.example",
-       "port": 443,
-       "users": [
-        {
-         "id": "27848739-7e62-4138-9fd3-098a63964b6b",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "server.example",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "raw",
@@ -4126,18 +3558,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "server.example",
-       "port": 443,
-       "users": [
-        {
-         "id": "27848739-7e62-4138-9fd3-098a63964b6b",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "server.example",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "raw",
@@ -4167,18 +3591,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "server.example",
-       "port": 443,
-       "users": [
-        {
-         "id": "27848739-7e62-4138-9fd3-098a63964b6b",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "server.example",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "raw",
@@ -4208,18 +3624,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "server.example",
-       "port": 443,
-       "users": [
-        {
-         "id": "27848739-7e62-4138-9fd3-098a63964b6b",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "server.example",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "raw",
@@ -4249,18 +3657,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "server.example",
-       "port": 443,
-       "users": [
-        {
-         "id": "27848739-7e62-4138-9fd3-098a63964b6b",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "server.example",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "raw",
@@ -4290,18 +3690,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "server.example",
-       "port": 443,
-       "users": [
-        {
-         "id": "27848739-7e62-4138-9fd3-098a63964b6b",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "server.example",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "raw",
@@ -4331,18 +3723,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "server.example",
-       "port": 443,
-       "users": [
-        {
-         "id": "27848739-7e62-4138-9fd3-098a63964b6b",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "server.example",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "raw",
@@ -4372,18 +3756,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "server.example",
-       "port": 443,
-       "users": [
-        {
-         "id": "27848739-7e62-4138-9fd3-098a63964b6b",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "server.example",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "raw",
@@ -4413,18 +3789,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "server.example",
-       "port": 443,
-       "users": [
-        {
-         "id": "27848739-7e62-4138-9fd3-098a63964b6b",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "server.example",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "raw",
@@ -4454,18 +3822,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "server.example",
-       "port": 443,
-       "users": [
-        {
-         "id": "27848739-7e62-4138-9fd3-098a63964b6b",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "server.example",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "raw",
@@ -4495,18 +3855,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "server.example",
-       "port": 443,
-       "users": [
-        {
-         "id": "27848739-7e62-4138-9fd3-098a63964b6b",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "server.example",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "raw",
@@ -4536,18 +3888,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "server.example",
-       "port": 443,
-       "users": [
-        {
-         "id": "27848739-7e62-4138-9fd3-098a63964b6b",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "server.example",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "raw",
@@ -4577,18 +3921,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "server.example",
-       "port": 443,
-       "users": [
-        {
-         "id": "27848739-7e62-4138-9fd3-098a63964b6b",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "server.example",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "raw",
@@ -4618,18 +3954,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "server.example",
-       "port": 443,
-       "users": [
-        {
-         "id": "27848739-7e62-4138-9fd3-098a63964b6b",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "server.example",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "raw",
@@ -4657,18 +3985,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "server.example",
-       "port": 443,
-       "users": [
-        {
-         "id": "27848739-7e62-4138-9fd3-098a63964b6b",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "server.example",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "raw",
@@ -4699,18 +4019,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "server.example",
-       "port": 443,
-       "users": [
-        {
-         "id": "27848739-7e62-4138-9fd3-098a63964b6b",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "server.example",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "raw",
@@ -4740,18 +4052,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "server.example",
-       "port": 443,
-       "users": [
-        {
-         "id": "27848739-7e62-4138-9fd3-098a63964b6b",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "server.example",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "raw",
@@ -4781,18 +4085,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "server.example",
-       "port": 443,
-       "users": [
-        {
-         "id": "27848739-7e62-4138-9fd3-098a63964b6b",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "server.example",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "raw",
@@ -4822,18 +4118,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "server.example",
-       "port": 443,
-       "users": [
-        {
-         "id": "27848739-7e62-4138-9fd3-098a63964b6b",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "server.example",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "raw",
@@ -4863,18 +4151,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "server.example",
-       "port": 443,
-       "users": [
-        {
-         "id": "27848739-7e62-4138-9fd3-098a63964b6b",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "server.example",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "raw",
@@ -4904,18 +4184,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "server.example",
-       "port": 443,
-       "users": [
-        {
-         "id": "27848739-7e62-4138-9fd3-098a63964b6b",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "server.example",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "raw",
@@ -4945,18 +4217,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "server.example",
-       "port": 443,
-       "users": [
-        {
-         "id": "27848739-7e62-4138-9fd3-098a63964b6b",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "server.example",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "raw",
@@ -4986,18 +4250,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "server.example",
-       "port": 443,
-       "users": [
-        {
-         "id": "27848739-7e62-4138-9fd3-098a63964b6b",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "server.example",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "raw",
@@ -5032,18 +4288,10 @@
     "tag": "proxy",
     "protocol": "vless",
     "settings": {
-     "vnext": [
-      {
-       "address": "server.example",
-       "port": 443,
-       "users": [
-        {
-         "id": "27848739-7e62-4138-9fd3-098a63964b6b",
-         "encryption": "none"
-        }
-       ]
-      }
-     ]
+     "address": "server.example",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none"
     },
     "streamSettings": {
      "network": "raw",

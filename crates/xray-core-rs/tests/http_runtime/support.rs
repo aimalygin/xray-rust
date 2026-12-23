@@ -581,7 +581,7 @@ impl XrayServer {
                 assert!(self.lost_port(), "Xray exited");
                 return false;
             }
-            if self.log().contains("core: Xray 26.11.9 started") {
+            if self.log().contains("core: Xray 26.12.22 started") {
                 return true;
             }
             assert!(

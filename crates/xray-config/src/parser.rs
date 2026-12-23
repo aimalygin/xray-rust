@@ -908,16 +908,36 @@ impl Parser<'_> {
     /// Xray `settings.mtu` (matched case-insensitively, as Go's JSON does)
     /// would silently disagree with the interface. Warn instead of using it.
     fn validate_tun_inbound_settings(&mut self, settings: &Value, index: usize) {
-        let Some(key) = settings
-            .as_object()
-            .and_then(|settings| settings.keys().find(|key| key.eq_ignore_ascii_case("mtu")))
-        else {
+        let Some(object) = settings.as_object() else {
             return;
         };
-        self.warning(
-            format!("$.inbounds[{index}].settings.{key}"),
-            "TUN MTU is ignored here: the host sets it as a runtime option (xray_core_set_tun_mtu) together with its interface",
-        );
+        if let Some(key) = object.keys().find(|key| key.eq_ignore_ascii_case("mtu")) {
+            self.warning(
+                format!("$.inbounds[{index}].settings.{key}"),
+                "TUN MTU is ignored here: the host sets it as a runtime option (xray_core_set_tun_mtu) together with its interface",
+            );
+        }
+        if let Some((key, value)) = object
+            .iter()
+            .find(|(key, _)| key.eq_ignore_ascii_case("guid"))
+        {
+            let path = format!("$.inbounds[{index}].settings.{key}");
+            match value {
+                Value::Null => {}
+                Value::String(guid) if guid.is_empty() => {}
+                Value::String(guid) => {
+                    if guid.len() != 36 || crate::xray_uuid::parse_google(guid).is_none() {
+                        self.error(
+                            path,
+                            format!(
+                                "invalid guid: {guid}, want xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
+                            ),
+                        );
+                    }
+                }
+                _ => self.error(path, "field `guid` must be a string"),
+            }
+        }
     }
 
     fn parse_inbound_user_level(&mut self, inbound: &Value, index: usize) -> Option<u32> {
@@ -2375,7 +2395,8 @@ fn xhttp_session_id_room_is_large_enough(table_size: usize, length: XhttpRange) 
 }
 
 /// Parses Xray's `Bandwidth` spelling. JSON values are bits per second with
-/// binary unit multipliers; the normalized runtime value is bytes per second.
+/// decimal unit multipliers (v26.12.22); the normalized runtime value is
+/// bytes per second.
 fn parse_quic_bandwidth(value: &str) -> Result<u64, String> {
     let normalized = value.trim().to_lowercase();
     if normalized.is_empty() {
@@ -2392,10 +2413,10 @@ fn parse_quic_bandwidth(value: &str) -> Result<u64, String> {
         .map_err(|_| "bandwidth must start with a decimal number".to_owned())?;
     let multiplier = match unit.trim() {
         "" | "b" | "bps" => 1_u64,
-        "k" | "kb" | "kbps" => 1_024,
-        "m" | "mb" | "mbps" => 1_024_u64.pow(2),
-        "g" | "gb" | "gbps" => 1_024_u64.pow(3),
-        "t" | "tb" | "tbps" => 1_024_u64.pow(4),
+        "k" | "kb" | "kbps" => 1_000,
+        "m" | "mb" | "mbps" => 1_000_u64.pow(2),
+        "g" | "gb" | "gbps" => 1_000_u64.pow(3),
+        "t" | "tb" | "tbps" => 1_000_u64.pow(4),
         unit => return Err(format!("unsupported bandwidth unit `{unit}`")),
     };
     let scaled_bits = bits * multiplier as f64;
