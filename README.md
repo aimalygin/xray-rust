@@ -18,7 +18,7 @@ SDKs for VPN apps on iOS, tvOS, macOS and Android.**
 [Benchmarks](#benchmarks) ·
 [Support the project](#support-the-project)
 
-The development compatibility reference is [Xray-core v26.11.9](docs/xray-core-v26.11.9-migration.md).
+The development compatibility reference is [Xray-core v26.12.22](docs/xray-core-v26.12.22-migration.md).
 Dated release and benchmark results retain their original references.
 
 ## Support the project
