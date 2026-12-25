@@ -1119,7 +1119,9 @@ impl Drop for NatRelay {
 #[tokio::test]
 #[ignore = "requires a pinned Xray-core; run check-xdrive-interop.sh"]
 async fn xdrive_google_drive_over_http3_parrots_chrome() {
-    use super::chrome_parrot_wire::{assert_chrome_first_flight, assert_stock_first_flight};
+    use super::chrome_parrot_wire::{
+        assert_chrome_first_flight, assert_stock_first_flight, assert_v26_11_9_chrome_first_flight,
+    };
     let drive = start_drive().await;
     let server_stream = drive_stream(&drive, json!({}));
     let session = start_server_with(false, move |_| server_stream).await;
@@ -1143,7 +1145,7 @@ async fn xdrive_google_drive_over_http3_parrots_chrome() {
         "Xray-core's client: no QUIC connection"
     );
     for flight in &flights {
-        assert_chrome_first_flight(flight, b"h3");
+        assert_v26_11_9_chrome_first_flight(flight, b"h3");
     }
     for (quic, chrome_parrot) in [
         (None, true),

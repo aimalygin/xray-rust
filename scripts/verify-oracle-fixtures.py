@@ -73,6 +73,11 @@ XRAY_CORE_MODULE_VERSION = "v1.260327.1-0.20261222153708-cb0b20ee851d"
 XRAY_CORE_MODULE_SUM = "h1:fKiNm8MvviHMyYHbkBGort9bV0C5zzbIeDYP7h1Inaw="
 XRAY_CORE_GO_MOD_SUM = "h1:dBSBOKvWmlqnvZKc9s+I+fbNO9STPtxfbmQf6+HF1cc="
 XRAY_CORE_MODULES = (MASQUERADE_MODULE, GRPC_MODULE)
+
+# The release before, which the XMC and XDRIVE checks still run against: both
+# protocols changed in v26.12.22, and the client speaks the older form.
+PREVIOUS_XRAY_CORE_TAG = "v26.11.9"
+PREVIOUS_XRAY_CORE_COMMIT = "676eaf66f8f05d4d558ee7a74b4736623d3feeb9"
 XRAY_CORE_ALLOWED_UNTRACKED = frozenset(("xray", "xray.exe", "target/"))
 
 # The browsers a masquerade header block draws a version for, in the order the
@@ -122,15 +127,19 @@ def xray_core_git_stdout(checkout: Path, *arguments: str) -> str:
     return result.stdout
 
 
-def verify_xray_core_checkout(checkout: Path) -> None:
+def verify_xray_core_checkout(
+    checkout: Path,
+    tag: str = XRAY_CORE_TAG,
+    commit: str = XRAY_CORE_COMMIT,
+) -> None:
     """Require the exact commit with no source-affecting local paths."""
     actual_commit = xray_core_git_stdout(
         checkout, "rev-parse", "--verify", "HEAD^{commit}"
     ).strip()
-    if actual_commit != XRAY_CORE_COMMIT:
+    if actual_commit != commit:
         raise SystemExit(
             f"Xray-core checkout {checkout} is at {actual_commit}; expected "
-            f"{XRAY_CORE_TAG} ({XRAY_CORE_COMMIT})"
+            f"{tag} ({commit})"
         )
 
     tracked = xray_core_git_stdout(
@@ -144,7 +153,7 @@ def verify_xray_core_checkout(checkout: Path) -> None:
     if tracked_changes:
         raise SystemExit(
             f"Xray-core checkout {checkout} has tracked or staged changes; "
-            f"the {XRAY_CORE_TAG} reference must be clean:\n"
+            f"the {tag} reference must be clean:\n"
             + "\n".join(tracked_changes)
         )
 

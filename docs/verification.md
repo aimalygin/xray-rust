@@ -369,6 +369,13 @@ git -C "$XRAY_CORE_CHECKOUT" switch --detach v26.12.22
 git -C "$XRAY_CORE_CHECKOUT" rev-parse --verify HEAD
 ```
 
+`scripts/check-xmc-interop.sh` and `scripts/check-xdrive-interop.sh` need the
+release before, `v26.11.9` at
+`676eaf66f8f05d4d558ee7a74b4736623d3feeb9`: v26.12.22 changed both protocols,
+and the client still speaks the older ones. They take that checkout from
+`PREVIOUS_XRAY_CORE_CHECKOUT`, or from `Xray-core-v26.11.9` in the repository
+root.
+
 Run a focused REALITY+Vision interoperability test:
 
 ```sh
