@@ -1249,7 +1249,11 @@ under `proxySettings` — while the uplink stays inside the session until this
 side sends its own `Direct`. Until then, reads beneath a Vision flow stop at
 TLS record boundaries so the outer session never consumes the cleartext that
 follows its last record; a flow without Vision, or one that resolves to
-`End`, drops that alignment. A read of a session without it returns the
+`End`, drops that alignment. The uplink's own switch comes at the end of the
+last whole application data record of a write, once no handshake record is in
+it. Records are followed across writes, so an upload that never pauses between
+them leaves the padding too, as in Xray-core v26.12.22; before, a write had to
+end exactly on a record boundary. A read of a session without it returns the
 plaintext of every record already received, up to 64 KiB, rather than of one
 record; a read of an aligned session returns at most one record.
 
@@ -1269,7 +1273,10 @@ security (gRPC also REALITY).
 Encrypted links reject irrelevant transport/security fields and insecure TLS
 verification; unsupported encryption errors redact the value. A 0-RTT ticket
 is memory-only, is invalidated on rejected/cancelled resumption, and never
-causes automatic early-data replay. See the
+causes automatic early-data replay. Its lifetime runs on the wall clock, as the
+server's does, so a ticket that ran out while the phone slept is not offered;
+it also ends on the monotonic clock, so setting the clock back does not extend
+it. See the
 [wire/lifecycle design](vless-encryption-design.md) for limits and validation.
 
 `streamSettings.method` (preferred in v26.7.28) and its `network` alias accept
@@ -3759,7 +3766,7 @@ would fail the handshake, as rustls cannot verify it. In
 [XTLS/Xray-core#7131](https://github.com/XTLS/Xray-core/issues/7131), Chrome
 133 hellos stalled for about 8.4 seconds on a mobile network in Russia where
 Chrome 155, Firefox 148 and QQ passed, which is why upstream moved the default.
-`random` draws from twelve modern names now, `hellochrome_155` included.
+`random` draws it as one of [five names](#what-random-and-randomized-resolve-to).
 
 Every hello draws what uTLS draws for each connection, on TLS and REALITY
 alike: the GREASE value of each slot (cipher suite, the group that
@@ -3883,6 +3890,12 @@ that exact pair in that order. Otherwise they offer only `http/1.1`. This
 also adds ALPN to a shaped profile that lacks the extension, such as Android.
 The upgrade request itself still uses HTTP/1.1.
 
+A shaped hello that offers `http/1.1` alone, on RAW, WebSocket or HTTPUpgrade,
+goes without the `application_settings` extension (ALPS, `0x44cd`) of Chrome 133
+and 155: Chrome sends none with an HTTP/1.1 request, and Xray-core leaves it out
+since v26.12.22. The extension's older number (`0x4469`), which Chrome 131 and
+older profiles carry, stays, as it does there.
+
 A shaped connection runs on the aws-lc-rs crypto backend rather than ring, and
 offers the post-quantum key share its profile plans — X25519MLKEM768 for
 `chrome`, none at all for a TLS-1.2-era profile. That is what matching a
@@ -3943,17 +3956,18 @@ requirement, so a profile that stops working after a server upgrade has an
 explanation before the first dial. The thirteen TLS-1.2-era names with no
 X25519 key share at all remain a parse error, as before.
 
-For REALITY, `random` and `randomized` each choose independently from the five
-fixed hybrid profiles above, once per process. This is a deliberate
-restriction of the upstream random pool, which can still pick a profile the
-new server rejects. The ordinary TLS random pool is unchanged. `randomized` remains a
-browser-profile draw rather than a port of uTLS's randomized-spec generator.
+`random` and `randomized` always meet the requirement: they draw from the five
+browsers above, for REALITY and plain TLS alike.
 
 #### What `random` and `randomized` resolve to
 
-For plain TLS, `fingerprint: "random"` draws one of the twelve names in Xray's
-`ModernFingerprints` table is drawn from the OS CSPRNG the first time the name
-is used, and that draw stands for the rest of the process. Two installs
+`fingerprint: "random"` is one of the five names in the `ModernFingerprints`
+table of Xray-core v26.12.22: Firefox 148, Chrome 131, 133 and 155, and Safari
+26.3. All of them send an X25519MLKEM768 key share. The seven older names the
+table had before (Firefox 120, Chrome 120, iOS 13 and 14, Edge 106, 360 11.0
+and QQ 11.1) are no longer drawn and still work by name. The name is drawn
+from the OS CSPRNG the first time it is used, and that draw stands for the rest
+of the process, on REALITY and plain TLS alike. Two installs
 therefore send different hellos, while a single install never changes its hello
 between connections — a client whose fingerprint moves from one connection to
 the next is easier to pick out than one that never moves, so both halves
@@ -3969,7 +3983,7 @@ JA3 is one no browser produces — whereas a drawn one is shared with every real
 user of that browser version and with every Xray user whose `random` landed on
 the same name. Against a detector asking "is this a shape a browser sends", the
 drawn fingerprint is strictly better; against one asking "have I seen this exact
-shape before", eleven buckets shared with the Xray population is the crowd we
+shape before", five buckets shared with the Xray population is the crowd we
 would rather be in than a bucket of one.
 
 `randomizednoalpn` is the one name still pinned to a fixed shape. Every entry in
