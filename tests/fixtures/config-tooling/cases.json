@@ -1041,8 +1041,8 @@
     },
     {
       "name": "mux-enabled",
-      "accepted": false,
-      "errorPath": "$.outbounds[0].mux.enabled",
+      "accepted": true,
+      "warningPath": "$.outbounds[0].mux",
       "base": "loopback-policy",
       "set": {
         "/outbounds/0/mux/enabled": true
@@ -3116,8 +3116,8 @@
     },
     {
       "name": "socks-outbound-mux",
-      "accepted": false,
-      "errorPath": "$.outbounds[0].mux.enabled",
+      "accepted": true,
+      "warningPath": "$.outbounds[0].mux",
       "base": "socks-outbound-flat",
       "set": {
         "/outbounds/0/mux": {
@@ -3388,8 +3388,8 @@
     },
     {
       "name": "http-outbound-mux",
-      "accepted": false,
-      "errorPath": "$.outbounds[0].mux.enabled",
+      "accepted": true,
+      "warningPath": "$.outbounds[0].mux",
       "base": "http-outbound-flat",
       "set": {
         "/outbounds/0/mux": {
@@ -5632,7 +5632,7 @@
       "accepted": false,
       "base": "xdns-udp-kcp",
       "set": {
-        "/outbounds/0/streamSettings/finalmask/udp/1/settings/domains/0/names/0": "t.example.com."
+        "/outbounds/0/streamSettings/finalmask/udp/1/settings/domains/0/names/0": "t..example.com"
       },
       "errorPath": "$.outbounds[0].streamSettings.finalmask.udp[1].settings.domains[0].names[0]"
     },
@@ -6232,6 +6232,120 @@
       "base": "burst-observatory",
       "set": {
         "/burstObservatory/pingConfig/interval": "2s"
+      }
+    },
+    {
+      "name": "vless-multiplex",
+      "accepted": true,
+      "base": "reality-compatible-unknown",
+      "set": {
+        "/outbounds/0/settings/multiplex": {
+          "maxInnerConns": 4,
+          "xudpMaxInnerConns": 8,
+          "maxReuseTimes": 32,
+          "xudpMaxReuseTimes": 64,
+          "xudpProxyUDP443": "allow"
+        }
+      },
+      "objects": {
+        "MULTIPLEX": "/outbounds/0/settings/multiplex"
+      }
+    },
+    {
+      "name": "vless-multiplex-over-mux",
+      "accepted": true,
+      "warningPath": "$.outbounds[0].mux",
+      "base": "reality-compatible-unknown",
+      "set": {
+        "/outbounds/0/settings/multiplex": {
+          "maxInnerConns": 4
+        },
+        "/outbounds/0/mux": {
+          "enabled": true
+        }
+      }
+    },
+    {
+      "name": "vless-vision-tcp-multiplex",
+      "accepted": false,
+      "errorPath": "$.outbounds[0].settings.multiplex.maxInnerConns",
+      "base": "reality-compatible-unknown",
+      "set": {
+        "/outbounds/0/settings/multiplex": {
+          "maxInnerConns": 4
+        },
+        "/outbounds/0/settings/vnext/0/users/0/flow": "xtls-rprx-vision"
+      }
+    },
+    {
+      "name": "shadowsocks-mux-ignored",
+      "accepted": true,
+      "warningPath": "$.outbounds[0].mux",
+      "base": "shadowsocks-legacy",
+      "set": {
+        "/outbounds/0/mux": {
+          "enabled": true
+        }
+      }
+    },
+    {
+      "name": "freedom-firewall",
+      "accepted": true,
+      "base": "freedom-domain-strategy",
+      "set": {
+        "/outbounds/0/settings": {
+          "firewall": [
+            {
+              "action": "block",
+              "reply": {
+                "type": "custom",
+                "customResponseData": "cmVmdXNlZA=="
+              }
+            }
+          ]
+        }
+      },
+      "objects": {
+        "FREEDOM_FINAL_RULE": "/outbounds/0/settings/firewall/0",
+        "FREEDOM_FIREWALL_REPLY": "/outbounds/0/settings/firewall/0/reply"
+      }
+    },
+    {
+      "name": "proxy-protocol-mask",
+      "accepted": true,
+      "base": "reality-compatible-unknown",
+      "set": {
+        "/outbounds/0/streamSettings/finalmask": {
+          "tcp": [
+            {
+              "type": "proxy-protocol",
+              "settings": {
+                "version": 1
+              }
+            }
+          ]
+        }
+      },
+      "objects": {
+        "PROXY_PROTOCOL_MASK": "/outbounds/0/streamSettings/finalmask/tcp/0/settings"
+      }
+    },
+    {
+      "name": "proxy-protocol-mask-not-last",
+      "accepted": false,
+      "errorPath": "$.outbounds[0].streamSettings.finalmask.tcp[1]",
+      "base": "reality-compatible-unknown",
+      "set": {
+        "/outbounds/0/streamSettings/finalmask": {
+          "tcp": [
+            {
+              "type": "proxy-protocol"
+            },
+            {
+              "type": "header-custom"
+            }
+          ]
+        }
       }
     }
   ]

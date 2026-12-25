@@ -23,6 +23,7 @@ async fn quinn_sees_one_packet_at_a_time_from_its_peer() {
             label_limit: 63,
             types: vec![16],
             edns0: 4096,
+            alphabet: None,
         }],
         resolvers: vec![XdnsResolver::Udp(vec![resolver.local_addr().unwrap()])],
         extra_poll: 0,

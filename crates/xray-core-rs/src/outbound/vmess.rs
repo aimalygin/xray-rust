@@ -39,7 +39,7 @@ impl VmessOutbound {
             parallel_duplex: cipher == Cipher::ChaCha20Poly1305,
             flow_ids: xray_proxy::mux::FlowIds::default(),
             level: settings.level,
-            mux: super::mux::Runtime::new(&config.mux, &config.stream.transport)?,
+            mux: super::mux::Runtime::new(&config.mux),
         })))
     }
     pub(super) fn close(&self) {

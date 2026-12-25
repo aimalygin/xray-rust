@@ -10,77 +10,193 @@ use xray_core_rs::Core;
 use xray_proxy::inbound::{encode_socks5_udp_datagram, parse_socks5_udp_datagram};
 use xray_routing::{Network, Target, TargetAddr};
 
+/// The pools as `settings.multiplex` configures them, or as the top-level
+/// `mux` of older profiles does, which Xray-core no longer reads.
+#[derive(Clone, Copy, Debug)]
+enum Form {
+    Multiplex,
+    Legacy,
+}
+
+/// Puts pools of four children in `profile`: one for TCP when `tcp`, and one
+/// for UDP alone when `udp`.
+fn pool(profile: &mut serde_json::Value, form: Form, tcp: bool, udp: bool) {
+    let outbound = &mut profile["outbounds"][0];
+    match form {
+        Form::Multiplex => {
+            outbound["settings"]["multiplex"] = serde_json::json!({
+                "maxInnerConns": if tcp { 4 } else { 0 },
+                "xudpMaxInnerConns": if udp { 4 } else { 0 },
+                "xudpProxyUDP443": "allow",
+            });
+        }
+        Form::Legacy => {
+            outbound["mux"] = serde_json::json!({
+                "enabled": true,
+                "concurrency": if tcp { 4 } else { -1 },
+                "xudpConcurrency": if udp { 4 } else { 0 },
+                "xudpProxyUDP443": "allow",
+            });
+        }
+    }
+}
+
+/// Six TCP connections through the core, each echoed once.
+async fn six_streams(proxy: std::net::SocketAddr, port: u16) -> Vec<tokio::net::TcpStream> {
+    let mut streams = Vec::new();
+    for index in 0..6 {
+        let (mut stream, _) = socks(proxy, 1, "localhost", port).await;
+        echo(&mut stream, &vec![index; 8192]).await;
+        streams.push(stream);
+    }
+    streams
+}
+
+/// Datagrams of three sizes, up to `largest` bytes, to `echo` and back through
+/// one SOCKS association, whose control connection is returned.
+async fn datagrams(
+    proxy: std::net::SocketAddr,
+    echo: std::net::SocketAddr,
+    largest: usize,
+) -> tokio::net::TcpStream {
+    let (control, relay) = socks(proxy, 3, "0.0.0.0", 0).await;
+    let udp = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let target = Target::new(TargetAddr::Ip(echo.ip()), echo.port(), Network::Udp);
+    for size in [1, 4096, largest] {
+        let payload = vec![0x5a; size];
+        let datagram = encode_socks5_udp_datagram(&target, &payload).unwrap();
+        udp.send_to(&datagram, relay).await.unwrap();
+        let mut bytes = [0; 9000];
+        let n = udp.recv(&mut bytes).await.unwrap();
+        let reply = parse_socks5_udp_datagram(&bytes[..n]).unwrap();
+        assert_eq!(reply.payload.as_ref(), payload);
+        assert_eq!(reply.target, target);
+    }
+    control
+}
+
 #[tokio::test]
 #[ignore = "requires pinned Xray; run scripts/check-mux-interop.sh"]
 async fn mux_runtime_selected_protocols_share_tcp_udp_and_close_children() {
-    for protocol in [
-        "vless",
-        "trojan",
-        "shadowsocks",
-        "shadowsocks-aead",
-        "vmess",
-    ] {
+    for protocol in ["vless", "vmess"] {
         for carrier in ["raw", "ws", "httpupgrade", "grpc", "xhttp"] {
-            for separate_udp in [false, true] {
-                if carrier == "xhttp" && !separate_udp {
+            for (form, separate_udp) in [
+                (Form::Multiplex, false),
+                (Form::Multiplex, true),
+                (Form::Legacy, false),
+                (Form::Legacy, true),
+            ] {
+                // The older form keeps the rule of older servers: no TCP
+                // over XHTTP.
+                let tcp = carrier != "xhttp" || matches!(form, Form::Multiplex);
+                if !tcp && !separate_udp {
                     continue;
                 }
-                eprintln!("Mux {protocol}/{carrier}, separate UDP pool: {separate_udp}");
+                eprintln!("{form:?} {protocol}/{carrier}, separate UDP pool: {separate_udp}");
                 let server = match protocol {
                     "vless" => ReferenceServer::start_vless(carrier, "", false).await,
-                    "trojan" => ReferenceServer::start(carrier).await,
-                    "shadowsocks" => {
-                        ReferenceServer::start_shadowsocks(
-                            carrier,
-                            "2022-blake3-aes-128-gcm",
-                            false,
-                        )
-                        .await
-                    }
-                    "shadowsocks-aead" => {
-                        ReferenceServer::start_shadowsocks(carrier, "aes-256-gcm", false).await
-                    }
                     _ => ReferenceServer::start_vmess(carrier, "aes-128-gcm", "").await,
                 };
-                timeout(DEADLINE,async {
-                let (tcp_addr,_tcp)=tcp_echo().await;
-                let (udp_addr,_udp)=udp_echo().await;
-                let (_,protector,bootstrap,dialer)=server.core();
-                let mut profile=server.profile();
-                profile["outbounds"][0]["mux"]=serde_json::json!({"enabled":true,"concurrency":if carrier == "xhttp" {-1} else {4},"xudpConcurrency":if separate_udp {4} else {0},"xudpProxyUDP443":"allow"});
-                let config=xray_config::parse_xray_json(&profile.to_string()).unwrap().config;
-                let mut core=Core::with_runtime_dependencies(config,bootstrap,dialer).unwrap();
-                core.start().await.unwrap();
-                let proxy=core.inbound_addr(Some("socks-in")).unwrap();
-                let mut streams=Vec::new();
-                for index in 0..6 {
-                    let (mut stream,_)=socks(proxy,1,"localhost",tcp_addr.port()).await;
-                    echo(&mut stream,&vec![index;8192]).await;
-                    streams.push(stream);
-                }
-                let (_control,relay)=socks(proxy,3,"0.0.0.0",0).await;
-                let udp=UdpSocket::bind("127.0.0.1:0").await.unwrap();
-                let target=Target::new(TargetAddr::Ip(udp_addr.ip()),udp_addr.port(),Network::Udp);
-                for size in [1,4096,8192] {
-                    let payload=vec![0x5a;size];
-                    udp.send_to(&encode_socks5_udp_datagram(&target,&payload).unwrap(),relay).await.unwrap();
-                    let mut bytes=[0;9000];let n=udp.recv(&mut bytes).await.unwrap();
-                    let reply=parse_socks5_udp_datagram(&bytes[..n]).unwrap();
-                    assert_eq!(reply.payload.as_ref(),payload);assert_eq!(reply.target,target);
-                }
-                // Six TCP children share one Mux parent: like Xray-core's
-                // v26.11.9 handler, a concurrency of 4 runs as 128. A dedicated
-                // UDP pool adds one parent. H2 carriers share their protected
-                // socket.
-                assert_eq!(protector.0.load(Ordering::SeqCst),if matches!(carrier, "grpc" | "xhttp") {1} else if separate_udp {2} else {1});
-                let id=core.connection_snapshot().connections.iter().find(|c|c.network==Network::Udp).unwrap().id;
-                core.close_connection(id).unwrap();
-                for stream in &mut streams {echo(stream,b"siblings survive child close").await;}
-                core.stop().await.unwrap();
-                assert!(core.connection_snapshot().connections.is_empty());
-                for stream in &mut streams {assert!(stream.read_u8().await.is_err());}
-            }).await.unwrap();
+                timeout(DEADLINE, async {
+                    let (tcp_addr, _tcp) = tcp_echo().await;
+                    let (udp_addr, _udp) = udp_echo().await;
+                    let (_, protector, bootstrap, dialer) = server.core();
+                    let mut profile = server.profile();
+                    pool(&mut profile, form, tcp, separate_udp);
+                    let config = xray_config::parse_xray_json(&profile.to_string())
+                        .unwrap()
+                        .config;
+                    let mut core =
+                        Core::with_runtime_dependencies(config, bootstrap, dialer).unwrap();
+                    core.start().await.unwrap();
+                    let proxy = core.inbound_addr(Some("socks-in")).unwrap();
+                    let mut streams = six_streams(proxy, tcp_addr.port()).await;
+                    let _control = datagrams(proxy, udp_addr, 8192).await;
+                    // Six TCP children take two parents of four, but one in
+                    // the older form, where Xray-core ran a concurrency of 4
+                    // as 128. The second parent, or the only one, has room
+                    // for the UDP flow; a pool of its own adds a parent. H2
+                    // carriers share their protected socket.
+                    let parents = match form {
+                        Form::Multiplex => 2,
+                        Form::Legacy => 1,
+                    };
+                    assert_eq!(
+                        protector.0.load(Ordering::SeqCst),
+                        if matches!(carrier, "grpc" | "xhttp") {
+                            1
+                        } else {
+                            parents + usize::from(separate_udp)
+                        }
+                    );
+                    let id = core
+                        .connection_snapshot()
+                        .connections
+                        .iter()
+                        .find(|c| c.network == Network::Udp)
+                        .unwrap()
+                        .id;
+                    core.close_connection(id).unwrap();
+                    for stream in &mut streams {
+                        echo(stream, b"siblings survive child close").await;
+                    }
+                    core.stop().await.unwrap();
+                    assert!(core.connection_snapshot().connections.is_empty());
+                    for stream in &mut streams {
+                        assert!(stream.read_u8().await.is_err());
+                    }
+                })
+                .await
+                .unwrap();
             }
+        }
+    }
+}
+
+/// Xray-core's servers take no Mux over Trojan and Shadowsocks since
+/// v26.12.22. A profile that still asks for it runs without: every stream has
+/// a connection of its own, and UDP takes the protocol's own path.
+#[tokio::test]
+#[ignore = "requires pinned Xray; run scripts/check-mux-interop.sh"]
+async fn mux_runtime_an_older_trojan_or_shadowsocks_profile_runs_without_mux() {
+    for protocol in ["trojan", "shadowsocks", "shadowsocks-aead"] {
+        for carrier in ["raw", "ws", "httpupgrade", "grpc", "xhttp"] {
+            eprintln!("ignored Mux {protocol}/{carrier}");
+            let server = match protocol {
+                "trojan" => ReferenceServer::start(carrier).await,
+                "shadowsocks" => {
+                    ReferenceServer::start_shadowsocks(carrier, "2022-blake3-aes-128-gcm", false)
+                        .await
+                }
+                _ => ReferenceServer::start_shadowsocks(carrier, "aes-256-gcm", false).await,
+            };
+            timeout(DEADLINE, async {
+                let (tcp_addr, _tcp) = tcp_echo().await;
+                let (udp_addr, _udp) = udp_echo().await;
+                let (_, protector, bootstrap, dialer) = server.core();
+                let mut profile = server.profile();
+                pool(&mut profile, Form::Legacy, true, true);
+                let parsed = xray_config::parse_xray_json(&profile.to_string()).unwrap();
+                let warned = |warning: &xray_config::Diagnostic| {
+                    warning.path.as_deref() == Some("$.outbounds[0].mux")
+                        && warning.message.contains("is ignored")
+                };
+                assert!(parsed.diagnostics.iter().any(warned));
+                let mut core =
+                    Core::with_runtime_dependencies(parsed.config, bootstrap, dialer).unwrap();
+                core.start().await.unwrap();
+                let proxy = core.inbound_addr(Some("socks-in")).unwrap();
+                let _streams = six_streams(proxy, tcp_addr.port()).await;
+                if !matches!(carrier, "grpc" | "xhttp") {
+                    assert_eq!(protector.0.load(Ordering::SeqCst), 6);
+                }
+                // Xray-core answers a Trojan datagram from one 8 KiB buffer,
+                // which has to hold the packet's header as well.
+                let _control = datagrams(proxy, udp_addr, 8000).await;
+                core.stop().await.unwrap();
+            })
+            .await
+            .unwrap();
         }
     }
 }
@@ -130,6 +246,7 @@ async fn mux_runtime_ipv6_and_domain_datagrams_preserve_destination_identity() {
                 let (_, _, bootstrap, dialer) = server.core();
                 let mut profile = server.profile();
                 if mux {
+                    // Trojan and Shadowsocks ignore it, and work all the same.
                     profile["outbounds"][0]["mux"] = serde_json::json!({"enabled":true});
                 }
                 let mut core = Core::with_runtime_dependencies(
@@ -207,14 +324,16 @@ async fn mux_runtime_ipv6_and_domain_datagrams_preserve_destination_identity() {
 #[tokio::test]
 #[ignore = "requires pinned Xray; run scripts/check-mux-interop.sh"]
 async fn mux_runtime_vless_vision_and_encryption_follow_the_pinned_inbound() {
-    for (carrier, flow, encrypted) in [
-        ("raw", "xtls-rprx-vision", false),
-        ("raw", "xtls-rprx-vision-udp443", false),
-        ("raw", "", true),
-        ("ws", "xtls-rprx-vision", true),
-        ("grpc", "xtls-rprx-vision", true),
+    for (carrier, flow, encrypted, form) in [
+        ("raw", "xtls-rprx-vision", false, Form::Multiplex),
+        ("raw", "xtls-rprx-vision", false, Form::Legacy),
+        ("raw", "xtls-rprx-vision-udp443", false, Form::Multiplex),
+        ("raw", "", true, Form::Multiplex),
+        ("raw", "", true, Form::Legacy),
+        ("ws", "xtls-rprx-vision", true, Form::Multiplex),
+        ("grpc", "xtls-rprx-vision", true, Form::Multiplex),
     ] {
-        eprintln!("Mux VLESS {carrier}, flow {flow:?}, encrypted: {encrypted}");
+        eprintln!("{form:?} VLESS {carrier}, flow {flow:?}, encrypted: {encrypted}");
         let vision = !flow.is_empty();
         let server = ReferenceServer::start_vless(carrier, flow, encrypted).await;
         timeout(DEADLINE, async {
@@ -223,12 +342,7 @@ async fn mux_runtime_vless_vision_and_encryption_follow_the_pinned_inbound() {
             let (second_udp_addr, _second_udp) = udp_echo().await;
             let (_, protector, bootstrap, dialer) = server.core();
             let mut profile = server.profile();
-            profile["outbounds"][0]["mux"] = serde_json::json!({
-                "enabled": true,
-                "concurrency": if vision { -1 } else { 4 },
-                "xudpConcurrency": 4,
-                "xudpProxyUDP443": "allow",
-            });
+            pool(&mut profile, form, !vision, true);
             let config = xray_config::parse_xray_json(&profile.to_string())
                 .unwrap()
                 .config;
@@ -331,20 +445,17 @@ async fn mux_runtime_slow_reader_backpressures_bulk_download_without_reset() {
             });
         }
     }));
-    for protocol in ["trojan", "shadowsocks", "vmess"] {
+    for protocol in ["vless", "vmess"] {
         eprintln!("Mux slow reader {protocol}");
         let server = match protocol {
-            "trojan" => ReferenceServer::start("raw").await,
-            "shadowsocks" => {
-                ReferenceServer::start_shadowsocks("raw", "2022-blake3-aes-128-gcm", false).await
-            }
+            "vless" => ReferenceServer::start_vless("raw", "", false).await,
             _ => ReferenceServer::start_vmess("raw", "aes-128-gcm", "").await,
         };
         timeout(DEADLINE, async {
             let (tcp_addr, _tcp) = tcp_echo().await;
             let (_, protector, bootstrap, dialer) = server.core();
             let mut profile = server.profile();
-            profile["outbounds"][0]["mux"] = serde_json::json!({"enabled":true,"concurrency":8});
+            pool(&mut profile, Form::Multiplex, true, false);
             let config = xray_config::parse_xray_json(&profile.to_string())
                 .unwrap()
                 .config;

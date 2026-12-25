@@ -1,6 +1,7 @@
 //! The `xdns` UDP mask, as Xray-core v26.10.31's `XDNS.Build` reads it.
 use super::*;
 use crate::{go_lowercase, XdnsDomain, XdnsMask, XdnsProtocol, XdnsResolver};
+use std::borrow::Cow;
 
 impl Parser<'_> {
     /// The `xdns` entry of `finalmask.udp`. The stream checks its carrier
@@ -86,8 +87,15 @@ impl Parser<'_> {
             let label_limit = self.go_int32_at(entry, "labelLimit", format!("{path}.labelLimit"));
             let types = self.xdns_types(entry, &format!("{path}.types"));
             let edns0 = self.go_int32_at(entry, "edns0", format!("{path}.edns0"));
-            let (Some(names), Some(len_limit), Some(label_limit), Some(types), Some(edns0)) =
-                (names, len_limit, label_limit, types, edns0)
+            let alphabet = self.xdns_alphabet(entry, format!("{path}.alphabet"));
+            let (
+                Some(names),
+                Some(len_limit),
+                Some(label_limit),
+                Some(types),
+                Some(edns0),
+                Some(alphabet),
+            ) = (names, len_limit, label_limit, types, edns0, alphabet)
             else {
                 valid = false;
                 continue;
@@ -97,21 +105,50 @@ impl Parser<'_> {
             // Go keeps the low 16 bits of a size.
             let edns0 = edns0 as u16;
             for (j, name) in names.into_iter().enumerate() {
-                if let Err(message) = check_domain(&name, len_limit, label_limit, edns0) {
-                    self.error(format!("{path}.names[{j}]"), message);
-                    valid = false;
-                    continue;
-                }
+                let name = match wire_domain(&name, len_limit, label_limit, edns0) {
+                    Ok(name) => name,
+                    Err(message) => {
+                        self.error(format!("{path}.names[{j}]"), message);
+                        valid = false;
+                        continue;
+                    }
+                };
                 domains.push(XdnsDomain {
                     name,
                     len_limit,
                     label_limit,
                     types: types.clone(),
                     edns0,
+                    alphabet,
                 });
             }
         }
         valid.then_some(domains)
+    }
+
+    /// `alphabet`: the 32 letters and digits a query's name is written in,
+    /// lowered as Xray lowers them. Absent, null or empty is the usual one,
+    /// `Some(None)`.
+    fn xdns_alphabet(&mut self, entry: &Value, path: String) -> Option<Option<[u8; 32]>> {
+        let alphabet = go_lowercase(self.nullable_string_at(entry, "alphabet", path.clone())?);
+        if alphabet.is_empty() {
+            return Some(None);
+        }
+        let distinct = |bytes: &[u8; 32]| {
+            bytes.iter().enumerate().all(|(i, byte)| {
+                (byte.is_ascii_lowercase() || byte.is_ascii_digit()) && !bytes[..i].contains(byte)
+            })
+        };
+        match <[u8; 32]>::try_from(alphabet.as_bytes()) {
+            Ok(bytes) if distinct(&bytes) => Some(Some(bytes)),
+            _ => {
+                self.error(
+                    path,
+                    "alphabet must be 32 different ASCII letters or digits",
+                );
+                None
+            }
+        }
     }
 
     /// `types`: record types, each kept to 16 bits as Go converts it. Xray
@@ -208,10 +245,10 @@ impl Parser<'_> {
     }
 }
 
-/// `NewDomain`'s checks, in its order, with Go's IDNA conversion. A name Go
-/// accepts and then cannot pack, which panics Xray's client at its first
-/// query, is refused: an empty label or one longer than 63 bytes.
-fn check_domain(name: &str, len_limit: i32, label_limit: i32, edns0: u16) -> Result<(), String> {
+/// The domain as it goes on the wire, without its trailing dot, after
+/// `NewDomain`'s checks in its order: labels outside ASCII in Punycode, and
+/// no dots at either end.
+fn wire_domain(name: &str, len_limit: i32, label_limit: i32, edns0: u16) -> Result<String, String> {
     if name.contains("..") {
         return Err("an xdns domain cannot have an empty label".into());
     }
@@ -224,17 +261,17 @@ fn check_domain(name: &str, len_limit: i32, label_limit: i32, edns0: u16) -> Res
     if edns0 != 0 && !(512..=4096).contains(&edns0) {
         return Err("edns0 must be 0 or 512 to 4096".into());
     }
-    if let Err(label) = idna_to_ascii(name) {
-        return Err(format!("the label {label:?} is not valid IDNA"));
+    let name =
+        idna_to_ascii(name).map_err(|label| format!("the label {label:?} is not valid IDNA"))?;
+    let name = name.trim_matches('.');
+    if name.is_empty() {
+        return Err("an xdns domain cannot be empty".into());
     }
     if name
         .split('.')
         .any(|label| label.is_empty() || label.len() > 63)
     {
-        return Err(
-            "every label of an xdns domain must be 1 to 63 bytes: Xray-core accepts this one and its client panics at the first query"
-                .into(),
-        );
+        return Err("every label of an xdns domain must be 1 to 63 bytes".into());
     }
     // The name on the wire, with its trailing dot.
     let length = name.len() + 1;
@@ -255,30 +292,38 @@ fn check_domain(name: &str, len_limit: i32, label_limit: i32, edns0: u16) -> Res
     if total * 5 / 8 < 17 {
         return Err("lenLimit and labelLimit leave a query under 17 bytes".into());
     }
-    Ok(())
+    Ok(name.to_owned())
 }
 
-/// `idna.ToASCII` as the Punycode profile runs it, for whether it fails:
-/// an `xn--` label that does not decode, or decodes to ASCII alone, and a
-/// label holding U+FFFD, which it will not encode. The failing label is
-/// returned.
-fn idna_to_ascii(name: &str) -> Result<(), String> {
+/// `idna.ToASCII` as the Punycode profile runs it: labels outside ASCII in
+/// Punycode, with no mapping or folding before it. It fails on an `xn--`
+/// label that does not decode, or decodes to ASCII alone, and on a label
+/// holding U+FFFD, which it will not encode. The failing label is returned.
+fn idna_to_ascii(name: &str) -> Result<String, String> {
+    let mut labels = Vec::new();
     for label in name.split('.') {
         let unicode = match label.strip_prefix("xn--") {
             Some(encoded) => {
                 let decoded = punycode_decode(encoded).ok_or_else(|| encoded.to_owned())?;
-                if !decoded.is_empty() && decoded.is_ascii() {
+                if decoded.is_ascii() {
                     return Err(encoded.to_owned());
                 }
-                decoded
+                Cow::Owned(decoded)
             }
-            None => label.to_owned(),
+            None => Cow::Borrowed(label),
         };
         if unicode.contains('\u{FFFD}') {
-            return Err(unicode);
+            return Err(unicode.into_owned());
         }
+        if unicode.is_ascii() {
+            labels.push(unicode);
+            continue;
+        }
+        let encoded =
+            idna::punycode::encode_str(&unicode).ok_or_else(|| unicode.clone().into_owned())?;
+        labels.push(Cow::Owned(format!("xn--{encoded}")));
     }
-    Ok(())
+    Ok(labels.join("."))
 }
 
 /// Go's `idna` punycode decoder.

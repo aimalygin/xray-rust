@@ -224,6 +224,22 @@ impl Parser<'_> {
                 self.error(path, "dialerProxy supports only a dedicated raw freedom fragment outbound, without chaining, socket overrides, mux or a second fragment mask");
                 continue;
             }
+            // The fragment outbound's PROXY header goes on the socket, before
+            // the fragmented bytes, as the caller's own mask puts it. Its own
+            // would go through the fragment mask instead.
+            if outbounds[index].stream.tcp_proxy_protocol.is_some() {
+                self.error(
+                    path,
+                    "a proxy-protocol mask cannot go through a freedom fragment outbound; put it on that outbound",
+                );
+                continue;
+            }
+            let proxy_protocol = match &target.settings {
+                OutboundSettings::Freedom(freedom) => {
+                    target.stream.tcp_proxy_protocol.or(freedom.proxy_protocol)
+                }
+                _ => None,
+            };
             // This restricted freedom handler has no destination rewrite, DNS,
             // security or transport behavior. Inline its sole socket transform
             // before the caller's TLS/REALITY handshake; no proxy protocol exists
@@ -241,6 +257,7 @@ impl Parser<'_> {
                     ..fragment
                 });
             outbounds[index].stream.tcp_fragment = fragment;
+            outbounds[index].stream.tcp_proxy_protocol = proxy_protocol;
             outbounds[index].proxy_settings = None;
             // Xray-core's sockets here are the handler's, which sets no
             // socket option, so the caller's own socket options never reach

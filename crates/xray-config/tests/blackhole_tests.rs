@@ -174,6 +174,17 @@ fn rejects_responses_xray_rejects_and_unknown_fields_with_paths() {
 }
 
 #[test]
+fn an_enabled_mux_is_ignored_with_a_warning() {
+    let block = json!({"tag": "block", "protocol": "blackhole", "mux": {"enabled": true}});
+    let parsed = parse_xray_json(&subscription(block).to_string()).unwrap();
+    assert!(parsed.config.outbounds[1].mux.is_none());
+    assert!(parsed
+        .diagnostics
+        .iter()
+        .any(|d| d.path.as_deref() == Some("$.outbounds[1].mux")));
+}
+
+#[test]
 fn unknown_response_type_is_not_echoed() {
     let raw = subscription(json!({"tag": "block", "protocol": "blackhole",
         "settings": {"response": {"type": "private-fixture-value\r\n"}}}));
@@ -201,7 +212,6 @@ fn custom_response_size_bound_is_inclusive() {
 fn blackhole_keeps_the_generic_outbound_guards() {
     for (field, value) in [
         ("sendThrough", json!("192.0.2.1")),
-        ("mux", json!({"enabled": true})),
         ("unknownField", json!(true)),
     ] {
         let mut block = json!({"tag": "block", "protocol": "blackhole"});

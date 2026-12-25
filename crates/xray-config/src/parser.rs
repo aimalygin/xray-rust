@@ -13,6 +13,7 @@ mod hysteria;
 mod kcp;
 mod loopback;
 mod masque;
+mod mux;
 mod noise;
 mod realm;
 mod routing;
@@ -1354,9 +1355,15 @@ impl Parser<'_> {
         if let (OutboundSettings::Freedom(freedom), Some(_)) = (&mut settings, &proxy_settings) {
             if !freedom.final_rules.is_empty() {
                 // Freedom is not the final outbound then, as Xray-core warns.
+                let named = |name: &str| !outbound["settings"][name].is_null();
+                let name = if named("firewall") {
+                    "firewall"
+                } else {
+                    "finalRules"
+                };
                 self.warning(
-                    format!("$.outbounds[{index}].settings.finalRules"),
-                    "freedom `finalRules` are ignored when freedom dials through `dialerProxy`",
+                    format!("$.outbounds[{index}].settings.{name}"),
+                    format!("freedom `{name}` is ignored when freedom dials through `dialerProxy`"),
                 );
                 freedom.final_rules.clear();
             }
@@ -1423,26 +1430,8 @@ impl Parser<'_> {
             }
         }
 
-        let mux = self.parse_mux(outbound, index, &settings);
+        let mux = self.parse_outbound_mux(outbound, index, &settings, &stream);
         self.validate_xdrive_pair(&settings, &stream, mux.as_ref(), index);
-        // Xray's XHTTP inbound and its VLESS inbound for a Vision account both
-        // restrict a Mux.Cool connection to UDP children and break the whole
-        // connection on the first TCP child. Refuse the TCP pool up front.
-        if mux.as_ref().is_some_and(|mux| mux.concurrency >= 0) {
-            let vision = matches!(&settings, OutboundSettings::Vless(vless)
-                if vless.users.first().is_some_and(|user| user.flow.is_some()));
-            if matches!(&stream.transport, StreamTransport::Xhttp(_)) {
-                self.error(
-                    format!("$.outbounds[{index}].mux.concurrency"),
-                    "XHTTP requires negative TCP Mux concurrency; use xudpConcurrency for UDP pooling",
-                );
-            } else if vision {
-                self.error(
-                    format!("$.outbounds[{index}].mux.concurrency"),
-                    "VLESS Vision requires negative TCP Mux concurrency; use xudpConcurrency for UDP pooling",
-                );
-            }
-        }
         Some(OutboundConfig {
             tag: self.string_at(outbound, "tag").map(ToOwned::to_owned),
             mux,
@@ -1462,78 +1451,6 @@ impl Parser<'_> {
                 "outbound sendThrough is unsupported",
             );
         }
-    }
-
-    fn parse_mux(
-        &mut self,
-        outbound: &Value,
-        index: usize,
-        settings: &OutboundSettings,
-    ) -> Option<crate::MuxSettings> {
-        let mux = outbound.get("mux")?;
-        let outbound_path = format!("$.outbounds[{index}]");
-        let mux_path = format!("{outbound_path}.mux");
-        if !mux.is_object() {
-            self.error(mux_path, "outbound mux must be an object");
-            return None;
-        }
-        self.reject_unknown_fields(mux, &mux_path, &surface::MUX);
-        let enabled = self
-            .optional_bool_at(mux, "enabled", format!("{mux_path}.enabled"))
-            .unwrap_or(false);
-        let mut numbers = [0i16; 2];
-        for (slot, key) in numbers.iter_mut().zip(["concurrency", "xudpConcurrency"]) {
-            if let Some(value) = mux.get(key) {
-                // Xray-core decodes both into an int16.
-                if let Some(n) = value.as_i64().and_then(|n| i16::try_from(n).ok()) {
-                    *slot = n;
-                } else {
-                    self.error(
-                        format!("{mux_path}.{key}"),
-                        "Mux concurrency must be an integer between -32768 and 32767",
-                    );
-                }
-            }
-        }
-        let udp443 = match self
-            .optional_string_at(
-                mux,
-                "xudpProxyUDP443",
-                format!("{mux_path}.xudpProxyUDP443"),
-            )
-            .unwrap_or("reject")
-        {
-            "" | "reject" => crate::MuxUdp443::Reject,
-            "allow" => crate::MuxUdp443::Allow,
-            "skip" => crate::MuxUdp443::Skip,
-            _ => {
-                self.error(
-                    format!("{mux_path}.xudpProxyUDP443"),
-                    "unsupported Mux UDP/443 policy",
-                );
-                crate::MuxUdp443::Reject
-            }
-        };
-        if !enabled {
-            return None;
-        }
-        if !matches!(
-            settings,
-            OutboundSettings::Vless(_)
-                | OutboundSettings::Trojan(_)
-                | OutboundSettings::Shadowsocks2022(_)
-                | OutboundSettings::Vmess(_)
-        ) {
-            self.error(
-                format!("{mux_path}.enabled"),
-                "Mux requires VLESS, Trojan, Shadowsocks or VMess",
-            );
-        }
-        Some(crate::MuxSettings {
-            concurrency: crate::mux_tcp_concurrency(numbers[0]),
-            xudp_concurrency: numbers[1],
-            udp443,
-        })
     }
 
     fn parse_outbound_proxy_settings(
@@ -1621,7 +1538,7 @@ impl Parser<'_> {
                 .unwrap_or_default(),
             proxy_protocol: self
                 .freedom_proxy_protocol(settings, &format!("{settings_path}.proxyProtocol")),
-            final_rules: self.freedom_final_rules(settings, &format!("{settings_path}.finalRules")),
+            final_rules: self.freedom_final_rules(settings, &settings_path),
             noises: self.freedom_noises(settings, &settings_path),
         }
     }

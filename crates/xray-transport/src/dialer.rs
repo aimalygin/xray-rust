@@ -35,11 +35,15 @@ pub struct TransportDialer {
     network_changes: crate::NetworkChanges,
 }
 
+/// The first bytes of a TCP carrier, given its own address and its peer's;
+/// see [`TransportDialer::with_tcp_preamble`].
+pub type TcpPreamble = dyn Fn(SocketAddr, SocketAddr) -> Vec<u8> + Send + Sync;
+
 /// What [`TransportDialer::with_route_probe`],
 /// [`TransportDialer::with_record_resolver`],
 /// [`TransportDialer::with_tcp_header_custom`],
-/// [`TransportDialer::with_tcp_sudoku`] and [`TransportDialer::with_tcp_xmc`]
-/// set.
+/// [`TransportDialer::with_tcp_sudoku`], [`TransportDialer::with_tcp_xmc`] and
+/// [`TransportDialer::with_tcp_preamble`] set.
 #[derive(Clone, Default)]
 struct Replaced {
     route_probe: Option<Arc<dyn RouteProbe>>,
@@ -49,6 +53,7 @@ struct Replaced {
     tcp_header_custom: Option<Arc<crate::header_custom::HeaderCustomTcpConfig>>,
     tcp_sudoku: Option<Arc<crate::sudoku::SudokuConfig>>,
     tcp_xmc: Option<Arc<crate::xmc::XmcConfig>>,
+    tcp_preamble: Option<Arc<TcpPreamble>>,
     realm_resolver: Option<Arc<dyn crate::DnsResolver>>,
     datagram_hop: Option<Arc<dyn std::any::Any + Send + Sync>>,
 }
@@ -330,6 +335,37 @@ impl TransportDialer {
         self.replaced
             .as_ref()
             .and_then(|replaced| replaced.tcp_xmc.as_deref())
+    }
+
+    /// Starts every TCP carrier with `preamble`, a PROXY protocol header, on
+    /// the bare socket or chained stream, beneath every mask. It takes the
+    /// carrier's own address and its peer's, both `0.0.0.0:0` for a chained
+    /// one, as Xray-core's chained connection says.
+    pub fn with_tcp_preamble(mut self, preamble: Arc<TcpPreamble>) -> Self {
+        Arc::make_mut(self.replaced.get_or_insert_with(Default::default)).tcp_preamble =
+            Some(preamble);
+        self
+    }
+
+    pub fn has_tcp_preamble(&self) -> bool {
+        self.tcp_preamble().is_some()
+    }
+
+    fn tcp_preamble(&self) -> Option<&TcpPreamble> {
+        self.replaced
+            .as_ref()
+            .and_then(|replaced| replaced.tcp_preamble.as_deref())
+    }
+
+    async fn write_tcp_preamble<S>(stream: &mut S, preamble: Vec<u8>) -> Result<(), TransportError>
+    where
+        S: tokio::io::AsyncWrite + Unpin + ?Sized,
+    {
+        stream
+            .write_all(&preamble)
+            .await
+            .map_err(TransportError::Tcp)?;
+        stream.flush().await.map_err(TransportError::Tcp)
     }
 
     /// Whether a mask that transforms every byte, `sudoku` or `xmc`, sits
@@ -688,42 +724,6 @@ impl TransportDialer {
         Ok((stream, peer))
     }
 
-    /// Opens a raw TCP carrier as [`Self::connect_resolved`] does with
-    /// [`ConnectorConfig::Tcp`], first writing `preamble(peer)` on the bare
-    /// carrier, beneath any fragment mask.
-    ///
-    /// `peer` is the direct TCP peer, or `None` when a resolved connector
-    /// carries the stream through another outbound.
-    pub async fn connect_tcp_with_preamble(
-        &self,
-        original_target: &Target,
-        candidates: &[SocketAddr],
-        happy_eyeballs: Option<&HappyEyeballsConfig>,
-        preamble: impl FnOnce(Option<SocketAddr>) -> Vec<u8> + Send,
-    ) -> Result<BoxedTransportStream, TransportError> {
-        let (mut stream, peer): (BoxedTransportStream, _) = match &self.resolved_tcp_connector {
-            Some(connector) => (
-                connector
-                    .connect_resolved(original_target, candidates, happy_eyeballs)
-                    .await?,
-                None,
-            ),
-            None => {
-                let (tcp, peer) = self
-                    .connect_direct_tcp(original_target, candidates, happy_eyeballs)
-                    .await?;
-                (Box::new(tcp), Some(peer))
-            }
-        };
-        let preamble = preamble(peer);
-        stream
-            .write_all(&preamble)
-            .await
-            .map_err(TransportError::Tcp)?;
-        stream.flush().await.map_err(TransportError::Tcp)?;
-        Ok(self.mask_tcp_carrier(stream))
-    }
-
     pub(crate) async fn connect_resolved_with_alpn_policy(
         &self,
         config: &ConnectorConfig,
@@ -805,8 +805,7 @@ impl TransportDialer {
                         return prepared.complete_over_stream(Box::new(stream)).await;
                     }
                     let mut stream = stream;
-                    self.direct_header_custom_handshake(&mut stream, peer)
-                        .await?;
+                    self.direct_carrier_opening(&mut stream, peer).await?;
                     return prepared.complete_fragmented(stream, fragment.clone()).await;
                 }
 
@@ -828,6 +827,11 @@ impl TransportDialer {
                     if self.tcp_xmc().is_some() {
                         return Err(TransportError::UnsupportedConnectorConfig("REALITY xmc"));
                     }
+                    if self.has_tcp_preamble() {
+                        return Err(TransportError::UnsupportedConnectorConfig(
+                            "REALITY proxy-protocol",
+                        ));
+                    }
                     // Legacy engines remain usable. They may override
                     // `connect_socket_addr` to preserve scoped IPv6 metadata.
                     return reality
@@ -842,8 +846,7 @@ impl TransportDialer {
                     return prepared.complete_over_stream(stream).await;
                 }
                 let mut stream = stream;
-                self.direct_header_custom_handshake(&mut stream, peer)
-                    .await?;
+                self.direct_carrier_opening(&mut stream, peer).await?;
 
                 prepared.complete(stream).await
             }
@@ -914,11 +917,15 @@ impl TransportDialer {
         happy_eyeballs: Option<&HappyEyeballsConfig>,
     ) -> Result<BoxedTransportStream, TransportError> {
         if let Some(connector) = &self.resolved_tcp_connector {
-            let stream = connector
+            let mut stream = connector
                 .connect_resolved(original_target, candidates, happy_eyeballs)
                 .await?;
             // Xray's chained connection says 0.0.0.0:0 for both of its ends.
             let unspecified = SocketAddr::from(([0, 0, 0, 0], 0));
+            if let Some(preamble) = self.tcp_preamble() {
+                let preamble = preamble(unspecified, unspecified);
+                Box::pin(Self::write_tcp_preamble(&mut stream, preamble)).await?;
+            }
             let mut stream = self.wire_carrier(stream, unspecified).await?;
             self.header_custom_handshake(&mut stream, unspecified, unspecified)
                 .await?;
@@ -931,35 +938,44 @@ impl TransportDialer {
         self.masked_direct_carrier(stream, peer).await
     }
 
-    /// A direct carrier in `sudoku` or `xmc`, then past the `header-custom`
-    /// handshake, which reads the socket's own addresses.
+    /// A direct carrier past its preamble, in `sudoku` or `xmc`, then past the
+    /// `header-custom` handshake, which reads the socket's own addresses.
     async fn masked_direct_carrier(
         &self,
         mut stream: tokio::net::TcpStream,
         peer: SocketAddr,
     ) -> Result<BoxedTransportStream, TransportError> {
         if !self.has_wire_mask() {
-            self.direct_header_custom_handshake(&mut stream, peer)
-                .await?;
+            self.direct_carrier_opening(&mut stream, peer).await?;
             return Ok(Box::new(stream));
         }
         let local = stream.local_addr().map_err(TransportError::Tcp)?;
+        if let Some(preamble) = self.tcp_preamble() {
+            let preamble = preamble(local, peer);
+            Box::pin(Self::write_tcp_preamble(&mut stream, preamble)).await?;
+        }
         let mut stream = self.wire_carrier(Box::new(stream), peer).await?;
         self.header_custom_handshake(&mut stream, local, peer)
             .await?;
         Ok(stream)
     }
 
-    /// The `header-custom` handshake over a direct socket connected to `peer`.
-    async fn direct_header_custom_handshake(
+    /// The preamble and the `header-custom` handshake over a direct socket
+    /// connected to `peer`, which no `sudoku` or `xmc` mask wraps.
+    async fn direct_carrier_opening(
         &self,
         stream: &mut tokio::net::TcpStream,
         peer: SocketAddr,
     ) -> Result<(), TransportError> {
-        if self.tcp_header_custom().is_none() {
+        let preamble = self.tcp_preamble();
+        if preamble.is_none() && self.tcp_header_custom().is_none() {
             return Ok(());
         }
         let local = stream.local_addr().map_err(TransportError::Tcp)?;
+        if let Some(preamble) = preamble {
+            // Boxed: few carriers have one, and all would hold its state.
+            Box::pin(Self::write_tcp_preamble(stream, preamble(local, peer))).await?;
+        }
         self.header_custom_handshake(stream, local, peer).await
     }
 

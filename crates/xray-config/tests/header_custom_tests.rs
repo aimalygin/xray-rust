@@ -290,7 +290,7 @@ fn the_mask_list_takes_a_fragment_first_then_header_custom() {
         ),
         (
             json!([header.clone(), header.clone()]),
-            "only one fragment, one header-custom and one sudoku",
+            "only one fragment, one header-custom, one sudoku",
         ),
         (
             json!([{"type": "sudoku"}, header.clone()]),
@@ -486,4 +486,130 @@ fn udp_header_custom_takes_its_place_on_hysteria_and_xhttp_h3() {
         .diagnostics
         .iter()
         .any(|d| d.message.contains("cannot be combined with udphop")));
+}
+
+/// Xray-core wraps the socket in the last mask first, so the header goes out
+/// before every other mask's bytes only from the last place.
+#[test]
+fn proxy_protocol_is_the_last_tcp_mask() {
+    let proxy = json!({"type": "Proxy-Protocol"});
+    let header = json!({"type": "header-custom", "settings": {"clients": [[{"packet": [1]}]]}});
+    let filter = json!({"type": "filter"});
+    for before in [
+        json!({"type": "fragment", "settings": {"packets": "tlshello", "length": "100-200", "delay": "10-20"}}),
+        header.clone(),
+        json!({"type": "sudoku", "settings": {"password": "synthetic"}}),
+        filter.clone(),
+    ] {
+        let masks = json!([before.clone(), proxy.clone(), filter.clone()]);
+        let parsed = parse_xray_json(&config(masks.clone())).unwrap();
+        assert_eq!(
+            parsed.config.outbounds[0].stream.tcp_proxy_protocol,
+            Some(xray_config::ProxyProtocolVersion::V2),
+            "{masks}"
+        );
+        if before == filter {
+            continue;
+        }
+        let masks = json!([proxy.clone(), before]);
+        let error = parse_xray_json(&config(masks.clone())).unwrap_err();
+        assert!(
+            error.diagnostics.iter().any(|d| {
+                d.path.as_deref() == Some("$.outbounds[0].streamSettings.finalmask.tcp[1]")
+                    && d.message
+                        .contains("proxy-protocol must be the last TCP mask")
+            }),
+            "{masks}: {error:?}"
+        );
+    }
+}
+
+/// A folded freedom fragment outbound writes the header, of its mask or of
+/// its older `proxyProtocol`, on the socket the outbound through it dials.
+#[test]
+fn a_folded_fragment_outbound_brings_its_proxy_header() {
+    let fold = |settings: Value, masks: Vec<Value>, own: Value| {
+        let mut tcp = vec![json!({"type": "fragment", "settings":
+            {"packets": "tlshello", "length": "100-200", "delay": "10-20"}})];
+        tcp.extend(masks);
+        parse_xray_json(
+            &json!({"outbounds": [
+                {"protocol": "trojan",
+                 "settings": {"address": "192.0.2.1", "port": 443, "password": "synthetic"},
+                 "streamSettings": {"network": "raw", "security": "tls",
+                    "tlsSettings": {"serverName": "example.com"},
+                    "finalmask": {"tcp": own}, "sockopt": {"dialerProxy": "cut"}}},
+                {"tag": "cut", "protocol": "freedom", "settings": settings,
+                 "streamSettings": {"finalmask": {"tcp": tcp}}},
+            ]})
+            .to_string(),
+        )
+    };
+    let version = |parsed: Result<xray_config::ParsedConfig, xray_config::ConfigParseError>| {
+        parsed.unwrap().config.outbounds[0]
+            .stream
+            .tcp_proxy_protocol
+    };
+    use xray_config::ProxyProtocolVersion::{V1, V2};
+    let mask = json!({"type": "proxy-protocol", "settings": {"version": 1}});
+    assert_eq!(version(fold(json!({}), vec![], json!([]))), None);
+    assert_eq!(
+        version(fold(json!({"proxyProtocol": 2}), vec![], json!([]))),
+        Some(V2)
+    );
+    assert_eq!(
+        version(fold(
+            json!({"proxyProtocol": 2}),
+            vec![mask.clone()],
+            json!([])
+        )),
+        Some(V1)
+    );
+    let error = fold(json!({}), vec![], json!([mask])).unwrap_err();
+    assert!(error
+        .diagnostics
+        .iter()
+        .any(|d| d.path.as_deref() == Some("$.outbounds[0].streamSettings.sockopt.dialerProxy")));
+}
+
+#[test]
+fn tcp_proxy_protocol_mask_parses_versions_and_defaults() {
+    let config = |settings: Value| {
+        json!({"outbounds":[{"protocol":"vless","settings":{"address":"127.0.0.1","port":443,
+            "id":"00010203-0405-0607-0809-0a0b0c0d0e0f","encryption":"none"},
+            "streamSettings":{"network":"raw","security":"none",
+                "finalmask":{"tcp":[{"type":"proxy-protocol","settings":settings}]}}}]})
+        .to_string()
+    };
+    let v1 = parse_xray_json(&config(json!({"version":1}))).unwrap();
+    assert_eq!(
+        v1.config.outbounds[0].stream.tcp_proxy_protocol,
+        Some(xray_config::ProxyProtocolVersion::V1)
+    );
+    for default in [json!({}), json!({"version":0}), Value::Null] {
+        let parsed = parse_xray_json(&config(default.clone())).unwrap();
+        assert_eq!(
+            parsed.config.outbounds[0].stream.tcp_proxy_protocol,
+            Some(xray_config::ProxyProtocolVersion::V2),
+            "{default}"
+        );
+    }
+    for bad in [
+        json!({"version":3}),
+        json!({"version":-1}),
+        json!({"version":"2"}),
+        json!([]),
+        json!({"unknown":2}),
+    ] {
+        let error = parse_xray_json(&config(bad.clone())).unwrap_err();
+        assert!(
+            error.diagnostics.iter().any(|d| d.path.as_deref()
+                == Some("$.outbounds[0].streamSettings.finalmask.tcp[0].settings")
+                || d.path.as_deref()
+                    == Some("$.outbounds[0].streamSettings.finalmask.tcp[0].settings.version")
+                || d.path.as_deref()
+                    == Some("$.outbounds[0].streamSettings.finalmask.tcp[0].settings.unknown")),
+            "{bad}: {error:?}"
+        );
+    }
 }

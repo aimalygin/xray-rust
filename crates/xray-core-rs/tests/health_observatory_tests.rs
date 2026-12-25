@@ -15,6 +15,7 @@ fn freedom_outbound(tag: &str) -> OutboundConfig {
         tag: Some(tag.to_owned()),
         proxy_settings: None,
         stream: StreamSettings {
+            tcp_proxy_protocol: None,
             network: Network::Tcp,
             transport: StreamTransport::Raw,
             security: StreamSecurity::None,

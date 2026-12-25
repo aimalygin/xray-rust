@@ -2,9 +2,10 @@
 set -euo pipefail
 
 # Rechecks the config-verdict corpora that have no interop script of their
-# own -- freedom's finalRules, the Mux settings and the FinalMask filter --
-# with `xray run -test` of the pinned Xray-core, then runs the tests that hold
-# xray-rust's parser to the same verdicts.
+# own -- freedom's firewall and PROXY protocol mask, the Mux settings, the
+# FinalMask filter and the balancer strategies -- with `xray run -test` of the
+# pinned Xray-core, then runs the tests that hold xray-rust's parser to the
+# same verdicts.
 
 readonly WORKSPACE_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 readonly CHECKOUT="$(cd "${XRAY_CORE_CHECKOUT:-"$WORKSPACE_ROOT/Xray-core"}" && pwd -P)"

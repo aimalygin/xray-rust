@@ -453,7 +453,11 @@ async fn reverse_bridge_chains_meet_freedoms_rule_where_xray_does() {
             "port": relay.port(), "id": WRONG_UUID, "encryption": "none"},
             "streamSettings": stream});
         if mux {
-            outbound["mux"] = json!({"enabled": true, "concurrency": 8});
+            outbound["settings"]["multiplex"] = json!({
+                "maxInnerConns": 8,
+                "xudpMaxInnerConns": 8,
+                "xudpProxyUDP443": "allow"
+            });
         }
         outbound
     };

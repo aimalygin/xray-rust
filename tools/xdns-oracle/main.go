@@ -41,6 +41,7 @@ type encodeCase struct {
 	Domain     string `json:"domain"`
 	LenLimit   int    `json:"lenLimit"`
 	LabelLimit int    `json:"labelLimit"`
+	Alphabet   string `json:"alphabet,omitempty"`
 	Data       string `json:"data"`
 	Name       string `json:"name"`
 }
@@ -205,7 +206,7 @@ func domains() []domainCase {
 	var out []domainCase
 	for _, in := range inputs {
 		c := domainCase{Name: in.name, LenLimit: in.lenLimit, LabelLimit: in.labelLimit, Edns0: in.edns}
-		domain, err := xdns.NewDomain(in.name, in.lenLimit, in.labelLimit, allTypes, uint16(in.edns))
+		domain, err := xdns.NewDomain(in.name, in.lenLimit, in.labelLimit, allTypes, uint16(in.edns), "")
 		if err != nil {
 			c.Error = err.Error()
 		} else {
@@ -218,7 +219,7 @@ func domains() []domainCase {
 }
 
 func newDomain(name string, lenLimit, labelLimit int, types []uint16, edns0 uint16) *xdns.Domain {
-	return must(xdns.NewDomain(name, lenLimit, labelLimit, types, edns0))
+	return must(xdns.NewDomain(name, lenLimit, labelLimit, types, edns0, ""))
 }
 
 // names decodes names under t.example.com.
@@ -274,7 +275,7 @@ func encodings(rng *rand.Rand) []encodeCase {
 		{"t.example.com", 255, 1},
 		{"t.example.com", 100, 7},
 		{"A.Example.COM", 120, 30},
-		{"тест.рф", 255, 63},
+		{"xn--e1aybc.xn--p1ai", 255, 63},
 	} {
 		domain := newDomain(d.name, d.lenLimit, d.labelLimit, allTypes, 0)
 		capacity := capacity(domain)
@@ -284,7 +285,23 @@ func encodings(rng *rand.Rand) []encodeCase {
 				data[i] = byte(rng.IntN(256))
 			}
 			name := domain.Encode(data)
-			out = append(out, encodeCase{d.name, d.lenLimit, d.labelLimit, hex.EncodeToString(data), name.String()})
+			out = append(out, encodeCase{d.name, d.lenLimit, d.labelLimit, "", hex.EncodeToString(data), name.String()})
+		}
+	}
+	// Alphabets of their own, over every character; they take no randomness.
+	data := make([]byte, 20)
+	for i := range 32 {
+		for bit := range 5 {
+			if i>>(4-bit)&1 == 1 {
+				data[(i*5+bit)/8] |= 0x80 >> ((i*5 + bit) % 8)
+			}
+		}
+	}
+	for _, alphabet := range []string{"0123456789abcdefghijklmnopqrstuv", "z9y8x7w6v5u4t3s2r1q0ponmlkjihgfe"} {
+		domain := must(xdns.NewDomain("t.example.com", 255, 63, allTypes, 0, alphabet))
+		for _, size := range []int{1, 7, 20} {
+			name := domain.Encode(data[:size])
+			out = append(out, encodeCase{"t.example.com", 255, 63, alphabet, hex.EncodeToString(data[:size]), name.String()})
 		}
 	}
 	return out

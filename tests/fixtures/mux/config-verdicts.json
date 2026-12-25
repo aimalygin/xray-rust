@@ -1,5 +1,5 @@
 {
- "comment": "Mux cases with what `xray run -test` of Xray-core v26.11.9 says of each: \"ok\" or a substring of its error. Rechecked by scripts/check-config-verdicts.py in scripts/check-xray-verdicts.sh.",
+ "comment": "Mux cases with what `xray run -test` of Xray-core v26.12.22 says of each: \"ok\" or a substring of its error. Rechecked by scripts/check-config-verdicts.py in scripts/check-xray-verdicts.sh.",
  "cases": [
   {
    "name": "enabled-defaults",
@@ -168,7 +168,9 @@
      "concurrency": 32768
     }
    },
-   "xray": "json: cannot unmarshal number 32768 into Go struct field Config.outbounds.0.mux.concurrency of type int16"
+   "xray": "ok",
+   "ours": "error",
+   "why": "Deliberate: xray-rust still reads the top-level `mux`, as Xray-core did before v26.12.22 stopped, and checks it as it did."
   },
   {
    "name": "xudp-over-int16",
@@ -192,7 +194,9 @@
      "xudpConcurrency": 32768
     }
    },
-   "xray": "json: cannot unmarshal number 32768 into Go struct field Config.outbounds.0.mux.xudpConcurrency of type int16"
+   "xray": "ok",
+   "ours": "error",
+   "why": "Deliberate: xray-rust still reads the top-level `mux`, as Xray-core did before v26.12.22 stopped, and checks it as it did."
   },
   {
    "name": "concurrency-under-int16",
@@ -216,7 +220,9 @@
      "concurrency": -32769
     }
    },
-   "xray": "json: cannot unmarshal number -32769 into Go struct field Config.outbounds.0.mux.concurrency of type int16"
+   "xray": "ok",
+   "ours": "error",
+   "why": "Deliberate: xray-rust still reads the top-level `mux`, as Xray-core did before v26.12.22 stopped, and checks it as it did."
   },
   {
    "name": "concurrency-string",
@@ -240,7 +246,9 @@
      "concurrency": "8"
     }
    },
-   "xray": "json: cannot unmarshal string into Go struct field Config.outbounds.0.mux.concurrency of type int16"
+   "xray": "ok",
+   "ours": "error",
+   "why": "Deliberate: xray-rust still reads the top-level `mux`, as Xray-core did before v26.12.22 stopped, and checks it as it did."
   },
   {
    "name": "xudp-200-allow",
@@ -264,6 +272,551 @@
      "concurrency": 8,
      "xudpConcurrency": 200,
      "xudpProxyUDP443": "allow"
+    }
+   },
+   "xray": "ok"
+  },
+  {
+   "name": "multiplex-empty-vless",
+   "outbound": {
+    "protocol": "vless",
+    "settings": {
+     "address": "192.0.2.1",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none",
+     "multiplex": {}
+    },
+    "streamSettings": {
+     "network": "raw",
+     "security": "tls",
+     "tlsSettings": {
+      "serverName": "example.com"
+     }
+    }
+   },
+   "xray": "ok"
+  },
+  {
+   "name": "multiplex-both-pools-vless",
+   "outbound": {
+    "protocol": "vless",
+    "settings": {
+     "address": "192.0.2.1",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none",
+     "multiplex": {
+      "maxInnerConns": 8,
+      "xudpMaxInnerConns": 16,
+      "maxReuseTimes": 32,
+      "xudpMaxReuseTimes": 64,
+      "xudpProxyUDP443": "allow"
+     }
+    },
+    "streamSettings": {
+     "network": "raw",
+     "security": "tls",
+     "tlsSettings": {
+      "serverName": "example.com"
+     }
+    }
+   },
+   "xray": "ok"
+  },
+  {
+   "name": "multiplex-empty-vmess",
+   "outbound": {
+    "protocol": "vmess",
+    "settings": {
+     "address": "192.0.2.1",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "security": "auto",
+     "multiplex": {}
+    },
+    "streamSettings": {
+     "network": "raw",
+     "security": "tls",
+     "tlsSettings": {
+      "serverName": "example.com"
+     }
+    }
+   },
+   "xray": "ok"
+  },
+  {
+   "name": "multiplex-both-pools-vmess",
+   "outbound": {
+    "protocol": "vmess",
+    "settings": {
+     "address": "192.0.2.1",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "security": "auto",
+     "multiplex": {
+      "maxInnerConns": 8,
+      "xudpMaxInnerConns": 16,
+      "maxReuseTimes": 32,
+      "xudpMaxReuseTimes": 64,
+      "xudpProxyUDP443": "allow"
+     }
+    },
+    "streamSettings": {
+     "network": "raw",
+     "security": "tls",
+     "tlsSettings": {
+      "serverName": "example.com"
+     }
+    }
+   },
+   "xray": "ok"
+  },
+  {
+   "name": "multiplex-null",
+   "outbound": {
+    "protocol": "vless",
+    "settings": {
+     "address": "192.0.2.1",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none",
+     "multiplex": null
+    },
+    "streamSettings": {
+     "network": "raw",
+     "security": "tls",
+     "tlsSettings": {
+      "serverName": "example.com"
+     }
+    }
+   },
+   "xray": "ok"
+  },
+  {
+   "name": "multiplex-not-an-object",
+   "outbound": {
+    "protocol": "vless",
+    "settings": {
+     "address": "192.0.2.1",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none",
+     "multiplex": 5
+    },
+    "streamSettings": {
+     "network": "raw",
+     "security": "tls",
+     "tlsSettings": {
+      "serverName": "example.com"
+     }
+    }
+   },
+   "xray": "json: cannot unmarshal number into Go struct field VLessOutboundConfig.multiplex of type conf.MultiplexConfig"
+  },
+  {
+   "name": "multiplex-null-fields",
+   "outbound": {
+    "protocol": "vless",
+    "settings": {
+     "address": "192.0.2.1",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none",
+     "multiplex": {
+      "maxInnerConns": null,
+      "xudpProxyUDP443": null
+     }
+    },
+    "streamSettings": {
+     "network": "raw",
+     "security": "tls",
+     "tlsSettings": {
+      "serverName": "example.com"
+     }
+    }
+   },
+   "xray": "ok"
+  },
+  {
+   "name": "multiplex-negative",
+   "outbound": {
+    "protocol": "vless",
+    "settings": {
+     "address": "192.0.2.1",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none",
+     "multiplex": {
+      "maxInnerConns": -1
+     }
+    },
+    "streamSettings": {
+     "network": "raw",
+     "security": "tls",
+     "tlsSettings": {
+      "serverName": "example.com"
+     }
+    }
+   },
+   "xray": "proxy/vless: multiplex \"maxInnerConns\", \"xudpMaxInnerConns\", \"maxReuseTimes\" and \"xudpMaxReuseTimes\" must be non-negative"
+  },
+  {
+   "name": "multiplex-xudp-negative",
+   "outbound": {
+    "protocol": "vless",
+    "settings": {
+     "address": "192.0.2.1",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none",
+     "multiplex": {
+      "xudpMaxInnerConns": -1
+     }
+    },
+    "streamSettings": {
+     "network": "raw",
+     "security": "tls",
+     "tlsSettings": {
+      "serverName": "example.com"
+     }
+    }
+   },
+   "xray": "proxy/vless: multiplex \"maxInnerConns\", \"xudpMaxInnerConns\", \"maxReuseTimes\" and \"xudpMaxReuseTimes\" must be non-negative"
+  },
+  {
+   "name": "multiplex-reuse-negative",
+   "outbound": {
+    "protocol": "vless",
+    "settings": {
+     "address": "192.0.2.1",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none",
+     "multiplex": {
+      "maxInnerConns": 1,
+      "maxReuseTimes": -1
+     }
+    },
+    "streamSettings": {
+     "network": "raw",
+     "security": "tls",
+     "tlsSettings": {
+      "serverName": "example.com"
+     }
+    }
+   },
+   "xray": "proxy/vless: multiplex \"maxInnerConns\", \"xudpMaxInnerConns\", \"maxReuseTimes\" and \"xudpMaxReuseTimes\" must be non-negative"
+  },
+  {
+   "name": "multiplex-int16-max",
+   "outbound": {
+    "protocol": "vless",
+    "settings": {
+     "address": "192.0.2.1",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none",
+     "multiplex": {
+      "maxInnerConns": 32767,
+      "xudpMaxInnerConns": 32767
+     }
+    },
+    "streamSettings": {
+     "network": "raw",
+     "security": "tls",
+     "tlsSettings": {
+      "serverName": "example.com"
+     }
+    }
+   },
+   "xray": "ok"
+  },
+  {
+   "name": "multiplex-over-int16",
+   "outbound": {
+    "protocol": "vless",
+    "settings": {
+     "address": "192.0.2.1",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none",
+     "multiplex": {
+      "maxInnerConns": 32768
+     }
+    },
+    "streamSettings": {
+     "network": "raw",
+     "security": "tls",
+     "tlsSettings": {
+      "serverName": "example.com"
+     }
+    }
+   },
+   "xray": "json: cannot unmarshal number 32768 into Go struct field VLessOutboundConfig.multiplex.maxInnerConns of type int16"
+  },
+  {
+   "name": "multiplex-reuse-over-uint16",
+   "outbound": {
+    "protocol": "vless",
+    "settings": {
+     "address": "192.0.2.1",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none",
+     "multiplex": {
+      "maxInnerConns": 1,
+      "maxReuseTimes": 65536
+     }
+    },
+    "streamSettings": {
+     "network": "raw",
+     "security": "tls",
+     "tlsSettings": {
+      "serverName": "example.com"
+     }
+    }
+   },
+   "xray": "ok"
+  },
+  {
+   "name": "multiplex-reuse-int32-max",
+   "outbound": {
+    "protocol": "vless",
+    "settings": {
+     "address": "192.0.2.1",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none",
+     "multiplex": {
+      "maxInnerConns": 1,
+      "maxReuseTimes": 2147483647
+     }
+    },
+    "streamSettings": {
+     "network": "raw",
+     "security": "tls",
+     "tlsSettings": {
+      "serverName": "example.com"
+     }
+    }
+   },
+   "xray": "ok"
+  },
+  {
+   "name": "multiplex-reuse-over-int32",
+   "outbound": {
+    "protocol": "vless",
+    "settings": {
+     "address": "192.0.2.1",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none",
+     "multiplex": {
+      "maxInnerConns": 1,
+      "maxReuseTimes": 2147483648
+     }
+    },
+    "streamSettings": {
+     "network": "raw",
+     "security": "tls",
+     "tlsSettings": {
+      "serverName": "example.com"
+     }
+    }
+   },
+   "xray": "json: cannot unmarshal number 2147483648 into Go struct field VLessOutboundConfig.multiplex.maxReuseTimes of type int32"
+  },
+  {
+   "name": "multiplex-fraction",
+   "outbound": {
+    "protocol": "vless",
+    "settings": {
+     "address": "192.0.2.1",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none",
+     "multiplex": {
+      "maxInnerConns": 1.5
+     }
+    },
+    "streamSettings": {
+     "network": "raw",
+     "security": "tls",
+     "tlsSettings": {
+      "serverName": "example.com"
+     }
+    }
+   },
+   "xray": "json: cannot unmarshal number 1.5 into Go struct field VLessOutboundConfig.multiplex.maxInnerConns of type int16"
+  },
+  {
+   "name": "multiplex-string",
+   "outbound": {
+    "protocol": "vless",
+    "settings": {
+     "address": "192.0.2.1",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none",
+     "multiplex": {
+      "maxInnerConns": "8"
+     }
+    },
+    "streamSettings": {
+     "network": "raw",
+     "security": "tls",
+     "tlsSettings": {
+      "serverName": "example.com"
+     }
+    }
+   },
+   "xray": "json: cannot unmarshal string into Go struct field VLessOutboundConfig.multiplex.maxInnerConns of type int16"
+  },
+  {
+   "name": "multiplex-udp443-skip",
+   "outbound": {
+    "protocol": "vless",
+    "settings": {
+     "address": "192.0.2.1",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none",
+     "multiplex": {
+      "maxInnerConns": 1,
+      "xudpProxyUDP443": "skip"
+     }
+    },
+    "streamSettings": {
+     "network": "raw",
+     "security": "tls",
+     "tlsSettings": {
+      "serverName": "example.com"
+     }
+    }
+   },
+   "xray": "ok"
+  },
+  {
+   "name": "multiplex-udp443-unknown",
+   "outbound": {
+    "protocol": "vless",
+    "settings": {
+     "address": "192.0.2.1",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none",
+     "multiplex": {
+      "maxInnerConns": 1,
+      "xudpProxyUDP443": "drop"
+     }
+    },
+    "streamSettings": {
+     "network": "raw",
+     "security": "tls",
+     "tlsSettings": {
+      "serverName": "example.com"
+     }
+    }
+   },
+   "xray": "proxy/vless: unknown \"xudpProxyUDP443\": drop"
+  },
+  {
+   "name": "multiplex-udp443-case",
+   "outbound": {
+    "protocol": "vless",
+    "settings": {
+     "address": "192.0.2.1",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none",
+     "multiplex": {
+      "maxInnerConns": 1,
+      "xudpProxyUDP443": "Allow"
+     }
+    },
+    "streamSettings": {
+     "network": "raw",
+     "security": "tls",
+     "tlsSettings": {
+      "serverName": "example.com"
+     }
+    }
+   },
+   "xray": "proxy/vless: unknown \"xudpProxyUDP443\": Allow"
+  },
+  {
+   "name": "multiplex-vision-udp-only",
+   "outbound": {
+    "protocol": "vless",
+    "settings": {
+     "address": "192.0.2.1",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none",
+     "multiplex": {
+      "xudpMaxInnerConns": 8
+     },
+     "flow": "xtls-rprx-vision"
+    },
+    "streamSettings": {
+     "network": "raw",
+     "security": "tls",
+     "tlsSettings": {
+      "serverName": "example.com"
+     }
+    }
+   },
+   "xray": "ok"
+  },
+  {
+   "name": "multiplex-vision-tcp",
+   "outbound": {
+    "protocol": "vless",
+    "settings": {
+     "address": "192.0.2.1",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none",
+     "multiplex": {
+      "maxInnerConns": 8
+     },
+     "flow": "xtls-rprx-vision"
+    },
+    "streamSettings": {
+     "network": "raw",
+     "security": "tls",
+     "tlsSettings": {
+      "serverName": "example.com"
+     }
+    }
+   },
+   "xray": "ok",
+   "ours": "error",
+   "why": "Xray-core accepts it, and its server for a Vision account breaks a Mux connection on the first TCP child."
+  },
+  {
+   "name": "multiplex-xhttp-tcp",
+   "outbound": {
+    "protocol": "vless",
+    "settings": {
+     "address": "192.0.2.1",
+     "port": 443,
+     "id": "27848739-7e62-4138-9fd3-098a63964b6b",
+     "encryption": "none",
+     "multiplex": {
+      "maxInnerConns": 8
+     }
+    },
+    "streamSettings": {
+     "network": "xhttp",
+     "security": "tls",
+     "tlsSettings": {
+      "serverName": "example.com"
+     },
+     "xhttpSettings": {
+      "path": "/x"
+     }
     }
    },
    "xray": "ok"

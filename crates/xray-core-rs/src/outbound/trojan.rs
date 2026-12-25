@@ -45,7 +45,7 @@ impl TrojanOutbound {
             )?,
             auth,
             level: settings.level,
-            mux: super::mux::Runtime::new(&config.mux, &config.stream.transport)?,
+            mux: super::mux::Runtime::new(&config.mux),
         })))
     }
 

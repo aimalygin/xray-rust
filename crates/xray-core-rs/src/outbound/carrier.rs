@@ -41,6 +41,9 @@ pub(super) struct StreamCarrier {
     pub(super) folded_fragment_rules: Option<Arc<[xray_config::FreedomFinalRule]>>,
     /// The `header-custom` TCP mask, run on every TCP carrier it opens.
     pub(super) header_custom: Option<Arc<xray_transport::header_custom::HeaderCustomTcpConfig>>,
+    /// The `proxy-protocol` TCP mask, whose header every TCP carrier starts
+    /// with.
+    pub(super) proxy_protocol: Option<xray_config::ProxyProtocolVersion>,
     /// The `sudoku` TCP mask, outermost on every TCP carrier it opens.
     pub(super) sudoku: Option<Arc<xray_transport::sudoku::SudokuConfig>>,
     /// The `xmc` TCP mask, outermost on every TCP carrier it opens.
@@ -68,6 +71,7 @@ impl StreamCarrier {
         super::validate_udp_noise(stream)?;
         let fragment = fragment_config(stream)?;
         let header_custom = header_custom_config(stream.tcp_header_custom.as_ref());
+        let proxy_protocol = stream.tcp_proxy_protocol;
         let sudoku = stream
             .tcp_sudoku
             .as_ref()
@@ -77,7 +81,10 @@ impl StreamCarrier {
         let transport_layer = build_transport_layer(stream, server, port, &transport, paths)?;
         // Only TCP carriers take TCP masks; a split XHTTP download keeps its
         // own dialer, which does not run the handshake.
-        if (header_custom.is_some() || sudoku.is_some() || xmc.is_some())
+        if (header_custom.is_some()
+            || proxy_protocol.is_some()
+            || sudoku.is_some()
+            || xmc.is_some())
             && (matches!(&transport_layer, TransportLayer::Xhttp(xhttp) if xhttp.http_version() == XhttpHttpVersion::Http3)
                 || matches!(transport_layer, TransportLayer::Kcp(_))
                 || matches!(&stream.transport, StreamTransport::Xhttp(xhttp) if xhttp.download.is_some()))
@@ -112,6 +119,7 @@ impl StreamCarrier {
                 .and_then(|fragment| fragment.folded_final_rules.as_deref())
                 .map(Arc::from),
             header_custom,
+            proxy_protocol,
             sudoku,
             xmc,
             transport,
@@ -123,7 +131,7 @@ impl StreamCarrier {
         })
     }
 
-    /// `dialer` with this carrier's socket options and fragment mask.
+    /// `dialer` with this carrier's socket options and TCP masks.
     pub(super) fn dialer<'a>(&self, dialer: &'a TransportDialer) -> Cow<'a, TransportDialer> {
         let dialer = socket_options::dialer(dialer, self.socket_options.as_ref());
         let dialer = match &self.fragment {
@@ -134,6 +142,15 @@ impl StreamCarrier {
             Some(header) => Cow::Owned(dialer.into_owned().with_tcp_header_custom(header.clone())),
             None => dialer,
         };
+        let dialer = match self.proxy_protocol {
+            // Unless `naming` named the client already.
+            Some(version) if !dialer.has_tcp_preamble() => Cow::Owned(
+                dialer
+                    .into_owned()
+                    .with_tcp_preamble(proxy_protocol::tcp_preamble(version, None)),
+            ),
+            _ => dialer,
+        };
         let dialer = match &self.sudoku {
             Some(sudoku) => Cow::Owned(dialer.into_owned().with_tcp_sudoku(sudoku.clone())),
             None => dialer,
@@ -143,6 +160,23 @@ impl StreamCarrier {
             None => dialer,
         }
     }
+    /// `dialer` for a stream that serves `source` alone, when this carrier's
+    /// `proxy-protocol` header is to name it. gRPC dials its connections for
+    /// every stream alike, and an XHTTP connection keeps the name of the
+    /// client it was dialed for, both as in Xray-core.
+    pub(super) fn naming(
+        &self,
+        dialer: &TransportDialer,
+        source: InboundSource,
+    ) -> Option<TransportDialer> {
+        let version = self.proxy_protocol?;
+        if matches!(self.transport_layer, TransportLayer::Grpc(_)) {
+            return None;
+        }
+        let preamble = proxy_protocol::tcp_preamble(version, Some(source));
+        Some(dialer.clone().with_tcp_preamble(preamble))
+    }
+
     /// Whether every stream this carrier opens is a connection of its own.
     /// gRPC's and XHTTP's streams share the connections their transport
     /// keeps.
@@ -821,6 +855,7 @@ pub(super) fn xdns_config(xdns: &xray_config::XdnsMask) -> Arc<xray_transport::x
                 label_limit: domain.label_limit,
                 types: domain.types.clone(),
                 edns0: domain.edns0,
+                alphabet: domain.alphabet,
             })
             .collect(),
         resolvers: xdns

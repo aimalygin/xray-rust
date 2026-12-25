@@ -56,7 +56,7 @@ impl Parser<'_> {
                 BlackholeResponse::Http
             }
             Some(Value::String(kind)) if kind.eq_ignore_ascii_case("custom") => {
-                BlackholeResponse::Custom(self.parse_blackhole_custom_response(
+                BlackholeResponse::Custom(self.parse_custom_response(
                     response.get("customResponseData"),
                     &format!("{response_path}.customResponseData"),
                 )?)
@@ -80,9 +80,11 @@ impl Parser<'_> {
         Some(BlackholeOutboundSettings { response })
     }
 
-    /// Xray decodes `customResponseData` with Go's padded standard base64;
-    /// an absent or null value is the empty string, so nothing is sent.
-    fn parse_blackhole_custom_response(
+    /// Xray decodes `customResponseData`, of a blackhole and of a freedom
+    /// firewall rule, with Go's padded standard base64, which skips line
+    /// breaks; an absent or null value is the empty string, so nothing is
+    /// sent.
+    pub(super) fn parse_custom_response(
         &mut self,
         data: Option<&Value>,
         path: &str,
@@ -95,6 +97,7 @@ impl Parser<'_> {
                 return None;
             }
         };
+        let encoded = encoded.replace(['\r', '\n'], "");
         let Ok(decoded) = base64::engine::general_purpose::STANDARD.decode(encoded) else {
             self.error(path, "customResponseData is not padded standard base64");
             return None;

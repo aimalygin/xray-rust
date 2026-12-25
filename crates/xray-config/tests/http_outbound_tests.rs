@@ -436,11 +436,25 @@ fn plaintext_public_servers_with_credentials_are_allowed() {
 }
 
 #[test]
-fn mux_is_rejected_and_chaining_is_accepted() {
+fn an_enabled_mux_is_ignored_with_a_warning_and_chaining_is_accepted() {
+    // Xray-core v26.12.22 reads no `mux`; before, this outbound had none.
     let mut raw = profile(flat());
+    let mux_warnings = |raw: &Value| {
+        let parsed = parse_xray_json(&raw.to_string()).expect("mux is ignored");
+        assert!(parsed.config.outbounds[0].mux.is_none());
+        parsed
+            .diagnostics
+            .iter()
+            .filter(|d| d.path.as_deref() == Some("$.outbounds[0].mux"))
+            .count()
+    };
     raw["outbounds"][0]["mux"] = json!({"enabled": true});
-    rejects_at(&raw, "$.outbounds[0].mux.enabled");
+    assert_eq!(mux_warnings(&raw), 1);
     raw["outbounds"][0]["mux"] = json!({"enabled": false});
+    assert_eq!(mux_warnings(&raw), 0);
+    raw["outbounds"][0]["mux"] = json!(42);
+    rejects_at(&raw, "$.outbounds[0].mux");
+    raw["outbounds"][0]["mux"] = Value::Null;
     settings(&raw);
 
     let chained = json!({"outbounds":[

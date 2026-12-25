@@ -1,5 +1,5 @@
 {
- "comment": "Freedom finalRules cases with what `xray run -test` of Xray-core v26.11.9 says of each: \"ok\" or a substring of its error. \"ours\" records a deliberate difference of the parser, for the reason in \"why\". Rechecked by scripts/check-config-verdicts.py in scripts/check-xray-verdicts.sh.",
+ "comment": "Freedom finalRules cases with what `xray run -test` of Xray-core v26.12.22 says of each: \"ok\" or a substring of its error. \"ours\" records a deliberate difference of the parser, for the reason in \"why\". Rechecked by scripts/check-config-verdicts.py in scripts/check-xray-verdicts.sh.",
  "cases": [
   {
    "name": "block-delay",
@@ -242,7 +242,7 @@
      ]
     }
    },
-   "xray": "infra/conf: unknown finalRules.logLevel: warn"
+   "xray": "infra/conf: unknown firewall.logLevel: warn"
   },
   {
    "name": "block-loglevel-unknown",
@@ -257,7 +257,7 @@
      ]
     }
    },
-   "xray": "infra/conf: unknown finalRules.logLevel: loud"
+   "xray": "infra/conf: unknown firewall.logLevel: loud"
   },
   {
    "name": "block-loglevel-number",
@@ -316,7 +316,7 @@
      ]
     }
    },
-   "xray": "infra/conf: delay and logLevel are only supported for block finalRules"
+   "xray": "infra/conf: delay, logLevel and reply are only supported for firewall action block"
   },
   {
    "name": "allow-blockDelay",
@@ -331,7 +331,7 @@
      ]
     }
    },
-   "xray": "infra/conf: delay and logLevel are only supported for block finalRules"
+   "xray": "infra/conf: delay, logLevel and reply are only supported for firewall action block"
   },
   {
    "name": "allow-loglevel",
@@ -346,7 +346,7 @@
      ]
     }
    },
-   "xray": "infra/conf: delay and logLevel are only supported for block finalRules"
+   "xray": "infra/conf: delay, logLevel and reply are only supported for firewall action block"
   },
   {
    "name": "allow-unknown-loglevel",
@@ -361,7 +361,7 @@
      ]
     }
    },
-   "xray": "infra/conf: delay and logLevel are only supported for block finalRules"
+   "xray": "infra/conf: delay, logLevel and reply are only supported for firewall action block"
   },
   {
    "name": "allow-then-block-with-both",
@@ -433,6 +433,753 @@
    "xray": "ok",
    "ours": "error",
    "why": "Deliberate: Xray-core takes a negative or wrapped delay, which later panics or never holds the connection; xray-rust refuses it, as it refused blockDelay's."
+  },
+  {
+   "name": "firewall block",
+   "outbound": {
+    "protocol": "freedom",
+    "settings": {
+     "firewall": [
+      {
+       "action": "block"
+      }
+     ]
+    }
+   },
+   "xray": "ok"
+  },
+  {
+   "name": "firewall empty over finalRules",
+   "outbound": {
+    "protocol": "freedom",
+    "settings": {
+     "firewall": [],
+     "finalRules": [
+      {
+       "action": "block"
+      }
+     ]
+    }
+   },
+   "xray": "ok"
+  },
+  {
+   "name": "firewall over a bad finalRules",
+   "outbound": {
+    "protocol": "freedom",
+    "settings": {
+     "firewall": [
+      {
+       "action": "block"
+      }
+     ],
+     "finalRules": [
+      {
+       "action": "drop"
+      }
+     ]
+    }
+   },
+   "xray": "ok"
+  },
+  {
+   "name": "firewall not a list",
+   "outbound": {
+    "protocol": "freedom",
+    "settings": {
+     "firewall": {
+      "action": "block"
+     }
+    }
+   },
+   "xray": "json: cannot unmarshal object into Go struct field FreedomConfig.firewall of type []*conf.FreedomFirewallConfig"
+  },
+  {
+   "name": "firewall null",
+   "outbound": {
+    "protocol": "freedom",
+    "settings": {
+     "firewall": null
+    }
+   },
+   "xray": "ok"
+  },
+  {
+   "name": "firewall reply null",
+   "outbound": {
+    "protocol": "freedom",
+    "settings": {
+     "firewall": [
+      {
+       "action": "block",
+       "reply": null
+      }
+     ]
+    }
+   },
+   "xray": "ok"
+  },
+  {
+   "name": "firewall reply empty",
+   "outbound": {
+    "protocol": "freedom",
+    "settings": {
+     "firewall": [
+      {
+       "action": "block",
+       "reply": {}
+      }
+     ]
+    }
+   },
+   "xray": "ok"
+  },
+  {
+   "name": "firewall reply type null",
+   "outbound": {
+    "protocol": "freedom",
+    "settings": {
+     "firewall": [
+      {
+       "action": "block",
+       "reply": {
+        "type": null
+       }
+      }
+     ]
+    }
+   },
+   "xray": "ok"
+  },
+  {
+   "name": "firewall reply none",
+   "outbound": {
+    "protocol": "freedom",
+    "settings": {
+     "firewall": [
+      {
+       "action": "block",
+       "reply": {
+        "type": "none"
+       }
+      }
+     ]
+    }
+   },
+   "xray": "ok"
+  },
+  {
+   "name": "firewall reply http",
+   "outbound": {
+    "protocol": "freedom",
+    "settings": {
+     "firewall": [
+      {
+       "action": "block",
+       "reply": {
+        "type": "http"
+       }
+      }
+     ]
+    }
+   },
+   "xray": "ok"
+  },
+  {
+   "name": "firewall reply upper case",
+   "outbound": {
+    "protocol": "freedom",
+    "settings": {
+     "firewall": [
+      {
+       "action": "block",
+       "reply": {
+        "type": "HTTP"
+       }
+      }
+     ]
+    }
+   },
+   "xray": "ok"
+  },
+  {
+   "name": "firewall reply unknown type",
+   "outbound": {
+    "protocol": "freedom",
+    "settings": {
+     "firewall": [
+      {
+       "action": "block",
+       "reply": {
+        "type": "dns"
+       }
+      }
+     ]
+    }
+   },
+   "xray": "infra/conf: unknown firewall reply: dns"
+  },
+  {
+   "name": "firewall reply number type",
+   "outbound": {
+    "protocol": "freedom",
+    "settings": {
+     "firewall": [
+      {
+       "action": "block",
+       "reply": {
+        "type": 1
+       }
+      }
+     ]
+    }
+   },
+   "xray": "json: cannot unmarshal number into Go struct field FreedomConfig.firewall.0.reply.type of type string"
+  },
+  {
+   "name": "firewall reply custom",
+   "outbound": {
+    "protocol": "freedom",
+    "settings": {
+     "firewall": [
+      {
+       "action": "block",
+       "reply": {
+        "type": "custom",
+        "customResponseData": "cmVmdXNlZA=="
+       }
+      }
+     ]
+    }
+   },
+   "xray": "ok"
+  },
+  {
+   "name": "firewall reply custom without data",
+   "outbound": {
+    "protocol": "freedom",
+    "settings": {
+     "firewall": [
+      {
+       "action": "block",
+       "reply": {
+        "type": "custom"
+       }
+      }
+     ]
+    }
+   },
+   "xray": "ok"
+  },
+  {
+   "name": "firewall reply custom null data",
+   "outbound": {
+    "protocol": "freedom",
+    "settings": {
+     "firewall": [
+      {
+       "action": "block",
+       "reply": {
+        "type": "custom",
+        "customResponseData": null
+       }
+      }
+     ]
+    }
+   },
+   "xray": "ok"
+  },
+  {
+   "name": "firewall reply custom unpadded",
+   "outbound": {
+    "protocol": "freedom",
+    "settings": {
+     "firewall": [
+      {
+       "action": "block",
+       "reply": {
+        "type": "custom",
+        "customResponseData": "cmVmdXNlZA"
+       }
+      }
+     ]
+    }
+   },
+   "xray": "infra/conf: failed to decode custom reply data: illegal base64 data at input byte 8"
+  },
+  {
+   "name": "firewall reply custom url-safe",
+   "outbound": {
+    "protocol": "freedom",
+    "settings": {
+     "firewall": [
+      {
+       "action": "block",
+       "reply": {
+        "type": "custom",
+        "customResponseData": "-_-_"
+       }
+      }
+     ]
+    }
+   },
+   "xray": "infra/conf: failed to decode custom reply data: illegal base64 data at input byte 0"
+  },
+  {
+   "name": "firewall reply custom with a line break",
+   "outbound": {
+    "protocol": "freedom",
+    "settings": {
+     "firewall": [
+      {
+       "action": "block",
+       "reply": {
+        "type": "custom",
+        "customResponseData": "cmVm\ndXNlZA=="
+       }
+      }
+     ]
+    }
+   },
+   "xray": "ok"
+  },
+  {
+   "name": "firewall reply http with bad data",
+   "outbound": {
+    "protocol": "freedom",
+    "settings": {
+     "firewall": [
+      {
+       "action": "block",
+       "reply": {
+        "type": "http",
+        "customResponseData": "!"
+       }
+      }
+     ]
+    }
+   },
+   "xray": "ok"
+  },
+  {
+   "name": "firewall reply http with number data",
+   "outbound": {
+    "protocol": "freedom",
+    "settings": {
+     "firewall": [
+      {
+       "action": "block",
+       "reply": {
+        "type": "http",
+        "customResponseData": 5
+       }
+      }
+     ]
+    }
+   },
+   "xray": "json: cannot unmarshal number into Go struct field FreedomConfig.firewall.0.reply.customResponseData of type string"
+  },
+  {
+   "name": "firewall reply string",
+   "outbound": {
+    "protocol": "freedom",
+    "settings": {
+     "firewall": [
+      {
+       "action": "block",
+       "reply": "http"
+      }
+     ]
+    }
+   },
+   "xray": "json: cannot unmarshal string into Go struct field FreedomConfig.firewall.0.reply of type conf.FreedomReplyConfig"
+  },
+  {
+   "name": "firewall reply list",
+   "outbound": {
+    "protocol": "freedom",
+    "settings": {
+     "firewall": [
+      {
+       "action": "block",
+       "reply": []
+      }
+     ]
+    }
+   },
+   "xray": "json: cannot unmarshal array into Go struct field FreedomConfig.firewall.0.reply of type conf.FreedomReplyConfig"
+  },
+  {
+   "name": "firewall allow with a reply",
+   "outbound": {
+    "protocol": "freedom",
+    "settings": {
+     "firewall": [
+      {
+       "action": "allow",
+       "reply": {
+        "type": "none"
+       }
+      }
+     ]
+    }
+   },
+   "xray": "infra/conf: delay, logLevel and reply are only supported for firewall action block"
+  },
+  {
+   "name": "firewall allow with a null reply",
+   "outbound": {
+    "protocol": "freedom",
+    "settings": {
+     "firewall": [
+      {
+       "action": "allow",
+       "reply": null
+      }
+     ]
+    }
+   },
+   "xray": "ok"
+  },
+  {
+   "name": "proxy-protocol mask without settings",
+   "outbound": {
+    "protocol": "freedom",
+    "settings": {},
+    "streamSettings": {
+     "finalmask": {
+      "tcp": [
+       {
+        "type": "proxy-protocol"
+       }
+      ]
+     }
+    }
+   },
+   "xray": "ok"
+  },
+  {
+   "name": "proxy-protocol mask null",
+   "outbound": {
+    "protocol": "freedom",
+    "settings": {},
+    "streamSettings": {
+     "finalmask": {
+      "tcp": [
+       {
+        "type": "proxy-protocol",
+        "settings": null
+       }
+      ]
+     }
+    }
+   },
+   "xray": "ok"
+  },
+  {
+   "name": "proxy-protocol mask empty",
+   "outbound": {
+    "protocol": "freedom",
+    "settings": {},
+    "streamSettings": {
+     "finalmask": {
+      "tcp": [
+       {
+        "type": "proxy-protocol",
+        "settings": {}
+       }
+      ]
+     }
+    }
+   },
+   "xray": "ok"
+  },
+  {
+   "name": "proxy-protocol mask version 0",
+   "outbound": {
+    "protocol": "freedom",
+    "settings": {},
+    "streamSettings": {
+     "finalmask": {
+      "tcp": [
+       {
+        "type": "proxy-protocol",
+        "settings": {
+         "version": 0
+        }
+       }
+      ]
+     }
+    }
+   },
+   "xray": "ok"
+  },
+  {
+   "name": "proxy-protocol mask version 1",
+   "outbound": {
+    "protocol": "freedom",
+    "settings": {},
+    "streamSettings": {
+     "finalmask": {
+      "tcp": [
+       {
+        "type": "proxy-protocol",
+        "settings": {
+         "version": 1
+        }
+       }
+      ]
+     }
+    }
+   },
+   "xray": "ok"
+  },
+  {
+   "name": "proxy-protocol mask version 2",
+   "outbound": {
+    "protocol": "freedom",
+    "settings": {},
+    "streamSettings": {
+     "finalmask": {
+      "tcp": [
+       {
+        "type": "proxy-protocol",
+        "settings": {
+         "version": 2
+        }
+       }
+      ]
+     }
+    }
+   },
+   "xray": "ok"
+  },
+  {
+   "name": "proxy-protocol mask version 3",
+   "outbound": {
+    "protocol": "freedom",
+    "settings": {},
+    "streamSettings": {
+     "finalmask": {
+      "tcp": [
+       {
+        "type": "proxy-protocol",
+        "settings": {
+         "version": 3
+        }
+       }
+      ]
+     }
+    }
+   },
+   "xray": "infra/conf: PROXY protocol version must be 1 or 2"
+  },
+  {
+   "name": "proxy-protocol mask negative version",
+   "outbound": {
+    "protocol": "freedom",
+    "settings": {},
+    "streamSettings": {
+     "finalmask": {
+      "tcp": [
+       {
+        "type": "proxy-protocol",
+        "settings": {
+         "version": -1
+        }
+       }
+      ]
+     }
+    }
+   },
+   "xray": "json: cannot unmarshal number -1 into Go struct field ProxyProtocol.version of type uint32"
+  },
+  {
+   "name": "proxy-protocol mask string version",
+   "outbound": {
+    "protocol": "freedom",
+    "settings": {},
+    "streamSettings": {
+     "finalmask": {
+      "tcp": [
+       {
+        "type": "proxy-protocol",
+        "settings": {
+         "version": "2"
+        }
+       }
+      ]
+     }
+    }
+   },
+   "xray": "json: cannot unmarshal string into Go struct field ProxyProtocol.version of type uint32"
+  },
+  {
+   "name": "proxy-protocol mask null version",
+   "outbound": {
+    "protocol": "freedom",
+    "settings": {},
+    "streamSettings": {
+     "finalmask": {
+      "tcp": [
+       {
+        "type": "proxy-protocol",
+        "settings": {
+         "version": null
+        }
+       }
+      ]
+     }
+    }
+   },
+   "xray": "ok"
+  },
+  {
+   "name": "proxy-protocol mask fraction",
+   "outbound": {
+    "protocol": "freedom",
+    "settings": {},
+    "streamSettings": {
+     "finalmask": {
+      "tcp": [
+       {
+        "type": "proxy-protocol",
+        "settings": {
+         "version": 1.5
+        }
+       }
+      ]
+     }
+    }
+   },
+   "xray": "json: cannot unmarshal number 1.5 into Go struct field ProxyProtocol.version of type uint32"
+  },
+  {
+   "name": "proxy-protocol mask list",
+   "outbound": {
+    "protocol": "freedom",
+    "settings": {},
+    "streamSettings": {
+     "finalmask": {
+      "tcp": [
+       {
+        "type": "proxy-protocol",
+        "settings": []
+       }
+      ]
+     }
+    }
+   },
+   "xray": "json: cannot unmarshal array into Go value of type conf.ProxyProtocol"
+  },
+  {
+   "name": "proxy-protocol mask string",
+   "outbound": {
+    "protocol": "freedom",
+    "settings": {},
+    "streamSettings": {
+     "finalmask": {
+      "tcp": [
+       {
+        "type": "proxy-protocol",
+        "settings": "v2"
+       }
+      ]
+     }
+    }
+   },
+   "xray": "json: cannot unmarshal string into Go value of type conf.ProxyProtocol"
+  },
+  {
+   "name": "proxy-protocol mask in another case",
+   "outbound": {
+    "protocol": "freedom",
+    "settings": {},
+    "streamSettings": {
+     "finalmask": {
+      "tcp": [
+       {
+        "type": "Proxy-Protocol"
+       }
+      ]
+     }
+    }
+   },
+   "xray": "ok"
+  },
+  {
+   "name": "proxy-protocol mask twice",
+   "outbound": {
+    "protocol": "freedom",
+    "settings": {},
+    "streamSettings": {
+     "finalmask": {
+      "tcp": [
+       {
+        "type": "proxy-protocol"
+       },
+       {
+        "type": "proxy-protocol"
+       }
+      ]
+     }
+    }
+   },
+   "xray": "ok",
+   "ours": "error",
+   "why": "Xray-core writes both headers, the second inside the first; no server reads that."
+  },
+  {
+   "name": "proxy-protocol mask after a fragment",
+   "outbound": {
+    "protocol": "freedom",
+    "settings": {},
+    "streamSettings": {
+     "finalmask": {
+      "tcp": [
+       {
+        "type": "fragment",
+        "settings": {
+         "packets": "1-3",
+         "length": "1-2",
+         "delay": "0"
+        }
+       },
+       {
+        "type": "proxy-protocol"
+       }
+      ]
+     }
+    }
+   },
+   "xray": "ok"
+  },
+  {
+   "name": "proxy-protocol mask before a fragment",
+   "outbound": {
+    "protocol": "freedom",
+    "settings": {},
+    "streamSettings": {
+     "finalmask": {
+      "tcp": [
+       {
+        "type": "proxy-protocol"
+       },
+       {
+        "type": "fragment",
+        "settings": {
+         "packets": "1-3",
+         "length": "1-2",
+         "delay": "0"
+        }
+       }
+      ]
+     }
+    }
+   },
+   "xray": "ok",
+   "ours": "error",
+   "why": "The header would go through the fragment mask, which is not supported."
   }
  ]
 }

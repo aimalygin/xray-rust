@@ -903,8 +903,11 @@ impl Core {
             }
             // `header-custom`, `sudoku` and `xmc` run on the TCP carriers of
             // the outbounds that proxy over a stream transport, MASQUE's over
-            // HTTP/2 among them, not on direct or DNS dials.
+            // HTTP/2 among them, not on direct or DNS dials. Freedom writes a
+            // `proxy-protocol` header too.
             if (outbound.stream.tcp_header_custom.is_some()
+                || outbound.stream.tcp_proxy_protocol.is_some()
+                    && !matches!(outbound.settings, xray_config::OutboundSettings::Freedom(_))
                 || outbound.stream.tcp_sudoku.is_some()
                 || outbound.stream.tcp_xmc.is_some())
                 && !matches!(

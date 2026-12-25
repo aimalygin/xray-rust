@@ -747,13 +747,14 @@
         "redirect",
         "userLevel",
         "proxyProtocol",
+        "firewall",
         "finalRules",
         "ipsBlocked",
         "noises",
         "noise"
       ],
       "id": "FREEDOM_SETTINGS",
-      "notes": "domainStrategy, or targetStrategy when nonempty, is deprecated and migrates to sockopt.domainStrategy, as in Xray-core. redirect is host:port as Go's SplitHostPort reads it; it replaces the destination address unless the host is empty, 0.0.0.0 or ::, and the port unless it is 0. userLevel selects the policy level of freedom's idle timer. proxyProtocol 1 or 2 writes that PROXY protocol header first; other values are ignored. finalRules are checked in order against each address freedom connects or sends to, and are ignored when freedom dials through dialerProxy. ipsBlocked is removed and ignored with a warning. noises, deprecated as in Xray-core, sends up to 16 datagrams before each UDP flow's first; the removed noise object is refused. Only the bounded tlshello fragment option is supported; other freedom settings fail closed."
+      "notes": "domainStrategy, or targetStrategy when nonempty, is deprecated and migrates to sockopt.domainStrategy, as in Xray-core. redirect is host:port as Go's SplitHostPort reads it; it replaces the destination address unless the host is empty, 0.0.0.0 or ::, and the port unless it is 0. userLevel selects the policy level of freedom's idle timer. proxyProtocol 1 or 2 writes that PROXY protocol header first; other values are ignored. firewall rules are checked in order against each address freedom connects or sends to, and are ignored when freedom dials through dialerProxy; finalRules is its older name, warned about, and is not read when firewall is present, even empty. ipsBlocked is removed and ignored with a warning. noises, deprecated as in Xray-core, sends up to 16 datagrams before each UDP flow's first; the removed noise object is refused. Only the bounded tlshello fragment option is supported; other freedom settings fail closed."
     },
     {
       "context": "$.outbounds[].settings.noises[] (freedom)",
@@ -767,7 +768,7 @@
       "notes": "type is rand, str, hex or base64, case-sensitively. packet is trimmed, and gives at most 4096 bytes: a length or range of random bytes for rand; the text itself for str; hex digits; or base64 in either alphabet, padding optional. delay is milliseconds, a number or range up to 1000. applyTo is ip (or all, or empty), ipv4 or ipv6, ignoring case."
     },
     {
-      "context": "$.outbounds[].settings.finalRules[] (freedom)",
+      "context": "$.outbounds[].settings.firewall[]; $.outbounds[].settings.finalRules[] (freedom)",
       "fields": [
         "action",
         "network",
@@ -775,10 +776,20 @@
         "ip",
         "delay",
         "logLevel",
+        "reply",
         "blockDelay"
       ],
       "id": "FREEDOM_FINAL_RULE",
-      "notes": "action is allow or block, case-insensitive. network is a comma-separated string or array; names other than tcp and udp match nothing, and absent or empty matches every network. port and ip read as in routing rules, and ip may also be a comma-separated string. delay is seconds, an integer or min-max, defaulting to 30-90; blockDelay is its deprecated name, warned about, and wins over delay. logLevel is none, debug, info (the default), warning or error, case-insensitive, and is checked but writes no log here. delay, blockDelay and a nonempty logLevel belong to block rules only."
+      "notes": "action is allow or block, case-insensitive. network is a comma-separated string or array; names other than tcp and udp match nothing, and absent or empty matches every network. port and ip read as in routing rules, and ip may also be a comma-separated string. delay is seconds, an integer or min-max, defaulting to 30-90; blockDelay is its deprecated name, warned about, and wins over delay. logLevel is none, debug, info (the default), warning or error, case-insensitive, and is checked but writes no log here. reply is what a blocked TCP connection answers before it is held. delay, blockDelay, reply and a nonempty logLevel belong to block rules only."
+    },
+    {
+      "context": "$.outbounds[].settings.firewall[].reply; $.outbounds[].settings.finalRules[].reply (freedom)",
+      "fields": [
+        "type",
+        "customResponseData"
+      ],
+      "id": "FREEDOM_FIREWALL_REPLY",
+      "notes": "type is none (or empty), http (Xray's fixed HTTP 403 reply) or custom, case-insensitive. custom sends customResponseData, standard padded base64."
     },
     {
       "context": "streamSettings.finalmask.tcp[]",
@@ -787,7 +798,15 @@
         "settings"
       ],
       "id": "TCP_MASK_ENTRY",
-      "notes": "At most one fragment, one header-custom and one sudoku or xmc mask, plus filter masks anywhere: the fragment first when it and header-custom are both set, and sudoku or xmc last but for filters; type is case-insensitive."
+      "notes": "At most one fragment, one header-custom, one sudoku or xmc and one proxy-protocol mask, plus filter masks anywhere: the fragment first when it and header-custom are both set, sudoku or xmc after them, and proxy-protocol last; type is case-insensitive."
+    },
+    {
+      "context": "streamSettings.finalmask.tcp[].settings (proxy-protocol)",
+      "fields": [
+        "version"
+      ],
+      "id": "PROXY_PROTOCOL_MASK",
+      "notes": "The last TCP mask but for filters: its header is the first thing on every TCP connection, beneath the other masks. version is 1 or 2, 2 when absent, null or 0. The header names the client the connection is for; a connection for no client or for many (Mux.Cool, testpre, gRPC) names its own address, and a UDP flow's connection none. Proxy outbounds over a TCP transport without a split XHTTP download, MASQUE over HTTP/2 and raw freedom; not UDP."
     },
     {
       "context": "streamSettings.finalmask.tcp[].settings (header-custom)",
@@ -848,10 +867,11 @@
         "lenLimit",
         "labelLimit",
         "types",
-        "edns0"
+        "edns0",
+        "alphabet"
       ],
       "id": "XDNS_DOMAIN",
-      "notes": "names are the domains, each its own entry. lenLimit (0 reads 255) bounds a query's name and labelLimit (0 reads 63) its data labels; together they must leave 17 bytes per query. types are A (1), CNAME (5), TXT (16) or AAAA (28), one drawn per packet, TXT when empty; Xray-core refuses another only at dial, here it is refused. edns0 is 0 or 512 to 4096, the UDP size an OPT record advertises. A name with an empty label or one longer than 63 bytes is refused, where Xray-core's client panics at the first query."
+      "notes": "names are the domains, each its own entry. lenLimit (0 reads 255) bounds a query's name and labelLimit (0 reads 63) its data labels; together they must leave 17 bytes per query. types are A (1), CNAME (5), TXT (16) or AAAA (28), one drawn per packet, TXT when empty; Xray-core refuses another only at dial, here it is refused. edns0 is 0 or 512 to 4096, the UDP size an OPT record advertises. A label outside ASCII goes out in Punycode, without case folding, and dots at either end are dropped; a name with an empty label or one longer than 63 bytes is refused. alphabet is the 32 different ASCII letters or digits the data is written in, in any case; empty is a-z2-7."
     },
     {
       "context": "streamSettings.finalmask.udp[].settings.resolvers[] (xdns)",
@@ -1190,6 +1210,18 @@
       "notes": "Literal substrings or regexps matched against the outbound tag; the first matching cost decides. A positive value is at most 1000; absent, null or non-positive selects Xray's automatic weight from the first decimal number in the matched text, or 1 when none parses. Invalid regexps fail closed."
     },
     {
+      "context": "$.outbounds[].settings.multiplex (vless, vmess)",
+      "fields": [
+        "maxInnerConns",
+        "xudpMaxInnerConns",
+        "maxReuseTimes",
+        "xudpMaxReuseTimes",
+        "xudpProxyUDP443"
+      ],
+      "id": "MULTIPLEX",
+      "notes": "Mux.Cool pools as Xray-core v26.12.22 has them. maxInnerConns and xudpMaxInnerConns, 0 to 32767, are the TCP and UDP connections one carrier holds at once, taken as they are; 0 turns that pool off, and UDP then rides the TCP pool. maxReuseTimes and xudpMaxReuseTimes are how many a carrier takes over its life, 0 meaning 1024 and none more than 65535. xudpProxyUDP443: reject (default), allow, skip. VLESS Vision refuses maxInnerConns, because its server takes only UDP there; XHTTP takes it with a warning. A pool runs up to four carriers, or as many as 512 connections need."
+    },
+    {
       "context": "$.outbounds[].mux",
       "fields": [
         "enabled",
@@ -1198,7 +1230,7 @@
         "xudpProxyUDP443"
       ],
       "id": "MUX",
-      "notes": "Enabled Mux supports VLESS, Trojan, Shadowsocks (2022 and AEAD) and VMess. Both concurrencies are int16. TCP concurrency 0 to 128 becomes 128, as in Xray-core v26.11.9, a larger one stays; negative disables TCP. XHTTP and VLESS Vision require negative TCP concurrency because the pinned server accepts only UDP children there. XUDP concurrency 0 shares TCP, negative uses native UDP, positive is taken as it is. UDP/443: reject (default), allow, skip. Each pool opens children on four parents with 1024 lifetime children each; exhausted parents finish their children, up to 16 parents in all."
+      "notes": "The setting multiplex replaced. Xray-core v26.12.22 ignores it with a warning; here it still works on VLESS and VMess unless settings.multiplex is present, and is ignored with a warning elsewhere, Trojan and Shadowsocks included, whose servers no longer take Mux. Both concurrencies are int16. TCP concurrency 0 to 128 becomes 128, as in Xray-core v26.11.9, a larger one stays; negative disables TCP. XHTTP and VLESS Vision require negative TCP concurrency because their servers accept only UDP children there, XHTTP's since v26.12.22 excepted. XUDP concurrency 0 shares TCP, negative uses native UDP, positive is taken as it is. UDP/443: reject (default), allow, skip. A carrier takes 1024 connections over its life."
     },
     {
       "context": "$.observatory",
@@ -1719,6 +1751,7 @@
         "alterId",
         "level",
         "email",
+        "multiplex",
         "vnext"
       ],
       "id": "VMESS",
@@ -1788,6 +1821,7 @@
         "reverse",
         "testpre",
         "testseed",
+        "multiplex",
         "vnext"
       ],
       "id": "VLESS",

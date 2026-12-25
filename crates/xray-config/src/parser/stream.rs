@@ -380,6 +380,7 @@ impl Parser<'_> {
             quic_params,
             tcp_fragment: tcp_masks.fragment,
             tcp_header_custom: tcp_masks.header,
+            tcp_proxy_protocol: tcp_masks.proxy_protocol,
             raw_http_header,
             udp_header_custom,
             tcp_sudoku: tcp_masks.sudoku,

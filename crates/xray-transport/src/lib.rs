@@ -63,7 +63,7 @@ mod utls_profiles;
 mod utls_shaping;
 mod utls_tls;
 
-pub use dialer::TransportDialer;
+pub use dialer::{TcpPreamble, TransportDialer};
 pub use dns::{
     dns_response_matches_query, exchange_dns_https_h2, exchange_dns_https_pooled,
     exchange_dns_quic_candidates, exchange_system_dns_query, select_name_server_indices,

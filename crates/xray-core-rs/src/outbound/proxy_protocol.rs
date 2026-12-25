@@ -1,12 +1,15 @@
-//! Freedom's `proxyProtocol` header, as go-proxyproto v0.16.0's
-//! `HeaderProxyFromAddrs` builds it for Xray-core v26.10.31.
+//! The header of the `proxy-protocol` TCP mask and of freedom's older
+//! `proxyProtocol`, as go-proxyproto v0.16.0's `HeaderProxyFromAddrs` builds
+//! it for Xray-core.
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::sync::Arc;
 
 use xray_config::ProxyProtocolVersion;
 use xray_routing::Network;
+use xray_transport::TcpPreamble;
 
-/// Who a freedom connection is for, as Xray-core's `inbound.Source` records
+/// Who a connection is for, as Xray-core's `inbound.Source` records
 /// it: the client's address and the network it reached the inbound over.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct InboundSource {
@@ -28,6 +31,19 @@ impl InboundSource {
             network: Network::Udp,
         }
     }
+}
+
+/// The header every TCP carrier of a dialer starts with. It names `source`,
+/// or the carrier's own address when the carrier is for no client or for
+/// many, as Xray-core's `proxyprotocol.Config.WrapConnClient` does.
+pub(crate) fn tcp_preamble(
+    version: ProxyProtocolVersion,
+    source: Option<InboundSource>,
+) -> Arc<TcpPreamble> {
+    Arc::new(move |local, peer| {
+        let source = source.unwrap_or(InboundSource::tcp(local));
+        header(version, Some(source), Network::Tcp, peer)
+    })
 }
 
 const V2_SIGNATURE: [u8; 12] = *b"\r\n\r\n\0\r\nQUIT\n";

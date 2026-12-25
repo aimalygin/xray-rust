@@ -765,3 +765,67 @@ async fn tun_udp_drops_replies_from_blocked_sources() {
     }
     reflector.abort();
 }
+
+/// A firewall rule's `reply` reaches the client of a blocked connection, and
+/// a rule that blocks everything needs no address for the name it blocks.
+#[tokio::test]
+async fn a_blocked_flow_gets_the_firewall_reply() {
+    let rules = |reply: &str| {
+        format!(r#"{{"firewall": [{{"action": "block", "delay": 1, "reply": {reply}}}]}}"#)
+    };
+    let mut core = start(SOCKS_IN, &rules(r#"{"type": "http"}"#), "").await;
+    let mut client = TcpStream::connect(core.inbound_addr(Some("socks-in")).unwrap())
+        .await
+        .unwrap();
+    socks5_connect_domain(&mut client, "nowhere.invalid", 80).await;
+    client.write_all(b"GET / HTTP/1.1\r\n\r\n").await.unwrap();
+    let mut received = Vec::new();
+    let _ = timeout(Duration::from_secs(5), client.read_to_end(&mut received))
+        .await
+        .expect("the delay ends the connection");
+    assert_eq!(
+        String::from_utf8(received).unwrap(),
+        "HTTP/1.1 403 Forbidden\r\nCache-Control: max-age=3600, public\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+    );
+    core.stop().await.unwrap();
+
+    let custom = rules(r#"{"type": "custom", "customResponseData": "cmVmdXNlZA=="}"#);
+    let mut core = start(SOCKS_IN, &custom, "").await;
+    let mut control = TcpStream::connect(core.inbound_addr(Some("socks-in")).unwrap())
+        .await
+        .unwrap();
+    let relay = socks5_udp_associate(&mut control).await;
+    let client = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let target = Target::new(
+        RoutingTargetAddr::Ip(IpAddr::V4(NOWHERE)),
+        9,
+        RoutingNetwork::Udp,
+    );
+    let request = encode_socks5_udp_datagram(&target, b"blocked").unwrap();
+    client.send_to(&request, relay).await.unwrap();
+    let mut response = [0; 2048];
+    let (len, _) = timeout(Duration::from_secs(5), client.recv_from(&mut response))
+        .await
+        .expect("the rule replies")
+        .unwrap();
+    let response = parse_socks5_udp_datagram(&response[..len]).unwrap();
+    assert_eq!(&response.payload[..], b"refused");
+    assert_eq!(response.target, target);
+    drop(control);
+    core.stop().await.unwrap();
+
+    let mut core = start(r#"{"tag": "tun-in", "protocol": "tun"}"#, &custom, "").await;
+    let client = Ipv4Addr::new(10, 10, 0, 2);
+    core.tun()
+        .push_inbound(Bytes::from(ipv4_udp_packet(
+            client, 49_180, NOWHERE, 9, b"blocked",
+        )))
+        .await
+        .unwrap();
+    let reply = poll_tun_outbound_until(core.tun(), |packet| {
+        ipv4_udp_payload(packet) == Some(b"refused".as_slice())
+    })
+    .await;
+    assert_ipv4_udp_packet(&reply, NOWHERE, 9, client, 49_180, b"refused");
+    core.stop().await.unwrap();
+}

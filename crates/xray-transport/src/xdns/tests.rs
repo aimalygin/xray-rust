@@ -34,6 +34,11 @@ fn int(value: &Value) -> i32 {
     value.as_i64().unwrap() as i32
 }
 
+fn alphabet_of(case: &Value) -> Option<[u8; 32]> {
+    let alphabet = case["alphabet"].as_str()?;
+    Some(alphabet.as_bytes().try_into().unwrap())
+}
+
 fn domain_of(case: &Value, name_key: &str, edns0: u16) -> Domain {
     Domain::new(
         case[name_key].as_str().unwrap(),
@@ -41,6 +46,7 @@ fn domain_of(case: &Value, name_key: &str, edns0: u16) -> Domain {
         int(&case["labelLimit"]),
         &ALL_TYPES,
         edns0,
+        alphabet_of(case),
     )
     .unwrap()
 }
@@ -50,12 +56,22 @@ fn domains_read_as_xray_reads_them_or_fail_closed() {
     for case in vectors()["domains"].as_array().unwrap() {
         let name = case["name"].as_str().unwrap();
         let edns0 = case["edns0"].as_i64().unwrap() as i32;
+        // The configuration hands the client a name Xray takes in the form
+        // Xray shows it: `parser::xdns` in xray-config makes it.
+        let wire = match case["show"]
+            .as_str()
+            .and_then(|show| show.rsplit_once(". "))
+        {
+            Some((wire, _)) => wire,
+            None => name,
+        };
         let got = Domain::new(
-            name,
+            wire,
             int(&case["lenLimit"]),
             int(&case["labelLimit"]),
             &ALL_TYPES,
             edns0 as u16,
+            None,
         );
         match case["error"].as_str() {
             // The configuration makes the IDNA check, not the client.
@@ -81,7 +97,7 @@ fn domains_read_as_xray_reads_them_or_fail_closed() {
 
 #[test]
 fn names_decode_as_xray_decodes_them() {
-    let domain = Domain::new("t.example.com", 255, 63, &ALL_TYPES, 0).unwrap();
+    let domain = Domain::new("t.example.com", 255, 63, &ALL_TYPES, 0, None).unwrap();
     for case in vectors()["names"].as_array().unwrap() {
         let name = case["name"].as_str().unwrap();
         assert_eq!(
@@ -136,6 +152,7 @@ fn answering(vectors: &Value) -> Vec<Domain> {
                 int(&spec["labelLimit"]),
                 &ALL_TYPES,
                 spec["edns0"].as_u64().unwrap() as u16,
+                None,
             )
             .unwrap()
         })

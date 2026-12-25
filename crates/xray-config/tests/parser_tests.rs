@@ -2618,6 +2618,21 @@ fn accepts_disabled_mux_with_concurrency() {
 }
 
 #[test]
+fn settings_multiplex_parses_exact_values() {
+    let raw = raw_with_outbound_extra(
+        r#""settings": {"address":"127.0.0.1","port":443,"id":"00010203-0405-0607-0809-0a0b0c0d0e0f","encryption":"none","multiplex":{"maxInnerConns":4,"xudpMaxInnerConns":8,"maxReuseTimes":32,"xudpMaxReuseTimes":64,"xudpProxyUDP443":"allow"}}"#,
+    );
+    let config = parse_xray_json(&raw).expect("config should parse").config;
+    let mux = config.outbounds[0].mux.as_ref().expect("multiplex");
+    assert_eq!((mux.concurrency, mux.xudp_concurrency), (4, 8));
+    assert_eq!(
+        (mux.max_reuse_times.get(), mux.xudp_max_reuse_times.get()),
+        (32, 64)
+    );
+    assert_eq!(mux.udp443, xray_config::MuxUdp443::Allow);
+}
+
+#[test]
 fn rejects_send_through_with_path() {
     let raw = raw_with_outbound_extra(r#""sendThrough": "127.0.0.2""#);
 

@@ -1,5 +1,5 @@
 {
- "comment": "MASQUE config cases with Xray-core v26.11.9's `xray run -test` verdicts. `xray` is \"ok\" or a substring of its error; `ours` overrides the verdict xray-rust gives, for the reason in `why`; `core` is the error a configuration xray-rust takes still meets when the core starts, for the reason in `why`. scripts/check-masque-interop.sh rechecks every Xray verdict.",
+ "comment": "MASQUE config cases with Xray-core v26.12.22's `xray run -test` verdicts. `xray` is \"ok\" or a substring of its error; `ours` overrides the verdict xray-rust gives, for the reason in `why`; `core` is the error a configuration xray-rust takes still meets when the core starts, for the reason in `why`. scripts/check-masque-interop.sh rechecks every Xray verdict.",
  "cases": [
   {
    "name": "minimal",
@@ -93,7 +93,7 @@
      }
     }
    },
-   "xray": "infra/conf: MASQUE: \"address\" is not set"
+   "xray": "ok"
   },
   {
    "name": "null address",
@@ -112,7 +112,7 @@
      }
     }
    },
-   "xray": "infra/conf: MASQUE: \"address\" is not set"
+   "xray": "ok"
   },
   {
    "name": "numeric address",
@@ -150,8 +150,6 @@
      }
     }
    },
-   "ours": "error",
-   "why": "an empty server address can never be dialed",
    "xray": "ok"
   },
   {
@@ -280,7 +278,7 @@
      }
     }
    },
-   "xray": "infra/conf: MASQUE: \"address\" is not set"
+   "xray": "infra/conf: MASQUE: \"port\" is not set"
   },
   {
    "name": "null settings",
@@ -296,7 +294,7 @@
      }
     }
    },
-   "xray": "infra/conf: MASQUE: \"address\" is not set"
+   "xray": "infra/conf: MASQUE: \"port\" is not set"
   },
   {
    "name": "unknown settings field",
@@ -2648,7 +2646,7 @@
      }
     }
    },
-   "xray": "infra/conf: the masque transport can only be used by the masque outbound"
+   "xray": "common/errors: The feature VLESS outbound \"settings.vnext\" has been removed and migrated to flat \"settings\" (\"address\", \"port\", ... directly in \"settings\"). Please update your config(s) according to release note and documentation."
   },
   {
    "name": "vless with inert masqueSettings",
@@ -2680,7 +2678,9 @@
      }
     }
    },
-   "xray": "ok"
+   "xray": "common/errors: The feature VLESS outbound \"settings.vnext\" has been removed and migrated to flat \"settings\" (\"address\", \"port\", ... directly in \"settings\"). Please update your config(s) according to release note and documentation.",
+   "ours": "ok",
+   "why": "Deliberate compatibility extension: xray-rust still accepts legacy VLESS settings.vnext"
   },
   {
    "name": "mux",
@@ -2702,8 +2702,6 @@
      "enabled": true
     }
    },
-   "ours": "error",
-   "why": "Mux is for VLESS, Trojan, Shadowsocks and VMess, as everywhere in xray-rust",
    "xray": "ok"
   },
   {
