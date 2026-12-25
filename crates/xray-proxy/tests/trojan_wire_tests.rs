@@ -28,7 +28,7 @@ fn request_and_udp_bytes_match_pinned_xray() {
     .unwrap();
     assert_eq!(
         fixture["xrayCoreCommit"],
-        "676eaf66f8f05d4d558ee7a74b4736623d3feeb9"
+        "cb0b20ee851d7fd68a903756b0c6ae3cd6486349"
     );
     for case in fixture["trojanRequests"].as_array().unwrap() {
         let auth = TrojanAuth::new(case["password"].as_str().unwrap()).unwrap();

@@ -6,10 +6,10 @@ mod stream_http_headers_tests {
         HeaderMap, VersionOffsets,
     };
 
-    /// 2026-08-07 00:00:00 UTC. The instant the version-distribution fixture is
+    /// 2026-12-23 00:00:00 UTC. The instant the version-distribution fixture is
     /// frozen at, so the assertions below and the oracle's shares describe the
     /// same day.
-    const MEASURED_DAY: i64 = 1_786_060_800;
+    const MEASURED_DAY: i64 = 1_797_984_000;
 
     /// The entropy the `i`th of `total` evenly spaced draws would carry.
     ///
@@ -344,30 +344,40 @@ mod stream_http_headers_tests {
 
     #[test]
     fn the_release_calendar_drives_the_versions() {
-        // Xray's own formulas with the PRNG term at zero. The Chrome anchor is
-        // 144 on 2026-01-13, but the formula subtracts 35 days before dividing,
-        // so it does not actually reach 144 until 2026-02-17.
+        // Xray-core v26.12.22's two-week Chrome/Firefox cadence with the
+        // PRNG term at zero. A release is held back by seven rollout days,
+        // then advances every 16 days.
         let at = |unix: i64| BrowserVersions::at(unix, &VersionOffsets::NONE);
+        let chrome_release = 1_788_825_600; // 2026-09-08
+        let firefox_release = 1_788_220_800; // 2026-09-01
 
+        assert_eq!(at(chrome_release).chrome, 153, "Chrome release day");
         assert_eq!(
-            at(1_771_286_400).chrome,
-            144,
-            "2026-02-17, anchor + 35 days"
+            at(chrome_release + 22 * 86_400).chrome,
+            153,
+            "Chrome seven-day rollout plus 15 days"
         );
         assert_eq!(
-            at(1_774_224_000).chrome,
-            144,
-            "2026-03-23, anchor + 69 days"
+            at(chrome_release + 23 * 86_400).chrome,
+            154,
+            "Chrome first 16-day step after rollout"
         );
-        assert_eq!(
-            at(1_774_310_400).chrome,
-            145,
-            "2026-03-24, anchor + 70 days"
-        );
-        assert_eq!(at(1_798_761_600).chrome, 153, "2027-01-01");
+        assert_eq!(at(1_797_984_000).chrome, 159, "2026-12-23");
+        assert_eq!(at(1_798_761_600).chrome, 159, "2027-01-01");
 
-        assert_eq!(at(1_786_060_800).firefox, 151, "2026-08-07");
-        assert_eq!(at(1_798_761_600).firefox, 156, "2027-01-01");
+        assert_eq!(at(firefox_release).firefox, 155, "Firefox release day");
+        assert_eq!(
+            at(firefox_release + 22 * 86_400).firefox,
+            155,
+            "Firefox seven-day rollout plus 15 days"
+        );
+        assert_eq!(
+            at(firefox_release + 23 * 86_400).firefox,
+            156,
+            "Firefox first 16-day step after rollout"
+        );
+        assert_eq!(at(1_797_984_000).firefox, 161, "2026-12-23");
+        assert_eq!(at(1_798_761_600).firefox, 162, "2027-01-01");
 
         assert_eq!(at(1_786_060_800).curl, "8.20.0", "2026-08-07");
         assert_eq!(at(1_798_761_600).curl, "8.23.0", "2027-01-01");
@@ -386,8 +396,8 @@ mod stream_http_headers_tests {
         // stale version. A phone with a dead RTC really does boot in 1970.
         let epoch = BrowserVersions::at(0, &VersionOffsets::NONE);
 
-        assert_eq!(epoch.chrome, 144);
-        assert_eq!(epoch.firefox, 128);
+        assert_eq!(epoch.chrome, 153);
+        assert_eq!(epoch.firefox, 155);
         assert_eq!(epoch.curl, "8.0.0");
         assert!(
             epoch.safari.starts_with("26."),
@@ -395,12 +405,11 @@ mod stream_http_headers_tests {
             epoch.safari
         );
 
-        // The floor holds right up to the anchor date, where Xray itself would
-        // still say 143: the formula subtracts 35 days before dividing.
+        // Before the anchor date, the floor holds at the anchor release.
         assert_eq!(
             BrowserVersions::at(1_768_262_400, &VersionOffsets::NONE).chrome,
-            144,
-            "2026-01-13, the stated Chrome 144 release date"
+            153,
+            "2026-01-13, before the Chrome 153 release date"
         );
     }
 
@@ -419,8 +428,8 @@ mod stream_http_headers_tests {
         const SAMPLES: u64 = 200_000;
 
         let domains: [OffsetDomain; 4] = [
-            ("chrome", |o| o.chrome_days, 105, 2.0),
-            ("firefox", |o| o.firefox_days, 50, 2.0),
+            ("chrome", |o| o.chrome_days, 42, 2.0),
+            ("firefox", |o| o.firefox_days, 42, 2.0),
             ("curl", |o| o.curl_days, 165, 2.0),
             ("safari", |o| o.safari_days, 75, 3.0),
         ];
@@ -549,15 +558,15 @@ mod stream_http_headers_tests {
             ..VersionOffsets::NONE
         };
 
-        // 2026-08-07 sits 318 days past the 2025 split point: 21 fifteen-day
-        // steps in with no delay, 16 with the largest one.
+        // 2026-12-23 is 91 days after the 2026 split point: six fifteen-day
+        // steps in with no delay and one with the largest delay.
         assert_eq!(
             BrowserVersions::at(MEASURED_DAY, &VersionOffsets::NONE).safari,
-            "26.6"
+            "27.2"
         );
         assert_eq!(
             BrowserVersions::at(MEASURED_DAY, &delayed(74)).safari,
-            "26.5"
+            "27.0"
         );
 
         // On rollover day itself, one delayed day is enough to keep the
@@ -575,7 +584,7 @@ mod stream_http_headers_tests {
         // The OS CSPRNG path has to agree with the pure one it is documented
         // against. The offset domain is small enough to enumerate, so the set
         // of reachable versions is exact rather than sampled.
-        let reachable: BTreeSet<u32> = (0..105)
+        let reachable: BTreeSet<u32> = (0..42)
             .map(|days| {
                 let offsets = VersionOffsets {
                     chrome_days: days,

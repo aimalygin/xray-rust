@@ -1,5 +1,5 @@
 {
- "comment": "Routing balancer strategy settings verdicts of `xray run -test` from Xray-core v26.11.9, rechecked by scripts/check-config-verdicts.py in scripts/check-xray-verdicts.sh. Each whole configuration includes an observatory so leastPing/leastLoad core dependencies resolve.",
+ "comment": "Routing balancer strategy settings verdicts of `xray run -test` from Xray-core v26.12.22, rechecked by scripts/check-config-verdicts.py in scripts/check-xray-verdicts.sh. Each whole configuration includes an observatory so leastPing/leastLoad core dependencies resolve.",
  "cases": [
   {
    "name": "leastload-regexp-and-automatic-costs",

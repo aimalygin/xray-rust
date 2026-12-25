@@ -37,7 +37,7 @@ impl Shadowsocks2022Outbound {
             carrier,
             method,
             level: settings.level,
-            mux: super::mux::Runtime::new(&config.mux, &config.stream.transport)?,
+            mux: super::mux::Runtime::new(&config.mux),
         })))
     }
     pub(super) fn close(&self) {

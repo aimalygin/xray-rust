@@ -2,7 +2,9 @@
 set -euo pipefail
 
 readonly WORKSPACE_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
-readonly CHECKOUT="${XRAY_CORE_CHECKOUT:-"$WORKSPACE_ROOT/Xray-core"}"
+# XMC changed its protocol in Xray-core v26.12.22; the client speaks the one
+# of v26.11.9, so this check keeps a checkout of that release.
+readonly CHECKOUT="${PREVIOUS_XRAY_CORE_CHECKOUT:-"$WORKSPACE_ROOT/Xray-core-v26.11.9"}"
 readonly TEST_ROOT="$(mktemp -d)"
 trap 'rm -rf "$TEST_ROOT"' EXIT
 
@@ -17,7 +19,11 @@ spec = importlib.util.spec_from_file_location(
 module = importlib.util.module_from_spec(spec)
 sys.modules[spec.name] = module
 spec.loader.exec_module(module)
-module.verify_xray_core_checkout(Path(sys.argv[2]))
+module.verify_xray_core_checkout(
+    Path(sys.argv[2]),
+    module.PREVIOUS_XRAY_CORE_TAG,
+    module.PREVIOUS_XRAY_CORE_COMMIT,
+)
 PY
 
 # The RSA public key Xray-core's xmc mask derives from each password. The
@@ -38,5 +44,6 @@ cargo test --locked -p xray-core-rs --lib outbound::carrier::tests
 env -u GOFLAGS -u GOEXPERIMENT GOENV=off GOWORK=off CGO_ENABLED=0 \
   go -C "$CHECKOUT" build -mod=readonly -o "$TEST_ROOT/xray" ./main
 XRAY_VLESS_FULL_BINARY="$TEST_ROOT/xray" XRAY_CORE_CHECKOUT="$CHECKOUT" \
+  XRAY_CORE_EXPECTED_REVISION="$(git -C "$CHECKOUT" rev-parse --verify HEAD)" \
   cargo test --locked -p xray-core-rs --test local_xray_interop_tests xmc \
     -- --ignored --nocapture --test-threads=1

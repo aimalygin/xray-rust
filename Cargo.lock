@@ -2856,6 +2856,7 @@ name = "xray-config"
 version = "0.12.0"
 dependencies = [
  "base64 0.23.1",
+ "idna",
  "libc",
  "num-bigint",
  "prost",

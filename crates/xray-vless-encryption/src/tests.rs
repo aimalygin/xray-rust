@@ -29,7 +29,7 @@ fn binary_kdf_and_both_aeads_match_pinned_go_vectors() {
     .unwrap();
     assert_eq!(
         fixture["upstream"],
-        "676eaf66f8f05d4d558ee7a74b4736623d3feeb9"
+        "cb0b20ee851d7fd68a903756b0c6ae3cd6486349"
     );
     for vector in fixture["vectors"].as_array().unwrap() {
         let context = unhex(vector["context"].as_str().unwrap());

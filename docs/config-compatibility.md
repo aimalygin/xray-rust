@@ -14,8 +14,8 @@ See [Xray-core differences and verification gaps](xray-core-differences.md)
 for the reference revision, deliberate SOCKS restrictions, mobile integration
 gaps, and the decisions on issues #79 and #81 (both closed).
 
-The active compatibility reference is **Xray-core v26.11.9**; see the
-[migration record](xray-core-v26.11.9-migration.md) for checks and limitations.
+The active compatibility reference is **Xray-core v26.12.22**; see the
+[migration record](xray-core-v26.12.22-migration.md) for checks and limitations.
 References to earlier versions below describe the origin of unchanged behavior.
 
 ## v0.8 Hysteria carrier additions
@@ -128,7 +128,8 @@ does:
 "quicParams": {"brutalUp": "100 mbps", "brutalDown": "200 mbps"}
 ```
 
-Bandwidths use Xray's binary units: one `mbps` is 2^20 bits per second.
+Bandwidths use Xray's decimal units: one `mbps` is 10^6 bits per second. Before
+v26.12.22 they were binary, and one `mbps` was 2^20.
 `brutalDown` is announced to the server as `Hysteria-CC-RX`, so a server with
 its own Brutal rate sends at the lower of its `brutalUp` and this value; zero
 leaves the server on BBR. With the default congestion or `brutal`, the client
@@ -551,7 +552,8 @@ can be selected, the mask steps aside. Reads never wait for staged pieces, as
 Go's reads never wait on its writer's sleeps. A zero, a negative or a
 reversed range, which Xray-core either refuses or accepts and never applies,
 is refused. Every write cut with delays slows the whole connection; Xray-core
-does the same. With freedom's `proxyProtocol`, the PROXY header goes beneath
+does the same. With freedom's `proxyProtocol`, or a
+[`proxy-protocol` mask](#proxy-protocol-tcp-mask), the PROXY header goes beneath
 the mask and is not counted, where Xray-core's FinalMask counts it as the
 first write. `scripts/check-v08-carrier-interop.sh` runs a TLS carrier with
 `"1-3"` and a plaintext one with every write cut against Xray-core's server.
@@ -758,7 +760,7 @@ routing. REDIRECT mode, UNIX sockets, port ranges and lists stay unsupported.
 Release 0.8.0 added Trojan, Shadowsocks 2022 and VMess AEAD; 0.9.0 added the
 classic Shadowsocks AEAD methods to the same outbound. See the
 [implementation evidence](v08-implementation-plan.md) for verified combinations,
-resource bounds and the 0.8 release gates. The active reference is Xray-core v26.11.9; unsupported options fail closed.
+resource bounds and the 0.8 release gates. The active reference is Xray-core v26.12.22; unsupported options fail closed.
 
 | Outbound | Settings | Import |
 | --- | --- | --- |
@@ -846,21 +848,50 @@ Keeping the old cryptographic session does not provide seamless NAT rebinding.
 Server restart with unchanged keys is verified on an existing client session;
 forged, misbound and replayed replies remain rejected.
 
-`mux.enabled: true` activates bounded shared Mux for these three outbounds and
-for VLESS ([below](#vless-mux)). Both concurrencies are 16-bit integers, as in
-Xray-core. TCP `concurrency` from zero up to 128 runs as 128 children per
-parent, as Xray-core v26.11.9 runs it, a larger value stays, and a negative
-value disables TCP multiplexing. `xudpConcurrency: 0` shares the TCP pool, a
-positive value creates a separate UDP pool with that many children per
-parent, and a negative value uses the native protocol UDP path.
-`xudpProxyUDP443` is `reject` by default,
-or `allow`/`skip`; `skip` bypasses Mux for UDP/443. Each pool opens children
-on at most four parents, with 1024 lifetime child IDs per parent, Xray-core
-v26.11.9's `maxReuseTimes`. A parent that
-has used all 1024 IDs keeps serving its remaining children without counting
-toward the four, so a long-lived child does not block new connections; a pool
-holds at most 16 parents in all. Per-child queues are bounded (eight frames, at
-most 64 KiB, per direction) and an empty parent times out after 30 seconds.
+<a id="vless-mux"></a>
+VLESS and VMess outbounds share connections with bounded Mux.Cool pools. Xray-core
+v26.12.22 configures them in `settings.multiplex`:
+
+```json
+{"protocol": "vmess",
+ "settings": {"address": "server.example", "port": 443, "id": "<uuid>",
+   "multiplex": {"maxInnerConns": 8, "xudpMaxInnerConns": 16}}}
+```
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `maxInnerConns` | 0 | TCP connections one parent holds at once, 0 to 32767; 0 leaves TCP out of the pool |
+| `xudpMaxInnerConns` | 0 | UDP flows one parent of the separate UDP pool holds, 0 to 32767; 0 puts UDP in the TCP pool |
+| `maxReuseTimes` | 1024 | Children a TCP parent carries over its life; 0 is the default |
+| `xudpMaxReuseTimes` | 1024 | The same for a UDP parent |
+| `xudpProxyUDP443` | `reject` | `reject`, `allow` or `skip`; `skip` sends UDP/443 outside Mux |
+
+With both `maxInnerConns` and `xudpMaxInnerConns` at 0 there is no Mux.
+
+The top-level `mux`, which Xray-core v26.12.22 ignores with a warning, **still
+works here for VLESS and VMess**, so profiles written for older releases keep
+their pools. Its `concurrency` and `xudpConcurrency` are 16-bit integers read
+as v26.11.9 read them: a TCP `concurrency` from zero up to 128 runs as 128
+children per parent, a larger value stays, and a negative one disables TCP
+multiplexing; `xudpConcurrency: 0` shares the TCP pool, a positive value
+creates a separate UDP pool, and a negative one uses the protocol's own UDP
+path. When an outbound has both, `settings.multiplex` is used, an empty one
+included, and an enabled `mux` gets a warning.
+
+**On every other outbound an enabled `mux` is ignored with a warning**, Trojan
+and Shadowsocks included. Servers from v26.12.22 on no longer take Mux
+connections over those protocols and would drop every connection. Trojan
+carries UDP in its own stream as before. Shadowsocks UDP leaves as datagrams
+to the server's port, so over a WebSocket or gRPC transport it no longer goes
+through that transport, and it cannot go through an HTTP hop.
+
+A pool has room for 512 flows, and for at least four parents that take new
+ones: four at 128 flows a parent, 64 at eight. A parent that has used all its
+child IDs, or `maxReuseTimes`, keeps serving its remaining children without
+counting toward that number, so a long-lived child does not block new
+connections; a pool holds at most four times as many parents in all.
+Per-child queues are bounded (eight frames, at most
+64 KiB, per direction) and an empty parent times out after 30 seconds.
 A child whose receive queue is full pauses its parent's reader until the child
 drains, ends or is closed, as Xray-core's Mux client blocks on the session
 pipe. A slow child is therefore never reset, but, as in Xray-core, it delays
@@ -868,31 +899,28 @@ its siblings' downloads on the same parent. Parent failure terminates its
 children without replay. This Mux is distinct from XHTTP's existing `xmux`
 transport pooling.
 
-The pinned Xray XHTTP inbound permits only UDP Mux children. XHTTP therefore
-requires `mux.concurrency: -1`; use positive `xudpConcurrency` for UDP pooling.
-Enabling TCP Mux on XHTTP is rejected before dialing, including configurations
-built through the Rust API. Ordinary TCP still uses XHTTP's own transport pool.
+As in Xray-core's outbound handler, a VLESS parent is the VLESS Mux command to
+`v1.mux.cool:9527`, carrying the user's flow and VLESS encryption, over any
+supported carrier and security (raw, WebSocket, HTTPUpgrade, gRPC, XHTTP;
+none, TLS or REALITY). UDP follows the handler's order: `xudpProxyUDP443`
+first, then the XUDP pool, then the TCP pool; only a flow no pool takes uses
+the VLESS UDP command, and only that flow is subject to Vision's UDP/443
+refusal. A pooled UDP/443 flow under `allow` therefore reaches the server even
+with `xtls-rprx-vision`, exactly as in Xray.
 
-<a id="vless-mux"></a>
-VLESS uses the same pools and limits. As in Xray-core's outbound handler, a
-parent is the VLESS Mux command to `v1.mux.cool:9527`, carrying the user's flow
-and VLESS encryption, over any supported carrier and security (raw,
-WebSocket, HTTPUpgrade, gRPC, XHTTP; none, TLS or REALITY). UDP follows the
-handler's order: `xudpProxyUDP443` first, then the XUDP pool, then the TCP
-pool; only a flow no pool takes uses the VLESS UDP command, and only that
-flow is subject to Vision's UDP/443 refusal. A pooled UDP/443 flow under
-`allow` therefore reaches the server even with `xtls-rprx-vision`, exactly as
-in Xray.
+A VLESS server restricts a Vision account's Mux connection to UDP children and
+drops the whole connection on the first TCP child. xray-rust refuses the
+combination up front: with `xtls-rprx-vision` or `xtls-rprx-vision-udp443`,
+`maxInnerConns` must be 0 (`mux.concurrency` negative), and
+`xudpMaxInnerConns` (`xudpConcurrency`) pools XUDP while every TCP stream keeps
+its own Vision connection. Without a flow, VLESS encryption pools both.
 
-The pinned VLESS inbound restricts a Vision account's Mux connection to UDP
-children and drops the whole connection on the first TCP child — the same
-rule its XHTTP inbound applies. Xray's client still sends TCP children there;
-xray-rust refuses the combination up front instead: with
-`xtls-rprx-vision` or `xtls-rprx-vision-udp443`, `mux.concurrency` must be
-negative (`$.outbounds[i].mux.concurrency` otherwise), and
-`xudpConcurrency` pools XUDP while every TCP stream keeps its own Vision
-connection. Without a flow, VLESS encryption pools both. Share links carry no
-Mux settings, so the importer is unchanged.
+XHTTP servers older than v26.12.22 apply the same rule. A positive
+`maxInnerConns` over XHTTP therefore gets a warning, and a `mux.concurrency`
+that is not negative is refused as before. Ordinary TCP already shares XHTTP's
+own connections.
+
+Share links carry no Mux settings, so the importer is unchanged.
 
 The shared Rust importer, protocol capability discovery introduced in C ABI 1.8,
 Swift adapter and Kotlin adapter expose all three formats. Host applications still own secure
@@ -1327,7 +1355,7 @@ with the same XUDP global ID as without a chain. A UDP name server routed to
 such an outbound is answered through the chain, by the built-in resolver and
 by the TUN DNS proxy alike. A Mux or XUDP pool belongs to its outbound, whose
 chain the config fixes: its connections always dial through that chain and
-are never shared with another outbound. Shadowsocks without Mux and SOCKS,
+are never shared with another outbound. Shadowsocks and SOCKS,
 whose datagrams leave beside their stream, send them through the hop's own UDP
 to their server, as Xray-core's `dialerProxy` hands the hop a UDP flow: a
 VLESS, VMess, Trojan, Shadowsocks or SOCKS hop, and longer chains in turn. The
@@ -1409,8 +1437,8 @@ produced by canonical JSON parsing.
 ### Freedom outbound
 
 `freedom` (alias `direct`) dials destinations itself. Its `settings` take
-Xray-core v26.10.31's `redirect`, `userLevel`, `proxyProtocol` and
-`finalRules`, the deprecated `domainStrategy` and `targetStrategy` (see the
+Xray-core v26.12.22's `redirect`, `userLevel`, `proxyProtocol` and
+`firewall`, the deprecated `domainStrategy` and `targetStrategy` (see the
 [domain strategy socket option](#domain-strategy-socket-option)), and the
 legacy `fragment` (see [TLS ClientHello
 fragmentation](#v08-tls-clienthello-fragmentation)). As in Xray-core, the
@@ -1459,7 +1487,14 @@ for Xray-core; other values are ignored. The header names the inbound's client
   peer, and the header names `0.0.0.0:0`, as Xray-core's chained connection
   reports it.
 
-`finalRules` decide, in order, which addresses freedom may reach. Each rule has
+Xray-core v26.12.22 has a [`proxy-protocol` mask](#proxy-protocol-tcp-mask) for
+the same header and writes freedom's own only on TCP. Here freedom's
+`proxyProtocol` keeps its UDP datagram; the mask, when present, is what TCP
+connections carry.
+
+`firewall` decides, in order, which addresses freedom may reach. `finalRules`,
+its name before Xray-core v26.12.22, still works with a deprecation warning;
+`firewall`, an empty one included, takes its place. Each rule has
 an `action`, `allow` or `block`, and optional `network`, `port` and `ip`
 conditions. The first rule whose conditions all hold decides, and an address
 that no rule matches is allowed.
@@ -1484,10 +1519,17 @@ that no rule matches is allowed.
   or `error`, matched without case; any other value is refused. xray-rust
   writes no log line for a blocked connection, so the level is checked and
   has no other effect.
-- `delay`, `blockDelay` and a nonempty `logLevel` belong to block rules. An
-  allow rule with any of them is refused, as Xray-core v26.11.9 refuses it.
+- `reply` is what a block rule answers before it holds the connection:
+  `{"type": "none"}`, the default; `"http"`, Xray-core's HTTP 403 response; or
+  `"custom"` with the bytes of `customResponseData` in standard base64. TCP
+  gets it as the first data, a UDP flow as datagrams of at most 8192 bytes from
+  the address the client sent to.
+- `delay`, `blockDelay`, `reply` and a nonempty `logLevel` belong to block
+  rules. An allow rule with any of them is refused, as Xray-core refuses it.
 - A blocked UDP flow discards its datagrams for the block delay. An open flow
   drops each reply whose source a rule blocks.
+- When the first rule blocks every address, port and network, a domain is
+  blocked without being looked up.
 - When freedom carries another outbound through `dialerProxy`, the rules check
   that outbound's server. When freedom itself dials through `dialerProxy`, it
   is not the last hop, and Xray-core ignores its rules; the parser warns and
@@ -1527,7 +1569,7 @@ Differences from Xray-core:
 
 - Queries that the built-in DNS client or the TUN DNS proxy route to a freedom
   outbound go to their DNS server even when that outbound has a `redirect`,
-  `proxyProtocol`, `finalRules` or `noises`. Xray-core's DNS client dispatches
+  `proxyProtocol`, `firewall` or `noises`. Xray-core's DNS client dispatches
   them through freedom.
 - A host that trims to nothing, such as `" :53"`, is rejected. Xray-core
   accepts it as an empty domain that never resolves.
@@ -1668,7 +1710,7 @@ through them to the services the bridge's routing lets it reach:
        "email": "home", "reverse": {"tag": "from-portal"}},
      "streamSettings": {"security": "reality", "realitySettings": {}}},
     {"tag": "home", "protocol": "freedom",
-     "settings": {"finalRules": [{"action": "allow", "network": "tcp",
+     "settings": {"firewall": [{"action": "allow", "network": "tcp",
        "ip": ["192.168.1.10"], "port": "22,443"}]}}
   ],
   "routing": {"rules": [{"inboundTag": ["from-portal"], "outboundTag": "home"}]}
@@ -1682,13 +1724,13 @@ through them to the services the bridge's routing lets it reach:
   `localPort` the address that client reached on the portal, `user` the
   outbound's `email`, and `protocol` and `attrs` what `reverse.sniffing`
   finds. Access logs name the portal's client.
-- A freedom outbound refuses these connections unless its `finalRules` allow
+- A freedom outbound refuses these connections unless its `firewall` allows
   them, as Xray-core's freedom gives connections from a reverse proxy a final
   rule that blocks every address: a refused TCP connection is held and
   discarded as a blocked final rule holds it, a refused UDP flow drops its
   datagrams. Write an `allow` rule for each service the portal may reach.
 - The freedom a `dialerProxy` chain ends on refuses them too, unless its
-  `finalRules` allow the hop before it: routed to a `vless` outbound with
+  `firewall` allows the hop before it: routed to a `vless` outbound with
   `dialerProxy: "direct"`, a connection opens only when `direct` allows the
   VLESS server, as Xray-core hands each link of a chain the connection's
   context. A freedom that itself dials through `dialerProxy` applies no rule.
@@ -1700,7 +1742,7 @@ through them to the services the bridge's routing lets it reach:
   allows the link's server, and the freedom a chained `downloadSettings` leg
   ends on allows the download server, and so through a dedicated freedom
   fragment outbound that `dialerProxy` names, which this implementation folds
-  into the outbound, unless that freedom's `finalRules` allow the server, for UDP flows
+  into the outbound, unless that freedom's `firewall` allows the server, for UDP flows
   as well; Xray-core refuses these only on the dials that carry them
   ([difference](xray-core-differences.md#vless-reverse-proxy)). Reverse
   sessions refuse native Shadowsocks and SOCKS datagrams that need a separate
@@ -1717,7 +1759,7 @@ through them to the services the bridge's routing lets it reach:
   times. Inside it the portal is a Mux.Cool client and the bridge its server.
   `testpre` is not used and the outbound's `mux` applies only to connections
   routed to it, as in Xray-core. Through `dialerProxy`, the freedom the chain
-  ends on refuses the tunnel unless its `finalRules` allow the portal's
+  ends on refuses the tunnel unless its `firewall` allows the portal's
   address, as Xray-core's bridge then never connects. Over an XHTTP carrier,
   and through a folded freedom fragment outbound, the tunnel is refused before
   it dials unless that freedom allows the portal; over gRPC the chain is left
@@ -1841,7 +1883,7 @@ model's debug output and are never echoed in diagnostics.
   datagram whose header and payload exceed 8 KiB, the buffer Xray reads relay
   datagrams into, is refused with an error that ends the flow, instead of the
   empty datagram Xray sends.
-- Enabled `mux` fails parsing; SOCKS is not a Mux carrier.
+- Enabled `mux` is ignored with a warning; SOCKS is not a Mux carrier.
 - `streamSettings` may select any transport, as in Xray: `raw`/`tcp`,
   WebSocket, HTTPUpgrade, gRPC or XHTTP, with `security` `none`, `tls`, or
   `reality` on `raw`, gRPC and XHTTP.
@@ -1987,7 +2029,7 @@ rather than being converted to Punycode as Go does.
   transport's TLS. Its own REALITY server negotiates none.
 - Only TCP is supported. UDP routed to an HTTP outbound is refused without
   dialing the proxy, and DNS queries over UDP through it fail, so use `tcp://`
-  DNS servers on such a route. Enabled `mux` fails parsing.
+  DNS servers on such a route. Enabled `mux` is ignored with a warning.
 - A plaintext public server is accepted, because HTTP proxies are usually
   plaintext, and so is a plaintext XHTTP `downloadSettings` leg to one.
   Without `tls` or `reality`, the Basic credentials and the destination of
@@ -2241,8 +2283,9 @@ The accepted `xhttpSettings` surface is:
   `sessionIDTable`, `sessionIDLength`, `seqPlacement`, `seqKey`,
   `uplinkDataPlacement`, `uplinkDataKey`, and `uplinkChunkSize`;
 - packet/stream controls: `noGRPCHeader`, `noSSEHeader`,
-  `scMaxEachPostBytes`, `scMinPostsIntervalMs`, `scMaxBufferedPosts`,
-  `scStreamUpServerSecs`, `serverMaxHeaderBytes` and `h2Params`;
+  `scMaxEachPostBytes` (positive, or 0 for the default), `scMinPostsIntervalMs`,
+  `scMaxBufferedPosts`, `scStreamUpServerSecs`, `serverMaxHeaderBytes` and
+  `h2Params`;
 - Rust-specific H2 receive credit: `h2StreamReceiveWindow`;
 - `xmux`, with `maxConcurrency`, `maxConnections`, `cMaxReuseTimes`,
   `hMaxRequestTimes`, `hMaxReusableSecs`, and `hKeepAlivePeriod`.
@@ -2816,6 +2859,34 @@ described below.
 Deliberate differences and the evidence are in
 [header-custom TCP](xray-core-differences.md#header-custom-tcp).
 
+<a id="proxy-protocol-tcp-mask"></a>
+### proxy-protocol TCP mask
+
+A `proxy-protocol` entry in `finalmask.tcp` writes a PROXY protocol header as
+the first bytes of every TCP connection of the outbound, for a server or relay
+that takes one (Xray-core's `sockopt.acceptProxyProtocol`):
+
+```json
+"finalmask": {"tcp": [{"type": "proxy-protocol", "settings": {"version": 2}}]}
+```
+
+- `version` is 1 or 2; absent, `null` or 0 is 2.
+- The mask must be the last one in the list, [filters](#filter-mask) aside:
+  Xray-core applies the last mask nearest to the socket, so the header goes
+  out in the clear beneath `fragment`, `header-custom`, `sudoku` and `xmc`.
+  Two such masks are refused, where Xray-core writes both headers.
+- The header names the client the connection is opened for (for TUN, the app's
+  address) and the server the outbound connected to. A connection that carries
+  many clients, one of Mux.Cool, `testpre` or gRPC, names its own local
+  address instead. The connection of a UDP flow carries `PROXY UNKNOWN`, or a
+  version 2 `LOCAL`.
+- An outbound that dials through another one has no direct peer, and its
+  header names `0.0.0.0:0`, as Xray-core's chained connection reports it.
+- It runs on the raw, WebSocket, HTTPUpgrade, gRPC and XHTTP transports over
+  TCP for VLESS, VMess, Trojan, Shadowsocks, SOCKS and HTTP, on MASQUE over
+  HTTP/2 and on `freedom`. It is refused on mKCP, HTTP/3 and a split XHTTP
+  download.
+
 ### header-custom UDP mask
 
 One `header-custom` entry in `streamSettings.finalmask.udp` is supported on
@@ -2930,6 +3001,9 @@ mask and runs every carrier against its servers.
 
 ### xmc mask
 
+**The server must be Xray-core v26.11.9 or older.** v26.12.22 changed the login;
+that one is not supported yet, and its new settings are refused.
+
 `xmc` makes every TCP carrier look like a Minecraft 26.1.2 login. It is
 supported as a TCP mask on raw, TLS, WebSocket, HTTPUpgrade, gRPC and XHTTP
 over TCP, but not under REALITY:
@@ -2992,7 +3066,9 @@ its queries to recursive resolvers:
   ask for, one drawn for each packet: A (1), CNAME (5), TXT (16) or AAAA
   (28), TXT when empty. `edns0` is 0 or 512 to 4096, the UDP size an OPT
   record advertises. Sizes and types keep their low 16 bits, as Go converts
-  them.
+  them. A label outside ASCII goes out in Punycode. `alphabet` is the 32
+  different letters or digits the data is written in, the usual base32 when
+  empty; the server must have the same.
 - `resolvers`: `udp://` (the default) or `tcp://` with an IP address and an
   optional port, 53 by default. The client picks the next resolver that has
   sent fewer queries since it last answered, as Xray-core does. `worker` is
@@ -3036,8 +3112,9 @@ and no chaining; the `masque` network takes no other outbound.
      "user": "alice", "pass": "secret"}}}
 ```
 
-- `settings`: a nonempty `address` and a nonzero `port`, as Xray-core
-  requires. `remoteDNS` takes up to 8 IP addresses, scoped IPv6 ones
+- `settings`: an `address` and a nonzero `port`. An absent, null or empty
+  `address` reads as `0.0.0.0`, as Xray-core v26.12.22 reads it.
+  `remoteDNS` takes up to 8 IP addresses, scoped IPv6 ones
   refused; absent, null or empty means Cloudflare's `1.1.1.1`, `1.0.0.1`,
   `2606:4700:4700::1111` and `2606:4700:4700::1001`.
 - `masqueSettings.host` is the request authority and must be what Go's
@@ -3170,6 +3247,9 @@ storage, and the address is never looked up. This release reaches all four
 services: `local`, a folder; `google-drive`, a Google Drive folder, its
 sessions in rings of slots; `s3`, a bucket; and `template`, an HTTP storage a
 JSON template describes.
+
+**The server must be Xray-core v26.11.9 or older.** v26.12.22 changed what a
+session stores; that format is not supported yet.
 
 ```json
 {"protocol": "vless",
@@ -3604,7 +3684,7 @@ xdns and xicmp.
 
 ### filter mask
 
-Xray-core v26.11.9 registers `filter` in both `finalmask.tcp` and
+Xray-core registers `filter` in both `finalmask.tcp` and
 `finalmask.udp`. A server uses it to drop incoming connections and
 datagrams by their source address; on a client, `WrapConnClient` and
 `WrapPacketConnClient` return the connection unchanged. xray-rust does

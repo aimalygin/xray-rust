@@ -20,8 +20,8 @@
 //! Xray derives every browser version from the calendar and then subtracts a
 //! random number of days drawn from a PRNG seeded with the host CPU's identity
 //! (`GetRandomizer`, `ChromeVersion` in `browser.go`). So two Xray installs on
-//! different CPUs disagree about today's Chrome version — on 2026-08-07,
-//! roughly 55% of machines said 148 and the rest 145 to 147.
+//! different CPUs disagree about today's Chrome version — on 2026-12-23,
+//! machines spread across the recent 16-day Chrome releases.
 //!
 //! [`VersionOffsets::drawn`] reproduces that spread from the OS CSPRNG instead,
 //! because the seed is the one part of Xray's model that buys nothing to copy:
@@ -60,11 +60,11 @@ use super::HeaderMap;
 /// which is what lets them assert the block byte-for-byte.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BrowserVersions {
-    /// Chrome and Edge major, e.g. `148`.
+    /// Chrome and Edge major.
     pub chrome: u32,
-    /// Firefox major, e.g. `151`.
+    /// Firefox major.
     pub firefox: u32,
-    /// Safari `major.minor`, e.g. `"26.6"`.
+    /// Safari `major.minor`.
     pub safari: String,
     /// Full curl version, e.g. `"8.20.0"`.
     pub curl: String,
@@ -94,13 +94,13 @@ impl BrowserVersions {
 /// Xray gives each of its four generators its own draw over its own curve, so
 /// this is four numbers rather than one: `floor(U^power * span)` days for `U`
 /// uniform on `[0, 1)`, which crowds installs towards the current release and
-/// leaves a thin tail on the old ones. Chrome spans 105 days squared, Firefox
-/// 50 squared, curl 165 squared, and Safari 75 cubed.
+/// leaves a thin tail on the old ones. Chrome and Firefox each span 42 days
+/// squared, curl 165 squared, and Safari 75 cubed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct VersionOffsets {
-    /// Days subtracted before Chrome's and Edge's 35-day release cadence.
+    /// Days subtracted before Chrome's and Edge's 16-day release cadence.
     pub chrome_days: i64,
-    /// Days subtracted before Firefox's 30-day cadence.
+    /// Days subtracted before Firefox's 16-day release cadence.
     pub firefox_days: i64,
     /// Days subtracted before curl's 57-day cadence.
     pub curl_days: i64,
@@ -144,8 +144,8 @@ impl VersionOffsets {
     /// distribution without spawning processes.
     pub fn from_entropy(entropy: [u64; 4]) -> Self {
         Self {
-            chrome_days: scaled_offset(entropy[0], 2, 105),
-            firefox_days: scaled_offset(entropy[1], 2, 50),
+            chrome_days: scaled_offset(entropy[0], 2, 42),
+            firefox_days: scaled_offset(entropy[1], 2, 42),
             curl_days: scaled_offset(entropy[2], 2, 165),
             safari_days: scaled_offset(entropy[3], 3, 75),
         }
@@ -353,8 +353,7 @@ pub(crate) fn anchored_chrome_ch_ua() -> String {
     greased_ch_ua(BrowserVersions::anchored().chrome, "Google Chrome")
 }
 
-/// `utils.MSEdgeUA` (`browser.go:125`), missing space and all — see
-/// [`chromium_user_agent`].
+/// `utils.MSEdgeUA` (`browser.go`), with the separator space before `Edg/`.
 pub(crate) fn anchored_edge_user_agent() -> String {
     chromium_user_agent(Profile::Edge, BrowserVersions::anchored().chrome)
 }
@@ -380,10 +379,8 @@ fn chromium_user_agent(profile: Profile, chrome: u32) -> String {
          Chrome/{chrome}.0.0.0 Safari/537.36"
     );
     match profile {
-        // Xray builds MSEdgeUA by concatenation and forgets the separating
-        // space, so the real Edge UA ends `Safari/537.36Edg/148.0.0.0`. Fixing
-        // it here would make us the only "Edge" on the internet with the space.
-        Profile::Edge => format!("{chrome_ua}Edg/{chrome}.0.0.0"),
+        // Xray-core v26.12.22 added the separating space before `Edg/`.
+        Profile::Edge => format!("{chrome_ua} Edg/{chrome}.0.0.0"),
         _ => chrome_ua,
     }
 }
@@ -447,13 +444,14 @@ fn greased_ch_ua(major: u32, brand: &str) -> String {
 
 // ---- Version derivation ---------------------------------------------------
 
-/// Chrome 144 was released on 2026-01-13, one release every 35 days.
-const CHROME_ANCHOR_VERSION: i64 = 144;
-const CHROME_ANCHOR_DAY: i64 = days_from_civil(2026, 1, 13);
+/// Chrome 153 was released on 2026-09-08, then one release every 16 days
+/// with a seven-day rollout and up to 42 days of late update spread.
+const CHROME_ANCHOR_VERSION: i64 = 153;
+const CHROME_ANCHOR_DAY: i64 = days_from_civil(2026, 9, 8);
 
-/// Firefox 128 ESR, one release every 30 days.
-const FIREFOX_ANCHOR_VERSION: i64 = 128;
-const FIREFOX_ANCHOR_DAY: i64 = days_from_civil(2024, 7, 29);
+/// Firefox 155 was released on 2026-09-01 with the same two-week cadence.
+const FIREFOX_ANCHOR_VERSION: i64 = 155;
+const FIREFOX_ANCHOR_DAY: i64 = days_from_civil(2026, 9, 1);
 
 /// curl 8.0.0 was released on 2023-03-20; the cadence is 56.67 days, which Xray
 /// rounds to 57.
@@ -467,13 +465,28 @@ const SAFARI_MINOR_MAP: [u32; 25] = [
 const SAFARI_ANCHOR_MAJOR: i64 = 26;
 
 fn chrome_version_at(unix_seconds: i64, offset_days: i64) -> u32 {
-    let elapsed = whole_days(unix_seconds) - CHROME_ANCHOR_DAY - 35 - offset_days;
-    (CHROME_ANCHOR_VERSION + elapsed / 35).max(CHROME_ANCHOR_VERSION) as u32
+    two_week_version_at(
+        CHROME_ANCHOR_VERSION,
+        CHROME_ANCHOR_DAY,
+        unix_seconds,
+        offset_days,
+    )
 }
 
 fn firefox_version_at(unix_seconds: i64, offset_days: i64) -> u32 {
-    let elapsed = whole_days(unix_seconds) - FIREFOX_ANCHOR_DAY - 25 - offset_days;
-    (FIREFOX_ANCHOR_VERSION + elapsed / 30).max(FIREFOX_ANCHOR_VERSION) as u32
+    two_week_version_at(
+        FIREFOX_ANCHOR_VERSION,
+        FIREFOX_ANCHOR_DAY,
+        unix_seconds,
+        offset_days,
+    )
+}
+
+/// `browser.go`'s `twoWeekVersion`: version plus whole 16-day steps after the
+/// release, held back by a seven-day rollout and the drawn late-update spread.
+fn two_week_version_at(version: i64, release_day: i64, unix_seconds: i64, offset_days: i64) -> u32 {
+    let days = whole_days(unix_seconds) - release_day - 7 - offset_days;
+    (version + days.max(0) / 16) as u32
 }
 
 fn curl_version_at(unix_seconds: i64, offset_days: i64) -> String {

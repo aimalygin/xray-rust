@@ -6,6 +6,7 @@
 package main
 
 import (
+	"context"
 	"encoding/hex"
 	"encoding/json"
 	"io"
@@ -59,7 +60,7 @@ func run(name string, raw string, config *sudoku.Config) result {
 	}
 	plains := [][]byte{every, every, every, every, []byte("hello sudoku")}
 	rec := &recorder{}
-	udp, err := config.WrapPacketConnClient(rec, nil, nil)
+	udp, err := config.WrapPacketConnClient(context.Background(), rec, nil, nil)
 	if err != nil {
 		panic(err)
 	}
@@ -73,7 +74,7 @@ func run(name string, raw string, config *sudoku.Config) result {
 
 	// The server's writes, read off the other end of a pipe.
 	server, client := net.Pipe()
-	wrapped, err := config.WrapConnServer(server)
+	wrapped, err := config.WrapConnServer(context.Background(), server)
 	if err != nil {
 		panic(err)
 	}

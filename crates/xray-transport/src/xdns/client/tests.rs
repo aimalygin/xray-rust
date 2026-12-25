@@ -16,6 +16,7 @@ fn domain(len_limit: i32) -> XdnsDomain {
         label_limit: 63,
         types: vec![],
         edns0: 1232,
+        alphabet: None,
     }
 }
 
@@ -63,7 +64,7 @@ async fn failed_xdns_connect_releases_earlier_udp_reader() {
 /// The bytes a query's name carries.
 fn carried(query: &[u8], len_limit: i32) -> (Vec<u8>, u16, Option<u16>) {
     let (name, qtype, edns0) = message::question(query).unwrap();
-    let domain = Domain::new("t.example.com", len_limit, 63, &[qtype], 0).unwrap();
+    let domain = Domain::new("t.example.com", len_limit, 63, &[qtype], 0, None).unwrap();
     (domain.decode(&name), qtype, edns0)
 }
 
@@ -117,7 +118,7 @@ async fn a_large_packet_goes_out_in_fragments() {
     )
     .await
     .unwrap();
-    let capacity = Domain::new("t.example.com", 80, 63, &[16], 0)
+    let capacity = Domain::new("t.example.com", 80, 63, &[16], 0, None)
         .unwrap()
         .capacity();
     let packet: Vec<u8> = (0..300).map(|i| i as u8).collect();

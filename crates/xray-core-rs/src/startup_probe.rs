@@ -897,6 +897,7 @@ mod https_tests {
                 tag: Some("direct".to_owned()),
                 proxy_settings: None,
                 stream: StreamSettings {
+                    tcp_proxy_protocol: None,
                     network: Network::Tcp,
                     transport: StreamTransport::Raw,
                     security: StreamSecurity::None,

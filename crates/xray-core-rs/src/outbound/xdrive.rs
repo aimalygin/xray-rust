@@ -218,6 +218,7 @@ mod tests {
     /// A stream of `settings` with `security` and nothing else.
     fn stream(settings: &XdriveSettings, security: StreamSecurity) -> StreamSettings {
         StreamSettings {
+            tcp_proxy_protocol: None,
             network: xray_config::Network::Tcp,
             transport: StreamTransport::Xdrive(Box::new(settings.clone())),
             security,

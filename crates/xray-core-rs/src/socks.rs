@@ -2122,6 +2122,10 @@ async fn bridge_socks_udp_freedom_flow(
         drop(pending_open_permit);
         drop(first_payload);
         connection.mark_active();
+        let source = client_visible_target.as_ref().unwrap_or(&target);
+        for payload in final_rules::reply_datagrams(rule) {
+            let _ = context.deliver(source, &payload).await;
+        }
         absorb_udp_datagrams_until(
             &mut from_client,
             &mut shutdown,

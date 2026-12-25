@@ -412,7 +412,7 @@ impl Parser<'_> {
         }
         // A VLESS `reverse` opens its own Mux; it is refused here anyway.
         if mux.is_none_or(|mux| {
-            mux.concurrency < 0 || mux.xudp_concurrency < 0 || mux.udp443 == crate::MuxUdp443::Skip
+            mux.concurrency <= 0 || mux.xudp_concurrency < 0 || mux.udp443 == crate::MuxUdp443::Skip
         }) {
             self.error(
                 format!("{path}.mux"),

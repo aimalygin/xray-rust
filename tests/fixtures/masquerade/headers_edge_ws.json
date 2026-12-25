@@ -2,10 +2,10 @@
   "variant": "ws",
   "user_agent": "edge",
   "versions": {
-    "chrome": 148,
-    "firefox": 151,
-    "safari": "26.6",
-    "curl": "8.19.0"
+    "chrome": 159,
+    "firefox": 161,
+    "safari": "27.1",
+    "curl": "8.21.0"
   },
   "headers": [
     {
@@ -30,7 +30,7 @@
     },
     {
       "key": "Sec-CH-UA",
-      "value": "\"Chromium\";v=\"148\", \"Microsoft Edge\";v=\"148\", \"Not/A)Brand\";v=\"99\""
+      "value": "\"Microsoft Edge\";v=\"159\", \"Not/A)Brand\";v=\"8\", \"Chromium\";v=\"159\""
     },
     {
       "key": "Sec-CH-UA-Mobile",
@@ -54,7 +54,7 @@
     },
     {
       "key": "User-Agent",
-      "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/148.0.0.0 Safari/537.36Edg/148.0.0.0"
+      "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36 Edg/159.0.0.0"
     }
   ]
 }

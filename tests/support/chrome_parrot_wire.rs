@@ -353,8 +353,8 @@ fn varint_value(value: &[u8]) -> u64 {
     parsed
 }
 
-const CHROME_EXTENSIONS: [u16; 11] = [
-    0x0000, 0x000a, 0x000d, 0x0010, 0x001b, 0x002b, 0x002d, 0x0033, 0x0039, 0x44cd, 0xfe0d,
+const CHROME_EXTENSIONS: [u16; 12] = [
+    0x0000, 0x000a, 0x000d, 0x0010, 0x001b, 0x002b, 0x002d, 0x0033, 0x0039, 0x44cd, 0xfe0d, 0xca34,
 ];
 
 /// Checks a first flight against Xray-core's ChromeParrot: 1250-byte Initial
@@ -362,6 +362,16 @@ const CHROME_EXTENSIONS: [u16; 11] = [
 /// numbered from 1, chaos-protected, a large ClientHello's head and tail
 /// first, uTLS's Chrome QUIC ClientHello and Chrome's transport parameters.
 pub fn assert_chrome_first_flight(datagrams: &[Vec<u8>], alpn: &[u8]) {
+    assert_first_flight(datagrams, alpn, &CHROME_EXTENSIONS);
+}
+
+/// The same for a flight of Xray-core v26.11.9 itself, whose ClientHello had
+/// no `trust_anchors` yet.
+pub fn assert_v26_11_9_chrome_first_flight(datagrams: &[Vec<u8>], alpn: &[u8]) {
+    assert_first_flight(datagrams, alpn, &CHROME_EXTENSIONS[..11]);
+}
+
+fn assert_first_flight(datagrams: &[Vec<u8>], alpn: &[u8], extensions: &[u16]) {
     let (initials, hello) = first_flight(datagrams).unwrap();
     for (index, initial) in initials.iter().enumerate() {
         assert_eq!(initial.datagram_len, 1250, "datagram {index}");
@@ -415,7 +425,7 @@ pub fn assert_chrome_first_flight(datagrams: &[Vec<u8>], alpn: &[u8]) {
     assert_eq!(hello.cipher_suites, [0x1301, 0x1302, 0x1303]);
     assert_eq!(hello.compression, [0]);
     let types: BTreeSet<u16> = hello.extensions.iter().map(|(t, _)| *t).collect();
-    let expected: BTreeSet<u16> = CHROME_EXTENSIONS.into_iter().collect();
+    let expected: BTreeSet<u16> = extensions.iter().copied().collect();
     // An IP literal carries no server name, there or in uTLS.
     let without_sni: BTreeSet<u16> = expected.iter().copied().filter(|t| *t != 0).collect();
     assert!(types == expected || types == without_sni, "{types:x?}");

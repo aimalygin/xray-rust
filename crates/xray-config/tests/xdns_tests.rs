@@ -59,6 +59,7 @@ fn settings_read_as_xray_builds_them() {
         label_limit,
         types,
         edns0,
+        alphabet: None,
     };
     // One entry per name; zero limits read as 255 and 63; sizes and types
     // keep their low 16 bits, as Go converts them.
@@ -128,9 +129,8 @@ fn domains_are_checked_as_new_domain_checks_them() {
             "shorter than the domain",
         ),
         (json!({"names":["xn--zz9.example"]}), "not valid IDNA"),
-        // Go accepts these and its client panics at the first query.
-        (json!({"names":["t.example.com."]}), "1 to 63 bytes"),
-        (json!({"names":[""]}), "1 to 63 bytes"),
+        (json!({"names":[""]}), "cannot be empty"),
+        (json!({"names":["."]}), "cannot be empty"),
         (
             json!({"names":[format!("{}.com", "a".repeat(64))]}),
             "1 to 63 bytes",
@@ -222,4 +222,69 @@ fn carriers_and_masks_it_cannot_run_with_are_refused() {
     // On mKCP a small enough mtu keeps sudoku's datagrams within xdns's.
     assert!(parse_xray_json(&kcp(json!([sudoku, xdns(minimal())]))).is_ok());
     refused(&kcp(json!([xdns(minimal()), xdns(minimal())])), "one xdns");
+}
+
+/// `domains` of the xdns oracle: which names Xray takes, and in what form.
+#[test]
+fn domains_are_named_on_the_wire_as_xray_names_them() {
+    let vectors: Value = serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tests/fixtures/xdns/vectors.json"
+    )))
+    .unwrap();
+    for case in vectors["domains"].as_array().unwrap() {
+        // A zero limit is the default in a config and none for `NewDomain`.
+        if case["labelLimit"] == 0 {
+            continue;
+        }
+        // A config's size keeps its low 16 bits, as the oracle's does.
+        let settings = json!({
+            "domains":[{"names":[case["name"]],"lenLimit":case["lenLimit"],
+                "labelLimit":case["labelLimit"],"edns0":case["edns0"]}],
+            "resolvers":[{"addrs":["1.1.1.1"]}],
+        });
+        let parsed = parse_xray_json(&kcp(json!([xdns(settings)])));
+        match case["show"].as_str() {
+            None => assert!(parsed.is_err(), "{case}"),
+            Some(show) => {
+                let mask = parsed.unwrap().config.outbounds[0].stream.udp_xdns.clone();
+                let (name, _) = show.rsplit_once(". ").unwrap();
+                assert_eq!(mask.unwrap().domains[0].name, name, "{case}");
+            }
+        }
+    }
+}
+
+#[test]
+fn an_alphabet_is_32_different_letters_and_digits_in_any_case() {
+    let settings = |alphabet: Value| {
+        kcp(json!([xdns(json!({
+            "domains":[{"names":["t.example.com"],"alphabet":alphabet}],
+            "resolvers":[{"addrs":["1.1.1.1"]}],
+        }))]))
+    };
+    let base32hex = b"0123456789abcdefghijklmnopqrstuv";
+    for (raw, expected) in [
+        (Value::Null, None),
+        (json!(""), None),
+        (json!("0123456789abcdefghijklmnopqrstuv"), Some(*base32hex)),
+        (json!("0123456789ABCDEFGHIJKLMNOPQRSTUV"), Some(*base32hex)),
+    ] {
+        let parsed = parse_xray_json(&settings(raw.clone())).unwrap();
+        let mask = parsed.config.outbounds[0].stream.udp_xdns.clone().unwrap();
+        assert_eq!(mask.domains[0].alphabet, expected, "{raw}");
+    }
+    for raw in [
+        "0123456789abcdefghijklmnopqrstu",
+        "0123456789abcdefghijklmnopqrstuvw",
+        "0123456789abcdefghijklmnopqrstu-",
+        "0123456789abcdefghijklmnopqrstuU",
+        "aAbcdefghijklmnopqrstuvwxyz23456",
+    ] {
+        refused(
+            &settings(json!(raw)),
+            "32 different ASCII letters or digits",
+        );
+    }
+    refused(&settings(json!(32)), "must be a string or null");
 }

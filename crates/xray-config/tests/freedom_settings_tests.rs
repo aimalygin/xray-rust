@@ -275,12 +275,18 @@ fn final_rule_delay_and_log_level_read_as_xray_reads_them() {
         "finalRules": [{"action": "block", "delay": 7, "blockDelay": "1-2"}]
     })));
     assert_eq!(settings.final_rules[0].block_delay, seconds(1, 2));
-    assert_eq!(warned, ["$.outbounds[0].settings.finalRules[0].blockDelay"]);
+    assert_eq!(
+        warned,
+        [
+            "$.outbounds[0].settings.finalRules",
+            "$.outbounds[0].settings.finalRules[0].blockDelay"
+        ]
+    );
     let (settings, warned) = warnings(&freedom(json!({
         "finalRules": [{"action": "block", "delay": 7, "blockDelay": null}]
     })));
     assert_eq!(settings.final_rules[0].block_delay, seconds(7, 7));
-    assert!(warned.is_empty(), "{warned:?}");
+    assert_eq!(warned, ["$.outbounds[0].settings.finalRules"]);
 
     let level = |raw: Value| final_rule(json!({"action": "block", "logLevel": raw})).log_level;
     assert_eq!(level(Value::Null), FreedomRuleLogLevel::Info);
@@ -313,28 +319,28 @@ fn final_rule_delay_and_log_level_reject_what_xray_rejects() {
         (
             json!({"action": "allow", "delay": 5}),
             "delay",
-            "only supported for block",
+            "only supported for firewall action block",
         ),
         (
             json!({"action": "allow", "blockDelay": 5}),
             "blockDelay",
-            "only supported for block",
+            "only supported for firewall action block",
         ),
         (
             json!({"action": "allow", "delay": 5, "blockDelay": 1}),
             "blockDelay",
-            "only supported for block",
+            "only supported for firewall action block",
         ),
         (
             json!({"action": "allow", "logLevel": "info"}),
             "logLevel",
-            "only supported for block",
+            "only supported for firewall action block",
         ),
         // Xray-core refuses an allow rule's level before it reads its value.
         (
             json!({"action": "allow", "logLevel": "loud"}),
             "logLevel",
-            "only supported for block",
+            "only supported for firewall action block",
         ),
         (
             json!({"action": "block", "logLevel": "loud"}),
@@ -466,13 +472,19 @@ fn ips_blocked_is_ignored_with_a_warning() {
 
 #[test]
 fn final_rules_are_ignored_through_dialer_proxy() {
-    let (settings, warnings) = warnings(&json!({"outbounds": [
-        {"protocol": "freedom", "settings": {"finalRules": [{"action": "block"}]},
-         "streamSettings": {"sockopt": {"dialerProxy": "next"}}},
-        {"tag": "next", "protocol": "freedom"}
-    ]}));
-    assert!(settings.final_rules.is_empty());
-    assert_eq!(warnings, ["$.outbounds[0].settings.finalRules"]);
+    // The older name has a warning of its own as well.
+    for (name, count) in [("finalRules", 2), ("firewall", 1)] {
+        let (settings, warnings) = warnings(&json!({"outbounds": [
+            {"protocol": "freedom", "settings": {name: [{"action": "block"}]},
+             "streamSettings": {"sockopt": {"dialerProxy": "next"}}},
+            {"tag": "next", "protocol": "freedom"}
+        ]}));
+        assert!(settings.final_rules.is_empty());
+        assert_eq!(
+            warnings,
+            vec![format!("$.outbounds[0].settings.{name}"); count]
+        );
+    }
 }
 
 #[test]
@@ -483,6 +495,7 @@ fn an_empty_condition_matches_nothing_and_an_absent_one_everything() {
     };
     let any = FreedomFinalRule {
         action: FreedomRuleAction::Block,
+        reply: xray_config::FreedomFinalReply::None,
         networks: None,
         port_ranges: None,
         ip_matchers: None,
@@ -707,4 +720,40 @@ fn config_verdicts_match_xray_core() {
         }
     }
     assert!(mismatches.is_empty(), "{mismatches:#?}");
+}
+
+#[test]
+fn firewall_takes_precedence_over_final_rules_and_reads_reply() {
+    let (settings, warning_paths) = warnings(&json!({"outbounds": [{
+        "protocol": "freedom",
+        "settings": {
+            "firewall": [{"action": "block", "reply": {"type": "http"}}],
+            "finalRules": [{"action": "block"}]
+        }
+    }]}));
+    assert_eq!(settings.final_rules.len(), 1);
+    assert_eq!(
+        settings.final_rules[0].reply,
+        xray_config::FreedomFinalReply::Http
+    );
+    assert_eq!(warning_paths, ["$.outbounds[0].settings.finalRules"]);
+    let (settings, _) = warnings(&json!({"outbounds": [{
+        "protocol": "freedom",
+        "settings": {
+            "firewall": [],
+            "finalRules": [{"action": "block"}]
+        }
+    }]}));
+    assert!(settings.final_rules.is_empty());
+    let (settings, _) = warnings(&json!({"outbounds": [{
+        "protocol": "freedom",
+        "settings": {"firewall": [{"action": "block", "reply": {"type": "custom", "customResponseData": "aGVsbG8="}}]}
+    }]}));
+    assert_eq!(
+        settings.final_rules[0].reply,
+        xray_config::FreedomFinalReply::Custom(b"hello".to_vec())
+    );
+    let (path, _) =
+        rejection(json!({"firewall": [{"action": "allow", "reply": {"type": "none"}}]}));
+    assert_eq!(path, "$.outbounds[0].settings.firewall[0].reply");
 }

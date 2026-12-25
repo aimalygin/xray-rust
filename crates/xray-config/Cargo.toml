@@ -10,6 +10,7 @@ description = "Bounded Xray JSON and geodata parser for xray-rust"
 
 [dependencies]
 base64.workspace = true
+idna = { version = "1.1.0", default-features = false, features = ["std"] }
 libc.workspace = true
 num-bigint = { version = "0.4.6", default-features = false, features = ["std"] }
 prost.workspace = true

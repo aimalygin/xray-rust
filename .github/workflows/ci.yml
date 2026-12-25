@@ -356,7 +356,7 @@ jobs:
     if: github.event_name != 'push' || github.ref_type != 'tag' || contains(github.ref_name, '-rc.')
     runs-on: ubuntu-24.04
     # The pinned-interop steps run about 31 minutes (29 on main dbf1360f, 23-27
-    # on the v26.11.9 stack before it); leave room for a slow runner.
+    # on the v26.12.22 stack before it); leave room for a slow runner.
     timeout-minutes: 45
     # Every step builds its test binaries into one target directory, once per
     # run. Incremental caches and full debug info only cost disk here, and the
@@ -370,7 +370,7 @@ jobs:
         with:
           persist-credentials: false
 
-      # The pinned Xray-core v26.11.9 source requires Go 1.27.
+      # The pinned Xray-core v26.12.22 source requires Go 1.27.
       # Use one exact toolchain for all oracle and interoperability checks.
       #
       # Every locally committed module's `go.sum` is listed: the cache key uses these
@@ -393,7 +393,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: XTLS/Xray-core
-          ref: 676eaf66f8f05d4d558ee7a74b4736623d3feeb9
+          ref: cb0b20ee851d7fd68a903756b0c6ae3cd6486349
           path: Xray-core
           persist-credentials: false
 
@@ -444,7 +444,18 @@ jobs:
         run: bash scripts/check-header-custom-interop.sh
       - name: Verify the sudoku mask against pinned Xray-core
         run: bash scripts/check-sudoku-interop.sh
-      - name: Verify the xmc mask against pinned Xray-core
+
+      # XMC and XDRIVE changed their protocols in v26.12.22; the client still
+      # speaks those of the release before, which their checks run against.
+      - name: Check out the previous Xray-core release for XMC and XDRIVE
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: XTLS/Xray-core
+          ref: 676eaf66f8f05d4d558ee7a74b4736623d3feeb9 # v26.11.9
+          path: Xray-core-v26.11.9
+          persist-credentials: false
+
+      - name: Verify the xmc mask against Xray-core v26.11.9
         run: bash scripts/check-xmc-interop.sh
       - name: Verify the xdns mask against pinned Xray-core
         run: bash scripts/check-xdns-interop.sh
@@ -485,10 +496,10 @@ jobs:
 
       - name: Verify the VLESS reverse proxy bridge against pinned Xray-core
         run: bash scripts/check-reverse-interop.sh
-      - name: Verify the XDRIVE client against pinned Xray-core
+      - name: Verify the XDRIVE client against Xray-core v26.11.9
         run: bash scripts/check-xdrive-interop.sh
 
-      - name: Recheck the freedom finalRules, Mux and FinalMask filter config verdicts against pinned Xray-core
+      - name: Recheck the freedom firewall, Mux, FinalMask filter and balancer config verdicts against pinned Xray-core
         run: bash scripts/check-xray-verdicts.sh
 
       - name: Hold pinned Xray-core's own ClientHellos to the uTLS fixtures
@@ -519,7 +530,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: XTLS/Xray-core
-          ref: 676eaf66f8f05d4d558ee7a74b4736623d3feeb9
+          ref: cb0b20ee851d7fd68a903756b0c6ae3cd6486349
           path: Xray-core
           persist-credentials: false
 
@@ -554,7 +565,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: XTLS/Xray-core
-          ref: 676eaf66f8f05d4d558ee7a74b4736623d3feeb9
+          ref: cb0b20ee851d7fd68a903756b0c6ae3cd6486349
           path: Xray-core
           persist-credentials: false
 
@@ -702,7 +713,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: XTLS/Xray-core
-          ref: 676eaf66f8f05d4d558ee7a74b4736623d3feeb9
+          ref: cb0b20ee851d7fd68a903756b0c6ae3cd6486349
           path: Xray-core
           persist-credentials: false
 

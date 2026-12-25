@@ -15,6 +15,7 @@ use super::*;
 use bytes::Bytes;
 use std::{
     collections::{BTreeMap, VecDeque},
+    num::NonZeroU16,
     task::Waker,
 };
 use tokio::{
@@ -24,13 +25,18 @@ use tokio::{
 };
 use xray_proxy::mux::{self as wire, Frame, Status};
 
-/// Parents that can still open children.
-const MAX_PARENTS: usize = 4;
-/// All parents, including exhausted ones that only finish their children.
-const MAX_LIVE_PARENTS: usize = 16;
-/// Child IDs a parent hands out over its life, Xray-core's `MaxConnection`
-/// (`maxReuseTimes`) since v26.11.9.
-const MAX_CHILDREN_EVER: u16 = 1024;
+/// Parents that can still open children, at the least. Xray-core has no
+/// bound; [`Limits`] raises this one when a parent carries few children.
+const MIN_OPEN_PARENTS: usize = 4;
+/// Flows a pool carries at once whatever its settings are, which the 128
+/// children a `mux` parent takes give with [`MIN_OPEN_PARENTS`].
+const MIN_POOL_FLOWS: usize = 512;
+/// How many times [`Limits::open`] all parents may be, including exhausted
+/// ones that only finish their children.
+const LIVE_PER_OPEN: usize = 4;
+/// Xray-core's default for `maxReuseTimes`.
+#[cfg(test)]
+const MAX_CHILDREN_EVER: NonZeroU16 = xray_config::MuxSettings::DEFAULT_REUSE_TIMES;
 /// Frames buffered per child and direction (at most 64 KiB of payload). Xray-core
 /// bounds the same downlink by its per-connection buffer policy: 4 KiB on arm64,
 /// 512 KiB on amd64 (`features/policy/policy.go`).
@@ -59,32 +65,19 @@ pub(super) struct Runtime {
     udp: Option<Pool>,
 }
 impl Runtime {
-    pub(super) fn new(
-        options: &Option<xray_config::MuxSettings>,
-        transport: &StreamTransport,
-    ) -> Result<Option<Self>, CoreError> {
-        let Some(options) = options else {
-            return Ok(None);
+    /// The pools take their numbers as they are; a legacy `mux` gets its
+    /// floor of 128 from the config parser.
+    pub(super) fn new(options: &Option<xray_config::MuxSettings>) -> Option<Self> {
+        let options = options.clone()?;
+        let pool = |concurrency: i16, max_reuse_times| {
+            let concurrency = NonZeroU16::new(u16::try_from(concurrency).ok()?)?;
+            Some(Pool::with_max_reuse(concurrency, max_reuse_times))
         };
-        let mut options = options.clone();
-        // As Xray-core's outbound handler does, for settings that did not
-        // come through the parser. More children than a parent ever hands
-        // out are as good as `MAX_CHILDREN_EVER`.
-        options.concurrency = xray_config::mux_tcp_concurrency(options.concurrency);
-        // The pinned Xray XHTTP inbound only permits UDP Mux children.
-        // TCP already shares the carrier's HTTP/2 or HTTP/3 connection.
-        // A cacheable error keeps a config built without the parser from
-        // reaching the router's non-cacheable-error panic.
-        if options.concurrency > 0 && matches!(transport, StreamTransport::Xhttp(_)) {
-            return Err(CoreError::InvalidXhttpConfiguration(
-                "XHTTP requires mux.concurrency < 0; use xudpConcurrency for UDP pooling".into(),
-            ));
-        }
-        Ok(Some(Self {
-            tcp: (options.concurrency > 0).then(|| Pool::new(options.concurrency as u16)),
-            udp: (options.xudp_concurrency > 0).then(|| Pool::new(options.xudp_concurrency as u16)),
+        Some(Self {
+            tcp: pool(options.concurrency, options.max_reuse_times),
+            udp: pool(options.xudp_concurrency, options.xudp_max_reuse_times),
             options,
-        }))
+        })
     }
     /// Whether TCP flows ride pooled Mux.Cool connections.
     pub(super) fn pools_tcp(&self) -> bool {
@@ -147,9 +140,33 @@ pub(super) fn target() -> Target {
     )
 }
 
+/// How many parents a pool keeps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Limits {
+    /// Parents that can still open children.
+    open: usize,
+    /// All parents, including exhausted ones that only finish their children.
+    live: usize,
+}
+impl Limits {
+    /// Room for [`MIN_POOL_FLOWS`] flows, however few children a parent
+    /// takes at once or over its life: `maxInnerConns` is exact, and a pool
+    /// of four parents would refuse the 33rd flow at 8.
+    fn new(concurrency: NonZeroU16, max_reuse_times: NonZeroU16) -> Self {
+        let children = usize::from(concurrency.min(max_reuse_times).get());
+        let open = MIN_POOL_FLOWS.div_ceil(children).max(MIN_OPEN_PARENTS);
+        Self {
+            open,
+            live: open * LIVE_PER_OPEN,
+        }
+    }
+}
+
 #[derive(Debug)]
 pub(super) struct Pool {
     concurrency: u16,
+    max_reuse_times: u16,
+    limits: Limits,
     flow_ids: wire::FlowIds,
     parents: Mutex<Vec<Arc<Parent>>>,
     /// Network changes seen so far. Written and read only under `parents`,
@@ -160,9 +177,16 @@ pub(super) struct Pool {
     shutdown: tokio::sync::watch::Sender<bool>,
 }
 impl Pool {
+    #[cfg(test)]
     pub(super) fn new(concurrency: u16) -> Self {
+        let concurrency = NonZeroU16::new(concurrency).unwrap();
+        Self::with_max_reuse(concurrency, MAX_CHILDREN_EVER)
+    }
+    fn with_max_reuse(concurrency: NonZeroU16, max_reuse_times: NonZeroU16) -> Self {
         Self {
-            concurrency,
+            concurrency: concurrency.get(),
+            max_reuse_times: max_reuse_times.get(),
+            limits: Limits::new(concurrency, max_reuse_times),
             flow_ids: wire::FlowIds::default(),
             parents: Mutex::new(Vec::new()),
             epoch: std::sync::atomic::AtomicU64::new(0),
@@ -245,7 +269,7 @@ impl Pool {
                     open += 1;
                 }
             }
-            if open >= MAX_PARENTS || live >= MAX_LIVE_PARENTS {
+            if open >= self.limits.open || live >= self.limits.live {
                 return Err(full().into());
             }
             (finished, self.epoch.load(Ordering::Acquire))
@@ -255,7 +279,7 @@ impl Pool {
         }
         let stream =
             tokio::select! {_ = shutdown.changed()=>return Err(closed().into()),r=connect=>r?};
-        let parent = Parent::new(stream);
+        let parent = Parent::new(stream, self.max_reuse_times);
         let child = parent.allocate(target, self.concurrency, global_id);
         let admitted = {
             let mut parents = lock(&self.parents);
@@ -339,6 +363,8 @@ struct Shared {
 #[derive(Debug, Default)]
 struct State {
     children: BTreeMap<u16, Entry>,
+    /// Children the parent opens over its life (`maxReuseTimes`).
+    max_children: u16,
     next: u16,
     cursor: u16,
     closed: bool,
@@ -349,7 +375,7 @@ struct State {
 impl State {
     /// Session IDs are never recycled, so the parent opens no more children.
     fn exhausted(&self) -> bool {
-        self.next >= MAX_CHILDREN_EVER
+        self.next >= self.max_children
     }
     /// A retired parent no flow holds any more has nothing left to carry.
     /// Children still waiting to send their End do not keep it: closing the
@@ -383,9 +409,12 @@ struct Entry {
     write_waker: Option<Waker>,
 }
 impl Parent {
-    fn new(stream: BoxedTransportStream) -> Arc<Self> {
+    fn new(stream: BoxedTransportStream, max_children: u16) -> Arc<Self> {
         let shared = Arc::new(Shared {
-            state: Mutex::new(State::default()),
+            state: Mutex::new(State {
+                max_children,
+                ..State::default()
+            }),
             changed: Notify::new(),
             drained: Notify::new(),
         });
@@ -926,22 +955,20 @@ mod tests {
         for tcp in [-1, 0, 4] {
             for udp in [-1, 0, 4] {
                 for policy in [MuxUdp443::Reject, MuxUdp443::Allow, MuxUdp443::Skip] {
-                    let runtime = Runtime::new(
-                        &Some(MuxSettings {
-                            concurrency: tcp,
-                            xudp_concurrency: udp,
-                            udp443: policy,
-                        }),
-                        &StreamTransport::Raw,
-                    )
-                    .unwrap()
+                    let runtime = Runtime::new(&Some(MuxSettings {
+                        concurrency: tcp,
+                        xudp_concurrency: udp,
+                        udp443: policy,
+                        max_reuse_times: MAX_CHILDREN_EVER,
+                        xudp_max_reuse_times: MAX_CHILDREN_EVER,
+                    }))
                     .unwrap();
                     let tcp_target = destination(RoutingNetwork::Tcp);
                     let udp_target = destination(RoutingNetwork::Udp);
                     let mut quic = udp_target.clone();
                     quic.port = 443;
-                    assert_eq!(runtime.pool(&tcp_target).unwrap().is_some(), tcp >= 0);
-                    let pooled = udp > 0 || udp == 0 && tcp >= 0;
+                    assert_eq!(runtime.pool(&tcp_target).unwrap().is_some(), tcp > 0);
+                    let pooled = udp > 0 || udp == 0 && tcp > 0;
                     assert_eq!(runtime.pool(&udp_target).unwrap().is_some(), pooled);
                     match policy {
                         MuxUdp443::Reject => assert!(runtime.pool(&quic).is_err()),
@@ -953,40 +980,89 @@ mod tests {
                 }
             }
         }
-        // Xray-core's v26.11.9 handler: zero up to 128 children become 128,
-        // more stay, and the UDP pool takes its number as it is.
+        // The numbers are taken as they are: zero disables a pool and a
+        // positive one is exact. Each pool has its own `maxReuseTimes`.
         for (tcp, udp, want_tcp) in [
-            (0, 0, 128),
-            (1, 0, 128),
-            (8, 2, 128),
-            (128, 0, 128),
-            (129, 0, 129),
-            (i16::MAX, i16::MAX, i16::MAX as u16),
+            (0, 0, None),
+            (1, 0, Some(1)),
+            (8, 2, Some(8)),
+            (128, 0, Some(128)),
+            (129, 0, Some(129)),
+            (i16::MAX, i16::MAX, Some(i16::MAX as u16)),
         ] {
             let settings = Some(MuxSettings {
                 concurrency: tcp,
                 xudp_concurrency: udp,
                 udp443: MuxUdp443::Reject,
+                max_reuse_times: NonZeroU16::MAX,
+                xudp_max_reuse_times: NonZeroU16::MIN,
             });
-            let runtime = Runtime::new(&settings, &StreamTransport::Raw)
-                .unwrap()
-                .unwrap();
-            assert_eq!(runtime.tcp.as_ref().unwrap().concurrency, want_tcp, "{tcp}");
+            let runtime = Runtime::new(&settings).unwrap();
+            assert_eq!(
+                runtime.tcp.as_ref().map(|pool| pool.concurrency),
+                want_tcp,
+                "{tcp}"
+            );
             assert_eq!(
                 runtime.udp.as_ref().map(|pool| pool.concurrency),
                 (udp > 0).then_some(udp as u16),
                 "{udp}"
             );
+            let reuse = |pool: &Option<Pool>| pool.as_ref().map(|pool| pool.max_reuse_times);
+            assert_eq!(reuse(&runtime.tcp), want_tcp.map(|_| u16::MAX));
+            assert_eq!(reuse(&runtime.udp), (udp > 0).then_some(1));
+        }
+    }
+
+    #[test]
+    fn a_pool_has_room_for_as_many_flows_however_small_its_parents_are() {
+        for (concurrency, reuse, open) in [
+            (128, 1024, 4),
+            (i16::MAX as u16, 1024, 4),
+            (100, 1024, 6),
+            (8, 1024, 64),
+            (1, 1024, 512),
+            (128, 1, 512),
+        ] {
+            let limits = Limits::new(
+                NonZeroU16::new(concurrency).unwrap(),
+                NonZeroU16::new(reuse).unwrap(),
+            );
+            let live = open * LIVE_PER_OPEN;
+            assert_eq!(limits, Limits { open, live }, "{concurrency} {reuse}");
         }
     }
 
     #[tokio::test]
+    async fn a_parent_hands_out_no_more_children_than_its_reuse_limit() {
+        let pool = Pool::with_max_reuse(NonZeroU16::new(8).unwrap(), NonZeroU16::new(2).unwrap());
+        let target = destination(RoutingNetwork::Tcp);
+        let (first, _first_peer) = pair();
+        let (second, _second_peer) = pair();
+        let one = pool.open(&target, async { Ok(first) }).await.unwrap();
+        let two = pool.open(&target, unused()).await.unwrap();
+        let three = pool.open(&target, async { Ok(second) }).await.unwrap();
+        assert!(Arc::ptr_eq(&one.token.parent, &two.token.parent));
+        assert!(!Arc::ptr_eq(&one.token.parent, &three.token.parent));
+        pool.close();
+        pool.join().await;
+    }
+
+    /// A pool with the bounds of a `mux` one, whose parents take few
+    /// children, so that a test reaches them.
+    fn few_parents(concurrency: u16) -> Pool {
+        let mut pool = Pool::new(concurrency);
+        pool.limits = Limits::new(NonZeroU16::new(128).unwrap(), MAX_CHILDREN_EVER);
+        pool
+    }
+
+    #[tokio::test]
     async fn mux_pool_capacity_close_join_and_cancelled_cold_connect_are_bounded() {
-        let pool = Pool::new(2);
+        let pool = few_parents(2);
         let target = destination(RoutingNetwork::Tcp);
         let mut peers = Vec::new();
         let mut children = Vec::new();
-        for _ in 0..MAX_PARENTS {
+        for _ in 0..pool.limits.open {
             let (stream, peer) = pair();
             peers.push(peer);
             children.push(pool.open(&target, async { Ok(stream) }).await.unwrap());
@@ -1019,7 +1095,7 @@ mod tests {
 
     #[tokio::test]
     async fn mux_exhausted_parents_with_live_children_do_not_block_new_parents() {
-        let pool = Pool::new(8);
+        let pool = few_parents(8);
         let target = destination(RoutingNetwork::Tcp);
         let mut peers = Vec::new();
         let mut children = Vec::new();
@@ -1033,15 +1109,15 @@ mod tests {
             pool.open(target, async { Ok(stream) }).await
         }
         // Each parent has used every session ID and keeps one long-lived child.
-        for _ in 0..MAX_LIVE_PARENTS {
+        for _ in 0..pool.limits.live {
             let child = open(&pool, &target, &mut peers).await.unwrap();
-            lock(&child.token.parent.shared.state).next = MAX_CHILDREN_EVER;
+            lock(&child.token.parent.shared.state).next = MAX_CHILDREN_EVER.get();
             children.push(child);
         }
         assert!(
             matches!(open(&pool, &target, &mut peers).await,Err(CoreError::Io(e)) if e.kind()==io::ErrorKind::WouldBlock)
         );
-        assert_eq!(lock(&pool.parents).len(), MAX_LIVE_PARENTS);
+        assert_eq!(lock(&pool.parents).len(), pool.limits.live);
         for child in &children {
             assert!(!lock(&child.token.parent.shared.state).closed);
         }
@@ -1058,7 +1134,7 @@ mod tests {
         drop(parent);
         let child = open(&pool, &target, &mut peers).await.unwrap();
         assert!(!lock(&child.token.parent.shared.state).exhausted());
-        assert_eq!(lock(&pool.parents).len(), MAX_LIVE_PARENTS);
+        assert_eq!(lock(&pool.parents).len(), pool.limits.live);
         pool.close();
         pool.join().await;
     }
@@ -1609,7 +1685,7 @@ mod tests {
         pool.retire();
         let mut peers = Vec::new();
         let mut old = Vec::new();
-        for _ in 0..MAX_PARENTS {
+        for _ in 0..pool.limits.open {
             let (stream, peer) = pair();
             peers.push(peer);
             old.push(pool.open(&target, async { Ok(stream) }).await.unwrap());
@@ -1618,7 +1694,7 @@ mod tests {
             pool.retire();
         }
         let mut new = Vec::new();
-        for _ in 0..MAX_PARENTS {
+        for _ in 0..pool.limits.open {
             let (stream, peer) = pair();
             peers.push(peer);
             new.push(pool.open(&target, async { Ok(stream) }).await.unwrap());

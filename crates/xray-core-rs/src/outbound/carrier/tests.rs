@@ -393,6 +393,7 @@ fn xdns_reaches_mkcp_and_xhttp_h3_and_not_xhttp_h2() {
             label_limit: 63,
             types: vec![16, 1],
             edns0: 1232,
+            alphabet: None,
         }],
         resolvers: vec![
             xray_transport::xdns::XdnsResolver::Udp(vec!["1.1.1.1:53".parse().unwrap()]),

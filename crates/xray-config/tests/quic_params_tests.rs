@@ -61,9 +61,9 @@ fn hysteria_takes_every_quic_parameter_its_dialer_reads() {
         .as_ref()
         .unwrap();
     assert_eq!(quic.congestion, QuicCongestion::Brutal);
-    // Xray's bandwidth units are binary: 1 mbps is 2^20 bits per second.
-    assert_eq!(quic.brutal_up_bytes_per_sec, 100 << 17);
-    assert_eq!(quic.brutal_down_bytes_per_sec, 200 << 17);
+    // Xray's v26.12.22 bandwidth units are decimal: 1 mbps is 10^6 bits per second.
+    assert_eq!(quic.brutal_up_bytes_per_sec, 12_500_000);
+    assert_eq!(quic.brutal_down_bytes_per_sec, 25_000_000);
     assert!(quic.brutal_disable_loss_compensation && quic.disable_gso);
     assert!(quic.disable_stateless_reset && quic.disable_path_mtu_discovery);
     assert_eq!(

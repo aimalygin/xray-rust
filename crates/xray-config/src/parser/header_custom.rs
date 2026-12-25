@@ -16,13 +16,17 @@ pub(super) const MAX_HEADER_CUSTOM_RAND: i32 = 65_536;
 pub(super) struct TcpMasks {
     pub(super) fragment: Option<TcpFragmentSettings>,
     pub(super) header: Option<HeaderCustomTcp>,
+    pub(super) proxy_protocol: Option<crate::ProxyProtocolVersion>,
     pub(super) sudoku: Option<crate::SudokuMask>,
     pub(super) xmc: Option<crate::XmcMask>,
 }
 
 impl Parser<'_> {
-    /// `finalmask.tcp`: at most one `fragment`, one `header-custom` and one
-    /// `sudoku` or `xmc` mask. The fragment and `header-custom` may stand
+    /// `finalmask.tcp`: at most one `fragment`, one `header-custom`, one
+    /// `sudoku` or `xmc` and one `proxy-protocol` mask. The last one sits on
+    /// the socket, which is the one place supported here for
+    /// `proxy-protocol`: anywhere else its header would go through the masks
+    /// after it. The fragment and `header-custom` may stand
     /// together only with the fragment first: Xray-core fragments just the
     /// first write through it, which after `header-custom` is the handshake
     /// rather than the TLS ClientHello. Any number of filters may stand
@@ -44,6 +48,7 @@ impl Parser<'_> {
         };
         let mut fragment = None;
         let mut header = None;
+        let mut proxy_protocol = None;
         let mut sudoku = None;
         let mut xmc = None;
         for (i, mask) in masks.iter().enumerate() {
@@ -56,15 +61,29 @@ impl Parser<'_> {
                 self.validate_filter_mask(Some(settings), &settings_path);
                 continue;
             }
+            if proxy_protocol.is_some() {
+                self.error(
+                    &mask_path,
+                    "proxy-protocol must be the last TCP mask here, so that its header goes first on the connection",
+                );
+                continue;
+            }
+            if kind.as_deref() == Some("proxy-protocol") {
+                proxy_protocol = Some(self.parse_tcp_proxy_protocol(settings, &settings_path));
+                continue;
+            }
             // Sudoku and xmc transform every byte the masks before them
-            // write, so either goes last here, outermost on the wire.
+            // write, so only a header on the bare connection may follow them.
             let last = match (&sudoku, &xmc) {
                 (Some(_), _) => Some("sudoku"),
                 (_, Some(_)) => Some("xmc"),
                 _ => None,
             };
             if let Some(last) = last {
-                self.error(&mask_path, format!("{last} must be the last TCP mask here"));
+                self.error(
+                    &mask_path,
+                    format!("{last} must be the last TCP mask here but for proxy-protocol"),
+                );
                 continue;
             }
             match kind.as_deref() {
@@ -82,15 +101,43 @@ impl Parser<'_> {
                 }
                 _ => self.error(
                     &mask_path,
-                    "only one fragment, one header-custom and one sudoku or xmc TCP mask are supported",
+                    "only one fragment, one header-custom, one sudoku or xmc and one proxy-protocol TCP mask are supported",
                 ),
             }
         }
         found.fragment = fragment.flatten();
         found.header = header.flatten();
+        found.proxy_protocol = proxy_protocol.flatten();
         found.sudoku = sudoku.flatten();
         found.xmc = xmc.flatten();
         found
+    }
+
+    /// `ProxyProtocol`: `version` is 1 or 2, absent, null and zero read as 2.
+    fn parse_tcp_proxy_protocol(
+        &mut self,
+        settings: &Value,
+        path: &str,
+    ) -> Option<crate::ProxyProtocolVersion> {
+        if !settings.is_null() && !settings.is_object() {
+            self.error(path, "proxy-protocol settings must be an object or null");
+            return None;
+        }
+        self.reject_unknown_fields(settings, path, &surface::PROXY_PROTOCOL_MASK);
+        match settings.get("version").unwrap_or(&Value::Null) {
+            Value::Null => Some(crate::ProxyProtocolVersion::V2),
+            version => match version.as_u64() {
+                Some(0 | 2) => Some(crate::ProxyProtocolVersion::V2),
+                Some(1) => Some(crate::ProxyProtocolVersion::V1),
+                _ => {
+                    self.error(
+                        format!("{path}.version"),
+                        "PROXY protocol version must be 1 or 2",
+                    );
+                    None
+                }
+            },
+        }
     }
 
     /// `HeaderCustomTCP`: `clients`, `servers` and `errors`, each a list of

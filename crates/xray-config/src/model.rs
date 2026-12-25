@@ -1,6 +1,7 @@
 use std::{
     collections::BTreeMap,
     net::{IpAddr, SocketAddr},
+    num::NonZeroU16,
     time::Duration,
 };
 
@@ -1101,22 +1102,36 @@ pub struct OutboundConfig {
     pub settings: OutboundSettings,
 }
 
+/// The Mux.Cool pools of an outbound, from `settings.multiplex` or the older
+/// top-level `mux`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MuxSettings {
-    /// Children a parent carries at once. Zero up to 128 is normalized to
-    /// 128, see [`mux_tcp_concurrency`]; a negative value disables TCP
-    /// multiplexing.
+    /// Children a parent connection carries at once, taken as it is. Zero and
+    /// negative values disable TCP multiplexing. The parser has already put
+    /// `mux.concurrency` through [`legacy_mux_concurrency`].
     pub concurrency: i16,
-    /// Zero shares the TCP pool; a negative value uses native UDP; a
-    /// positive one is a UDP pool's children per parent, taken as it is.
+    /// Zero shares the TCP pool, if there is one; a negative value uses
+    /// native UDP; a positive one is a UDP pool's children per parent, taken
+    /// as it is.
     pub xudp_concurrency: i16,
     pub udp443: MuxUdp443,
+    /// Children a TCP pool's parent connection carries over its life.
+    pub max_reuse_times: NonZeroU16,
+    /// Children a UDP pool's parent connection carries over its life.
+    pub xudp_max_reuse_times: NonZeroU16,
 }
 
-/// The TCP `concurrency` Xray-core's outbound handler runs a Mux pool with:
-/// since v26.11.9 every value from zero up to 128 becomes 128, a larger one
-/// stays, and a negative one turns TCP multiplexing off.
-pub fn mux_tcp_concurrency(concurrency: i16) -> i16 {
+impl MuxSettings {
+    /// Children a parent carries over its life when the config names no
+    /// number, as in Xray-core.
+    pub const DEFAULT_REUSE_TIMES: NonZeroU16 = NonZeroU16::new(1024).unwrap();
+}
+
+/// The TCP concurrency a top-level `mux.concurrency` stands for. Xray-core
+/// v26.11.9, the last release to run that setting, turns every value from
+/// zero up to 128 into 128, keeps a larger one, and disables TCP multiplexing
+/// on a negative one.
+pub fn legacy_mux_concurrency(concurrency: i16) -> i16 {
     if (0..=128).contains(&concurrency) {
         128
     } else {
@@ -1190,6 +1205,9 @@ pub enum ProxyProtocolVersion {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FreedomFinalRule {
     pub action: FreedomRuleAction,
+    /// The `reply` a block rule sends before holding the connection open.
+    /// `None` sends nothing.
+    pub reply: FreedomFinalReply,
     /// The networks the rule applies to; `None` applies to every network.
     /// Xray-core keeps a name it doesn't know as a network nothing travels
     /// over, so a list of only such names applies to nothing.
@@ -1207,6 +1225,17 @@ pub struct FreedomFinalRule {
     /// The rule's `logLevel`. Only a block rule sets one; an allow rule keeps
     /// the default.
     pub log_level: FreedomRuleLogLevel,
+}
+
+/// The reply a blocking freedom final rule sends before blocking.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum FreedomFinalReply {
+    #[default]
+    None,
+    /// Xray-core's fixed HTTP/1.1 403 response.
+    Http,
+    /// Custom bytes decoded from standard base64.
+    Custom(Vec<u8>),
 }
 
 /// What a matching final rule does.
@@ -1276,7 +1305,7 @@ pub struct FreedomRedirect {
     /// an empty host, `0.0.0.0` and `::`, which parse to `None`.
     pub address: Option<TargetAddr>,
     /// Replaces the destination port; Xray-core keeps it for port 0.
-    pub port: Option<std::num::NonZeroU16>,
+    pub port: Option<NonZeroU16>,
 }
 
 impl FreedomRedirect {
@@ -2018,6 +2047,9 @@ pub struct StreamSettings {
     /// The `header-custom` TCP mask: the handshake every TCP carrier sends
     /// and checks before anything else.
     pub tcp_header_custom: Option<HeaderCustomTcp>,
+    /// The `proxy-protocol` TCP mask: the header every TCP carrier starts
+    /// with, on the bare connection beneath the other masks.
+    pub tcp_proxy_protocol: Option<ProxyProtocolVersion>,
     /// RAW's `http` header obfuscation; only the raw transport has one.
     pub raw_http_header: Option<RawHttpHeader>,
     /// The `header-custom` UDP mask, at its place among the stream's UDP
@@ -2213,6 +2245,9 @@ pub struct XdnsDomain {
     pub types: Vec<u16>,
     /// The UDP size the client's OPT record advertises, 0 for none.
     pub edns0: u16,
+    /// The base32 alphabet of the queries' names, in lower case; `None` for
+    /// the usual one.
+    pub alphabet: Option<[u8; 32]>,
 }
 
 /// A resolver the client sends its queries to.

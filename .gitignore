@@ -1,6 +1,7 @@
 # External reference implementation.
 Xray-core
 Xray-core/
+Xray-core-v*/
 
 # Local implementation worktrees.
 .worktrees/

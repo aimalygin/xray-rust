@@ -2,7 +2,9 @@
 set -euo pipefail
 
 readonly WORKSPACE_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
-readonly CHECKOUT="$(cd "${XRAY_CORE_CHECKOUT:-"$WORKSPACE_ROOT/Xray-core"}" && pwd -P)"
+# XDRIVE changed what it stores in Xray-core v26.12.22; the client speaks the
+# form of v26.11.9, so this check keeps a checkout of that release.
+readonly CHECKOUT="$(cd "${PREVIOUS_XRAY_CORE_CHECKOUT:-"$WORKSPACE_ROOT/Xray-core-v26.11.9"}" && pwd -P)"
 readonly TEST_ROOT="$(mktemp -d)"
 trap 'rm -rf "$TEST_ROOT"' EXIT
 
@@ -17,7 +19,11 @@ spec = importlib.util.spec_from_file_location(
 module = importlib.util.module_from_spec(spec)
 sys.modules[spec.name] = module
 spec.loader.exec_module(module)
-module.verify_xray_core_checkout(Path(sys.argv[2]))
+module.verify_xray_core_checkout(
+    Path(sys.argv[2]),
+    module.PREVIOUS_XRAY_CORE_TAG,
+    module.PREVIOUS_XRAY_CORE_COMMIT,
+)
 PY
 
 # What Xray-core's own XDRIVE code derives, names and stores: its tuning,
@@ -79,6 +85,7 @@ env -u GOFLAGS -u GOEXPERIMENT GOENV=off GOWORK=off CGO_ENABLED=0 \
 # Drive stand-in, both in rings of slots, this client over HTTP/2 and over
 # HTTP/3 through a noise mask.
 XRAY_VLESS_FULL_BINARY="$TEST_ROOT/xray" XRAY_CORE_CHECKOUT="$CHECKOUT" \
+  XRAY_CORE_EXPECTED_REVISION="$(git -C "$CHECKOUT" rev-parse --verify HEAD)" \
   XDRIVE_STANDIN_BINARY="$TEST_ROOT/xdrive-standin" \
   XDRIVE_DRIVE_SERVER="$TEST_ROOT/xdrive-drive-server" \
   cargo test --locked -p xray-core-rs --test local_xray_interop_tests xdrive:: \

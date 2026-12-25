@@ -53,7 +53,9 @@ use routing::{select_routed_target, select_routed_target_with_resolver};
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::io;
-use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+#[cfg(test)]
+use std::net::Ipv4Addr;
+use std::net::{IpAddr, SocketAddr};
 use std::num::NonZeroUsize;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, AtomicU8, AtomicUsize, Ordering};
@@ -477,9 +479,10 @@ impl UdpOutbound {
         }
     }
 
-    /// The outbound a UDP flow opens, and for a `dialerProxy` chain the
-    /// dialer that carries it through the hops, as the TCP path builds it.
-    /// Anything else comes back as it is, with no dialer.
+    /// The outbound a UDP flow opens, and the dialer it opens with where that
+    /// is not `dialer`: for a `dialerProxy` chain one that carries it through
+    /// the hops, as the TCP path builds it, and for a `proxy-protocol` mask
+    /// one that names `source`.
     pub(crate) async fn into_flow(
         self,
         target: &Target,
@@ -494,9 +497,12 @@ impl UdpOutbound {
             hop,
         } = self
         else {
-            return Ok((self, None));
+            let naming = source.and_then(|source| self.naming(target, dialer, source));
+            return Ok((self, naming));
         };
         let chained = prepare_outbound_proxy_dialer(&proxy, bootstrap, dialer, source).await?;
+        let naming = source.and_then(|source| outbound.naming(target, &chained, source));
+        let chained = naming.unwrap_or(chained);
         let chained = match hop {
             Some(hop) => chained.with_datagram_hop(Arc::new(server_udp::DatagramHop {
                 hop: hop.0,
@@ -563,6 +569,23 @@ impl UdpOutbound {
             Self::Vmess(vmess) if !vmess.udp_uses_mux(target) => Some(vmess.carrier()),
             _ => None,
         }
+    }
+
+    /// `dialer` for a flow of `source` to `target` over a connection of its
+    /// own that starts with a PROXY protocol header, as
+    /// [`TcpOutbound::naming`] gives a TCP flow its own. The header says no
+    /// address then: it is a TCP one, and the client came over UDP.
+    fn naming(
+        &self,
+        target: &Target,
+        dialer: &TransportDialer,
+        source: InboundSource,
+    ) -> Option<TransportDialer> {
+        let carrier = match self {
+            Self::Socks(socks) => socks.carrier(),
+            _ => self.own_stream_carrier(target)?,
+        };
+        carrier.naming(dialer, source)
     }
 
     /// The outbound a UDP flow from a VLESS reverse proxy meets: under a
@@ -1087,6 +1110,9 @@ impl FreedomOutbound {
         Ok(Self {
             fragment: carrier::fragment_config(stream)?,
             happy_eyeballs: happy_eyeballs_config(stream),
+            // As Xray-core turns `proxyProtocol` into the mask when there is
+            // none.
+            proxy_protocol: stream.tcp_proxy_protocol.or(settings.proxy_protocol),
             ..Self::for_udp(settings, stream)?
         })
     }
@@ -1108,7 +1134,7 @@ impl FreedomOutbound {
         }
     }
 
-    /// UDP reads neither the fragment mask nor Happy Eyeballs.
+    /// UDP reads neither the TCP masks nor Happy Eyeballs.
     fn for_udp(
         settings: &FreedomOutboundSettings,
         stream: &StreamSettings,
@@ -1235,6 +1261,7 @@ impl FreedomOutbound {
             ip_matchers: None,
             block_delay: None,
             log_level: xray_config::FreedomRuleLogLevel::Warning,
+            reply: xray_config::FreedomFinalReply::None,
         }
     }
 
@@ -1244,15 +1271,17 @@ impl FreedomOutbound {
     }
 
     /// The stand-in for a TCP connection to `candidates` that a final rule
-    /// blocks: Xray-core holds it, discarding what the client sends.
+    /// blocks: Xray-core holds it, discarding what the client sends, after
+    /// the rule's `reply`.
     fn blocked_stream(&self, candidates: &[SocketAddr]) -> Option<BoxedTransportStream> {
         let rule = final_rules::blocking_rule(
             self.final_rules(),
             Network::Tcp,
             candidates.iter().copied(),
         )?;
-        Some(Box::new(final_rules::BlockedStream::new(
+        Some(Box::new(final_rules::BlockedStream::with_reply(
             final_rules::block_delay(rule),
+            final_rules::reply_bytes(rule),
         )))
     }
 
@@ -1279,12 +1308,13 @@ impl FreedomOutbound {
             }
             // Boxed so the rare header path adds no state to every TCP open.
             Some(version) => {
-                Box::pin(dialer.connect_tcp_with_preamble(
-                    target,
-                    candidates,
-                    happy_eyeballs,
-                    |peer| tcp_proxy_header(version, source, peer),
-                ))
+                Box::pin(async move {
+                    dialer
+                        .clone()
+                        .with_tcp_preamble(proxy_protocol::tcp_preamble(version, source))
+                        .connect_resolved(&ConnectorConfig::Tcp, target, candidates, happy_eyeballs)
+                        .await
+                })
                 .await
             }
         }
@@ -1362,18 +1392,6 @@ impl FreedomOutbound {
             RoutingTargetAddr::Domain(_) => self.domain_strategy,
         }
     }
-}
-
-/// The PROXY protocol header for a TCP connection to `peer`. Through
-/// dialerProxy there is no direct peer, and Xray-core's connection reports
-/// 0.0.0.0:0 as its remote address.
-fn tcp_proxy_header(
-    version: ProxyProtocolVersion,
-    source: Option<InboundSource>,
-    peer: Option<SocketAddr>,
-) -> Vec<u8> {
-    let destination = peer.unwrap_or_else(|| SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0));
-    proxy_protocol::header(version, source, RoutingNetwork::Tcp, destination)
 }
 
 impl TcpOutbound {
@@ -1537,18 +1555,33 @@ impl TcpOutbound {
         }
     }
 
-    /// Whether this chain names the client: a freedom in it writes a PROXY
+    /// Whether this chain names the client: an outbound in it writes a PROXY
     /// protocol header, or an HTTP outbound's custom headers name the
     /// source.
     pub(crate) fn names_the_client(&self) -> bool {
-        match self {
+        let own = match self {
             Self::Freedom(freedom) => freedom.proxy_protocol.is_some(),
             Self::Http(http) => http.names_the_client(),
             Self::Chained { outbound, proxy } => {
-                outbound.names_the_client() || proxy.names_the_client()
+                return outbound.names_the_client() || proxy.names_the_client()
             }
             _ => false,
+        };
+        own || self
+            .stream_carrier()
+            .is_some_and(|carrier| carrier.proxy_protocol.is_some())
+    }
+
+    /// `dialer` for a TCP flow of `source`, when the connection it opens
+    /// starts with a header naming `source`. A Mux.Cool or `testpre`
+    /// connection serves other flows too and names its own address, as in
+    /// Xray-core.
+    fn naming(&self, dialer: &TransportDialer, source: InboundSource) -> Option<TransportDialer> {
+        let carrier = self.stream_carrier()?;
+        if self.pools_tcp_flows() {
+            return None;
         }
+        carrier.naming(dialer, source)
     }
 
     pub(crate) fn freedom_happy_eyeballs(&self) -> Option<&HappyEyeballsConfig> {
@@ -1613,6 +1646,10 @@ impl ResolvedTcpConnector for OutboundProxyTcpConnector {
         candidates: &[SocketAddr],
         happy_eyeballs: Option<&HappyEyeballsConfig>,
     ) -> Result<BoxedTransportStream, TransportError> {
+        let naming = self
+            .source
+            .and_then(|source| self.outbound.naming(&self.transport_dialer, source));
+        let dialer = naming.as_ref().unwrap_or(&self.transport_dialer);
         match self.outbound.primary() {
             TcpOutbound::Freedom(freedom) => {
                 // The next hop's server is this hop's destination, so
@@ -1661,7 +1698,7 @@ impl ResolvedTcpConnector for OutboundProxyTcpConnector {
                     original_target,
                     &self.server_candidates,
                     &self.download,
-                    &self.transport_dialer,
+                    dialer,
                 )
                 .await
                 .map_err(|error| TransportError::ChainedOutbound(error.to_string())),
@@ -1670,7 +1707,7 @@ impl ResolvedTcpConnector for OutboundProxyTcpConnector {
                     original_target,
                     &self.server_candidates,
                     &self.download,
-                    &self.transport_dialer,
+                    dialer,
                 )
                 .await
                 .map_err(|error| TransportError::ChainedOutbound(error.to_string())),
@@ -1679,7 +1716,7 @@ impl ResolvedTcpConnector for OutboundProxyTcpConnector {
                     original_target,
                     &self.server_candidates,
                     &self.download,
-                    &self.transport_dialer,
+                    dialer,
                     self.source.map(|source| source.addr),
                 )
                 .await
@@ -1689,7 +1726,7 @@ impl ResolvedTcpConnector for OutboundProxyTcpConnector {
                     original_target,
                     &self.server_candidates,
                     &self.download,
-                    &self.transport_dialer,
+                    dialer,
                 )
                 .await
                 .map_err(|error| TransportError::ChainedOutbound(error.to_string())),
@@ -1698,7 +1735,7 @@ impl ResolvedTcpConnector for OutboundProxyTcpConnector {
                     original_target,
                     &self.server_candidates,
                     &self.download,
-                    &self.transport_dialer,
+                    dialer,
                 )
                 .await
                 .map_err(|error| TransportError::ChainedOutbound(error.to_string())),
@@ -5297,15 +5334,10 @@ fn build_vless_tcp_outbound(outbound: &OutboundConfig) -> Result<VlessTcpOutboun
     // Xray's VLESS inbound restricts a Vision account's Mux.Cool connection to
     // UDP children and breaks the whole connection on a TCP child, so the
     // parser's Vision rule is repeated for configs built without it.
-    if user.flow.is_some()
-        && outbound
-            .mux
-            .as_ref()
-            .is_some_and(|mux| mux.concurrency >= 0)
-    {
+    if user.flow.is_some() && outbound.mux.as_ref().is_some_and(|mux| mux.concurrency > 0) {
         return Err(CoreError::UnsupportedOutboundFlow);
     }
-    let mux = mux::Runtime::new(&outbound.mux, &outbound.stream.transport)?;
+    let mux = mux::Runtime::new(&outbound.mux);
     let pre_connections = preconnect::PreConnections::new(user.pre_connections);
     Ok(VlessTcpOutbound {
         payload: Arc::new(VlessTcpOutboundPayload {
@@ -5496,8 +5528,8 @@ pub async fn open_tcp_stream_with_resolver_and_dialer(
 }
 
 /// Opens a TCP connection to `target` through `outbound`. `source` is the
-/// client the connection is for, which a freedom `proxyProtocol` header
-/// names; it is borrowed to keep this common future small.
+/// client the connection is for, which a PROXY protocol header names; it is
+/// borrowed to keep this common future small.
 pub(crate) async fn open_tcp_stream_with_resolvers_and_dialer(
     outbound: &TcpOutbound,
     target: &Target,
@@ -5514,6 +5546,10 @@ pub(crate) async fn open_tcp_stream_with_resolvers_and_dialer(
             source.copied(),
         )
         .await?;
+        let proxy_dialer = match source.and_then(|source| outbound.naming(&proxy_dialer, *source)) {
+            Some(naming) => naming,
+            None => proxy_dialer,
+        };
         let requires_local_resolution = proxy_chain_requires_local_resolution(proxy);
         if let (Some(source), TcpOutbound::Freedom(freedom)) = (source, outbound.primary()) {
             if freedom.proxy_protocol.is_some() {
@@ -5558,6 +5594,10 @@ pub(crate) async fn open_tcp_stream_with_resolvers_and_dialer(
 
     // An outbound that names the client opens apart, so the common open
     // future carries no client.
+    let naming = source
+        .and_then(|source| outbound.naming(transport_dialer, *source))
+        .map(Box::new);
+    let transport_dialer = naming.as_deref().unwrap_or(transport_dialer);
     match (source, outbound) {
         (Some(source), TcpOutbound::Freedom(freedom)) if freedom.proxy_protocol.is_some() => {
             return Box::pin(open_freedom_tcp_stream(
@@ -5632,11 +5672,13 @@ async fn open_freedom_tcp_stream(
 ) -> Result<BoxedTransportStream, CoreError> {
     let redirected = freedom.redirect(target);
     let target = redirected.as_ref().unwrap_or(target);
-    let candidates = if requires_local_resolution {
+    let candidates = if !requires_local_resolution {
+        Vec::new()
+    } else if let Some(blocked) = final_rules::blocked_unresolved(freedom.final_rules(), target) {
+        vec![blocked]
+    } else {
         let resolver = DomainStrategyResolver::new(destination_resolver, freedom.domain_strategy());
         resolve_server_candidates(target, &resolver).await?
-    } else {
-        Vec::new()
     };
     Ok(freedom
         .connect(
@@ -6377,6 +6419,7 @@ mod tests {
                 quic_params: None,
                 tcp_fragment: None,
                 tcp_header_custom: None,
+                tcp_proxy_protocol: None,
                 udp_header_custom: None,
                 tcp_sudoku: None,
                 tcp_xmc: None,
@@ -6405,6 +6448,7 @@ mod tests {
                 quic_params: None,
                 tcp_fragment: None,
                 tcp_header_custom: None,
+                tcp_proxy_protocol: None,
                 udp_header_custom: None,
                 tcp_sudoku: None,
                 tcp_xmc: None,
@@ -6445,6 +6489,7 @@ mod tests {
                 quic_params: None,
                 tcp_fragment: None,
                 tcp_header_custom: None,
+                tcp_proxy_protocol: None,
                 udp_header_custom: None,
                 tcp_sudoku: None,
                 tcp_xmc: None,
@@ -6776,6 +6821,7 @@ mod tests {
                 quic_params: None,
                 tcp_fragment: None,
                 tcp_header_custom: None,
+                tcp_proxy_protocol: None,
                 udp_header_custom: None,
                 tcp_sudoku: None,
                 tcp_xmc: None,
@@ -6828,6 +6874,7 @@ mod tests {
                     quic_params: None,
                     tcp_fragment: None,
                     tcp_header_custom: None,
+                    tcp_proxy_protocol: None,
                     udp_header_custom: None,
                     tcp_sudoku: None,
                     tcp_xmc: None,
@@ -6875,6 +6922,7 @@ mod tests {
             quic_params: None,
             tcp_fragment: None,
             tcp_header_custom: None,
+            tcp_proxy_protocol: None,
             udp_header_custom: None,
             tcp_sudoku: None,
             tcp_xmc: None,
@@ -6919,6 +6967,7 @@ mod tests {
                 quic_params: None,
                 tcp_fragment: None,
                 tcp_header_custom: None,
+                tcp_proxy_protocol: None,
                 udp_header_custom: None,
                 tcp_sudoku: None,
                 tcp_xmc: None,
@@ -7004,6 +7053,7 @@ mod tests {
                 quic_params: None,
                 tcp_fragment: None,
                 tcp_header_custom: None,
+                tcp_proxy_protocol: None,
                 udp_header_custom: None,
                 tcp_sudoku: None,
                 tcp_xmc: None,
@@ -7052,6 +7102,7 @@ mod tests {
                 quic_params: None,
                 tcp_fragment: None,
                 tcp_header_custom: None,
+                tcp_proxy_protocol: None,
                 udp_header_custom: None,
                 tcp_sudoku: None,
                 tcp_xmc: None,
@@ -7106,6 +7157,7 @@ mod tests {
                 quic_params: None,
                 tcp_fragment: None,
                 tcp_header_custom: None,
+                tcp_proxy_protocol: None,
                 udp_header_custom: None,
                 tcp_sudoku: None,
                 tcp_xmc: None,
@@ -7135,6 +7187,7 @@ mod tests {
                 quic_params: None,
                 tcp_fragment: None,
                 tcp_header_custom: None,
+                tcp_proxy_protocol: None,
                 udp_header_custom: None,
                 tcp_sudoku: None,
                 tcp_xmc: None,
@@ -7170,6 +7223,7 @@ mod tests {
                 quic_params: None,
                 tcp_fragment: None,
                 tcp_header_custom: None,
+                tcp_proxy_protocol: None,
                 udp_header_custom: None,
                 tcp_sudoku: None,
                 tcp_xmc: None,
@@ -7202,6 +7256,7 @@ mod tests {
                 quic_params: None,
                 tcp_fragment: None,
                 tcp_header_custom: None,
+                tcp_proxy_protocol: None,
                 udp_header_custom: None,
                 tcp_sudoku: None,
                 tcp_xmc: None,
@@ -7774,6 +7829,7 @@ mod tests {
                     fragment: None,
                     folded_fragment_rules: None,
                     header_custom: None,
+                    proxy_protocol: None,
                     sudoku: None,
                     xmc: None,
                     socket_options: None,
@@ -11599,6 +11655,7 @@ mod tests {
                     fragment: None,
                     folded_fragment_rules: None,
                     header_custom: None,
+                    proxy_protocol: None,
                     sudoku: None,
                     xmc: None,
                     socket_options: None,
@@ -11646,6 +11703,7 @@ mod tests {
                     fragment: None,
                     folded_fragment_rules: None,
                     header_custom: None,
+                    proxy_protocol: None,
                     sudoku: None,
                     xmc: None,
                     socket_options: None,
@@ -11711,6 +11769,7 @@ mod tests {
                     fragment: None,
                     folded_fragment_rules: None,
                     header_custom: None,
+                    proxy_protocol: None,
                     sudoku: None,
                     xmc: None,
                     socket_options: None,
@@ -11801,6 +11860,7 @@ mod tests {
                     fragment: None,
                     folded_fragment_rules: None,
                     header_custom: None,
+                    proxy_protocol: None,
                     sudoku: None,
                     xmc: None,
                     socket_options: None,
@@ -11886,6 +11946,7 @@ mod tests {
                     fragment: None,
                     folded_fragment_rules: None,
                     header_custom: None,
+                    proxy_protocol: None,
                     sudoku: None,
                     xmc: None,
                     socket_options: None,
@@ -11958,6 +12019,7 @@ mod tests {
                     fragment: None,
                     folded_fragment_rules: None,
                     header_custom: None,
+                    proxy_protocol: None,
                     sudoku: None,
                     xmc: None,
                     socket_options: None,
@@ -12053,6 +12115,7 @@ mod tests {
                     fragment: None,
                     folded_fragment_rules: None,
                     header_custom: None,
+                    proxy_protocol: None,
                     sudoku: None,
                     xmc: None,
                     socket_options: None,
@@ -12307,6 +12370,8 @@ mod tests {
             concurrency,
             xudp_concurrency,
             udp443,
+            max_reuse_times: xray_config::MuxSettings::DEFAULT_REUSE_TIMES,
+            xudp_max_reuse_times: xray_config::MuxSettings::DEFAULT_REUSE_TIMES,
         })
     }
 
@@ -12475,16 +12540,6 @@ mod tests {
             .mux_pool(&Target::new(quic.addr.clone(), 443, RoutingNetwork::Tcp))
             .unwrap()
             .is_none());
-    }
-
-    #[test]
-    fn vless_mux_over_xhttp_reports_a_cacheable_error() {
-        let mut config = direct_selection_vless("proxy");
-        config.mux = vless_mux(8, 0, xray_config::MuxUdp443::Reject);
-        let error = mux::Runtime::new(&config.mux, &StreamTransport::Xhttp(Default::default()))
-            .unwrap_err();
-        assert!(matches!(error, CoreError::InvalidXhttpConfiguration(_)));
-        let _ = CachedOutboundError::from_core_error(error);
     }
 }
 
@@ -13742,15 +13797,6 @@ mod reverse_chain_tests {
                 true,
             ),
             (
-                "Shadowsocks with Mux",
-                json!({"protocol": "shadowsocks",
-                    "settings": {"address": "127.0.0.1", "port": 8388,
-                        "method": "aes-128-gcm", "password": "secret"},
-                    "streamSettings": through("link", raw.clone()),
-                    "mux": {"enabled": true, "concurrency": 8}}),
-                false,
-            ),
-            (
                 "gRPC",
                 vless(through(
                     "link",
@@ -13768,14 +13814,6 @@ mod reverse_chain_tests {
             ),
             ("Mux", with_mux(8), false),
             ("testpre", testpre, false),
-            (
-                "Trojan with Mux",
-                json!({"protocol": "trojan",
-                    "settings": {"address": "127.0.0.1", "port": 443, "password": "secret"},
-                    "streamSettings": through("link", json!({"network": "raw", "security": "tls"})),
-                    "mux": {"enabled": true, "concurrency": 8}}),
-                false,
-            ),
         ];
         for (name, first, refused) in cases {
             let outbound = compile(first);
@@ -14911,20 +14949,18 @@ mod chain_udp_tests {
         assert!(platform.dials.lock().unwrap().is_empty());
     }
 
+    /// Shadowsocks has no Mux to carry UDP in a stream, whatever its `mux`
+    /// says, so an HTTP hop takes none of it.
     #[tokio::test]
-    async fn shadowsocks_mux_policy_is_preserved_in_udp_chain_preflight() {
+    async fn shadowsocks_mux_is_ignored_in_udp_chain_preflight() {
         let platform = Arc::new(Platform::default());
         let dialer = TransportDialer::system()
             .unwrap()
             .with_socket_protector(Arc::new(NoSocket))
             .with_resolved_tcp_connector(platform.clone());
         for (port, policy) in [(53, "skip"), (443, "allow"), (443, "skip"), (443, "reject")] {
-            let address = match (port, policy) {
-                (443, "skip" | "reject") => "proxy.test",
-                _ => "127.0.0.1",
-            };
             let hop = json!({"tag": "hop", "protocol": "http",
-                "settings": {"address": address, "port": 8080}});
+                "settings": {"address": "127.0.0.1", "port": 8080}});
             let mut entry = native("entry", "shadowsocks", 8388);
             entry["mux"] = json!({
                 "enabled": true, "concurrency": 4, "xudpConcurrency": 4, "xudpProxyUDP443": policy
@@ -14937,29 +14973,13 @@ mod chain_udp_tests {
                 .unwrap()
                 .into_flow(&target, &IpOnly, &dialer, None)
                 .await;
-            match (port, policy) {
-                (443, "skip") => {
-                    let Err(error) = flow else {
-                        panic!("native Shadowsocks UDP/443 was allowed through an HTTP hop");
-                    };
-                    assert_eq!(
-                        error.to_string(),
-                        "outbound chaining does not support UDP through an HTTP hop"
-                    );
-                }
-                (443, "reject") => {
-                    let Err(CoreError::Io(error)) = flow else {
-                        panic!("expected the Mux policy to reject UDP/443");
-                    };
-                    assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
-                    assert_eq!(error.to_string(), "Mux policy rejects UDP/443");
-                }
-                _ => {
-                    let (primary, chained) = flow.unwrap();
-                    assert!(matches!(primary, UdpOutbound::Shadowsocks2022(_)));
-                    assert!(chained.is_some());
-                }
-            }
+            let Err(error) = flow else {
+                panic!("native Shadowsocks UDP was allowed through an HTTP hop");
+            };
+            assert_eq!(
+                error.to_string(),
+                "outbound chaining does not support UDP through an HTTP hop"
+            );
         }
         assert!(platform.dials.lock().unwrap().is_empty());
     }

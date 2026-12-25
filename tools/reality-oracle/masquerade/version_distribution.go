@@ -54,12 +54,14 @@ import (
 	"github.com/xtls/xray-core/common/utils"
 )
 
-// The instant the distribution is frozen at: 2026-08-07 00:00:00 UTC.
+// The instant the distribution is frozen at: 2026-12-23 00:00:00 UTC.
 //
 // Any instant would do -- the point is that the Rust test evaluates its own
 // distribution at the same one. A fixed instant also keeps `-check` meaningful,
-// unlike the header fixtures, which drift with the calendar by design.
-const fixtureUnix int64 = 1786060800
+// unlike the header fixtures, which drift with the calendar by design. This
+// instant is after the Chrome and Firefox anchors so both two-week generators
+// show their spread.
+const fixtureUnix int64 = 1797984000
 
 // The synthetic CPU grid the population is drawn over: 20 families x 40 models
 // x 16 physical core counts x 2 threads-per-core, or 25 600 machines. Xray
@@ -78,12 +80,13 @@ var safariMinorMap [25]int = [25]int{0, 0, 0, 1, 1,
 
 // ---- browser.go, verbatim but for `now` and `rng` ---------------------------
 
+func twoWeekVersion(version int, released, now time.Time, late float64) int {
+	days := int(now.Sub(released).Hours()/24) - 7 - int(math.Pow(late, 2)*42)
+	return version + max(days, 0)/16
+}
+
 func chromeVersion(rng *rand.Rand, now time.Time) int {
-	var startVersion int = 144
-	var timeStart int64 = time.Date(2026, 1, 13, 0, 0, 0, 0, time.UTC).Unix() / 86400
-	var timeCurrent int64 = now.Unix() / 86400
-	var timeDiff int = int((timeCurrent - timeStart - 35)) - int(math.Floor(math.Pow(rng.Float64(), 2)*105))
-	return startVersion + (timeDiff / 35)
+	return twoWeekVersion(153, time.Date(2026, 9, 8, 0, 0, 0, 0, time.UTC), now, rng.Float64())
 }
 
 func curlVersion(rng *rand.Rand, now time.Time) string {
@@ -95,10 +98,7 @@ func curlVersion(rng *rand.Rand, now time.Time) string {
 }
 
 func firefoxVersion(rng *rand.Rand, now time.Time) int {
-	var timeCurrent int64 = now.Unix() / 86400
-	var timeStart int64 = time.Date(2024, 7, 29, 0, 0, 0, 0, time.UTC).Unix() / 86400
-	var timeDiff = timeCurrent - timeStart - 25 - int64(math.Floor(math.Pow(rng.Float64(), 2)*50))
-	return int(timeDiff/30) + 128
+	return twoWeekVersion(155, time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC), now, rng.Float64())
 }
 
 func safariVersion(rng *rand.Rand, now time.Time) string {

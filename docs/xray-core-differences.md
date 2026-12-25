@@ -15,10 +15,11 @@ checks; it does not expand the supported configuration surface.
 
 ## Reference revision
 
-The active oracle pin is `676eaf66f8f05d4d558ee7a74b4736623d3feeb9`
-(v26.11.9), built with Go 1.27.3; see the
-[v26.11.9 migration record](xray-core-v26.11.9-migration.md) and, before it,
-the [v26.10.31 one](xray-core-v26.10.31-migration.md). The
+The active oracle pin is `cb0b20ee851d7fd68a903756b0c6ae3cd6486349`
+(v26.12.22), built with Go 1.27.3; see the
+[v26.12.22 migration record](xray-core-v26.12.22-migration.md) and, before it,
+the [v26.11.9 one](xray-core-v26.11.9-migration.md). The XMC and XDRIVE checks
+alone still run against v26.11.9. The
 [v26.10.21 migration](xray-core-v26.10.21-migration.md) introduced the REALITY
 and SS2022 changes described next. The dated main evidence below remains
 historical.
@@ -253,7 +254,7 @@ silently accepting or ignoring them. `level` also applies without credentials;
 
 At the reviewed main snapshot, the outbound implements TCP CONNECT and UDP
 ASSOCIATE over every transport, with none, TLS or REALITY, as Xray-core does
-since 0.10.0. It rejects enabled Mux, and UDP proxy chaining remains
+since 0.10.0. It ignores enabled Mux with a warning, and UDP proxy chaining remains
 rejected.
 Development mobile profile import additionally accepts `socks://` and
 `socks5://` through the shared Rust parser and Swift/Kotlin APIs under ABI 1.13;
@@ -348,7 +349,7 @@ Development ABI 1.14 additionally imports `http://` and `https://` proxy links
 through the shared Rust parser and Swift/Kotlin APIs. See the
 [URI subset, TCP DNS and capability guard](http-profile-import.md). This retains
 the HTTP/1.1 CONNECT runtime limits below. Imported profiles are exercised by
-`check-http-interop.sh` against the currently pinned Xray-core v26.11.9; HTTPS
+`check-http-interop.sh` against the currently pinned Xray-core v26.12.22; HTTPS
 trust/name failures are covered by the local TLS fixture.
 
 The [#79 proposal](https://github.com/aimalygin/xray-rust/issues/79#issuecomment-6400188060)
@@ -423,8 +424,8 @@ v26.10.21) next to Shadowsocks 2022. Tested against the reference:
   next payload record, the chunk boundaries of a 20000-byte write (8158-byte
   records), UDP packets, and a server response ending in an empty record
   followed by bytes that must not be read.
-- Live TCP, native UDP, TUN and Mux/XUDP through the pinned Go server
-  (`scripts/check-shadowsocks2022-interop.sh`, `check-mux-interop.sh`): all
+- Live TCP, native UDP and TUN through the pinned Go server
+  (`scripts/check-shadowsocks2022-interop.sh`): all
   four ciphers and two aliases on raw, one cipher on each other carrier, and
   the native UDP codec up to the 8192-byte peer limit with forged and
   wrong-key replies rejected.
@@ -543,6 +544,40 @@ Deliberate differences, both against a peer that misbehaves:
 - A datagram that an `mkcp-legacy` AES mask opens to less than the masks
   inside it reserve is dropped before they read it.
 
+## Mux.Cool
+
+Xray-core v26.12.22 configures Mux in `settings.multiplex` of VLESS and VMess
+alone, and its servers take Mux connections over these two protocols only.
+[The settings](config-compatibility.md#vless-mux) are read and run as there.
+Deliberate differences:
+
+- The top-level `mux` still works on VLESS and VMess, where Xray-core warns and
+  ignores it. On other outbounds both warn and ignore it; only an enabled one
+  gets the warning here, and its fields are still checked.
+- `maxInnerConns` above 0 with Vision fails the configuration. Xray-core
+  accepts it, and its server drops the connection on the first TCP child.
+- A pool has a bound: parents for 512 flows, but at least four, take new ones,
+  and four times as many exist at once with those that only finish their flows.
+  Xray-core sets none.
+
+Evidence: `tests/fixtures/mux/config-verdicts.json` holds what
+`xray run -test` says of 34 configurations, rechecked by
+`scripts/check-xray-verdicts.sh`; `scripts/check-mux-interop.sh` runs the pools
+against Xray-core's server.
+
+## proxy-protocol mask
+
+[The mask](config-compatibility.md#proxy-protocol-tcp-mask) writes the header
+Xray-core's `finalmask/proxyproto` writes. Deliberate differences:
+
+- It must be the last TCP mask, filters aside, and stands once. Xray-core
+  accepts it anywhere and sends its header through the masks listed after it,
+  and a second mask writes a second header inside the first.
+- Freedom's own `proxyProtocol` still sends the header as a datagram before a
+  UDP flow's payload. Xray-core v26.12.22 dropped that and writes it on TCP
+  only.
+- It is refused with a split XHTTP download, as the other TCP masks are here.
+
 ## header-custom TCP
 
 The `header-custom` TCP mask is read and run as Xray-core v26.10.31's
@@ -654,6 +689,9 @@ Salamander, before and after a rebind; and XHTTP over HTTP/3 with sudoku
 alone and with noise on either side.
 
 ## xmc
+
+**It works with Xray-core servers up to v26.11.9.** v26.12.22 changed the
+login, and the two do not understand each other; the newer one is planned.
 
 The `xmc` TCP mask logs in as Xray-core v26.10.31's client does: its
 handshake and Login Start, the RSA key `DeriveRSAKey` derives from the
@@ -841,6 +879,9 @@ take the failure for a second, as after a refused dial, where Xray-core
 dials again for the next flow at once.
 
 ## XDRIVE
+
+**It works with Xray-core servers up to v26.11.9.** v26.12.22 changed what a
+session stores, and the newer format is planned.
 
 The `xdrive` transport runs Xray-core v26.10.31's XDRIVE client with all
 four services, `local`, `google-drive`, `s3` and `template`: its
@@ -1216,7 +1257,7 @@ the portal's side is not supported. Deliberate differences:
 - Under an XHTTP link of a `dialerProxy` chain, and through a dedicated
   freedom fragment outbound that `dialerProxy` names (folded into the outbound
   here), the portal's sessions and the tunnel are refused always, before
-  anything is dialed, unless the freedom's `finalRules` allow the server:
+  anything is dialed, unless the freedom's `firewall` allows the server:
   the freedom the chain ends on for XHTTP, the fragment freedom otherwise.
   A chained `downloadSettings` leg is checked the same way for its server.
   Xray-core refuses them only on the dials that carry the session, so a

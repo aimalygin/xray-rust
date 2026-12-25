@@ -95,7 +95,7 @@ func ss2022Fixtures() []map[string]any {
 			// apart from the client's, which a client rejects as reflected.
 			crand.Reader = bytes.NewReader(bytes.Repeat([]byte{0x33}, 4096))
 			userPSK := psks[len(psks)-1]
-			server, err := ss.NewUDPServerCodec(m, userPSK, time.Minute)
+			server, err := ss.NewUDPServerCodec(m, userPSK, nil, time.Minute)
 			must(err)
 			responsePayload := []byte("udp-response")
 			response, err := server.EncodeServerPacket(session.ClientSessionID(), net.UDPDestination(net.ParseAddress("2001:db8::8"), 53), responsePayload)

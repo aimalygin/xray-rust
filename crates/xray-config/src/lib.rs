@@ -19,14 +19,14 @@ pub use geodata_cache::{
 };
 pub use model::{
     compile_dns_domain_matchers, compile_domain_matchers, deciding_final_rule, go_lowercase,
-    mux_tcp_concurrency, AddressFamilies, AddressPortRecords, AddressPortStrategy,
+    legacy_mux_concurrency, AddressFamilies, AddressPortRecords, AddressPortStrategy,
     ConfigModelError, ContentAttributes, CoreConfig, CustomSocketOption, DnsConfig,
     DnsFakeIpConfig, DnsFakeServerConfig, DnsFakeSplitConfig, DnsHostTarget, DnsIpFilter,
     DnsNameServerConfig, DnsOutboundRule, DnsOutboundRuleAction, DnsOutboundSettings,
     DnsQTypeRange, DnsQueryStrategy, DnsServerConfig, DnsServerEndpoint, DnsServerTransport,
     DomainHostIndex, DomainMatcher, DomainMatcherSet, DomainNameMode, DomainStrategy,
-    FragmentPackets, FragmentRange, FreedomBlockDelay, FreedomFinalRule, FreedomNoise,
-    FreedomNoiseFamily, FreedomNoisePacket, FreedomOutboundSettings, FreedomRedirect,
+    FragmentPackets, FragmentRange, FreedomBlockDelay, FreedomFinalReply, FreedomFinalRule,
+    FreedomNoise, FreedomNoiseFamily, FreedomNoisePacket, FreedomOutboundSettings, FreedomRedirect,
     FreedomRuleAction, FreedomRuleLogLevel, GrpcSettings, HappyEyeballsSettings, HeaderCustomArg,
     HeaderCustomExpr, HeaderCustomItem, HeaderCustomTcp, HeaderCustomUdp, HttpUpgradeSettings,
     HysteriaOutboundSettings, HysteriaSettings, InboundConfig, InboundProtocol,

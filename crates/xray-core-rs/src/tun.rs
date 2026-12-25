@@ -6337,6 +6337,16 @@ async fn bridge_udp_freedom_flow(
         let deadline = TokioInstant::now() + final_rules::block_delay(rule);
         drop(first_payload);
         connection.mark_active();
+        for payload in final_rules::reply_datagrams(rule) {
+            let _ = context
+                .stack_tx
+                .send(StackEvent::UdpDatagram {
+                    client: key.client.into_endpoint(),
+                    source: key.target.into_endpoint(),
+                    payload,
+                })
+                .await;
+        }
         absorb_udp_datagrams_until(
             &mut from_stack,
             &mut shutdown,

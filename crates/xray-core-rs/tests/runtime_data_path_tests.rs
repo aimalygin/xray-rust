@@ -99,6 +99,8 @@ mod loopback_outbound;
 mod masque_tun;
 #[path = "runtime_data_path_tests/network_change.rs"]
 mod network_change;
+#[path = "runtime_data_path_tests/proxy_protocol.rs"]
+mod proxy_protocol;
 #[path = "runtime_data_path_tests/routing_attributes.rs"]
 mod routing_attributes;
 #[path = "runtime_data_path_tests/routing_origin.rs"]
@@ -160,6 +162,7 @@ fn vless_outbound(security: StreamSecurity, server: TargetAddr, port: u16) -> Ou
         tag: Some("proxy".to_owned()),
         proxy_settings: None,
         stream: StreamSettings {
+            tcp_proxy_protocol: None,
             network: Network::Tcp,
             transport: StreamTransport::Raw,
             security,
@@ -200,6 +203,7 @@ fn freedom_outbound() -> OutboundConfig {
         tag: Some("direct".to_owned()),
         proxy_settings: None,
         stream: StreamSettings {
+            tcp_proxy_protocol: None,
             network: Network::Tcp,
             transport: StreamTransport::Raw,
             security: StreamSecurity::None,
@@ -228,6 +232,7 @@ fn dns_outbound(settings: DnsOutboundSettings) -> OutboundConfig {
         tag: Some("dns-out".to_owned()),
         proxy_settings: None,
         stream: StreamSettings {
+            tcp_proxy_protocol: None,
             network: Network::Tcp,
             transport: StreamTransport::Raw,
             security: StreamSecurity::None,

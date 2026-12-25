@@ -11,7 +11,7 @@ fn domains_check_as_xray_checks_them() {
     .unwrap();
     for case in vectors["domains"].as_array().unwrap() {
         let name = case["name"].as_str().unwrap();
-        let got = check_domain(
+        let got = wire_domain(
             name,
             case["lenLimit"].as_i64().unwrap() as i32,
             case["labelLimit"].as_i64().unwrap() as i32,
@@ -19,6 +19,11 @@ fn domains_check_as_xray_checks_them() {
         );
         let accepted = case.get("error").is_none() && case["packs"].as_bool().unwrap();
         assert_eq!(got.is_ok(), accepted, "{name:?}: {got:?} vs {case}");
+        // Shown as the wire name with its trailing dot, then the room.
+        if let Ok(name) = got {
+            let (shown, _room) = case["show"].as_str().unwrap().rsplit_once(' ').unwrap();
+            assert_eq!(format!("{name}."), shown);
+        }
     }
 }
 
