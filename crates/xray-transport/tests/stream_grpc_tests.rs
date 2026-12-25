@@ -4946,8 +4946,10 @@ mod stream_grpc_pool_tests {
 
             dialer.network_changes().retire_pooled();
             let mut new = open_flow(&dialer, &transport, peer.addr).await;
-            assert_eq!(peer.accepted(), 2, "a new flow joined the old network");
+            // Counted once the peer has answered: a flow opens before the
+            // peer's accept loop has to have run.
             round_trip(&mut new, b"on the new network").await;
+            assert_eq!(peer.accepted(), 2, "a new flow joined the old network");
             round_trip(&mut old, b"after the change").await;
             assert!(
                 peer.closed.try_recv().is_err(),
