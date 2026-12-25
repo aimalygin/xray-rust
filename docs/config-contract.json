@@ -47,7 +47,7 @@
         "address",
         "port"
       ],
-      "semantics": "Requires address, port 1..65535 and explicit XHTTP method/network. A separate bounded stream is parsed with paths remapped to downloadSettings; recursive downloads, stream-one and chaining are unsupported."
+      "semantics": "Requires address, port 1..65535 and explicit XHTTP method/network. A separate bounded stream is parsed with paths remapped to downloadSettings; recursive downloads and stream-one remain unsupported. `downloadSettings.sockopt.dialerProxy` is parsed as the download leg's independent proxy target (inert under upload `penetrate: true`) and its transport-layer chain is validated by the core graph; domainStrategy and addressPortStrategy cannot be combined with it yet."
     }
   ],
   "coreVersion": "0.12.0",
@@ -542,7 +542,7 @@
         "settings"
       ],
       "id": "BALANCER_STRATEGY",
-      "notes": "random, roundRobin, leastPing and leastLoad only; settings are interpreted according to the selected strategy."
+      "notes": "random, roundRobin, leastPing and leastLoad only; settings for random, roundRobin and leastPing must be an object or null and are ignored, while leastLoad interprets them."
     },
     {
       "context": "$.outbounds[].settings (loopback)",
@@ -1187,7 +1187,7 @@
         "value"
       ],
       "id": "LEAST_LOAD_COST",
-      "notes": "Literal substring costs only; regexp=true is unsupported."
+      "notes": "Literal substrings or regexps matched against the outbound tag; the first matching cost decides. A positive value is at most 1000; absent, null or non-positive selects Xray's automatic weight from the first decimal number in the matched text, or 1 when none parses. Invalid regexps fail closed."
     },
     {
       "context": "$.outbounds[].mux",

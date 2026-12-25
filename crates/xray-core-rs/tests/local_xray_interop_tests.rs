@@ -1490,7 +1490,8 @@ fn create_temp_dir(prefix: &str) -> TempDir {
 /// both on one number for a UDP-capable inbound (Shadowsocks with `tcp,udp`),
 /// and a parallel test's UDP socket can hold a number the kernel hands out
 /// for TCP. Nothing holds the port once this returns, so a start still has to
-/// survive losing it ([`start_xray_on_fresh_port`]).
+/// survive losing it ([`start_xray_on_fresh_port`]); only another call never
+/// returns it again ([`loopback_ports`]).
 fn allocate_loopback_port() -> u16 {
     allocate_loopback_port_from(false)
 }
@@ -1519,11 +1520,11 @@ fn allocate_loopback_port_from(udp: bool) -> u16 {
                 std::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, port)).is_ok(),
             )
         };
-        if other_free {
+        if other_free && loopback_ports::claim(port) {
             return port;
         }
     }
-    panic!("no loopback port was free for both TCP and UDP in 64 picks");
+    panic!("no new loopback port was free for both TCP and UDP in 64 picks");
 }
 
 fn generate_tls_identity(temp_dir: &TempDir, server_name: &str) -> GeneratedTlsIdentity {
@@ -4070,6 +4071,7 @@ fn bulk_interop_payload(len: usize) -> Vec<u8> {
         .collect()
 }
 
+mod loopback_ports;
 #[path = "local_xray_interop_tests/vless_encryption.rs"]
 mod vless_encryption;
 

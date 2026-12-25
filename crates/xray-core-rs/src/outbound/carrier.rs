@@ -18,6 +18,16 @@ pub(super) const TROJAN_PATHS: ServerConfigPaths = ServerConfigPaths {
     endpoint: "settings.address/port or settings.servers[0].address/port",
 };
 
+/// What an XHTTP download leg needs before it dials.
+#[derive(Debug, Clone, Default)]
+pub(super) struct ResolvedDownload {
+    /// The download server's addresses; empty when a chain takes its name.
+    pub(super) candidates: Vec<SocketAddr>,
+    /// The dialer through the leg's own `dialerProxy`, boxed since every open
+    /// holds the field and few configurations fill it.
+    pub(super) proxy_dialer: Option<Box<TransportDialer>>,
+}
+
 #[derive(Debug)]
 pub(super) struct StreamCarrier {
     pub(super) server: Target,
@@ -173,26 +183,101 @@ impl StreamCarrier {
     }
 
     /// The XHTTP download server's candidates, after its leg's
-    /// `addressPortStrategy`.
+    /// `addressPortStrategy`, and the dialer through the leg's own
+    /// `dialerProxy`. `dialer` is the one the outbound is given, with its
+    /// chain.
     pub(super) async fn resolve_download(
         &self,
         resolver: &dyn DnsResolver,
         dialer: &TransportDialer,
-    ) -> Result<Vec<SocketAddr>, CoreError> {
-        match &self.download {
-            Some(down) => {
-                let resolver = DomainStrategyResolver::new(resolver, down.domain_strategy);
-                address_port::resolve_server(&down.server, down.address_port, &resolver, dialer)
-                    .await
+    ) -> Result<ResolvedDownload, CoreError> {
+        let Some(down) = &self.download else {
+            return Ok(ResolvedDownload::default());
+        };
+        let proxy_dialer = match down.proxy.get() {
+            Some(proxy) => {
+                let base = dialer.clone().without_resolved_tcp_connector();
+                // The connections are shared, so a hop that names the client
+                // names none.
+                let dialer = prepare_outbound_proxy_dialer(proxy, resolver, &base, None).await?;
+                Some(Box::new(dialer))
             }
-            None => Ok(Vec::new()),
+            None => None,
+        };
+        // As for the upload server, a chain looks the server up as its first
+        // hop would. A leg that dials directly is not in the upload's chain.
+        let chain = match &proxy_dialer {
+            Some(proxy_dialer) => Some(proxy_dialer.as_ref()),
+            None => down.takes_the_upload_chain().then_some(dialer),
+        };
+        if let (Some(chain), RoutingTargetAddr::Domain(domain)) = (chain, &down.server.addr) {
+            if let Some(found) = chain
+                .lookup_chained_server(domain, down.server.port, resolver)
+                .await
+            {
+                return Ok(ResolvedDownload {
+                    candidates: found?,
+                    proxy_dialer,
+                });
+            }
+        }
+        let resolver = DomainStrategyResolver::new(resolver, down.domain_strategy);
+        let candidates =
+            address_port::resolve_server(&down.server, down.address_port, &resolver, dialer)
+                .await?;
+        Ok(ResolvedDownload {
+            candidates,
+            proxy_dialer,
+        })
+    }
+
+    /// Gives the download leg the outbound its `dialerProxy` names. The
+    /// carrier may be shared by an outbound's TCP and UDP sides, which name
+    /// the same one, so a second call keeps the first.
+    pub(super) fn set_download_proxy(&self, proxy: TcpOutbound) -> Result<(), CoreError> {
+        let Some(down) = &self.download else {
+            return Err(invalid_xhttp_configuration(
+                "downloadSettings proxy requires an XHTTP download leg",
+            ));
+        };
+        let _ = down.proxy.set(Box::new(proxy));
+        Ok(())
+    }
+
+    /// Whether a freedom that a chain of this XHTTP carrier ends on refuses a
+    /// connection from a VLESS reverse proxy, and how long to hold it then:
+    /// `proxy`, the outbound's chain, for the upload server, and the download
+    /// leg's own chain or `proxy` under `penetrate` for the download server.
+    /// Xray-core dials both legs with the flow's context.
+    pub(super) async fn xhttp_chain_refusal(
+        &self,
+        proxy: Option<&TcpOutbound>,
+        resolver: &dyn DnsResolver,
+    ) -> Result<Option<Duration>, CoreError> {
+        if let Some(proxy) = proxy {
+            let refusal = chain_end_refusal(proxy, self.server.clone(), resolver).await?;
+            if refusal.is_some() {
+                return Ok(refusal);
+            }
+        }
+        let Some(down) = &self.download else {
+            return Ok(None);
+        };
+        let proxy = if down.takes_the_upload_chain() {
+            proxy
+        } else {
+            down.proxy.get().map(Box::as_ref)
+        };
+        match proxy {
+            Some(proxy) => chain_end_refusal(proxy, down.server.clone(), resolver).await,
+            None => Ok(None),
         }
     }
 
     pub(super) async fn open(
         &self,
         candidates: &[SocketAddr],
-        download_candidates: &[SocketAddr],
+        download: &ResolvedDownload,
         dialer: &TransportDialer,
     ) -> Result<BoxedTransportStream, CoreError> {
         let base = dialer;
@@ -213,7 +298,7 @@ impl StreamCarrier {
                     "split download requires XHTTP upload",
                 ));
             };
-            let down_dialer = down.dialer(base, dialer);
+            let down_dialer = down.dialer(base, dialer, download.proxy_dialer.as_deref());
             return up
                 .open_split_stream(
                     dialer,
@@ -228,7 +313,7 @@ impl StreamCarrier {
                     XhttpConnectTarget {
                         connector: &down.connector,
                         target: &down.server,
-                        candidates: download_candidates,
+                        candidates: &download.candidates,
                         happy_eyeballs: down.happy_eyeballs.as_ref(),
                     },
                 )

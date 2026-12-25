@@ -32,6 +32,39 @@
       }
     },
     {
+      "name": "download-dialer-proxy",
+      "stream": {
+        "network": "xhttp",
+        "security": "none",
+        "xhttpSettings": {
+          "path": "/up",
+          "mode": "packet-up",
+          "downloadSettings": {
+            "address": "127.0.0.1",
+            "port": 8443,
+            "network": "xhttp",
+            "security": "none",
+            "xhttpSettings": {
+              "path": "/down",
+              "host": "download.test"
+            },
+            "sockopt": {
+              "dialerProxy": "hop"
+            }
+          }
+        }
+      },
+      "rustAccept": true,
+      "goAccept": true,
+      "download": {
+        "address": "127.0.0.1",
+        "port": 8443,
+        "path": "/down",
+        "host": "download.test",
+        "dialerProxy": "hop"
+      }
+    },
+    {
       "name": "stream-up",
       "stream": {
         "network": "xhttp",

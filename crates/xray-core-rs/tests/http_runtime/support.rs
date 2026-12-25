@@ -508,7 +508,8 @@ impl XrayServer {
         ));
         std::fs::create_dir(&directory).unwrap();
         // Hold both listeners until the config is written so the ports differ.
-        let listeners = [(); 2].map(|_| std::net::TcpListener::bind("127.0.0.1:0").unwrap());
+        let listeners =
+            [(); 2].map(|_| crate::loopback_ports::listen(IpAddr::from([127, 0, 0, 1])));
         let [password, noauth] = listeners
             .each_ref()
             .map(|listener| listener.local_addr().unwrap().port());

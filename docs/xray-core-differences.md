@@ -1218,6 +1218,7 @@ the portal's side is not supported. Deliberate differences:
   here), the portal's sessions and the tunnel are refused always, before
   anything is dialed, unless the freedom's `finalRules` allow the server:
   the freedom the chain ends on for XHTTP, the fragment freedom otherwise.
+  A chained `downloadSettings` leg is checked the same way for its server.
   Xray-core refuses them only on the dials that carry the session, so a
   session reusing an XHTTP connection another opened passes there. XHTTP's
   connections are shared across flows here, and refusing at the dial would
@@ -1636,9 +1637,17 @@ differences:
   may not set, the socket stays unbound and the dial goes on.
 - The raw socket of an `xicmp` mask without `dgram` takes the options a UDP
   socket takes. Xray-core's sets none.
-- A `dialerProxy` inside an XHTTP `downloadSettings` fails parsing. Xray-core
-  would carry the download leg through that outbound. Here the leg either
-  takes the outbound's own chain, with `penetrate`, or dials directly.
+- An XHTTP `downloadSettings.sockopt.dialerProxy` selects an independent
+  transport-layer chain for the download leg when upload `penetrate` is false;
+  upload `penetrate: true` replaces the download leg's whole `sockopt`, as in
+  Xray-core. The graph validates these download edges for missing targets,
+  cycles, unsupported carriers and H3 download carriers, and the download leg
+  keeps its own TLS/REALITY and HTTP version above the proxy transport.
+  Combining it with a non-`AsIs` `domainStrategy` or non-`None`
+  `addressPortStrategy` fails parsing yet, and an H3 download with an effective
+  chain fails the config because this client's QUIC path cannot ride a TCP
+  carrier. The download connections are shared between flows, so a hop of the
+  download leg's own chain that would name a flow's client names none.
 - WireGuard reads no `streamSettings` field other than `sockopt` and
   `finalmask.udp`, and its other fields, TCP masks and `quicParams` among
   them, fail parsing, as does a `dialerProxy`. Xray-core ignores the

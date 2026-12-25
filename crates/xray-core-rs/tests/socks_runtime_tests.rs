@@ -7,6 +7,7 @@
 //! resolver accepts nothing but the SOCKS server name.
 #[path = "hysteria_runtime/support.rs"]
 mod hysteria_support;
+mod loopback_ports;
 use hysteria_support::{tcp_echo, udp_echo, Bootstrap, Protector, Task};
 use serde_json::{json, Value};
 use std::{
@@ -223,6 +224,16 @@ async fn ipv6_tcp_echo() -> (SocketAddr, Task) {
         }
     }));
     (address, task)
+}
+
+/// The kernel may offer a released port again before the server it was picked
+/// for binds it.
+#[test]
+fn a_released_loopback_port_is_not_picked_again() {
+    let listener = loopback_ports::listen(Ipv4Addr::LOCALHOST.into());
+    let port = listener.local_addr().unwrap().port();
+    drop(listener);
+    assert!(!loopback_ports::claim(port));
 }
 
 #[tokio::test]

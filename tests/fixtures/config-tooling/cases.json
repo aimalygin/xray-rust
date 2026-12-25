@@ -1457,11 +1457,83 @@
     },
     {
       "name": "regex-balancer-cost",
-      "accepted": false,
-      "errorPath": "$.routing.balancers[0].strategy.settings.costs[0].regexp",
+      "accepted": true,
       "base": "balancer",
       "set": {
-        "/routing/balancers/0/strategy/settings/costs/0/regexp": true
+        "/routing/balancers/0/strategy/settings/costs/0/regexp": true,
+        "/routing/balancers/0/strategy/settings/costs/0/match": "direct|fast"
+      }
+    },
+    {
+      "name": "balancer-ignores-object-settings",
+      "accepted": true,
+      "base": "balancer",
+      "set": {
+        "/routing/balancers/0/strategy/type": "leastPing",
+        "/routing/balancers/0/strategy/settings": {
+          "ignoredByXray": {
+            "nested": [1, true]
+          }
+        }
+      }
+    },
+    {
+      "name": "balancer-accepts-null-settings",
+      "accepted": true,
+      "base": "balancer",
+      "set": {
+        "/routing/balancers/0/strategy/type": "random",
+        "/routing/balancers/0/strategy/settings": null
+      }
+    },
+    {
+      "name": "balancer-rejects-array-settings",
+      "accepted": false,
+      "errorPath": "$.routing.balancers[0].strategy.settings",
+      "base": "balancer",
+      "set": {
+        "/routing/balancers/0/strategy/type": "roundRobin",
+        "/routing/balancers/0/strategy/settings": []
+      }
+    },
+    {
+      "name": "balancer-rejects-string-settings",
+      "accepted": false,
+      "errorPath": "$.routing.balancers[0].strategy.settings",
+      "base": "balancer",
+      "set": {
+        "/routing/balancers/0/strategy/type": "random",
+        "/routing/balancers/0/strategy/settings": "ignored"
+      }
+    },
+    {
+      "name": "balancer-rejects-number-settings",
+      "accepted": false,
+      "errorPath": "$.routing.balancers[0].strategy.settings",
+      "base": "balancer",
+      "set": {
+        "/routing/balancers/0/strategy/type": "roundRobin",
+        "/routing/balancers/0/strategy/settings": 1
+      }
+    },
+    {
+      "name": "balancer-rejects-boolean-settings",
+      "accepted": false,
+      "errorPath": "$.routing.balancers[0].strategy.settings",
+      "base": "balancer",
+      "set": {
+        "/routing/balancers/0/strategy/type": "leastPing",
+        "/routing/balancers/0/strategy/settings": false
+      }
+    },
+    {
+      "name": "invalid-regex-balancer-cost",
+      "accepted": false,
+      "errorPath": "$.routing.balancers[0].strategy.settings.costs[0].match",
+      "base": "balancer",
+      "set": {
+        "/routing/balancers/0/strategy/settings/costs/0/regexp": true,
+        "/routing/balancers/0/strategy/settings/costs/0/match": "direct-("
       }
     },
     {
@@ -4344,6 +4416,19 @@
       "accepted": true
     },
     {
+      "name": "download-sockopt-penetrate-ignores-dialerProxy-contract",
+      "base": "xhttp-download",
+      "set": {
+        "/outbounds/0/streamSettings/sockopt": {"penetrate": true},
+        "/outbounds/0/streamSettings/xhttpSettings/downloadSettings/sockopt": {
+          "dialerProxy": "missing",
+          "domainStrategy": "UseIPv6",
+          "addressPortStrategy": "TxtPortOnly"
+        }
+      },
+      "accepted": true
+    },
+    {
       "name": "download-sockopt-dialerProxy",
       "base": "xhttp-download",
       "set": {
@@ -4351,8 +4436,42 @@
           "dialerProxy": "proxy"
         }
       },
+      "accepted": true
+    },
+    {
+      "name": "download-sockopt-dialerProxy-number",
+      "base": "xhttp-download",
+      "set": {
+        "/outbounds/0/streamSettings/xhttpSettings/downloadSettings/sockopt": {
+          "dialerProxy": 7
+        }
+      },
       "accepted": false,
       "errorPath": "$.outbounds[0].streamSettings.xhttpSettings.downloadSettings.sockopt.dialerProxy"
+    },
+    {
+      "name": "download-sockopt-dialerProxy-domainStrategy",
+      "base": "xhttp-download",
+      "set": {
+        "/outbounds/0/streamSettings/xhttpSettings/downloadSettings/sockopt": {
+          "dialerProxy": "proxy",
+          "domainStrategy": "UseIPv6"
+        }
+      },
+      "accepted": false,
+      "errorPath": "$.outbounds[0].streamSettings.xhttpSettings.downloadSettings.sockopt.domainStrategy"
+    },
+    {
+      "name": "download-sockopt-dialerProxy-addressPortStrategy",
+      "base": "xhttp-download",
+      "set": {
+        "/outbounds/0/streamSettings/xhttpSettings/downloadSettings/sockopt": {
+          "dialerProxy": "proxy",
+          "addressPortStrategy": "TxtPortOnly"
+        }
+      },
+      "accepted": false,
+      "errorPath": "$.outbounds[0].streamSettings.xhttpSettings.downloadSettings.sockopt.addressPortStrategy"
     },
     {
       "name": "download-sockopt-domainStrategy",

@@ -42,7 +42,7 @@ pub(crate) mod xdrive;
 mod xhttp;
 mod xudp;
 pub(crate) use carrier::direct_udp_masks;
-use carrier::StreamCarrier;
+use carrier::{ResolvedDownload, StreamCarrier};
 mod freedom_udp;
 pub(crate) use freedom_udp::FreedomUdpSocket;
 
@@ -66,10 +66,11 @@ use rand::Rng;
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt, ReadBuf};
 use xray_config::{
     CoreConfig, DnsOutboundSettings, DomainStrategy, FreedomFinalRule, FreedomOutboundSettings,
-    FreedomRedirect, Network, OutboundConfig, OutboundSettings, ProxyProtocolVersion,
-    QuicParamsSettings, RouteContext, RoutingBalancerStrategy, RoutingConfig,
-    RoutingDomainStrategy, RoutingLeastLoadSettings, RoutingRule, RoutingRuleTarget,
-    StreamSecurity, StreamSettings, StreamTransport, TargetAddr, VlessUser, XhttpSettings,
+    FreedomRedirect, Network, OutboundConfig, OutboundProxySettings, OutboundSettings,
+    ProxyProtocolVersion, QuicParamsSettings, RouteContext, RoutingBalancerStrategy, RoutingConfig,
+    RoutingDomainStrategy, RoutingLeastLoadCostPattern, RoutingLeastLoadSettings, RoutingRule,
+    RoutingRuleTarget, StreamSecurity, StreamSettings, StreamTransport, TargetAddr, VlessUser,
+    XhttpSettings,
 };
 use xray_proxy::vless::{
     encode_request_header, VisionStream, VisionStreamIo, VlessCommand, VlessRequest,
@@ -462,6 +463,20 @@ pub enum UdpOutbound {
 pub struct ChainedDatagrams(Result<UdpOutbound, CachedOutboundError>);
 
 impl UdpOutbound {
+    /// The carrier of an outbound that reaches its server over a stream
+    /// transport, whether or not its datagrams ride it.
+    fn stream_carrier(&self) -> Option<&StreamCarrier> {
+        match self {
+            Self::Vless(vless) => Some(vless.carrier()),
+            Self::Trojan(trojan) => Some(trojan.carrier()),
+            Self::Vmess(vmess) => Some(vmess.carrier()),
+            Self::Shadowsocks2022(shadowsocks) => Some(shadowsocks.carrier()),
+            Self::Socks(socks) => Some(socks.carrier()),
+            Self::Chained { outbound, .. } => outbound.stream_carrier(),
+            _ => None,
+        }
+    }
+
     /// The outbound a UDP flow opens, and for a `dialerProxy` chain the
     /// dialer that carries it through the hops, as the TCP path builds it.
     /// Anything else comes back as it is, with no dialer.
@@ -618,11 +633,10 @@ impl UdpOutbound {
                 outbound, proxy, ..
             } => {
                 return match outbound.own_stream_carrier(target) {
-                    Some(carrier) if carrier.is_xhttp() => {
-                        chain_end_refusal(proxy, carrier.server.clone(), resolver)
-                            .await
-                            .map(|hold| hold.is_some())
-                    }
+                    Some(carrier) if carrier.is_xhttp() => carrier
+                        .xhttp_chain_refusal(Some(proxy), resolver)
+                        .await
+                        .map(|hold| hold.is_some()),
                     // The chain dials for this flow alone, so a refusal
                     // further down still applies.
                     Some(carrier) if carrier.opens_a_connection_per_stream() => proxy
@@ -634,11 +648,20 @@ impl UdpOutbound {
             }
             _ => return Ok(false),
         };
-        let Some(rules) = &carrier.folded_fragment_rules else {
-            return Ok(false);
-        };
-        let candidates = carrier.resolve_server(resolver, dialer).await?;
-        Ok(reverse_block(rules, network, candidates).is_some())
+        if let Some(rules) = &carrier.folded_fragment_rules {
+            let candidates = carrier.resolve_server(resolver, dialer).await?;
+            if reverse_block(rules, network, candidates).is_some() {
+                return Ok(true);
+            }
+        }
+        // An XHTTP download leg may have a chain where the upload has none.
+        match self.own_stream_carrier(target) {
+            Some(carrier) if carrier.is_xhttp() => carrier
+                .xhttp_chain_refusal(None, resolver)
+                .await
+                .map(|hold| hold.is_some()),
+            _ => Ok(false),
+        }
     }
 }
 
@@ -941,7 +964,7 @@ impl VlessTcpOutbound {
     fn open_carrier<'a>(
         &'a self,
         server: &'a [SocketAddr],
-        download: &'a [SocketAddr],
+        download: &'a ResolvedDownload,
         dialer: &'a TransportDialer,
     ) -> impl Future<Output = Result<BoxedTransportStream, CoreError>> + 'a {
         match &self.payload.pre_connections {
@@ -952,7 +975,7 @@ impl VlessTcpOutbound {
                 futures_util::future::Either::Right(Box::pin(pre_connections.take(
                     preconnect::DialSpec {
                         server: server.to_vec(),
-                        download: download.to_vec(),
+                        download: download.clone(),
                         dialer: dialer.clone(),
                     },
                     || Arc::new(CarrierOpener(Arc::downgrade(&self.payload))),
@@ -1447,7 +1470,8 @@ impl TcpOutbound {
     /// dialed, where the per-connection rule of [`Self::for_reverse`] cannot
     /// reach without refusing a connection other flows share: under an XHTTP
     /// link, the freedom its `dialerProxy` chain ends on decides for the
-    /// link's server; a freedom fragment outbound folded into an outbound
+    /// link's server, and the one its download leg's chain ends on for the
+    /// download server; a freedom fragment outbound folded into an outbound
     /// decides for that outbound's server. Each refuses what its final rules
     /// do not allow, always, where Xray-core refuses only on the dials that
     /// carry the flow. Mux.Cool, `testpre` and gRPC are left as Xray-core
@@ -1471,18 +1495,19 @@ impl TcpOutbound {
                     }
                 }
             }
-            let Self::Chained { proxy, .. } = self else {
-                return Ok(None);
+            let proxy = match self {
+                Self::Chained { proxy, .. } => Some(proxy.as_ref()),
+                _ => None,
             };
-            if !xhttp {
+            match (proxy, self.stream_carrier()) {
+                (proxy, Some(carrier)) if xhttp => {
+                    carrier.xhttp_chain_refusal(proxy, resolver).await
+                }
                 // The chain dials for this flow alone, so a refusal further
                 // down still applies.
-                return proxy.reverse_refusal(resolver, dialer).await;
+                (Some(proxy), _) if !xhttp => proxy.reverse_refusal(resolver, dialer).await,
+                _ => Ok(None),
             }
-            let Some(carrier) = self.stream_carrier() else {
-                return Ok(None);
-            };
-            chain_end_refusal(proxy, carrier.server.clone(), resolver).await
         })
     }
 
@@ -1547,6 +1572,8 @@ impl TcpOutbound {
 struct OutboundProxyTcpConnector {
     outbound: TcpOutbound,
     server_candidates: Box<[SocketAddr]>,
+    /// What the hop's own XHTTP download leg dials.
+    download: ResolvedDownload,
     transport_dialer: TransportDialer,
     /// The client of the connection the chain carries.
     source: Option<InboundSource>,
@@ -1633,7 +1660,7 @@ impl ResolvedTcpConnector for OutboundProxyTcpConnector {
                 .open_resolved(
                     original_target,
                     &self.server_candidates,
-                    &[],
+                    &self.download,
                     &self.transport_dialer,
                 )
                 .await
@@ -1642,7 +1669,7 @@ impl ResolvedTcpConnector for OutboundProxyTcpConnector {
                 .open_resolved(
                     original_target,
                     &self.server_candidates,
-                    &[],
+                    &self.download,
                     &self.transport_dialer,
                 )
                 .await
@@ -1651,7 +1678,7 @@ impl ResolvedTcpConnector for OutboundProxyTcpConnector {
                 .open_resolved(
                     original_target,
                     &self.server_candidates,
-                    &[],
+                    &self.download,
                     &self.transport_dialer,
                     self.source.map(|source| source.addr),
                 )
@@ -1661,7 +1688,7 @@ impl ResolvedTcpConnector for OutboundProxyTcpConnector {
                 .open_resolved(
                     original_target,
                     &self.server_candidates,
-                    &[],
+                    &self.download,
                     &self.transport_dialer,
                 )
                 .await
@@ -1670,7 +1697,7 @@ impl ResolvedTcpConnector for OutboundProxyTcpConnector {
                 .open_resolved(
                     original_target,
                     &self.server_candidates,
-                    &[],
+                    &self.download,
                     &self.transport_dialer,
                 )
                 .await
@@ -1679,7 +1706,7 @@ impl ResolvedTcpConnector for OutboundProxyTcpConnector {
                 outbound,
                 original_target,
                 &self.server_candidates,
-                &[],
+                &self.download,
                 &self.transport_dialer,
             )
             .await
@@ -1773,11 +1800,20 @@ fn prepare_outbound_proxy_dialer<'a>(
                 unreachable!("a compiled chain wrapper has one plain primary outbound")
             }
         };
+        let download = match outbound.stream_carrier() {
+            Some(carrier) => {
+                carrier
+                    .resolve_download(dns_resolver, &transport_dialer)
+                    .await?
+            }
+            None => ResolvedDownload::default(),
+        };
         let connector_dialer = transport_dialer.clone();
         Ok(
             transport_dialer.with_resolved_tcp_connector(Arc::new(OutboundProxyTcpConnector {
                 outbound: outbound.clone(),
                 server_candidates,
+                download,
                 transport_dialer: connector_dialer,
                 source,
                 resolves_server_names: !proxy_chain_requires_local_resolution(proxy),
@@ -2103,6 +2139,7 @@ pub struct OutboundGraph {
     leaf_count: usize,
     first_tag_node: HashMap<String, OutboundNodeId>,
     proxy_targets: Box<[Option<OutboundNodeId>]>,
+    download_proxy_targets: Box<[Option<OutboundNodeId>]>,
     proxy_validation_error: Option<OutboundProxyGraphError>,
     selector_groups: Box<[OutboundSelectorGroup]>,
     first_group_node: HashMap<String, OutboundNodeId>,
@@ -2147,7 +2184,7 @@ impl OutboundGraph {
                 first_tag_node.entry(tag.clone()).or_insert(node.id);
             }
         }
-        let (proxy_targets, proxy_validation_error) =
+        let (proxy_targets, download_proxy_targets, proxy_validation_error) =
             build_outbound_proxy_edges(&config.outbounds, &nodes, &first_tag_node);
         let default_node = config
             .default_outbound_tag
@@ -2217,6 +2254,7 @@ impl OutboundGraph {
             leaf_count,
             first_tag_node,
             proxy_targets,
+            download_proxy_targets,
             proxy_validation_error,
             selector_groups: selector_groups.into_boxed_slice(),
             first_group_node,
@@ -2289,6 +2327,13 @@ impl OutboundGraph {
         self.proxy_targets.get(id.index).copied().flatten()
     }
 
+    pub fn download_proxy_target(&self, id: OutboundNodeId) -> Option<OutboundNodeId> {
+        if id.graph_identity != self.identity || id.index >= self.leaf_count {
+            return None;
+        }
+        self.download_proxy_targets.get(id.index).copied().flatten()
+    }
+
     pub fn is_empty(&self) -> bool {
         self.nodes.is_empty()
     }
@@ -2314,61 +2359,105 @@ impl OutboundGraph {
     }
 }
 
+/// Whether an XHTTP outbound's download leg dials with the outbound's own
+/// `sockopt`, its chain included.
+fn download_leg_penetrates(outbound: &OutboundConfig) -> bool {
+    outbound
+        .stream
+        .socket_options
+        .as_ref()
+        .is_some_and(|options| options.penetrate)
+}
+
+fn outbound_download(outbound: &OutboundConfig) -> Option<&xray_config::XhttpDownloadSettings> {
+    match &outbound.stream.transport {
+        StreamTransport::Xhttp(xhttp) => xhttp.download.as_deref(),
+        _ => None,
+    }
+}
+
+fn dials_http3(security: &StreamSecurity) -> bool {
+    matches!(security, StreamSecurity::Tls(tls)
+        if matches!(tls.alpn.as_slice(), [only] if only == "h3"))
+}
+
+/// The outbounds each outbound dials through: its own chain's, and its XHTTP
+/// download leg's.
+type OutboundProxyEdges = (
+    Box<[Option<OutboundNodeId>]>,
+    Box<[Option<OutboundNodeId>]>,
+    Option<OutboundProxyGraphError>,
+);
+
 fn build_outbound_proxy_edges(
     outbounds: &[OutboundConfig],
     nodes: &[OutboundNode],
     first_tag_node: &HashMap<String, OutboundNodeId>,
-) -> (
-    Box<[Option<OutboundNodeId>]>,
-    Option<OutboundProxyGraphError>,
-) {
+) -> OutboundProxyEdges {
     let mut targets = vec![None; outbounds.len()];
+    let mut download_targets = vec![None; outbounds.len()];
+    let error = link_outbound_proxies(
+        outbounds,
+        nodes,
+        first_tag_node,
+        &mut targets,
+        &mut download_targets,
+    )
+    .err();
+    (
+        targets.into_boxed_slice(),
+        download_targets.into_boxed_slice(),
+        error,
+    )
+}
+
+fn link_outbound_proxies(
+    outbounds: &[OutboundConfig],
+    nodes: &[OutboundNode],
+    first_tag_node: &HashMap<String, OutboundNodeId>,
+    targets: &mut [Option<OutboundNodeId>],
+    download_targets: &mut [Option<OutboundNodeId>],
+) -> Result<(), OutboundProxyGraphError> {
     for (index, outbound) in outbounds.iter().enumerate() {
-        let Some(proxy) = &outbound.proxy_settings else {
-            continue;
-        };
-        let outbound_label = outbound_node_label(nodes, index);
-        if !proxy.transport_layer {
-            return (
-                targets.into_boxed_slice(),
-                Some(OutboundProxyGraphError::TransportLayerRequired {
-                    outbound: outbound_label,
-                }),
-            );
-        }
-        let Some(target) = first_tag_node.get(&proxy.tag).copied() else {
-            return (
-                targets.into_boxed_slice(),
-                Some(OutboundProxyGraphError::TargetNotFound {
-                    outbound: outbound_label,
+        let target = |proxy: &OutboundProxySettings| {
+            if !proxy.transport_layer {
+                return Err(OutboundProxyGraphError::TransportLayerRequired {
+                    outbound: outbound_node_label(nodes, index),
+                });
+            }
+            first_tag_node.get(&proxy.tag).copied().ok_or_else(|| {
+                OutboundProxyGraphError::TargetNotFound {
+                    outbound: outbound_node_label(nodes, index),
                     target: proxy.tag.clone(),
-                }),
-            );
+                }
+            })
         };
-        targets[index] = Some(target);
+        targets[index] = outbound.proxy_settings.as_ref().map(target).transpose()?;
+        // Under `penetrate` the leg takes the outbound's `sockopt`, so its
+        // own `dialerProxy` is not read, whatever it names.
+        if !download_leg_penetrates(outbound) {
+            download_targets[index] = outbound_download(outbound)
+                .and_then(|download| download.proxy_settings.as_ref())
+                .map(target)
+                .transpose()?;
+        }
     }
 
-    let mut chained_nodes = vec![false; outbounds.len()];
+    // An outbound that only its download leg chains still dials its upload
+    // itself, so its own carrier is not a link.
+    let mut links = vec![false; outbounds.len()];
     for (index, target) in targets.iter().enumerate() {
         if let Some(target) = target {
-            chained_nodes[index] = true;
-            chained_nodes[target.index] = true;
+            links[index] = true;
+            links[target.index] = true;
         }
     }
+    for target in download_targets.iter().flatten() {
+        links[target.index] = true;
+    }
     for (index, outbound) in outbounds.iter().enumerate() {
-        if !chained_nodes[index] {
-            continue;
-        }
-        let reason = match (&outbound.settings, &outbound.stream) {
-            (
-                _,
-                StreamSettings {
-                    transport: StreamTransport::Xhttp(xhttp),
-                    ..
-                },
-            ) if xhttp.download.is_some() => {
-                Some("XHTTP downloadSettings with outbound chaining is unsupported")
-            }
+        let link_reason = match (&outbound.settings, &outbound.stream) {
+            _ if !links[index] => None,
             (OutboundSettings::Dns(_), _) => Some("DNS outbounds are not TCP carriers"),
             (OutboundSettings::Blackhole(_), _) => Some("blackhole outbounds are not TCP carriers"),
             (OutboundSettings::Loopback(_), _) => Some("loopback outbounds are not TCP carriers"),
@@ -2378,67 +2467,86 @@ fn build_outbound_proxy_edges(
                 _,
                 StreamSettings {
                     transport: StreamTransport::Xhttp(_),
-                    security: StreamSecurity::Tls(tls),
+                    security,
                     ..
                 },
-            ) if matches!(tls.alpn.as_slice(), [only] if only == "h3") => {
-                Some("XHTTP HTTP/3 uses QUIC rather than a TCP carrier")
-            }
+            ) if dials_http3(security) => Some("XHTTP HTTP/3 uses QUIC rather than a TCP carrier"),
             _ => None,
         };
-        if let Some(reason) = reason {
-            return (
-                targets.into_boxed_slice(),
-                Some(OutboundProxyGraphError::UnsupportedNode {
-                    outbound: outbound_node_label(nodes, index),
-                    reason,
-                }),
-            );
+        let download_is_chained = download_targets[index].is_some()
+            || (download_leg_penetrates(outbound) && targets[index].is_some());
+        let download_reason = outbound_download(outbound)
+            .filter(|download| download_is_chained && dials_http3(&download.stream.security))
+            .map(|_| "XHTTP downloadSettings HTTP/3 uses QUIC rather than a TCP carrier");
+        if let Some(reason) = link_reason.or(download_reason) {
+            return Err(OutboundProxyGraphError::UnsupportedNode {
+                outbound: outbound_node_label(nodes, index),
+                reason,
+            });
         }
     }
+    match proxy_graph_cycle(nodes, targets, download_targets) {
+        Some(path) => Err(OutboundProxyGraphError::Cycle { path }),
+        None => Ok(()),
+    }
+}
 
-    let mut state = vec![0_u8; outbounds.len()];
-    for start in 0..outbounds.len() {
-        if state[start] != 0 {
+/// The labels of a cycle among the chains, its first outbound repeated at
+/// the end.
+fn proxy_graph_cycle(
+    nodes: &[OutboundNode],
+    targets: &[Option<OutboundNodeId>],
+    download_targets: &[Option<OutboundNodeId>],
+) -> Option<Vec<String>> {
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Visit {
+        New,
+        OnPath,
+        Done,
+    }
+    let mut visits = vec![Visit::New; targets.len()];
+    for start in 0..targets.len() {
+        if visits[start] != Visit::New {
             continue;
         }
-        let mut path = Vec::new();
-        let mut current = start;
-        loop {
-            match state[current] {
-                2 => break,
-                1 => {
-                    let cycle_start = path
-                        .iter()
-                        .position(|candidate| *candidate == current)
-                        .expect("a visiting proxy node belongs to the current path");
-                    let mut cycle = path[cycle_start..]
-                        .iter()
-                        .map(|index| outbound_node_label(nodes, *index))
-                        .collect::<Vec<_>>();
-                    cycle.push(outbound_node_label(nodes, current));
-                    return (
-                        targets.into_boxed_slice(),
-                        Some(OutboundProxyGraphError::Cycle { path: cycle }),
+        visits[start] = Visit::OnPath;
+        // Each outbound on the path, and how many of its edges are followed.
+        let mut path = vec![(start, 0)];
+        while let Some((index, followed)) = path.last_mut() {
+            let index = *index;
+            let edge = [targets[index], download_targets[index]]
+                .get(*followed)
+                .copied();
+            *followed += 1;
+            let next = match edge {
+                Some(Some(next)) => next.index,
+                Some(None) => continue,
+                None => {
+                    visits[index] = Visit::Done;
+                    path.pop();
+                    continue;
+                }
+            };
+            match visits[next] {
+                Visit::New => {
+                    visits[next] = Visit::OnPath;
+                    path.push((next, 0));
+                }
+                Visit::OnPath => {
+                    return Some(
+                        path.iter()
+                            .map(|(index, _)| *index)
+                            .skip_while(|index| *index != next)
+                            .chain([next])
+                            .map(|index| outbound_node_label(nodes, index))
+                            .collect(),
                     );
                 }
-                _ => {
-                    state[current] = 1;
-                    path.push(current);
-                }
+                Visit::Done => {}
             }
-
-            let Some(target) = targets[current] else {
-                break;
-            };
-            current = target.index;
-        }
-        for index in path {
-            state[index] = 2;
         }
     }
-
-    (targets.into_boxed_slice(), None)
+    None
 }
 
 fn outbound_node_label(nodes: &[OutboundNode], index: usize) -> String {
@@ -2450,11 +2558,63 @@ fn outbound_node_label(nodes: &[OutboundNode], index: usize) -> String {
 }
 
 fn least_load_cost_millionths(settings: &RoutingLeastLoadSettings, tag: &str) -> u64 {
-    settings
-        .costs
-        .iter()
-        .find(|cost| tag.contains(&cost.tag_substring))
-        .map_or(COST_MILLIONTHS_ONE, |cost| cost.value_millionths)
+    for cost in &settings.costs {
+        let matched = match &cost.pattern {
+            RoutingLeastLoadCostPattern::Substring(pattern) => {
+                tag.contains(pattern).then_some(pattern.as_str())
+            }
+            RoutingLeastLoadCostPattern::Regex(pattern) => pattern.find(tag),
+        };
+        // Go's `FindString` gives "" for no match and an empty one alike.
+        let Some(matched) = matched.filter(|matched| !matched.is_empty()) else {
+            continue;
+        };
+        return cost
+            .value_millionths
+            .unwrap_or_else(|| automatic_least_load_cost_millionths(matched));
+    }
+    COST_MILLIONTHS_ONE
+}
+
+/// Xray's `WeightManager.findValue`: a non-positive cost takes the first
+/// decimal number in the matched text as its multiplier, or the default one
+/// when none parses. The first matching cost always decides.
+fn automatic_least_load_cost_millionths(matched: &str) -> u64 {
+    let Some(number) = first_decimal_number(matched) else {
+        return COST_MILLIONTHS_ONE;
+    };
+    let Ok(value) = number.parse::<f64>() else {
+        return COST_MILLIONTHS_ONE;
+    };
+    if !value.is_finite() {
+        return COST_MILLIONTHS_ONE;
+    }
+    if value == 0.0 {
+        return 0;
+    }
+    (value * 1_000_000.0).round() as u64
+}
+
+/// Go's `numberFinder` (`\d+(\.\d+)?`) on ASCII digits.
+fn first_decimal_number(text: &str) -> Option<&str> {
+    let bytes = text.as_bytes();
+    for start in 0..bytes.len() {
+        if !bytes[start].is_ascii_digit() {
+            continue;
+        }
+        let mut end = start + 1;
+        while end < bytes.len() && bytes[end].is_ascii_digit() {
+            end += 1;
+        }
+        if end + 1 < bytes.len() && bytes[end] == b'.' && bytes[end + 1].is_ascii_digit() {
+            end += 2;
+            while end < bytes.len() && bytes[end].is_ascii_digit() {
+                end += 1;
+            }
+        }
+        return Some(&text[start..end]);
+    }
+    None
 }
 
 #[derive(Debug)]
@@ -4780,6 +4940,7 @@ impl OutboundFactory {
                 .cached_vless_outbound(node)
                 .map(|outbound| TcpOutbound::Vless(Box::new(outbound))),
         }?;
+        self.link_download_proxy(node, compiled.stream_carrier())?;
 
         match self.graph.proxy_target(node) {
             // Xray-core hands the address and port it looks up to the proxy;
@@ -4806,6 +4967,22 @@ impl OutboundFactory {
                 .map_err(CachedOutboundError::from_core_error),
             None => Ok(compiled),
         }
+    }
+
+    /// Gives the XHTTP download leg of `node`, compiled with `carrier`, the
+    /// outbound its own `dialerProxy` names.
+    fn link_download_proxy(
+        &self,
+        node: OutboundNodeId,
+        carrier: Option<&StreamCarrier>,
+    ) -> Result<(), CachedOutboundError> {
+        let Some(proxy) = self.graph.download_proxy_target(node) else {
+            return Ok(());
+        };
+        let carrier = carrier.ok_or(CachedOutboundError::UnsupportedOutboundNetwork)?;
+        self.cached_tcp_outbound(proxy)
+            .and_then(|proxy| carrier.set_download_proxy(proxy))
+            .map_err(CachedOutboundError::from_core_error)
     }
 
     fn compile_udp_outbound(
@@ -4871,6 +5048,7 @@ impl OutboundFactory {
                     .map(|outbound| UdpOutbound::Vless(Box::new(outbound)))
             }
         }?;
+        self.link_download_proxy(node, compiled.stream_carrier())?;
         if self.graph.proxy_target(node).is_none() {
             return Ok(compiled);
         }
@@ -5431,7 +5609,11 @@ async fn open_http_tcp_stream(
         http.open(target, bootstrap_resolver, transport_dialer, Some(source))
             .await
     } else {
-        http.open_resolved(target, &[], &[], transport_dialer, Some(source))
+        let download = http
+            .carrier()
+            .resolve_download(bootstrap_resolver, transport_dialer)
+            .await?;
+        http.open_resolved(target, &[], &download, transport_dialer, Some(source))
             .await
     }
 }
@@ -5475,40 +5657,49 @@ async fn open_plain_tcp_stream_with_resolvers_and_dialer(
     transport_dialer: &TransportDialer,
     requires_local_resolution: bool,
 ) -> Result<BoxedTransportStream, CoreError> {
+    // The chain takes the server's name, but an XHTTP download leg may dial
+    // outside it. Boxed, as few outbounds have one.
+    let download = match outbound.stream_carrier() {
+        Some(carrier) if !requires_local_resolution && carrier.download.is_some() => {
+            Box::pin(carrier.resolve_download(bootstrap_resolver, transport_dialer)).await?
+        }
+        _ => ResolvedDownload::default(),
+    };
     match outbound {
         TcpOutbound::Trojan(outbound) => {
             if requires_local_resolution {
                 Box::pin(outbound.open(target, bootstrap_resolver, transport_dialer)).await
             } else {
-                Box::pin(outbound.open_resolved(target, &[], &[], transport_dialer)).await
+                Box::pin(outbound.open_resolved(target, &[], &download, transport_dialer)).await
             }
         }
         TcpOutbound::Socks(outbound) => {
             if requires_local_resolution {
                 Box::pin(outbound.open(target, bootstrap_resolver, transport_dialer)).await
             } else {
-                Box::pin(outbound.open_resolved(target, &[], &[], transport_dialer)).await
+                Box::pin(outbound.open_resolved(target, &[], &download, transport_dialer)).await
             }
         }
         TcpOutbound::Http(outbound) => {
             if requires_local_resolution {
                 Box::pin(outbound.open(target, bootstrap_resolver, transport_dialer, None)).await
             } else {
-                Box::pin(outbound.open_resolved(target, &[], &[], transport_dialer, None)).await
+                Box::pin(outbound.open_resolved(target, &[], &download, transport_dialer, None))
+                    .await
             }
         }
         TcpOutbound::Vmess(outbound) => {
             if requires_local_resolution {
                 Box::pin(outbound.open(target, bootstrap_resolver, transport_dialer)).await
             } else {
-                Box::pin(outbound.open_resolved(target, &[], &[], transport_dialer)).await
+                Box::pin(outbound.open_resolved(target, &[], &download, transport_dialer)).await
             }
         }
         TcpOutbound::Shadowsocks2022(outbound) => {
             if requires_local_resolution {
                 Box::pin(outbound.open(target, bootstrap_resolver, transport_dialer)).await
             } else {
-                Box::pin(outbound.open_resolved(target, &[], &[], transport_dialer)).await
+                Box::pin(outbound.open_resolved(target, &[], &download, transport_dialer)).await
             }
         }
         TcpOutbound::Wireguard(outbound) => {
@@ -5576,7 +5767,7 @@ async fn open_plain_tcp_stream_with_resolvers_and_dialer(
                 outbound,
                 target,
                 &[],
-                &[],
+                &download,
                 transport_dialer,
             )
             .await
@@ -5621,7 +5812,7 @@ async fn open_vless_tcp_stream_with_resolved_server_and_dialer(
     outbound: &VlessTcpOutbound,
     target: &Target,
     resolved_server: &[SocketAddr],
-    resolved_download: &[SocketAddr],
+    resolved_download: &ResolvedDownload,
     transport_dialer: &TransportDialer,
 ) -> Result<BoxedTransportStream, CoreError> {
     let flow = validate_outbound_flow(outbound)?;
@@ -5816,7 +6007,7 @@ impl preconnect::Opener for CarrierOpener {
 async fn open_vless_mux_parent(
     outbound: &VlessTcpOutbound,
     resolved_server: &[SocketAddr],
-    resolved_download: &[SocketAddr],
+    resolved_download: &ResolvedDownload,
     transport_dialer: &TransportDialer,
 ) -> Result<BoxedTransportStream, CoreError> {
     let flow = validate_outbound_flow(outbound)?;
@@ -5971,11 +6162,10 @@ async fn reverse_tunnel_refusal(
             return Ok(Some(delay));
         }
     }
-    match proxy {
-        Some(proxy) if carrier.is_xhttp() => {
-            chain_end_refusal(proxy, carrier.server.clone(), resolver).await
-        }
-        _ => Ok(None),
+    if carrier.is_xhttp() {
+        carrier.xhttp_chain_refusal(proxy, resolver).await
+    } else {
+        Ok(None)
     }
 }
 
@@ -6012,27 +6202,19 @@ async fn open_reverse_carrier(
     };
     let proxy_dialer =
         prepare_outbound_proxy_dialer(proxy, bootstrap_resolver, transport_dialer, None).await?;
-    // A freedom hop resolves the server with its own domain strategy.
-    let strategy = match proxy.primary() {
-        TcpOutbound::Freedom(freedom) => freedom.domain_strategy(),
-        _ => DomainStrategy::AsIs,
-    };
-    let bootstrap = DomainStrategyResolver::new(bootstrap_resolver, strategy);
-    let (server, download) = if proxy_chain_requires_local_resolution(proxy) {
-        (
-            // The chained dialer applies the freedom's strategy itself.
-            vless
-                .carrier()
-                .resolve_server(bootstrap_resolver, &proxy_dialer)
-                .await?,
-            vless
-                .carrier()
-                .resolve_download(&bootstrap, &proxy_dialer)
-                .await?,
-        )
+    // A freedom hop resolves the servers with its own domain strategy.
+    let server = if proxy_chain_requires_local_resolution(proxy) {
+        vless
+            .carrier()
+            .resolve_server(bootstrap_resolver, &proxy_dialer)
+            .await?
     } else {
-        (Vec::new(), Vec::new())
+        Vec::new()
     };
+    let download = vless
+        .carrier()
+        .resolve_download(bootstrap_resolver, &proxy_dialer)
+        .await?;
     vless.open_carrier(&server, &download, &proxy_dialer).await
 }
 
@@ -6045,7 +6227,7 @@ async fn open_vless_command_stream(
     command: VlessCommand,
     target: &Target,
     resolved_server: &[SocketAddr],
-    resolved_download: &[SocketAddr],
+    resolved_download: &ResolvedDownload,
     transport_dialer: &TransportDialer,
 ) -> Result<BoxedTransportStream, CoreError> {
     let stream = outbound
@@ -9065,8 +9247,8 @@ mod tests {
     fn least_load_applies_literal_tag_cost_before_average_tiebreak() {
         let settings = RoutingLeastLoadSettings {
             costs: vec![xray_config::RoutingLeastLoadCost {
-                tag_substring: "proxy-a".to_owned(),
-                value_millionths: 25_000_000,
+                pattern: RoutingLeastLoadCostPattern::Substring("proxy-a".to_owned()),
+                value_millionths: Some(25_000_000),
             }],
             ..Default::default()
         };
@@ -9095,6 +9277,123 @@ mod tests {
             )
             .unwrap();
         assert_eq!(selected.tag.as_deref(), Some("proxy-b"));
+    }
+
+    #[test]
+    fn least_load_applies_regexp_tag_cost_before_average_tiebreak() {
+        let settings = RoutingLeastLoadSettings {
+            costs: vec![xray_config::RoutingLeastLoadCost {
+                pattern: RoutingLeastLoadCostPattern::Regex(
+                    xray_config::RegexMatcher::new(r"^proxy-a(?:-\d+)?$").unwrap(),
+                ),
+                value_millionths: Some(25_000_000),
+            }],
+            ..Default::default()
+        };
+        let graph = Arc::new(OutboundGraph::new(Arc::new(selector_group_config(
+            RoutingBalancerStrategy::LeastLoad(settings),
+        ))));
+        let proxy_a = graph.node_for_tag("proxy-a").unwrap();
+        let proxy_b = graph.node_for_tag("proxy-b").unwrap();
+        let router = OutboundRouter::from_factory(Arc::new(OutboundFactory::new(graph)));
+        let target = domain_tcp_target("example.test");
+
+        for (node, first, second) in [(proxy_a, 10, 12), (proxy_b, 100, 104)] {
+            router
+                .selection()
+                .record_health_success(node, Duration::from_millis(first), 1_000);
+            router
+                .selection()
+                .record_health_success(node, Duration::from_millis(second), 2_000);
+        }
+
+        let selected = router
+            .select_tcp_outbound_for_session_with_tag(
+                &xray_config::RouteContext::default(),
+                &target,
+                true,
+            )
+            .unwrap();
+        assert_eq!(selected.tag.as_deref(), Some("proxy-b"));
+    }
+
+    #[test]
+    fn least_load_automatic_regexp_cost_reads_the_matched_number() {
+        let settings = RoutingLeastLoadSettings {
+            costs: vec![xray_config::RoutingLeastLoadCost {
+                pattern: RoutingLeastLoadCostPattern::Regex(
+                    xray_config::RegexMatcher::new(r"proxy-[ab]-[0-9]+(?:\.[0-9]+)?").unwrap(),
+                ),
+                value_millionths: None,
+            }],
+            ..Default::default()
+        };
+        let mut config = selector_group_config(RoutingBalancerStrategy::LeastLoad(settings));
+        config.outbounds = vec![
+            direct_selection_vless("proxy-a-25"),
+            direct_selection_vless("proxy-b-4"),
+            direct_selection_freedom("direct"),
+        ];
+        let graph = Arc::new(OutboundGraph::new(Arc::new(config)));
+        let proxy_a = graph.node_for_tag("proxy-a-25").unwrap();
+        let proxy_b = graph.node_for_tag("proxy-b-4").unwrap();
+        let router = OutboundRouter::from_factory(Arc::new(OutboundFactory::new(graph)));
+
+        for (node, first, second) in [(proxy_a, 90, 110), (proxy_b, 10, 50)] {
+            router
+                .selection()
+                .record_health_success(node, Duration::from_millis(first), 1_000);
+            router
+                .selection()
+                .record_health_success(node, Duration::from_millis(second), 2_000);
+        }
+
+        // 25 * 10ms deviation squared is 2500; 4 * 20ms squared is 1600.
+        // With the default weight 1, proxy-a's 100 would beat proxy-b's 400.
+        assert_eq!(selected_tag(&router).as_deref(), Some("proxy-b-4"));
+    }
+
+    /// Go's `FindString` returns "" for no match and for an empty one, and
+    /// Xray-core goes on to the next cost on either.
+    #[test]
+    fn a_regexp_cost_matching_nothing_leaves_the_tag_to_the_next_cost() {
+        let cost = |pattern: &str, value_millionths| xray_config::RoutingLeastLoadCost {
+            pattern: RoutingLeastLoadCostPattern::Regex(
+                xray_config::RegexMatcher::new(pattern).unwrap(),
+            ),
+            value_millionths,
+        };
+        let settings = RoutingLeastLoadSettings {
+            costs: vec![
+                cost("(?:hk)?", Some(9_000_000)),
+                cost("[0-9]*", None),
+                cost("proxy-[0-9]+", None),
+            ],
+            ..Default::default()
+        };
+        // The first two find an empty match at the start of the tag.
+        assert_eq!(least_load_cost_millionths(&settings, "proxy-7"), 7_000_000);
+        assert_eq!(least_load_cost_millionths(&settings, "hk-7"), 9_000_000);
+        assert_eq!(
+            least_load_cost_millionths(&settings, "direct"),
+            COST_MILLIONTHS_ONE
+        );
+    }
+
+    #[test]
+    fn automatic_cost_reads_the_first_decimal_number_or_defaults_to_one() {
+        assert_eq!(
+            automatic_least_load_cost_millionths("proxy-x10.5"),
+            10_500_000
+        );
+        assert_eq!(automatic_least_load_cost_millionths("x0"), 0);
+        assert_eq!(
+            automatic_least_load_cost_millionths("no-number"),
+            COST_MILLIONTHS_ONE
+        );
+        assert_eq!(first_decimal_number("node-12.34.56"), Some("12.34"));
+        assert_eq!(first_decimal_number("node-12."), Some("12"));
+        assert_eq!(first_decimal_number("node-x.5"), Some("5"));
     }
 
     #[test]
@@ -9138,8 +9437,8 @@ mod tests {
             let settings = RoutingLeastLoadSettings {
                 baselines: vec![Duration::from_nanos(baseline_ns)],
                 costs: vec![xray_config::RoutingLeastLoadCost {
-                    tag_substring: "proxy-a".to_owned(),
-                    value_millionths: cost_millionths,
+                    pattern: RoutingLeastLoadCostPattern::Substring("proxy-a".to_owned()),
+                    value_millionths: Some(cost_millionths),
                 }],
                 ..Default::default()
             };
@@ -12640,19 +12939,19 @@ mod socket_option_tests {
         };
         let own = compiled(json!({"mark": 1}), json!({}));
         let download = own.payload.carrier.download.as_ref().unwrap();
-        let dialer = download.dialer(&chained, &upload);
+        let dialer = download.dialer(&chained, &upload, None);
         assert!(!dialer.carries_tcp_through_outbound());
         assert!(dialer.socket_options().is_none());
 
         let own = compiled(json!({"mark": 1}), json!({"mark": 2}));
         let download = own.payload.carrier.download.as_ref().unwrap();
-        let dialer = download.dialer(&chained, &upload);
+        let dialer = download.dialer(&chained, &upload, None);
         assert!(!dialer.carries_tcp_through_outbound());
         assert_eq!(dialer.socket_options().map(|options| options.mark), Some(2));
 
         let penetrate = compiled(json!({"mark": 1, "penetrate": true}), json!({"mark": 2}));
         let download = penetrate.payload.carrier.download.as_ref().unwrap();
-        let dialer = download.dialer(&chained, &upload);
+        let dialer = download.dialer(&chained, &upload, None);
         assert!(dialer.carries_tcp_through_outbound());
         assert_eq!(dialer.socket_options().map(|options| options.mark), Some(1));
     }
@@ -12885,7 +13184,8 @@ mod address_port_tests {
                     .carrier()
                     .resolve_download(&Named, &dialer)
                     .await
-                    .unwrap(),
+                    .unwrap()
+                    .candidates,
                 *expected,
                 "{upload} {download}"
             );
@@ -13021,6 +13321,7 @@ mod testpre_tests {
         let server_addr = [SocketAddr::from((Ipv4Addr::LOCALHOST, port))];
         let wait = Duration::from_secs(5);
         let target = target();
+        let download = ResolvedDownload::default();
         for command in [VlessCommand::Udp, VlessCommand::Mux] {
             let open = open_vless_command_stream(
                 &outbound,
@@ -13028,7 +13329,7 @@ mod testpre_tests {
                 command,
                 &target,
                 &server_addr,
-                &[],
+                &download,
                 &dialer,
             );
             let mut stream = tokio::time::timeout(wait, open).await.unwrap().unwrap();
@@ -13063,7 +13364,7 @@ mod testpre_tests {
                 command,
                 &target,
                 &server_addr,
-                &[],
+                &download,
                 &dialer,
             );
             let mut stream = tokio::time::timeout(wait, open).await.unwrap().unwrap();
@@ -13567,6 +13868,19 @@ mod reverse_chain_tests {
         )
     }
 
+    /// An XHTTP outbound at 127.0.0.1:443 that downloads from
+    /// 127.0.0.1:8443, with a `dialerProxy` for each leg.
+    fn split(upload: Option<&str>, penetrate: bool, download: Option<&str>) -> Value {
+        vless(json!({
+            "network": "xhttp",
+            "sockopt": {"dialerProxy": upload.unwrap_or_default(), "penetrate": penetrate},
+            "xhttpSettings": {"path": "/relay", "downloadSettings": {
+                "address": "127.0.0.1", "port": 8443, "network": "xhttp",
+                "sockopt": {"dialerProxy": download.unwrap_or_default()},
+                "xhttpSettings": {"path": "/relay"}}},
+        }))
+    }
+
     async fn refused(outbound: &TcpOutbound) -> bool {
         outbound
             .reverse_refusal(&SystemDnsResolver, &TransportDialer::system().unwrap())
@@ -13683,6 +13997,35 @@ mod reverse_chain_tests {
                 "XHTTP with testpre through a freedom",
                 vec![xhttp_testpre(), freedom("link", false, json!({}))],
                 false,
+            ),
+            (
+                "an XHTTP download through a freedom, the upload direct",
+                vec![
+                    split(None, false, Some("link")),
+                    freedom("link", false, json!({})),
+                ],
+                true,
+            ),
+            (
+                "an XHTTP download through a freedom allowing its server",
+                vec![split(None, false, Some("link")), allowing_8443("link")],
+                false,
+            ),
+            (
+                "an XHTTP upload through a freedom allowing it, the download direct",
+                vec![
+                    split(Some("link"), false, None),
+                    freedom("link", true, json!({})),
+                ],
+                false,
+            ),
+            (
+                "both XHTTP legs through a freedom allowing the upload alone",
+                vec![
+                    split(Some("link"), true, None),
+                    freedom("link", true, json!({})),
+                ],
+                true,
             ),
             (
                 "XHTTP through gRPC through a freedom",
@@ -14300,10 +14643,6 @@ mod chain_udp_tests {
         let mut h3 = vless("entry", "127.0.0.1");
         h3["streamSettings"] = json!({"network": "xhttp", "security": "tls",
             "tlsSettings": {"serverName": "server.example", "alpn": ["h3"]}});
-        let mut download = vless("entry", "127.0.0.1");
-        download["streamSettings"] = json!({"network": "xhttp", "xhttpSettings": {
-            "mode": "packet-up", "downloadSettings": {"address": "127.0.0.1", "port": 443,
-                "network": "xhttp"}}});
         let entry = through(vless("entry", "127.0.0.1"), "target");
         let dns = json!({"tag": "target", "protocol": "dns"});
         let wg_target = wireguard("target");
@@ -14319,10 +14658,6 @@ mod chain_udp_tests {
             (
                 vec![through(h3, "hop"), hop.clone()],
                 "XHTTP HTTP/3 uses QUIC rather than a TCP carrier",
-            ),
-            (
-                vec![through(download, "hop"), hop.clone()],
-                "XHTTP downloadSettings with outbound chaining is unsupported",
             ),
             (
                 vec![entry.clone(), dns],

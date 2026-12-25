@@ -128,7 +128,7 @@ impl ReferenceServer {
         let identity = tls::identity();
         std::fs::write(directory.join("cert.pem"), identity.cert_pem).unwrap();
         std::fs::write(directory.join("key.pem"), identity.key_pem).unwrap();
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let listener = crate::loopback_ports::listen([127, 0, 0, 1].into());
         let address = listener.local_addr().unwrap();
         // sing-box's HTTPUpgrade server flushes its 101 before it hijacks the
         // connection and drops the hijacked reader, so the first byte a client

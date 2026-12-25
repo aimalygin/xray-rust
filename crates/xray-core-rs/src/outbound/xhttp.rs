@@ -12,6 +12,9 @@ pub(super) struct XhttpDownloadOutbound {
     pub(super) address_port: xray_config::AddressPortStrategy,
     /// The `domainStrategy` of the `sockopt` the leg dials with.
     pub(super) domain_strategy: xray_config::DomainStrategy,
+    /// The outbound whose carrier carries this leg's TCP dial, compiled from
+    /// `downloadSettings.sockopt.dialerProxy` when `penetrate` is false.
+    pub(super) proxy: std::sync::OnceLock<Box<TcpOutbound>>,
 }
 
 /// The `sockopt` the download leg dials with, as Xray-core's XHTTP picks it.
@@ -20,35 +23,46 @@ pub(super) enum DownloadSocketOptions {
     /// The outbound's `sockopt` sets `penetrate`: the download leg takes it
     /// whole, chaining included.
     Upload,
-    /// The download leg's own `sockopt`, which never chains; `None` keeps
-    /// the dialer's defaults.
+    /// The download leg's own `sockopt`; `None` keeps the dialer's defaults.
+    /// Of the chains only its own `dialerProxy` applies, and then the hop's
+    /// `sockopt` is the one its socket takes.
     Own(Option<Arc<xray_transport::SocketOptions>>),
 }
 
 impl XhttpDownloadOutbound {
-    /// The dialer for the download leg: `upload`, the upload leg's own, or
-    /// `base`, the dialer the outbound was given, without its chain and with
-    /// the download leg's options.
+    /// Whether the leg dials as the upload does, through the outbound's
+    /// chain when it has one.
+    pub(super) fn takes_the_upload_chain(&self) -> bool {
+        matches!(self.socket_options, DownloadSocketOptions::Upload)
+    }
+
+    /// The dialer for the download leg: `upload`, the upload leg's own;
+    /// `proxy`, the one through the leg's `dialerProxy`; or `base`, the
+    /// dialer the outbound was given, without its chain and with the download
+    /// leg's options.
     pub(super) fn dialer<'a>(
         &self,
         base: &'a TransportDialer,
         upload: &'a TransportDialer,
+        proxy: Option<&'a TransportDialer>,
     ) -> std::borrow::Cow<'a, TransportDialer> {
-        match &self.socket_options {
-            DownloadSocketOptions::Upload => std::borrow::Cow::Borrowed(upload),
-            DownloadSocketOptions::Own(options) => {
-                let base = if base.carries_tcp_through_outbound() {
-                    std::borrow::Cow::Owned(base.clone().without_resolved_tcp_connector())
-                } else {
-                    std::borrow::Cow::Borrowed(base)
-                };
-                match options {
-                    Some(options) => std::borrow::Cow::Owned(
-                        base.into_owned().with_socket_options(Arc::clone(options)),
-                    ),
-                    None => base,
-                }
+        let options = match (&self.socket_options, proxy) {
+            (DownloadSocketOptions::Upload, _) => return std::borrow::Cow::Borrowed(upload),
+            (DownloadSocketOptions::Own(_), Some(proxy)) => {
+                return std::borrow::Cow::Borrowed(proxy)
             }
+            (DownloadSocketOptions::Own(options), None) => options,
+        };
+        let base = if base.carries_tcp_through_outbound() {
+            std::borrow::Cow::Owned(base.clone().without_resolved_tcp_connector())
+        } else {
+            std::borrow::Cow::Borrowed(base)
+        };
+        match options {
+            Some(options) => {
+                std::borrow::Cow::Owned(base.into_owned().with_socket_options(Arc::clone(options)))
+            }
+            None => base,
         }
     }
 }
@@ -99,6 +113,30 @@ pub(super) fn build_xhttp_download(
         .socket_options
         .as_ref()
         .is_some_and(|options| options.penetrate);
+    if !penetrate && download.proxy_settings.is_some() {
+        if download
+            .stream
+            .socket_options
+            .as_ref()
+            .is_some_and(|options| {
+                options.domain_strategy.has_strategy()
+                    || options.address_port_strategy != xray_config::AddressPortStrategy::None
+            })
+        {
+            return Err(invalid_xhttp_configuration(
+                "downloadSettings dialerProxy cannot be combined with domainStrategy or addressPortStrategy",
+            ));
+        }
+        if matches!(
+            &download.stream.security,
+            StreamSecurity::Tls(tls)
+                if matches!(tls.alpn.as_slice(), [only] if only == "h3")
+        ) {
+            return Err(invalid_xhttp_configuration(
+                "XHTTP downloadSettings HTTP/3 uses QUIC rather than a TCP carrier",
+            ));
+        }
+    }
     let addr = match &download.address {
         TargetAddr::Ip(ip) => RoutingTargetAddr::Ip(*ip),
         TargetAddr::Domain(domain) if !domain.is_empty() => {
@@ -130,6 +168,7 @@ pub(super) fn build_xhttp_download(
         } else {
             &download.stream
         }),
+        proxy: std::sync::OnceLock::new(),
     }))
 }
 
@@ -721,7 +760,7 @@ mod tests {
     }
 
     #[test]
-    fn chain_rejects_split_download_as_both_entry_and_proxy_target() {
+    fn chain_accepts_split_download_as_both_entry_and_proxy_target() {
         for target in [false, true] {
             let mut config = config();
             let mut other = json!({"tag":"other","protocol":"freedom"});
@@ -734,13 +773,566 @@ mod tests {
             config["outbounds"].as_array_mut().unwrap().push(other);
             let parsed = xray_config::parse_xray_json(&config.to_string()).unwrap();
             let router = OutboundRouter::new(Arc::new(parsed.config));
-            assert!(router.graph().validate_proxy_chains().is_err());
+            assert!(router.graph().validate_proxy_chains().is_ok());
         }
     }
 
     #[test]
+    fn split_download_chain_keeps_penetrate_and_direct_download_dialers() {
+        for (penetrate, chained) in [(false, false), (true, true)] {
+            let mut raw = config();
+            raw["outbounds"][0]["streamSettings"]["xhttpSettings"]["downloadSettings"]
+                ["tlsSettings"]["alpn"] = json!(["h2"]);
+            let upload = &mut raw["outbounds"][0]["streamSettings"]["sockopt"];
+            *upload = if penetrate {
+                json!({"penetrate": true, "mark": 1})
+            } else {
+                json!({"mark": 1})
+            };
+            raw["outbounds"][0]["streamSettings"]["xhttpSettings"]["downloadSettings"]["sockopt"] =
+                json!({"mark": 2});
+            raw["outbounds"].as_array_mut().unwrap().push(json!({
+                "tag": "other",
+                "protocol": "freedom"
+            }));
+            raw["outbounds"][0]["proxySettings"] = json!({"tag": "other", "transportLayer": true});
+            let parsed = xray_config::parse_xray_json(&raw.to_string()).unwrap();
+            let router = OutboundRouter::new(Arc::new(parsed.config));
+            let TcpOutbound::Chained { outbound, .. } = router.select_tcp_outbound().unwrap()
+            else {
+                panic!("split download chain should compile");
+            };
+            let TcpOutbound::Vless(vless) = outbound.as_ref() else {
+                panic!("VLESS entry");
+            };
+            let download = vless.carrier().download.as_ref().unwrap();
+            struct Marker;
+            #[async_trait]
+            impl xray_transport::ResolvedTcpConnector for Marker {
+                async fn connect_resolved(
+                    &self,
+                    _: &Target,
+                    _: &[SocketAddr],
+                    _: Option<&HappyEyeballsConfig>,
+                ) -> Result<BoxedTransportStream, TransportError> {
+                    Err(TransportError::UnsupportedConnectorConfig("marker"))
+                }
+            }
+            let base = TransportDialer::system()
+                .unwrap()
+                .with_resolved_tcp_connector(Arc::new(Marker));
+            let upload =
+                base.clone()
+                    .with_socket_options(Arc::new(xray_transport::SocketOptions {
+                        mark: 1,
+                        ..Default::default()
+                    }));
+            let down = download.dialer(&base, &upload, None);
+            assert_eq!(down.carries_tcp_through_outbound(), chained);
+            assert_eq!(
+                down.socket_options().map(|options| options.mark),
+                Some(if penetrate { 1 } else { 2 })
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn split_download_chain_resolves_its_download_server_before_opening() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        struct Resolver(Arc<AtomicBool>);
+        #[async_trait]
+        impl DnsResolver for Resolver {
+            async fn resolve(&self, domain: &str, port: u16) -> Result<SocketAddr, TransportError> {
+                if domain == "download.test" {
+                    self.0.store(true, Ordering::SeqCst);
+                }
+                Err(TransportError::DnsNoData(domain.to_owned(), port))
+            }
+        }
+        let split = json!({
+            "tag": "split",
+            "protocol": "vless",
+            "settings": {"vnext": [{"address": "127.0.0.1", "port": 443,
+                "users": [{"id": "27848739-7e62-4138-9fd3-098a63964b6b", "encryption": "none"}]}]},
+            "streamSettings": {"network": "xhttp", "security": "none", "xhttpSettings": {
+                "mode": "packet-up", "path": "/up", "downloadSettings": {
+                    "address": "download.test", "port": 8443, "network": "xhttp",
+                    "security": "tls", "tlsSettings": {"serverName": "download.test"},
+                    "xhttpSettings": {"path": "/down"}}}}
+        });
+        let mut entry = json!({
+            "tag": "entry", "protocol": "freedom"
+        });
+        entry["streamSettings"] = json!({"sockopt": {"dialerProxy": "split"}});
+        let mut hop = json!({"tag": "hop", "protocol": "socks", "settings": {"address": "127.0.0.1", "port": 9}});
+        let mut split_entry = split.clone();
+        split_entry["tag"] = json!("split-entry");
+        split_entry["streamSettings"]["sockopt"] = json!({"dialerProxy": "hop"});
+        hop["tag"] = json!("hop");
+        for (config, selected) in [
+            (json!({"outbounds": [split.clone(), entry]}), "entry"),
+            (json!({"outbounds": [split_entry, hop]}), "split-entry"),
+        ] {
+            let parsed = xray_config::parse_xray_json(&config.to_string()).unwrap();
+            let router = OutboundRouter::new(Arc::new(parsed.config));
+            let tcp = router.select_tcp_outbound_direct(Some(selected)).unwrap();
+            let asked = Arc::new(AtomicBool::new(false));
+            let target = Target::new(
+                RoutingTargetAddr::Ip(IpAddr::V4(Ipv4Addr::LOCALHOST)),
+                80,
+                RoutingNetwork::Tcp,
+            );
+            let result = open_tcp_stream_with_resolver_and_dialer(
+                &tcp,
+                &target,
+                &Resolver(Arc::clone(&asked)),
+                &TransportDialer::system().unwrap(),
+            )
+            .await;
+            assert!(result.is_err(), "{selected}: no server is listening");
+            assert!(
+                asked.load(Ordering::SeqCst),
+                "{selected}: download server was resolved"
+            );
+        }
+    }
+
+    /// Records the names it is asked for, and knows each of them.
+    #[derive(Default)]
+    struct Asked(std::sync::Mutex<Vec<String>>);
+
+    #[async_trait]
+    impl DnsResolver for Asked {
+        async fn resolve(&self, domain: &str, port: u16) -> Result<SocketAddr, TransportError> {
+            self.0.lock().unwrap().push(domain.to_owned());
+            Ok(SocketAddr::from((Ipv4Addr::LOCALHOST, port)))
+        }
+    }
+
+    /// Outbounds of every protocol an XHTTP carrier takes, downloading from
+    /// `download.test:8443` over TLS HTTP/2.
+    fn split_outbounds(sockopt: Value, download_sockopt: Value) -> Vec<Value> {
+        let id = "27848739-7e62-4138-9fd3-098a63964b6b";
+        [
+            ("vless", json!({"id": id, "encryption": "none"})),
+            ("trojan", json!({"password": "secret"})),
+            ("vmess", json!({"id": id})),
+            (
+                "shadowsocks",
+                json!({"method": "aes-128-gcm", "password": "secret"}),
+            ),
+            ("socks", json!({})),
+            ("http", json!({})),
+        ]
+        .into_iter()
+        .map(|(protocol, mut settings)| {
+            settings["address"] = json!("127.0.0.1");
+            settings["port"] = json!(443);
+            json!({"tag": "split", "protocol": protocol, "settings": settings,
+                "streamSettings": {"network": "xhttp", "sockopt": sockopt, "xhttpSettings": {
+                    "mode": "packet-up", "path": "/up", "downloadSettings": {
+                        "address": "download.test", "port": 8443, "network": "xhttp",
+                        "security": "tls", "sockopt": download_sockopt,
+                        "tlsSettings": {"serverName": "download.test", "alpn": ["h2"]},
+                        "xhttpSettings": {"path": "/down"}}}}})
+        })
+        .collect()
+    }
+
+    fn router(outbounds: Value) -> OutboundRouter {
+        let parsed = xray_config::parse_xray_json(&json!({"outbounds": outbounds}).to_string())
+            .unwrap_or_else(|error| panic!("{:?}", error.diagnostics));
+        OutboundRouter::new(Arc::new(parsed.config))
+    }
+
+    /// Whatever the protocol of a chain's hop, its own download leg gets the
+    /// addresses of the download server, or the dialer of its `dialerProxy`.
+    #[tokio::test]
+    async fn a_hop_of_any_protocol_prepares_its_download_leg() {
+        for (download_sockopt, chained) in
+            [(json!({}), false), (json!({"dialerProxy": "socks"}), true)]
+        {
+            for split in split_outbounds(json!({}), download_sockopt.clone()) {
+                let name = format!("{} chained={chained}", split["protocol"]);
+                let router = router(json!([
+                    {"tag": "entry", "protocol": "freedom",
+                        "streamSettings": {"sockopt": {"dialerProxy": "split"}}},
+                    split,
+                    {"tag": "socks", "protocol": "socks",
+                        "settings": {"address": "127.0.0.1", "port": 9}},
+                ]));
+                let hop = router.select_tcp_outbound_direct(Some("split")).unwrap();
+                let asked = Asked::default();
+                let base = TransportDialer::system().unwrap();
+                let download = hop
+                    .stream_carrier()
+                    .unwrap()
+                    .resolve_download(&asked, &base)
+                    .await
+                    .unwrap();
+                assert_eq!(download.proxy_dialer.is_some(), chained, "{name}");
+
+                // Through the chain: the hop's connector asks for the same.
+                let names = std::mem::take(&mut *asked.0.lock().unwrap());
+                prepare_outbound_proxy_dialer(&hop, &asked, &base, None)
+                    .await
+                    .unwrap();
+                assert_eq!(*asked.0.lock().unwrap(), names, "{name}");
+                // A SOCKS hop takes the server's name; a direct leg looks it
+                // up itself.
+                let expected: &[&str] = if chained { &[] } else { &["download.test"] };
+                assert_eq!(names, expected, "{name}");
+                assert_eq!(download.candidates.is_empty(), chained, "{name}");
+            }
+        }
+    }
+
+    /// Both sides of an outbound share its download chain, SOCKS' UDP
+    /// control connection included.
+    #[test]
+    fn udp_outbounds_take_the_download_chain() {
+        for split in split_outbounds(json!({}), json!({"dialerProxy": "hop"})) {
+            let protocol = split["protocol"].clone();
+            let router = router(json!([split, {"tag": "hop", "protocol": "freedom"}]));
+            let node = router.graph().node_for_tag("split").unwrap();
+            let udp = router.factory().cached_udp_outbound(node);
+            if protocol == "http" {
+                assert!(udp.is_err(), "HTTP carries no UDP");
+                continue;
+            }
+            let udp = udp.unwrap();
+            let download = udp.stream_carrier().unwrap().download.as_ref().unwrap();
+            assert!(download.proxy.get().is_some(), "{protocol}");
+        }
+    }
+
+    /// Under `penetrate` a freedom hop looks the download server up with its
+    /// own domain strategy, as it does the upload server; a leg that dials
+    /// directly stays with its own.
+    #[tokio::test]
+    async fn a_freedom_hop_resolves_a_penetrating_download_with_its_own_strategy() {
+        struct Families;
+        #[async_trait]
+        impl DnsResolver for Families {
+            async fn resolve(&self, _: &str, port: u16) -> Result<SocketAddr, TransportError> {
+                Ok(SocketAddr::from((Ipv4Addr::LOCALHOST, port)))
+            }
+            async fn resolve_all(
+                &self,
+                _: &str,
+                port: u16,
+            ) -> Result<xray_transport::DnsLookup, TransportError> {
+                Ok(xray_transport::DnsLookup::new(
+                    [
+                        SocketAddr::from((Ipv4Addr::LOCALHOST, port)),
+                        SocketAddr::from((std::net::Ipv6Addr::LOCALHOST, port)),
+                    ],
+                    None,
+                ))
+            }
+        }
+        for penetrate in [true, false] {
+            let split = split_outbounds(
+                json!({"dialerProxy": "hop", "penetrate": penetrate}),
+                json!({}),
+            )
+            .remove(0);
+            let router = router(json!([split, {"tag": "hop", "protocol": "freedom",
+                "settings": {"domainStrategy": "ForceIPv6"}}]));
+            let TcpOutbound::Chained { outbound, proxy } = router.select_tcp_outbound().unwrap()
+            else {
+                panic!("a chained upload");
+            };
+            let base = TransportDialer::system().unwrap();
+            let dialer = prepare_outbound_proxy_dialer(&proxy, &Families, &base, None)
+                .await
+                .unwrap();
+            let download = outbound
+                .stream_carrier()
+                .unwrap()
+                .resolve_download(&Families, &dialer)
+                .await
+                .unwrap();
+            assert_eq!(
+                download.candidates.iter().all(SocketAddr::is_ipv6),
+                penetrate,
+                "{:?}",
+                download.candidates
+            );
+        }
+    }
+
+    /// Only a leg that dials through a chain must be TCP: HTTP/3 on the other
+    /// one is dialed as without the chain.
+    #[test]
+    fn http3_is_refused_only_on_the_leg_that_is_chained() {
+        let graph = |upload: &str, download: &str, sockopt: Value, download_sockopt: Value| {
+            let tls = |alpn: &str| json!({"serverName": "split.test", "alpn": [alpn]});
+            let mut split = split_outbounds(sockopt, download_sockopt).remove(0);
+            let stream = &mut split["streamSettings"];
+            stream["security"] = json!("tls");
+            stream["tlsSettings"] = tls(upload);
+            stream["xhttpSettings"]["downloadSettings"]["tlsSettings"] = tls(download);
+            router(json!([split, {"tag": "hop", "protocol": "freedom"},
+                {"tag": "entry", "protocol": "freedom"}]))
+            .graph()
+            .validate_proxy_chains()
+            .is_ok()
+        };
+        let hop = || json!({"dialerProxy": "hop"});
+        let penetrating = || json!({"dialerProxy": "hop", "penetrate": true});
+        for (upload, download, sockopt, download_sockopt, accepted) in [
+            ("h3", "h2", json!({}), hop(), true),
+            ("h2", "h3", json!({}), hop(), false),
+            ("h2", "h3", hop(), json!({}), true),
+            ("h3", "h2", hop(), json!({}), false),
+            ("h2", "h3", penetrating(), json!({}), false),
+            ("h2", "h3", json!({"penetrate": true}), hop(), true),
+        ] {
+            assert_eq!(
+                graph(upload, download, sockopt.clone(), download_sockopt.clone()),
+                accepted,
+                "{upload} up {sockopt}, {download} down {download_sockopt}"
+            );
+        }
+    }
+
+    /// A chain's length is bounded by the configuration alone, so following
+    /// it takes no stack.
+    #[test]
+    fn a_long_chain_is_checked_for_cycles_without_recursion() {
+        let length = 50_000;
+        let parsed = xray_config::parse_xray_json(
+            &json!({"outbounds": [{"tag": "o", "protocol": "freedom"}]}).to_string(),
+        )
+        .unwrap()
+        .config;
+        let last = |target: Option<&str>| {
+            let mut config = parsed.clone();
+            config.outbounds = (0..length)
+                .map(|index| {
+                    let mut outbound = parsed.outbounds[0].clone();
+                    outbound.tag = Some(format!("o{index}"));
+                    outbound.proxy_settings = if index + 1 < length {
+                        Some(format!("o{}", index + 1))
+                    } else {
+                        target.map(str::to_owned)
+                    }
+                    .map(|tag| OutboundProxySettings {
+                        tag,
+                        transport_layer: true,
+                    });
+                    outbound
+                })
+                .collect();
+            OutboundGraph::new(Arc::new(config)).validate_proxy_chains()
+        };
+        assert!(last(None).is_ok());
+        let Err(OutboundProxyGraphError::Cycle { path }) = last(Some("o49998")) else {
+            panic!("a cycle at the end");
+        };
+        assert_eq!(path, ["o49998", "o49999", "o49998"]);
+    }
+
+    #[test]
+    fn split_download_proxy_graph_validates_targets_cycles_penetrate_and_h3() {
+        fn graph_error(raw: &Value) -> OutboundProxyGraphError {
+            let parsed = xray_config::parse_xray_json(&raw.to_string()).unwrap();
+            OutboundGraph::new(Arc::new(parsed.config))
+                .validate_proxy_chains()
+                .unwrap_err()
+        }
+
+        // A download edge participates in graph cycles, both with top-level
+        // chain edges and with itself.
+        let mut raw = config();
+        raw["outbounds"][0]["streamSettings"]["xhttpSettings"]["downloadSettings"]["tlsSettings"]
+            ["alpn"] = json!(["h2"]);
+        raw["outbounds"][0]["streamSettings"]["xhttpSettings"]["downloadSettings"]["sockopt"] =
+            json!({"dialerProxy": "other"});
+        raw["outbounds"].as_array_mut().unwrap().push(json!({
+            "tag": "other",
+            "protocol": "freedom",
+            "proxySettings": {"tag": "split", "transportLayer": true}
+        }));
+        assert_eq!(
+            graph_error(&raw),
+            OutboundProxyGraphError::Cycle {
+                path: vec!["split".into(), "other".into(), "split".into()]
+            }
+        );
+
+        raw["outbounds"][1]["proxySettings"] = json!({"tag": "other", "transportLayer": true});
+        raw["outbounds"][0]["streamSettings"]["xhttpSettings"]["downloadSettings"]["sockopt"] =
+            json!({"dialerProxy": "split"});
+        assert_eq!(
+            graph_error(&raw),
+            OutboundProxyGraphError::Cycle {
+                path: vec!["split".into(), "split".into()]
+            }
+        );
+
+        // A missing download proxy target is refused when the leg is active.
+        let mut raw = config();
+        raw["outbounds"][0]["streamSettings"]["xhttpSettings"]["downloadSettings"]["tlsSettings"]
+            ["alpn"] = json!(["h2"]);
+        raw["outbounds"][0]["streamSettings"]["xhttpSettings"]["downloadSettings"]["sockopt"] =
+            json!({"dialerProxy": "missing"});
+        assert_eq!(
+            graph_error(&raw),
+            OutboundProxyGraphError::TargetNotFound {
+                outbound: "split".into(),
+                target: "missing".into(),
+            }
+        );
+
+        // A distinct target is attached to the compiled download leg without
+        // wrapping the upload outbound.
+        raw["outbounds"][0]["streamSettings"]["xhttpSettings"]["downloadSettings"]["sockopt"] =
+            json!({"dialerProxy": "other"});
+        raw["outbounds"].as_array_mut().unwrap().push(json!({
+            "tag": "other",
+            "protocol": "freedom"
+        }));
+        let parsed = xray_config::parse_xray_json(&raw.to_string()).unwrap();
+        let core_config = Arc::new(parsed.config);
+        let graph = OutboundGraph::new(Arc::clone(&core_config));
+        graph.validate_proxy_chains().unwrap();
+        assert_eq!(
+            graph.download_proxy_target(graph.nodes()[0].id()),
+            Some(graph.nodes()[1].id())
+        );
+        let router = OutboundRouter::new(core_config);
+        let TcpOutbound::Vless(vless) = router.select_tcp_outbound().unwrap() else {
+            panic!("download proxy must not wrap the upload selection")
+        };
+        assert!(matches!(
+            vless
+                .carrier()
+                .download
+                .as_ref()
+                .unwrap()
+                .proxy
+                .get()
+                .map(|proxy| proxy.as_ref()),
+            Some(TcpOutbound::Freedom(_))
+        ));
+
+        // `penetrate: true` replaces the download leg's SocketConfig with the
+        // upload's, so its dialerProxy tag is inert even when missing.
+        let mut raw = config();
+        raw["outbounds"][0]["streamSettings"]["xhttpSettings"]["downloadSettings"]["tlsSettings"]
+            ["alpn"] = json!(["h2"]);
+        raw["outbounds"][0]["streamSettings"]["sockopt"] = json!({"penetrate": true});
+        raw["outbounds"][0]["streamSettings"]["xhttpSettings"]["downloadSettings"]["sockopt"] =
+            json!({"dialerProxy": "missing"});
+        let parsed = xray_config::parse_xray_json(&raw.to_string()).unwrap();
+        let core_config = Arc::new(parsed.config);
+        let graph = OutboundGraph::new(Arc::clone(&core_config));
+        graph.validate_proxy_chains().unwrap();
+        assert_eq!(graph.download_proxy_target(graph.nodes()[0].id()), None);
+        let TcpOutbound::Vless(vless) = OutboundRouter::new(core_config)
+            .select_tcp_outbound()
+            .unwrap()
+        else {
+            panic!("VLESS")
+        };
+        assert!(vless
+            .carrier()
+            .download
+            .as_ref()
+            .unwrap()
+            .proxy
+            .get()
+            .is_none());
+
+        // H3 still needs QUIC rather than a TCP proxy carrier for the
+        // download leg's own dialerProxy too.
+        let mut raw = config();
+        raw["outbounds"][0]["streamSettings"]["xhttpSettings"]["downloadSettings"]["sockopt"] =
+            json!({"dialerProxy": "other"});
+        raw["outbounds"].as_array_mut().unwrap().push(json!({
+            "tag": "other",
+            "protocol": "freedom"
+        }));
+        assert!(matches!(
+            graph_error(&raw),
+            OutboundProxyGraphError::UnsupportedNode { reason, .. }
+                if reason == "XHTTP downloadSettings HTTP/3 uses QUIC rather than a TCP carrier"
+        ));
+    }
+
+    #[tokio::test]
+    async fn split_download_proxy_leaves_download_name_to_non_freedom_hop() {
+        struct Recording(std::sync::Mutex<Vec<String>>);
+        #[async_trait]
+        impl DnsResolver for Recording {
+            async fn resolve(&self, domain: &str, port: u16) -> Result<SocketAddr, TransportError> {
+                self.0.lock().unwrap().push(domain.to_owned());
+                Err(TransportError::DnsNoData(domain.to_owned(), port))
+            }
+        }
+        let raw = json!({
+            "outbounds": [
+                {"tag": "split", "protocol": "vless",
+                 "settings": {"vnext": [{"address": "127.0.0.1", "port": 443,
+                     "users": [{"id": "27848739-7e62-4138-9fd3-098a63964b6b", "encryption": "none"}]}]},
+                 "streamSettings": {"network": "xhttp", "security": "none", "xhttpSettings": {
+                     "mode": "packet-up", "path": "/up", "downloadSettings": {
+                         "address": "download.test", "port": 8443, "network": "xhttp",
+                         "security": "tls", "tlsSettings": {"serverName": "download.test", "alpn": ["h2"]},
+                         "xhttpSettings": {"path": "/down"},
+                         "sockopt": {"dialerProxy": "hop"}}}}},
+                {"tag": "hop", "protocol": "socks", "settings": {"address": "127.0.0.1", "port": 9}}
+            ]
+        });
+        let parsed = xray_config::parse_xray_json(&raw.to_string()).unwrap();
+        let router = OutboundRouter::new(Arc::new(parsed.config));
+        let TcpOutbound::Vless(vless) = router.select_tcp_outbound().unwrap() else {
+            panic!("VLESS")
+        };
+        let download = vless.carrier().download.as_ref().unwrap();
+        assert!(matches!(
+            download.proxy.get().map(|proxy| proxy.as_ref()),
+            Some(TcpOutbound::Socks(_))
+        ));
+        let resolver = Recording(Default::default());
+        let resolved = vless
+            .carrier()
+            .resolve_download(&resolver, &TransportDialer::system().unwrap())
+            .await
+            .unwrap();
+        assert!(resolved.candidates.is_empty());
+        assert!(resolved.proxy_dialer.is_some());
+        assert!(resolver.0.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn penetrated_h3_download_in_a_chain_remains_refused() {
+        let mut raw = config();
+        raw["outbounds"][0]["streamSettings"]["sockopt"] = json!({"penetrate": true});
+        raw["outbounds"].as_array_mut().unwrap().push(json!({
+            "tag": "other",
+            "protocol": "freedom"
+        }));
+        raw["outbounds"][0]["proxySettings"] = json!({"tag": "other", "transportLayer": true});
+        let parsed = xray_config::parse_xray_json(&raw.to_string()).unwrap();
+        let error = OutboundGraph::new(Arc::new(parsed.config))
+            .validate_proxy_chains()
+            .unwrap_err();
+        assert!(
+            matches!(
+                error,
+                OutboundProxyGraphError::UnsupportedNode { reason, .. }
+                    if reason == "XHTTP downloadSettings HTTP/3 uses QUIC rather than a TCP carrier"
+            ),
+            "{error:?}"
+        );
+    }
+
+    #[test]
     fn programmatic_configs_cannot_bypass_the_download_security_or_depth_contract() {
-        for mutation in 0..5 {
+        for mutation in 0..6 {
             let parsed = xray_config::parse_xray_json(&config().to_string()).unwrap();
             let mut outbound = parsed.config.outbounds[0].clone();
             let StreamTransport::Xhttp(up) = &mut outbound.stream.transport else {
@@ -763,6 +1355,12 @@ mod tests {
                     settings.download = Some(nested);
                 }
                 4 => up.mode = xray_config::XhttpMode::StreamOne,
+                5 => {
+                    down.proxy_settings = Some(OutboundProxySettings {
+                        tag: "hop".to_owned(),
+                        transport_layer: true,
+                    });
+                }
                 _ => unreachable!(),
             }
             assert!(

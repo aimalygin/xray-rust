@@ -2,9 +2,11 @@
 """Recheck the Xray-core verdicts recorded in a config-verdicts.json corpus,
 such as tests/fixtures/masque/config-verdicts.json.
 
-Each case is a one-outbound configuration that `xray run -test` either
-accepts ("Configuration OK.") or refuses with an error whose text holds the
-recorded substring. With --record the verdicts are written back instead.
+Each case is either a one-outbound configuration built from "outbound" (and
+optional "extraOutbounds") or a whole configuration in "config" that
+`xray run -test` either accepts ("Configuration OK.") or refuses with an
+error whose text holds the recorded substring. With --record the verdicts
+are written back instead.
 """
 
 import argparse
@@ -46,7 +48,10 @@ def main() -> int:
     failures = []
     with tempfile.TemporaryDirectory() as tmp:
         for case in fixture["cases"]:
-            config = {"outbounds": [case["outbound"], *case.get("extraOutbounds", [])]}
+            if "config" in case:
+                config = case["config"]
+            else:
+                config = {"outbounds": [case["outbound"], *case.get("extraOutbounds", [])]}
             got = verdict(args.xray, config, Path(tmp))
             if args.record:
                 case["xray"] = got

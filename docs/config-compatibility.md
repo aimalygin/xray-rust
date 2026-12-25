@@ -836,7 +836,8 @@ UDP uses per-association XUDP except destinations on ports 53/443. Outer TLS
 verification cannot be disabled. Live tests cover REALITY over raw/gRPC/XHTTP,
 XHTTP H1/H2/H3 with independent downloads, and transport-layer chains among
 the three protocols, with REALITY on either end of a chain. Chained split
-downloads and QUIC chaining retain the existing explicit graph restrictions.
+downloads follow the outbound's `penetrate` rule; QUIC and XHTTP HTTP/3
+chaining retain the existing explicit graph restrictions.
 
 Both pinned SS2022 reference servers retain a UDP session's first return
 address. A network change that changes the client's external UDP port requires
@@ -1696,9 +1697,10 @@ through them to the services the bridge's routing lets it reach:
   connections without the connection's context, and a refused shared
   connection would stall every flow on it. Under an XHTTP link the connection
   is refused before anything is dialed unless the freedom the chain ends on
-  allows the link's server, and so through a dedicated freedom fragment
-  outbound that `dialerProxy` names, which this implementation folds into the
-  outbound, unless that freedom's `finalRules` allow the server, for UDP flows
+  allows the link's server, and the freedom a chained `downloadSettings` leg
+  ends on allows the download server, and so through a dedicated freedom
+  fragment outbound that `dialerProxy` names, which this implementation folds
+  into the outbound, unless that freedom's `finalRules` allow the server, for UDP flows
   as well; Xray-core refuses these only on the dials that carry them
   ([difference](xray-core-differences.md#vless-reverse-proxy)). Reverse
   sessions refuse native Shadowsocks and SOCKS datagrams that need a separate
@@ -2323,7 +2325,21 @@ TLS/REALITY identity, HTTP version, XHTTP settings, QUIC policy and XMUX pool.
 The download request uses the upload's session ID. Upload modes are `packet-up`
 and `stream-up`; REALITY `auto` becomes `stream-up` when downloadSettings exists.
 `stream-one`, effective nested downloads, protected-upload/plaintext-download
-combinations, and transport-layer chaining with downloads are refused. Without
+combinations remain refused. Transport-layer chaining with downloads follows
+the outbound's own chain for the upload leg and `penetrate` or the download
+leg's `sockopt.dialerProxy` for the download leg: with
+`sockopt.penetrate: true` both legs use the upload outbound's chain and the
+download leg's own `sockopt` (including its `dialerProxy`) is replaced;
+otherwise the download leg dials with its own options and chains through its
+independent `downloadSettings.sockopt.dialerProxy` target. A split-download
+outbound of any protocol is accepted as a chain entry or proxy target once all
+upload and download chain edges are cycle-free and targets exist. Only a leg
+that dials through a chain must be TCP: exact H3 ALPN on such a leg fails the
+config, because QUIC cannot ride a TCP carrier, and stays allowed on a leg that
+dials directly. `domainStrategy` and
+`addressPortStrategy` cannot be combined with `downloadSettings.sockopt.dialerProxy`
+yet (the chain receives the server's name instead of a resolved address).
+Without
 VLESS encryption the independent plaintext destination must satisfy the same
 private/test address exemption as the upload. Unknown fields and `allowInsecure`
 remain errors. The endpoints must converge on the same server session namespace.
@@ -4024,7 +4040,8 @@ replaced the server: the same families, order and `Use`/`Force` fallback as
 on freedom, through the bootstrap resolver that looks the server up without
 a strategy (`dns.hosts`, then the platform resolver or nothing more under
 `StaticOnly`). An XHTTP download leg takes the strategy of its own `sockopt`,
-or of the outbound's under `penetrate`. A server written as an IP address is
+or of the outbound's under `penetrate`; combining it with the download leg's
+own `dialerProxy` fails parsing yet. A server written as an IP address is
 dialed as it is. Such an outbound refuses a strategy beside `dialerProxy` or
 `proxySettings`: Xray-core resolves the server and hands the chain an
 address, while a chain here carries the server's name.
@@ -4153,10 +4170,15 @@ after it, as in Xray-core.
 - An empty `opt` or another `type` fails, which stops the options after it.
 
 **`penetrate`** makes an XHTTP `downloadSettings` leg dial with the
-outbound's own `sockopt`, chaining included. Without it, the download leg
-dials with its own `sockopt` and never chains. The outbound's `dialerProxy`
-carries only the upload leg, as in Xray-core. A `dialerProxy`, or a
-`domainStrategy` other than `AsIs`, inside `downloadSettings` fails parsing.
+outbound's own `sockopt`, chaining included, replacing the download leg's
+entire own `sockopt`. Without it, the download leg dials with its own
+`sockopt` and chains independently through its own `dialerProxy` when one is
+set; the outbound's top-level `dialerProxy` still carries only the upload
+leg, as in Xray-core. A `domainStrategy` other than `AsIs` or a non-`None`
+`addressPortStrategy` inside `downloadSettings` cannot be combined with its
+`dialerProxy` yet and fails parsing. Without its own `dialerProxy`, a
+`domainStrategy` other than `AsIs` inside `downloadSettings` applies to the
+download leg's own resolution.
 
 **`addressPortStrategy`** replaces a domain server's address, its port or
 both with what a DNS lookup of its name finds, before each dial, as
@@ -4379,11 +4401,19 @@ periods, an outbound is alive while that window holds one success, and its
 delay, which `leastPing` and `maxRTT` compare, is the window's average. It
 accepts `expected` from 0 through 16, `maxRTT` up to the 5-second probe timeout,
 `tolerance` from 0 through 1, at most 16 positive duration `baselines`, and at
-most 64 positive literal-substring `costs`. The cost multiplier is applied to
+most 64 `costs`. A cost matches an outbound tag in declaration order: a literal
+substring (absent or false `regexp`), or Rust's bounded `regex` engine when
+`regexp` is true, matching as Go's `regexp.FindString` finds the first match
+(an invalid pattern fails the config; an empty match counts as none). The first
+matching cost decides. A
+positive `value` up to 1000 is its multiplier; an absent, null or non-positive
+`value` selects Xray's automatic weight, the first decimal number in the
+matched text (`\d+(\.\d+)?`, the literal pattern or the regex match), or 1
+when none parses, with zero applying no multiplier. The cost multiplier is applied to
 the squared deviation, which is ordering-equivalent to Xray's
 `deviation * sqrt(cost)`. New flows are randomly distributed inside the
-resulting bounded top-N. Regex costs and the undocumented zero-value automatic
-cost coefficient fail closed.
+resulting bounded top-N. Explicit values above 1000 remain refused by the
+bounded mobile profile.
 
 If the strategy picks no candidate, `fallbackTag` is used. A `fallbackTag`
 that names no outbound fails the connection. Without a `fallbackTag` the
@@ -4393,8 +4423,13 @@ healthy, for `random` and `roundRobin` only when the selectors match no
 outbound. The core API can install or clear a validated
 per-group override atomically. An explicit override is authoritative even when
 that member is currently unhealthy. It affects only new flows, while already
-opened flows and lazy handler/transport pools remain intact. Non-empty strategy
-`settings` remain unsupported outside `leastLoad`.
+opened flows and lazy handler/transport pools remain intact. For `random`,
+`roundRobin` and `leastPing`, strategy `settings` accepts an object (including
+unknown fields) or `null` and is ignored, as Xray-core decodes it into an
+empty strategy config; any other JSON type is refused with its path. Only
+`leastLoad` interprets `settings`. `tests/fixtures/balancer/config-verdicts.json`
+records Xray-core's verdicts for these forms and is rechecked by
+`scripts/check-config-verdicts.py` from `scripts/check-xray-verdicts.sh`.
 
 ABI 1.4 can reparse and atomically publish a scoped top-level `routing` object
 for new flows. Ordered rules, `domainStrategy`, and their compiled

@@ -7,6 +7,7 @@
 //! client's; `scripts/check-http-interop.sh` builds Xray and runs them.
 #[path = "hysteria_runtime/support.rs"]
 mod hysteria_support;
+mod loopback_ports;
 use hysteria_support::{tcp_echo, Bootstrap, Protector, Task};
 use serde_json::{json, Value};
 use std::{
