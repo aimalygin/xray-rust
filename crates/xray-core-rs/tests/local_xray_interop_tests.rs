@@ -1764,19 +1764,11 @@ fn write_xray_vless_client_config(
       "tag": "proxy",
       "protocol": "vless",
       "settings": {{
-        "vnext": [
-          {{
-            "address": "{}",
-            "port": {},
-            "users": [
-              {{
-                "id": "{TEST_UUID}",
-                "encryption": "none",
-                "flow": "xtls-rprx-vision"
-              }}
-            ]
-          }}
-        ]
+        "address": "{}",
+        "port": {},
+        "id": "{TEST_UUID}",
+        "encryption": "none",
+        "flow": "xtls-rprx-vision"
       }},
       "streamSettings": {{
         "network": "tcp",
