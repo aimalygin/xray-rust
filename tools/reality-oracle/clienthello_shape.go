@@ -344,12 +344,17 @@ func buildHello(id utls.ClientHelloID, echLength int) ([]byte, string, error) {
 // Xray-core/transport/internet/tls/tls.go: the ALPN of an already-built hello
 // is forced to `http/1.1`, overwriting the fingerprint profile's own list --
 // or, for a profile that declares no ALPN extension at all, appending one --
-// and the hello is then rebuilt from the amended extension list.
+// the ALPS extension goes, since Chrome sends none for an h1 request, and the
+// hello is then rebuilt from the amended extension list.
 //
 // The ECH branch Xray takes before this is left out: it needs an
 // `EncryptedClientHelloConfigList`, which nothing here configures.
 func applyWebsocketALPNOverride(uConn *utls.UConn) error {
 	forced := []string{"http/1.1"}
+	uConn.Extensions = slices.DeleteFunc(uConn.Extensions, func(extension utls.TLSExtension) bool {
+		_, ok := extension.(*utls.ApplicationSettingsExtensionNew)
+		return ok
+	})
 	hasALPN := false
 	for _, extension := range uConn.Extensions {
 		if alpn, ok := extension.(*utls.ALPNExtension); ok {

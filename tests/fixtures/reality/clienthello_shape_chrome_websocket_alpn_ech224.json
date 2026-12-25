@@ -4,7 +4,7 @@
   "server_name": "example.com",
   "websocket_alpn": true,
   "ech_payload_length": 224,
-  "handshake_length": 2007,
+  "handshake_length": 1998,
   "legacy_version": "0x0303",
   "cipher_suites": [
     "GREASE",
@@ -43,7 +43,6 @@
     "0x0017",
     "0xfe0d",
     "0x000b",
-    "0x44cd",
     "0x0033",
     "0x000a",
     "GREASE"
@@ -110,10 +109,6 @@
       "length": 2
     },
     {
-      "type": "0x44cd",
-      "length": 5
-    },
-    {
       "type": "0x0033",
       "length": 1263
     },
@@ -177,14 +172,6 @@
   ],
   "certificate_compression_algorithms": [
     "0x0002"
-  ],
-  "application_settings": [
-    {
-      "type": "0x44cd",
-      "protocols": [
-        "h2"
-      ]
-    }
   ],
   "encrypted_client_hello_length": 282
 }
