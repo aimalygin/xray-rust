@@ -892,8 +892,8 @@ Java_org_xrayrust_mobile_XrayCore_nativeSetHysteriaStreamLimits(
     JNIEnv *env, jobject, jlong handle, jint tcp, jint udp) try {
   NativeCore *native = core_from_handle(handle);
   if (native == nullptr || native->core == nullptr) return;
-  if (tcp < 1 || tcp > 256 || udp < 1 || udp > 128) {
-    throw_illegal_argument(env, "Hysteria limits require TCP 1..256 and UDP 1..128");
+  if (tcp < 1 || tcp > 1024 || udp < 1 || udp > 128) {
+    throw_illegal_argument(env, "Hysteria limits require TCP 1..1024 and UDP 1..128");
     return;
   }
   XrayError *error = nullptr;

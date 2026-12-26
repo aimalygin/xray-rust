@@ -304,7 +304,7 @@ XrayStatus xray_profile_import_json(
 
 XrayCoreHandle *xray_core_new(XrayError **error);
 /* ABI 1.10. Host resource policy, independent of Xray JSON and TUN profiles.
- * Set before config load. Per Hysteria outbound: TCP 1..256, UDP 1..128;
+ * Set before config load. Per Hysteria outbound: TCP 1..1024, UDP 1..128;
  * defaults 64/128. A UDP session past its limit closes the least recently
  * active one. All inbounds share these limits. Invalid calls change nothing.
  * Lifecycle call: do not race any other handle call. */
