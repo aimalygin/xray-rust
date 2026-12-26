@@ -113,6 +113,10 @@ const TCP_REMOTE_PREFETCH_LIMIT: usize = 4 * TCP_DOWNLOAD_CHUNK_SIZE;
 /// what its first read takes there: every flow may hold this much whatever
 /// the others hold, so none waits on the rest.
 const TCP_DOWNLOAD_MIN_GRANT: usize = 16 * 1024;
+/// The least an uploading TCP flow may hold on a profile with an upload budget
+/// ([`TcpRemoteBufferPolicy::upload_budget_bytes`]), whatever the others hold:
+/// one full receive buffer of its socket.
+const TCP_UPLOAD_MIN_SHARE: usize = TCP_BUFFER_SIZE;
 const TCP_BRIDGE_WRITE_BATCH_MAX_MESSAGES: usize = TCP_BRIDGE_CHANNEL_DEPTH + 1;
 const MOBILE_TCP_BRIDGE_WRITE_BATCH_MAX_MESSAGES: usize = MOBILE_TCP_BRIDGE_CHANNEL_DEPTH + 1;
 const LOW_MEMORY_TCP_BRIDGE_WRITE_BATCH_MAX_MESSAGES: usize =
@@ -210,6 +214,13 @@ struct TcpRemoteBufferPolicy {
     /// TCP_DOWNLOAD_MIN_GRANT`. `None` leaves each flow its own
     /// [`TCP_REMOTE_PREFETCH_LIMIT`].
     download_budget_bytes: Option<usize>,
+    /// What the flows that are uploading may hold together: bytes read from
+    /// the app that their outbounds have not taken. Flows with bytes waiting
+    /// share the budget, each up to `upload_budget_bytes / flows`, at least
+    /// [`TCP_UPLOAD_MIN_SHARE`] and at most the profile's own limit for one
+    /// flow. An idle flow takes none of it. `None` leaves each flow the
+    /// profile's limit.
+    upload_budget_bytes: Option<usize>,
     normal_per_flow_bytes: usize,
     pressure_per_flow_bytes: usize,
     pressure_start_total_bytes: usize,
@@ -221,6 +232,9 @@ const MOBILE_TCP_REMOTE_BUFFER_POLICY: TcpRemoteBufferPolicy = TcpRemoteBufferPo
     // An iOS packet tunnel is killed at about 50 MB for everything it holds.
     // Up to 16 flows keep their whole prefetch; 256 hold at most 4 + 4 MiB.
     download_budget_bytes: Some(4 * 1024 * 1024),
+    // Half of it for uploads: up to 8 flows keep their 256 KiB. What waits
+    // here waits once more in the buffer that coalesces it.
+    upload_budget_bytes: Some(2 * 1024 * 1024),
     // Per-flow ceiling matches desktop so a single bulk stream (speedtest) is
     // not capped early; totals stay inside NetworkExtension memory limits.
     normal_per_flow_bytes: 4 * 1024 * 1024,
@@ -232,6 +246,7 @@ const MOBILE_TCP_REMOTE_BUFFER_POLICY: TcpRemoteBufferPolicy = TcpRemoteBufferPo
 
 const DESKTOP_TCP_REMOTE_BUFFER_POLICY: TcpRemoteBufferPolicy = TcpRemoteBufferPolicy {
     download_budget_bytes: None,
+    upload_budget_bytes: None,
     normal_per_flow_bytes: 4 * 1024 * 1024,
     pressure_per_flow_bytes: 2 * 1024 * 1024,
     pressure_start_total_bytes: 96 * 1024 * 1024,
@@ -241,6 +256,7 @@ const DESKTOP_TCP_REMOTE_BUFFER_POLICY: TcpRemoteBufferPolicy = TcpRemoteBufferP
 
 const MOBILE_PLUS_TCP_REMOTE_BUFFER_POLICY: TcpRemoteBufferPolicy = TcpRemoteBufferPolicy {
     download_budget_bytes: Some(8 * 1024 * 1024),
+    upload_budget_bytes: Some(4 * 1024 * 1024),
     normal_per_flow_bytes: MOBILE_TCP_REMOTE_BUFFER_POLICY.normal_per_flow_bytes,
     pressure_per_flow_bytes: MOBILE_TCP_REMOTE_BUFFER_POLICY.pressure_per_flow_bytes,
     pressure_start_total_bytes: 30 * 1024 * 1024,
@@ -339,6 +355,7 @@ const DESKTOP_FLOW_BUDGET_POLICY: FlowBudgetPolicy = FlowBudgetPolicy {
 const LOW_MEMORY_FLOW_BUDGET_POLICY: FlowBudgetPolicy = FlowBudgetPolicy {
     tcp_remote: TcpRemoteBufferPolicy {
         download_budget_bytes: Some(2 * 1024 * 1024),
+        upload_budget_bytes: Some(1024 * 1024),
         normal_per_flow_bytes: 1024 * 1024,
         pressure_per_flow_bytes: 512 * 1024,
         pressure_start_total_bytes: 12 * 1024 * 1024,
@@ -1087,6 +1104,17 @@ impl FlowBudgetState {
             .tcp_remote
             .hard_total_bytes
             .saturating_sub(self.pending_tcp_buffer_bytes())
+    }
+
+    /// The most one flow may hold towards its outbound while `uploading`
+    /// flows have bytes waiting for theirs.
+    fn upload_share(&self, uploading: usize) -> usize {
+        self.policy
+            .tcp_remote
+            .upload_budget_bytes
+            .map_or(usize::MAX, |budget| {
+                (budget / uploading.max(1)).max(TCP_UPLOAD_MIN_SHARE)
+            })
     }
 
     fn refresh_tcp_pressure_state(&mut self) {
@@ -1991,9 +2019,11 @@ struct TcpFlow {
 }
 
 impl TcpFlow {
-    /// Bytes this flow may still read from smoltcp toward its outbound.
-    fn upload_room(&self) -> usize {
+    /// Bytes this flow may still read from smoltcp toward its outbound, when
+    /// `share` is its part of the upload budget.
+    fn upload_room(&self, share: usize) -> usize {
         self.upload_max_bytes
+            .min(share)
             .saturating_sub(self.upload_pending.load(Ordering::SeqCst))
     }
 
@@ -3603,6 +3633,11 @@ fn read_socket_data_to_remote(
         .tcp_upload
         .capacity_waiting
         .store(false, Ordering::SeqCst);
+    let uploading = flows
+        .values()
+        .filter(|flow| flow.upload_pending.load(Ordering::Relaxed) > 0)
+        .count();
+    let upload_share = flow_budget_state.upload_share(uploading);
     for (handle, flow) in flows {
         // Until the remote stream exists, leave client data in smoltcp's fixed
         // receive window instead of growing the bridge upload queues.
@@ -3641,7 +3676,7 @@ fn read_socket_data_to_remote(
             let mut max_read = flow_budget_state
                 .available_upload_bytes()
                 .min(rx_buffer_size)
-                .min(flow.upload_room());
+                .min(flow.upload_room(upload_share));
             if max_read == 0 {
                 flow_budget_state
                     .tcp_upload
@@ -3652,7 +3687,7 @@ fn read_socket_data_to_remote(
                 max_read = flow_budget_state
                     .available_upload_bytes()
                     .min(rx_buffer_size)
-                    .min(flow.upload_room());
+                    .min(flow.upload_room(upload_share));
             }
             if max_read == 0 {
                 tun.record_tcp_stack_to_remote_backpressure();
@@ -10938,6 +10973,153 @@ mod tests {
         assert!(!sockets.get::<tcp::Socket>(handle).can_recv());
         assert_eq!(flow_budget_state.pending_upload_bytes(), 0);
         assert!(tun.stats().await.tcp_stack_to_remote_backpressure_events >= 2);
+    }
+
+    #[tokio::test]
+    async fn an_upload_stops_at_its_share_of_the_budget_and_resumes_when_others_drain() {
+        let client_ip = Ipv4Addr::new(10, 10, 0, 2);
+        let server_ip = Ipv4Addr::new(203, 0, 113, 7);
+        let client_port = 49_152;
+        let server_port = 443;
+        let client_seq = 1_000u32;
+        let payload: Vec<u8> = (0..1024u32).map(|i| (i % 251) as u8).collect();
+        let endpoint = IpEndpoint::new(IpAddress::Ipv4(server_ip), server_port);
+
+        let mut device = PacketDevice::new(1500);
+        let mut iface_config = InterfaceConfig::new(HardwareAddress::Ip);
+        iface_config.random_seed = DEFAULT_RANDOM_SEED;
+        let mut iface = Interface::new(iface_config, &mut device, Instant::now());
+        iface.set_any_ip(true);
+        let mut sockets = SocketSet::new(Vec::new());
+        let mut listeners = HashMap::new();
+        add_tcp_listener(&mut sockets, &mut listeners, endpoint, 1500);
+        let handle = listeners.get(&endpoint).unwrap().handle;
+        let packet = |seq: u32, ack: u32, flags: u8, data: &[u8]| {
+            Bytes::from(build_ipv4_tcp_packet(
+                client_ip,
+                client_port,
+                server_ip,
+                server_port,
+                seq,
+                ack,
+                flags,
+                data,
+            ))
+        };
+        device.push_inbound(packet(client_seq, 0, TCP_SYN, &[]));
+        iface.poll(Instant::now(), &mut device, &mut sockets);
+        let server_seq = ipv4_tcp_sequence(&device.pop_outbound().unwrap()).unwrap();
+        device.push_inbound(packet(client_seq + 1, server_seq + 1, TCP_ACK, &[]));
+        iface.poll(Instant::now(), &mut device, &mut sockets);
+        while device.pop_outbound().is_some() {}
+        device.push_inbound(packet(client_seq + 1, server_seq + 1, TCP_ACK, &payload));
+        iface.poll(Instant::now(), &mut device, &mut sockets);
+
+        let tun = TunEndpoint::new(xray_tun::TunConfig {
+            mtu: 1500,
+            queue_depth: 1,
+        });
+        let (to_remote, mut from_stack) = mpsc::channel(8);
+        let mut flow_budget_state = test_flow_budget(256);
+        let mut tcp_flows = HashMap::new();
+        tcp_flows.insert(
+            handle,
+            TcpFlow {
+                generation: 1,
+                to_remote: Some(to_remote),
+                task: None,
+                remote_open: true,
+                upload_queue_packets: None,
+                upload_pending: Arc::default(),
+                upload_max_bytes: MOBILE_TCP_BRIDGE_FLOW_MAX_BYTES,
+                pending_remote: VecDeque::new(),
+                pending_remote_bytes: 0,
+                remote_granted_bytes: 0,
+                remote_read_limit: 0,
+                remote_read_full: false,
+                has_deferred_remote_data: false,
+                pending_remote_delivery: None,
+                remote_closed: false,
+                remote_aborted: false,
+                send_buffer_idle_since: None,
+            },
+        );
+
+        // 199 more flows wait for their outbounds, and this one holds all but
+        // 400 bytes of the least share.
+        let waiting: Vec<_> = (0..199)
+            .map(|_| {
+                let handle = sockets.add(tcp::Socket::new(
+                    tcp::SocketBuffer::new(Vec::new()),
+                    tcp::SocketBuffer::new(Vec::new()),
+                ));
+                tcp_flows.insert(
+                    handle,
+                    TcpFlow {
+                        generation: 1,
+                        to_remote: None,
+                        task: None,
+                        remote_open: false,
+                        upload_queue_packets: None,
+                        upload_pending: Arc::new(AtomicUsize::new(1)),
+                        upload_max_bytes: MOBILE_TCP_BRIDGE_FLOW_MAX_BYTES,
+                        pending_remote: VecDeque::new(),
+                        pending_remote_bytes: 0,
+                        remote_granted_bytes: 0,
+                        remote_read_limit: 0,
+                        remote_read_full: false,
+                        has_deferred_remote_data: false,
+                        pending_remote_delivery: None,
+                        remote_closed: false,
+                        remote_aborted: false,
+                        send_buffer_idle_since: None,
+                    },
+                );
+                handle
+            })
+            .collect();
+        tcp_flows[&handle]
+            .upload_pending
+            .store(TCP_UPLOAD_MIN_SHARE - 400, Ordering::SeqCst);
+
+        read_socket_data_to_remote(&tun, &mut sockets, &mut tcp_flows, &mut flow_budget_state);
+        let first = from_stack.try_recv().unwrap();
+        assert_eq!(&first.data[..], &payload[..400]);
+        assert!(from_stack.try_recv().is_err(), "the share is used up");
+        assert!(
+            flow_budget_state
+                .tcp_upload
+                .capacity_waiting
+                .load(Ordering::SeqCst),
+            "a release wakes the stack for the rest"
+        );
+
+        // The others drain: the same flow, still holding all it held, goes on.
+        for handle in waiting {
+            tcp_flows[&handle].upload_pending.store(0, Ordering::SeqCst);
+        }
+        read_socket_data_to_remote(&tun, &mut sockets, &mut tcp_flows, &mut flow_budget_state);
+        assert_eq!(&from_stack.try_recv().unwrap().data[..], &payload[400..]);
+        assert!(!sockets.get::<tcp::Socket>(handle).can_recv());
+    }
+
+    #[test]
+    fn uploading_flows_share_a_budget_on_the_mobile_profiles() {
+        for policy in MOBILE_BUDGETS {
+            let mut state = test_flow_budget(256);
+            state.policy.tcp_remote = policy;
+            let budget = policy.upload_budget_bytes.expect("a mobile budget");
+            assert!(state.upload_share(0) >= MOBILE_TCP_BRIDGE_FLOW_MAX_BYTES);
+            assert!(state.upload_share(4) >= MOBILE_TCP_BRIDGE_FLOW_MAX_BYTES);
+            for flows in 1..=300 {
+                let share = state.upload_share(flows);
+                assert!(share >= TCP_UPLOAD_MIN_SHARE);
+                assert!(share * flows <= budget.max(flows * TCP_UPLOAD_MIN_SHARE));
+            }
+        }
+        let mut state = test_flow_budget(256);
+        state.policy.tcp_remote = DESKTOP_TCP_REMOTE_BUFFER_POLICY;
+        assert_eq!(state.upload_share(2048), usize::MAX);
     }
 
     #[tokio::test]
