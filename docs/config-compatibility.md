@@ -4565,7 +4565,10 @@ refuses, a destination that does not resolve and the local network errors
 and `AddrNotAvailable` are not reported. Neither are XHTTP, gRPC, XDRIVE,
 WebSocket, HTTP upgrade, HTTP/2 CONNECT and chained-hop errors, which carry
 only a message whatever the cause; such an outbound is reported only when its
-open times out. Only outbounds with a server of their own are watched:
+open times out. A Hysteria TCP flow opens without waiting for the server's
+response, so when the server disappears while its QUIC session is still
+cached, opens keep succeeding until the session's idle timeout, 30 seconds by
+default, and only then can a failed open be reported. Only outbounds with a server of their own are watched:
 freedom, blackhole, DNS and loopback outbounds are never reported.
 
 A timeout is also what a local network that is down or changing produces, and
