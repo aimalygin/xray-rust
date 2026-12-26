@@ -379,20 +379,32 @@ with a receive and a send buffer of its own that may grow this far:
 | Profile | TCP flows | Waiting | Buffer each way, at most | All buffers, at most |
 | --- | --- | --- | --- | --- |
 | `LowMemory` | 32 | 16 | 256 KiB | 16 MiB |
-| `Mobile` | 64 | 32 | 256 KiB | 32 MiB |
-| `MobilePlus` | 64 | 48 | 256 KiB | 32 MiB |
-| `Desktop` | 128 | 256 | 1 MiB | 256 MiB |
-| `Throughput` | 128 | 512 | 1 MiB | 256 MiB |
+| `Mobile` | 256 | 32 | 1 MiB | 512 MiB |
+| `MobilePlus` | 256 | 48 | 1 MiB | 512 MiB |
+| `Desktop` | 256 | 256 | 1 MiB | 512 MiB |
+| `Throughput` | 256 | 512 | 1 MiB | 512 MiB |
 
 `Default` takes `Mobile`'s on Android and Apple's mobile systems and
 `Desktop`'s elsewhere. One flow's receive window, and so its download rate,
-is bounded by its buffer: 256 KiB a round trip on a phone, about 21 Mbit/s
-at 100 ms and 10 Mbit/s at 200 ms, where the 1 MiB buffers before allowed
-about 84 and 42. The send buffer bounds an upload the same way. The stack
-shares 1 MiB of receive and of send credit among its busy flows, as before.
+is bounded by its buffer: 1 MiB a round trip, about 84 Mbit/s at 100 ms and
+42 Mbit/s at 200 ms, and on `LowMemory` 256 KiB, about 21 and 10. The send
+buffer bounds an upload the same way. The stack shares 1 MiB of receive and
+of send credit among its busy flows; a receiving one has 64 KiB at least.
 
-The table's sizes are bounds, and a flow holds memory only as far as it uses
-them. An open flow that is idle holds no buffer.
+The table's sizes are bounds on address space, and a flow holds memory only
+as far as it uses them. An open flow that has carried nothing holds no buffer,
+and one that received keeps the pages data reached until it closes. The shared
+credit is what keeps the memory of busy flows far below the last column: a
+flow that receives alone may fill 1 MiB, and of many each may fill its part,
+never less than 64 KiB, so 16 MiB for 256 that all receive at once.
+
+`Mobile` and `MobilePlus` took 64 flows of 256 KiB through 0.12.0. Measured
+on macOS as `phys_footprint` of a process that runs the core with the
+`Mobile` profile on a TUN, against Xray-core's WireGuard server, before and
+after: one download over a 40 ms, 200 Mbit/s path 34 and 104 Mbit/s at 6.4
+and 6.7 MB; 60 open connections 13 and 13 MB; 60 downloads their application
+stopped reading 22.9 and 23.6 MB; 250 connections, of which 64 opened before,
+36 MB after.
 
 - The receive buffer has its full size from the start, since the size fixes
   the window scale the flow offers, but as address space: only the pages
@@ -3202,8 +3214,8 @@ capsules are queued for the stream, and the stream is read no further while
 
 Each tunnel runs the WireGuard outbound's userspace TCP/IP stack, MTU 1280,
 on the assigned addresses, with its flow limits
-([WireGuard flow limits](#wireguard-flow-limits)): 512 UDP flows, and 32, 64
-or 128 TCP flows at once by runtime profile, a TCP flow past them waiting
+([WireGuard flow limits](#wireguard-flow-limits)): 512 UDP flows, and 32 or
+256 TCP flows at once by runtime profile, a TCP flow past them waiting
 for a place. TCP and UDP flows from SOCKS, HTTP and TUN go to their destination
 through it; a name resolves through the tunnel, with the `remoteDNS`
 servers of the families the tunnel has an address of (all of them when none

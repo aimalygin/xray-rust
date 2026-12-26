@@ -289,9 +289,8 @@ impl TunRuntimeProfile {
     }
 
     /// The TCP flows each WireGuard device and MASQUE tunnel carries at
-    /// once, the queue for more, and each flow's buffers: phones keep the
-    /// 32 MiB that 16 flows of 1 MiB took before, in 64 smaller flows; a
-    /// desktop sizes them for throughput. `Default` follows the target.
+    /// once, the queue for more, and each flow's buffers. `Default` follows
+    /// the target.
     fn tunnel_flow_limits(self) -> xray_wireguard::FlowLimits {
         use xray_wireguard::FlowLimits;
         let limits = match self {
@@ -2735,22 +2734,22 @@ mod tests {
             (
                 TunRuntimeProfile::Mobile,
                 FlowLimits::MOBILE,
-                Some((64, 32)),
+                Some((256, 32)),
             ),
             (
                 TunRuntimeProfile::MobilePlus,
                 FlowLimits::MOBILE,
-                Some((64, 48)),
+                Some((256, 48)),
             ),
             (
                 TunRuntimeProfile::Desktop,
                 FlowLimits::DESKTOP,
-                Some((128, 256)),
+                Some((256, 256)),
             ),
             (
                 TunRuntimeProfile::Throughput,
                 FlowLimits::DESKTOP,
-                Some((128, 512)),
+                Some((256, 512)),
             ),
         ] {
             let limits = profile.tunnel_flow_limits();

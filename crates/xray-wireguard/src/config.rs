@@ -114,20 +114,20 @@ impl FlowLimits {
         tcp_waiting: 16,
         tcp_buffer: 256 * 1024,
     };
-    /// 64 TCP flows of up to 256 KiB each way: 32 MiB at most in all, the
-    /// bound 16 flows of 1 MiB had before; 32 may wait. A phone browser opens more than 16
-    /// connections for one page and keeps them open while idle. One flow's
-    /// receive window, and so its download, is at most 256 KiB a round trip:
-    /// about 21 Mbit/s at 100 ms, where 1 MiB allowed about 84.
+    /// 256 TCP flows, as many as the TUN carries for a phone, of up to 1 MiB
+    /// each way; 32 may wait. Phones keep hundreds of idle connections, and
+    /// a flow that has carried nothing holds next to no memory. The 1 MiB is
+    /// what one flow may use: the flows that carry data share 1 MiB of credit
+    /// each way, but each may receive 64 KiB, so 256 that all do may hold
+    /// 16 MiB.
     pub const MOBILE: Self = Self {
-        tcp: 64,
+        tcp: 256,
         tcp_waiting: 32,
-        tcp_buffer: 256 * 1024,
+        tcp_buffer: 1024 * 1024,
     };
-    /// 128 TCP flows of up to 1 MiB each way, 256 MiB at most in all; 256 may
-    /// wait.
+    /// 256 TCP flows of up to 1 MiB each way; 256 may wait.
     pub const DESKTOP: Self = Self {
-        tcp: 128,
+        tcp: 256,
         tcp_waiting: 256,
         tcp_buffer: 1024 * 1024,
     };
