@@ -163,7 +163,7 @@ impl Default for HysteriaStreamLimits {
 
 impl HysteriaStreamLimits {
     pub fn new(max_tcp_streams: u32, max_udp_sessions: u32) -> Result<Self, CoreError> {
-        if !(1..=256).contains(&max_tcp_streams) || !(1..=128).contains(&max_udp_sessions) {
+        if !(1..=1024).contains(&max_tcp_streams) || !(1..=128).contains(&max_udp_sessions) {
             return Err(xray_transport::hysteria::HysteriaError::Configuration.into());
         }
         Ok(Self {

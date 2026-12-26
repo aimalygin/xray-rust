@@ -224,9 +224,9 @@ public struct XrayHysteriaStreamLimits: Equatable, Sendable {
     public let maxUdpSessions: UInt32
 
     public init(maxTcpStreams: UInt32 = 64, maxUdpSessions: UInt32 = 128) throws {
-        guard (1...256).contains(maxTcpStreams), (1...128).contains(maxUdpSessions) else {
+        guard (1...1024).contains(maxTcpStreams), (1...128).contains(maxUdpSessions) else {
             throw XrayCoreError.status(code: XRAY_STATUS_INVALID_ARGUMENT,
-                message: "Hysteria limits require TCP 1...256 and UDP 1...128")
+                message: "Hysteria limits require TCP 1...1024 and UDP 1...128")
         }
         self.maxTcpStreams = maxTcpStreams
         self.maxUdpSessions = maxUdpSessions

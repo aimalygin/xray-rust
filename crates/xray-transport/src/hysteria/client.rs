@@ -62,7 +62,7 @@ impl Default for HysteriaLimits {
 
 impl HysteriaLimits {
     fn validate(&self) -> Result<(), HysteriaError> {
-        if !(1..=256).contains(&self.max_tcp_streams)
+        if !(1..=1024).contains(&self.max_tcp_streams)
             || !(1..=128).contains(&self.max_udp_sessions)
             || !(1..=16).contains(&self.udp_queue_packets)
             || !(1..=4 * 1024 * 1024).contains(&self.udp_queue_bytes)
