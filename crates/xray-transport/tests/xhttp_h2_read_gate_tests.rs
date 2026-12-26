@@ -33,6 +33,11 @@ const WINDOWS: H2ReceiveWindow = H2ReceiveWindow::Adaptive {
     connection: 16 * MIB,
 };
 
+/// Stream windows that take no notice of the gate they count against, as no
+/// connection of a host has them: with these, downloads whose readers stop
+/// fill the gate, which the windows of [`WINDOWS`] keep them from.
+const HEEDLESS: H2ReceiveWindow = H2ReceiveWindow::Fixed(4 * MIB);
+
 /// What a gated connection may read past the limit before it sees the gate
 /// closed: one read buffer per connection.
 const SLACK: usize = 256 * 1024;
@@ -439,10 +444,7 @@ fn watch_held(gate: &Arc<ReadGate>, limit: usize) -> tokio::task::JoinHandle<()>
     })
 }
 
-/// Waits for stalled downloads to fill the gate. The connection's credit
-/// shrinks once its readers stop, so this takes a few seconds: what they
-/// leave unread then grows by the least credit a connection keeps, every
-/// time the connection evaluates it.
+/// Waits for stalled downloads to fill the gate.
 async fn wait_closed(gate: &ReadGate) {
     timeout(Duration::from_secs(30), async {
         while !gate.is_closed() {
@@ -453,14 +455,10 @@ async fn wait_closed(gate: &ReadGate) {
     .expect("the stalled downloads fill the gate");
 }
 
-/// Two downloads that grew their windows to about 4 MiB and then stopped
-/// reading fill a 4 MiB gate. Nothing drains, so after the stall time both
-/// are reset, their readers see an error, and a third download completes.
-/// The gate never holds more than its limit.
-///
-/// The gate is half the constrained host's 8 MiB: two stalled windows hold
-/// a little under 8 MiB, and the connection's credit no longer lets
-/// anything else on the connection make up the rest.
+/// Two downloads with fixed windows of 4 MiB that stopped reading fill a
+/// 4 MiB gate. Nothing drains, so after the stall time both are reset, their
+/// readers see an error, and a third download completes. The gate never
+/// holds more than its limit.
 #[tokio::test(start_paused = true)]
 async fn stalled_downloads_that_freeze_the_gate_are_reset() {
     within(async {
@@ -468,7 +466,7 @@ async fn stalled_downloads_that_freeze_the_gate_are_reset() {
         let gate = ReadGate::new(LIMIT);
         let watch = watch_held(&gate, LIMIT);
         let mut pool = connections(
-            WINDOWS,
+            HEEDLESS,
             Some(Arc::clone(&gate)),
             Duration::from_millis(50),
             1,
@@ -479,8 +477,7 @@ async fn stalled_downloads_that_freeze_the_gate_are_reset() {
         for _ in 0..2 {
             let (body, send) = open(client, accepted).await;
             tokio::spawn(send_all(send, 1 << 30));
-            // Long enough at 50 ms for the window to grow to 4 MiB.
-            stalled.push(read_then_stop(body, 64 * MIB as usize).await);
+            stalled.push(read_then_stop(body, MIB as usize).await);
         }
         wait_closed(&gate).await;
         let (body, send) = open(client, accepted).await;
@@ -519,7 +516,7 @@ async fn the_hold_policy_keeps_stalled_downloads_and_the_bound() {
         let gate = ReadGate::holding_stalled_streams(LIMIT);
         let watch = watch_held(&gate, LIMIT);
         let mut pool = connections(
-            WINDOWS,
+            HEEDLESS,
             Some(Arc::clone(&gate)),
             Duration::from_millis(50),
             1,
@@ -546,18 +543,20 @@ async fn the_hold_policy_keeps_stalled_downloads_and_the_bound() {
     .await;
 }
 
-/// A hundred downloads hold 60 KiB each that their readers never take,
-/// with 1 MiB of stream credit apiece (and 2 MiB of connection credit for
-/// each third of them). An active download next to them finds them stalled:
-/// the first check resets all hundred at once, and it completes.
+/// A hundred and twenty-four downloads hold 60 KiB each that their readers
+/// never take, which leaves the others less than an eighth of the gate. An
+/// active download next to them finds them stalled: one check resets those
+/// that stalled first, until the rest cannot come to hold more than half
+/// the gate, and it completes. The last of them read on.
 #[tokio::test(start_paused = true)]
-async fn many_small_stalled_downloads_are_cleared_at_once() {
+async fn many_small_stalled_downloads_make_room_at_once() {
     within(async {
+        const STALLED: usize = 124;
         let gate = ReadGate::new(8 * MIB as usize);
         let watch = watch_held(&gate, 8 * MIB as usize);
         let mut pool = connections(WINDOWS, Some(Arc::clone(&gate)), Duration::ZERO, 3).await;
         let mut stalled = Vec::new();
-        for index in 0..100 {
+        for index in 0..STALLED {
             let (client, accepted) = &mut pool[index % 3];
             let (body, mut send) = timeout(Duration::from_secs(10), open(client, accepted))
                 .await
@@ -568,12 +567,14 @@ async fn many_small_stalled_downloads_are_cleared_at_once() {
             send.send_data(Bytes::from(vec![3; 60 * 1024]), false)
                 .unwrap();
             stalled.push((body, send));
+            sleep(Duration::from_millis(5)).await;
         }
         sleep(Duration::from_secs(1)).await;
         assert!(!gate.is_closed());
-        assert_eq!(gate.unread(), 100 * 60 * 1024);
+        assert_eq!(gate.unread(), STALLED * 60 * 1024);
         // Stalled from here on.
         sleep(Duration::from_secs(6)).await;
+        assert_eq!(gate.resets(), 0, "nobody was crowded out yet");
         let (client, accepted) = &mut pool[0];
         let (body, send) = timeout(Duration::from_secs(10), open(client, accepted))
             .await
@@ -586,26 +587,35 @@ async fn many_small_stalled_downloads_are_cleared_at_once() {
                 .unwrap(),
             32 * MIB as usize
         );
+        let resets = gate.resets() as usize;
         eprintln!(
-            "reset {} stalled downloads; the active one took {:?}",
-            gate.resets(),
+            "reset {resets} stalled downloads; the active one took {:?}",
             started.elapsed()
         );
-        assert_eq!(gate.resets(), 100);
+        assert!((STALLED / 2..STALLED).contains(&resets), "{resets}");
         assert!(started.elapsed() < CHECK_TIME, "one check cleared them");
+        for (index, (mut body, _send)) in stalled.into_iter().enumerate() {
+            let mut held = vec![0; 60 * 1024];
+            assert_eq!(
+                body.read_exact(&mut held).await.is_ok(),
+                index >= resets,
+                "download {index} of {STALLED}, {resets} reset"
+            );
+        }
         watch.abort();
     })
     .await;
 }
 
 /// Within this, a check made on a closure has run: the active download in
-/// `many_small_stalled_downloads_are_cleared_at_once` waits for one check.
+/// `many_small_stalled_downloads_make_room_at_once` waits for one check.
 const CHECK_TIME: Duration = Duration::from_secs(2);
 
-/// Six downloads on one connection grow their windows to 4 MiB, stall and
-/// are reset, their bodies kept (a stalled reader does not poll). Each
-/// reset gives the connection back the credit of what it dropped: a
-/// download on the same connection afterwards is as fast as on a fresh one.
+/// Six downloads on one connection grow their windows, stall and are reset,
+/// their bodies kept (a stalled reader does not poll). Each reset gives the
+/// connection back the credit of what it dropped: a download on the same
+/// connection afterwards is as fast as on a fresh one. A download with a
+/// fixed window on another connection fills the gate each time.
 #[tokio::test(start_paused = true)]
 async fn resets_give_the_connection_its_credit_back() {
     within(async {
@@ -613,6 +623,7 @@ async fn resets_give_the_connection_its_credit_back() {
         let gate = ReadGate::new(4 * MIB as usize);
         let mut pool = connections(WINDOWS, Some(Arc::clone(&gate)), rtt, 1).await;
         let (client, accepted) = &mut pool[0];
+        let mut others = connections(HEEDLESS, Some(Arc::clone(&gate)), rtt, 1).await;
         let mut kept = Vec::new();
         for round in 0..6 {
             let (body, send) = timeout(Duration::from_secs(30), open(client, accepted))
@@ -625,11 +636,14 @@ async fn resets_give_the_connection_its_credit_back() {
             )
             .await
             .unwrap();
-            // The stalled download fills the gate; it is reset once the gate
-            // has stayed closed for the stall time.
+            let (other, accepted) = &mut others[0];
+            let (filling, send) = open(other, accepted).await;
+            tokio::spawn(send_all(send, 1 << 30));
+            // The two fill the gate; they are reset once it has stayed
+            // closed for the stall time.
             sleep(Duration::from_secs(12)).await;
-            assert_eq!(gate.resets(), round + 1);
-            kept.push(body);
+            assert_eq!(gate.resets(), 2 * (round + 1));
+            kept.push((body, filling));
         }
         let (body, send) = timeout(Duration::from_secs(30), open(client, accepted))
             .await
@@ -1588,7 +1602,8 @@ async fn many_slow_readers_do_not_hold_back_fast_ones() {
             "three fast: {alone:.1} MiB/s alone, next to eight slow {next_to:.1}, \
              {free:.1} without a gate"
         );
-        assert!(next_to >= alone * 0.9, "{next_to:.1} against {alone:.1}");
+        // What the slow ones may come to hold is not the fast ones' to use.
+        assert!(next_to >= alone * 0.8, "{next_to:.1} against {alone:.1}");
         let _ = free;
     })
     .await;
@@ -1761,4 +1776,119 @@ async fn an_unanswered_upload_leaves_downloads_their_shares() {
         assert!(counted[11] < 349_525, "{counted:?}");
     })
     .await;
+}
+
+/// `count` downloads over `conns` connections of a phone's path, each read
+/// as fast as it comes. After three seconds `stop` of them stop being read,
+/// as videos put on pause, and the others go on. Returns the longest any of
+/// the others waited for a byte in the ten seconds after that, the slowest
+/// of the small requests made meanwhile, and how many of the stopped ones
+/// were cut: could not read on from where they stopped.
+async fn pause_some(
+    gate: &Arc<ReadGate>,
+    conns: usize,
+    count: usize,
+    stop: usize,
+) -> (Duration, Duration, usize) {
+    let mut pool = connections(
+        WINDOWS,
+        Some(Arc::clone(gate)),
+        Duration::from_millis(60),
+        conns,
+    )
+    .await;
+    let paused = Arc::new(AtomicBool::new(false));
+    let resumed = Arc::new(AtomicBool::new(false));
+    let (gaps, mut longest) = mpsc::unbounded_channel();
+    let mut stopped = Vec::new();
+    let mut others = Vec::new();
+    for index in 0..count {
+        let (client, accepted) = &mut pool[index % conns];
+        let (mut body, send) = open(client, accepted).await;
+        tokio::spawn(send_all(send, 1 << 32));
+        let paused = Arc::clone(&paused);
+        if index < stop {
+            let resumed = Arc::clone(&resumed);
+            stopped.push(tokio::spawn(async move {
+                let mut buffer = vec![0; 64 * 1024];
+                while !paused.load(Ordering::SeqCst) {
+                    assert!(body.read(&mut buffer).await.unwrap() > 0);
+                }
+                while !resumed.load(Ordering::SeqCst) {
+                    sleep(Duration::from_millis(50)).await;
+                }
+                // Everything the pause left unread, and more after it.
+                let mut left = 16 * MIB as usize;
+                while left > 0 {
+                    match body.read(&mut buffer).await {
+                        Ok(read @ 1..) => left = left.saturating_sub(read),
+                        _ => return false,
+                    }
+                }
+                true
+            }));
+        } else {
+            let gaps = gaps.clone();
+            others.push(tokio::spawn(async move {
+                let mut buffer = vec![0; 64 * 1024];
+                loop {
+                    let asked = Instant::now();
+                    assert!(body.read(&mut buffer).await.unwrap() > 0);
+                    if paused.load(Ordering::SeqCst) {
+                        let _ = gaps.send(asked.elapsed());
+                    }
+                }
+            }));
+        }
+    }
+    sleep(Duration::from_secs(3)).await;
+    paused.store(true, Ordering::SeqCst);
+    let until = Instant::now() + Duration::from_secs(10);
+    let mut slowest = Duration::ZERO;
+    while Instant::now() < until {
+        let (client, accepted) = &mut pool[0];
+        slowest = slowest.max(probe(client, accepted).await);
+        sleep(Duration::from_millis(100)).await;
+    }
+    let mut gap = Duration::ZERO;
+    while let Ok(waited) = longest.try_recv() {
+        gap = gap.max(waited);
+    }
+    for other in &others {
+        assert!(!other.is_finished(), "a download that kept reading ended");
+        other.abort();
+    }
+    resumed.store(true, Ordering::SeqCst);
+    let mut cut = 0;
+    for stopped in stopped {
+        cut += usize::from(!stopped.await.unwrap());
+    }
+    (gap, slowest, cut)
+}
+
+/// Fast downloads whose readers stop (videos put on pause) neither freeze
+/// the ones that go on, nor a small request, nor are they cut themselves:
+/// ten seconds later each reads on where it stopped. Before their windows
+/// shared the room under the gate's limit, two of them filled it: every
+/// connection stood still until they had stalled for five seconds, and then
+/// they were reset.
+#[tokio::test(start_paused = true)]
+async fn downloads_put_on_pause_neither_freeze_the_others_nor_get_cut() {
+    for (conns, count, stop) in [(1, 3, 2), (1, 4, 2), (2, 8, 4), (3, 12, 8), (3, 28, 24)] {
+        within(async {
+            let gate = ReadGate::new(8 * MIB as usize);
+            let watch = watch_held(&gate, 8 * MIB as usize);
+            let (gap, slowest, cut) = pause_some(&gate, conns, count, stop).await;
+            eprintln!(
+                "{stop} of {count} paused: the others waited {gap:?} at most, \
+                 a small request took {slowest:?}, {cut} cut, {} closures",
+                gate.closures()
+            );
+            assert!(gap < Duration::from_secs(1), "{gap:?}");
+            assert!(slowest < Duration::from_secs(1), "{slowest:?}");
+            assert_eq!((cut, gate.resets()), (0, 0));
+            watch.abort();
+        })
+        .await;
+    }
 }
