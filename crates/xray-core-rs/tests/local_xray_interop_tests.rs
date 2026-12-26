@@ -1764,19 +1764,11 @@ fn write_xray_vless_client_config(
       "tag": "proxy",
       "protocol": "vless",
       "settings": {{
-        "vnext": [
-          {{
-            "address": "{}",
-            "port": {},
-            "users": [
-              {{
-                "id": "{TEST_UUID}",
-                "encryption": "none",
-                "flow": "xtls-rprx-vision"
-              }}
-            ]
-          }}
-        ]
+        "address": "{}",
+        "port": {},
+        "id": "{TEST_UUID}",
+        "encryption": "none",
+        "flow": "xtls-rprx-vision"
       }},
       "streamSettings": {{
         "network": "tcp",
@@ -4255,6 +4247,114 @@ async fn fragment_finalmask_reality_vision_direct_interop() {
 #[ignore = "requires pinned Xray-core checkout/binary and REALITY cover network"]
 async fn fragment_legacy_dialer_proxy_reality_vision_direct_interop() {
     run_fragmented_xray_interop(true, true, true).await;
+}
+
+/// A relay that keeps every byte its one client sends.
+async fn upload_recorder(upstream: SocketAddr) -> (SocketAddr, Arc<std::sync::Mutex<Vec<u8>>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let upload = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let recorded = Arc::clone(&upload);
+    tokio::spawn(async move {
+        let (client, _) = listener.accept().await.unwrap();
+        let server = TcpStream::connect(upstream).await.unwrap();
+        let (mut client_read, mut client_write) = client.into_split();
+        let (mut server_read, mut server_write) = server.into_split();
+        tokio::spawn(async move {
+            let _ = tokio::io::copy(&mut server_read, &mut client_write).await;
+        });
+        let mut buffer = vec![0; 64 * 1024];
+        while let Ok(read @ 1..) = client_read.read(&mut buffer).await {
+            recorded.lock().unwrap().extend_from_slice(&buffer[..read]);
+            if server_write.write_all(&buffer[..read]).await.is_err() {
+                break;
+            }
+        }
+    });
+    (addr, upload)
+}
+
+/// An upload that starts with the inner handshake and never pauses still
+/// switches to direct mode: the inner TLS bytes go out as they are, not
+/// encrypted a second time. The rounds of `run_inner_tls_interop_scenario`
+/// cannot show it, as each of them ends a write on a record boundary.
+#[tokio::test]
+#[ignore = "requires local Go toolchain, Xray-core checkout, and loopback process execution"]
+async fn continuous_inner_tls_upload_goes_direct_through_local_xray_tls_vision() {
+    let xray = timeout(
+        Duration::from_secs(60),
+        start_xray_vless_server(
+            &resolve_xray_checkout(),
+            XrayVlessServerConfig {
+                security: XrayInboundSecurity::Tls,
+                transport: XrayInboundTransport::Raw,
+                flow: Some("xtls-rprx-vision"),
+            },
+        ),
+    )
+    .await
+    .expect("start xray timeout");
+    let (mut config, dialer) = rust_tls_core_config_and_dialer(&xray, Some("xtls-rprx-vision"));
+    let (carrier_addr, carrier_upload) = upload_recorder(xray.addr).await;
+    config.outbounds[0] = rust_vless_outbound(
+        "proxy",
+        carrier_addr,
+        config.outbounds[0].stream.security.clone(),
+        Some("xtls-rprx-vision"),
+        StreamTransport::Raw,
+    );
+    let mut core =
+        Core::with_runtime_dependencies(config, Arc::new(SystemDnsResolver), Arc::new(dialer))
+            .unwrap();
+    core.start().await.unwrap();
+    let (tls_echo_addr, inner_client_config, _echo) = spawn_inner_tls_echo_server().await;
+    let (socks_addr, inner_upload) =
+        upload_recorder(core.inbound_addr(Some("socks-in")).unwrap()).await;
+    let client = open_socks_flow(&xray, socks_addr, tls_echo_addr).await;
+
+    let payload = bulk_interop_payload(4 * 1024 * 1024);
+    let transfer = async {
+        let tls = tokio_rustls::TlsConnector::from(inner_client_config)
+            .connect(
+                rustls::pki_types::ServerName::try_from(INNER_TLS_SERVER_NAME).unwrap(),
+                client,
+            )
+            .await
+            .unwrap();
+        let (mut reader, mut writer) = tokio::io::split(tls);
+        let mut echoed = vec![0; payload.len()];
+        let (written, read) = tokio::join!(
+            async {
+                writer.write_all(&payload).await?;
+                writer.flush().await
+            },
+            reader.read_exact(&mut echoed),
+        );
+        written.unwrap();
+        read.unwrap();
+        echoed
+    };
+    let echoed = match timeout(Duration::from_secs(60), transfer).await {
+        Ok(echoed) => echoed,
+        Err(error) => panic!("continuous upload: {error}\n{}", xray.logs()),
+    };
+    assert!(echoed == payload, "the echo differs");
+
+    // A stretch of the inner TLS stream from one eighth of the way in: on the
+    // carrier word for word only if the upload was direct by then.
+    let offset = payload.len() / 8;
+    let probe = inner_upload.lock().unwrap()[offset..][..64].to_vec();
+    let direct = carrier_upload
+        .lock()
+        .unwrap()
+        .windows(probe.len())
+        .any(|bytes| bytes == probe);
+    assert!(
+        direct,
+        "the upload is still encrypted twice {} KiB in",
+        offset / 1024
+    );
+    core.stop().await.unwrap();
 }
 
 /// A relay that records the size of each read in which the client's bytes

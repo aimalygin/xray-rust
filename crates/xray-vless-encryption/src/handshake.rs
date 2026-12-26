@@ -157,7 +157,7 @@ impl ClientConfig {
                     write_mask,
                     prefix,
                     resume.lease,
-                    deadline.min(resume.expires),
+                    deadline.min(resume.expires.deadline()),
                 ));
             }
             Some(Prepared::Fresh(epoch)) => Some(epoch),

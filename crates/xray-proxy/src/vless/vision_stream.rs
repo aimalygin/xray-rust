@@ -14,7 +14,9 @@ const MAX_CONTENT_LEN: usize = u16::MAX as usize;
 const READ_CHUNK_LEN: usize = 8 * 1024;
 const TLS_CLIENT_HANDSHAKE_START: [u8; 2] = [0x16, 0x03];
 const TLS_SERVER_HANDSHAKE_START: [u8; 3] = [0x16, 0x03, 0x03];
-const TLS_APPLICATION_DATA_START: [u8; 3] = [0x17, 0x03, 0x03];
+const TLS_CONTENT_CHANGE_CIPHER_SPEC: u8 = 0x14;
+const TLS_CONTENT_HANDSHAKE: u8 = 0x16;
+const TLS_CONTENT_APPLICATION_DATA: u8 = 0x17;
 const TLS_13_SUPPORTED_VERSIONS: [u8; 6] = [0x00, 0x2b, 0x00, 0x02, 0x03, 0x04];
 const TLS_HANDSHAKE_TYPE_CLIENT_HELLO: u8 = 0x01;
 const TLS_HANDSHAKE_TYPE_SERVER_HELLO: u8 = 0x02;
@@ -134,6 +136,8 @@ pub struct VisionStream<S> {
     is_tls: bool,
     cipher: u16,
     remaining_server_hello: i32,
+    /// The inner TLS record the padded writes so far have ended in.
+    written_record: PartialRecord,
 }
 
 impl<S> VisionStream<S> {
@@ -160,6 +164,7 @@ impl<S> VisionStream<S> {
             is_tls: false,
             cipher: 0,
             remaining_server_hello: -1,
+            written_record: PartialRecord::default(),
         }
     }
 
@@ -464,10 +469,16 @@ where
             return Poll::Ready(Ok(0));
         }
 
-        let accepted_len = cmp::min(input.len(), MAX_CONTENT_LEN);
-        let input = &input[..accepted_len];
+        let mut accepted_len = cmp::min(input.len(), MAX_CONTENT_LEN);
+        let mut input = &input[..accepted_len];
         this.filter_tls_packet(input);
-        if this.is_tls && is_complete_tls_application_data_records(input) {
+        let (record_end, written_record) = tls_record_end(input, this.written_record);
+        this.written_record = written_record;
+        if this.is_tls && record_end > 0 {
+            // The padding ends on the last record boundary in this write. What
+            // follows it is left to the next write, which goes out unpadded.
+            accepted_len = record_end;
+            input = &input[..record_end];
             if this.enable_xtls {
                 this.queue_padded_write(input, VisionCommand::Direct, true)?;
                 this.pending_direct_write_mode = true;
@@ -515,25 +526,59 @@ fn vision_to_io(error: VisionError) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, error)
 }
 
-fn is_complete_tls_application_data_records(input: &[u8]) -> bool {
-    let mut offset = 0;
-    while offset < input.len() {
-        if input.len() - offset < HEADER_LEN {
-            return false;
-        }
-        if input[offset..offset + TLS_APPLICATION_DATA_START.len()] != TLS_APPLICATION_DATA_START {
-            return false;
-        }
+/// The part of a TLS record that writes so far have left out.
+///
+/// Nothing left is also the state after bytes that are not TLS records or that
+/// end inside a record header: the next write is then read from a record's
+/// start, as Xray-core does.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+struct PartialRecord {
+    remaining: usize,
+    content_type: u8,
+}
 
-        let record_len = u16::from_be_bytes([input[offset + 3], input[offset + 4]]) as usize;
-        offset += HEADER_LEN;
-        if input.len() - offset < record_len {
-            return false;
-        }
-        offset += record_len;
+/// Walks `input` as TLS records, the first of them the rest of `partial`, as
+/// Xray-core's `tlsRecordEnd` does.
+///
+/// Returns the end of the last complete application data record -- zero if
+/// there is none, or if `input` holds a handshake record -- and the record
+/// `input` ends in.
+fn tls_record_end(input: &[u8], partial: PartialRecord) -> (usize, PartialRecord) {
+    let mut offset = partial.remaining;
+    let mut content_type = partial.content_type;
+    let continues = partial.remaining > 0;
+    let mut handshake = continues && content_type == TLS_CONTENT_HANDSHAKE;
+    let mut end = 0;
+    if continues && content_type == TLS_CONTENT_APPLICATION_DATA && offset <= input.len() {
+        end = offset;
     }
-
-    !input.is_empty()
+    while offset + HEADER_LEN <= input.len() {
+        content_type = input[offset];
+        if !(TLS_CONTENT_CHANGE_CIPHER_SPEC..=TLS_CONTENT_APPLICATION_DATA).contains(&content_type)
+            || input[offset + 1] != 0x03
+        {
+            return (0, PartialRecord::default());
+        }
+        handshake |= content_type == TLS_CONTENT_HANDSHAKE;
+        let record_len = u16::from_be_bytes([input[offset + 3], input[offset + 4]]) as usize;
+        offset += HEADER_LEN + record_len;
+        if content_type == TLS_CONTENT_APPLICATION_DATA && offset <= input.len() {
+            end = offset;
+        }
+    }
+    if handshake {
+        end = 0;
+    }
+    if offset < input.len() {
+        return (end, PartialRecord::default());
+    }
+    (
+        end,
+        PartialRecord {
+            remaining: offset - input.len(),
+            content_type,
+        },
+    )
 }
 
 #[cfg(test)]
@@ -562,6 +607,222 @@ mod tests {
         stream.read_to_end(&mut output).await.unwrap();
 
         assert_eq!(output, b"paddedraw");
+    }
+
+    fn tls_record(content_type: u8, len: usize) -> Vec<u8> {
+        let mut record = vec![content_type, 3, 3, (len >> 8) as u8, len as u8];
+        // Filler that no walk could take for a record header.
+        record.resize(HEADER_LEN + len, 0xee);
+        record
+    }
+
+    /// Xray-core's `TestTlsRecordEnd`. Its -1, for bytes no record accounts
+    /// for, is nothing remaining here.
+    #[test]
+    fn tls_record_end_finds_the_last_whole_application_data_record() {
+        let hs = tls_record(0x16, 100);
+        let ad = tls_record(0x17, 100);
+        let carried = |remaining, content_type| PartialRecord {
+            remaining,
+            content_type,
+        };
+        let none = PartialRecord::default();
+        for (name, data, partial, end, left) in [
+            ("aligned", [&ad[..], &ad].concat(), none, 210, (0, 0x17)),
+            ("cut", [&ad[..], &ad[..50]].concat(), none, 105, (55, 0x17)),
+            (
+                "carried data",
+                [&ad[60..], &ad].concat(),
+                carried(45, 0x17),
+                150,
+                (0, 0x17),
+            ),
+            (
+                "carried data, cut",
+                [&ad[60..], &ad[..50]].concat(),
+                carried(45, 0x17),
+                45,
+                (55, 0x17),
+            ),
+            (
+                "carried handshake",
+                [&hs[60..], &ad].concat(),
+                carried(45, 0x16),
+                0,
+                (0, 0x17),
+            ),
+            (
+                "inside a record",
+                ad[..50].to_vec(),
+                carried(80, 0x17),
+                0,
+                (30, 0x17),
+            ),
+            ("handshake", [&hs[..], &ad].concat(), none, 0, (0, 0x17)),
+            (
+                "cut header",
+                [&ad[..], &ad[..3]].concat(),
+                none,
+                105,
+                (0, 0),
+            ),
+            (
+                "not tls",
+                b"GET / HTTP/1.1\r\n\r\n".to_vec(),
+                none,
+                0,
+                (0, 0),
+            ),
+        ] {
+            assert_eq!(
+                tls_record_end(&data, partial),
+                (end, carried(left.0, left.1)),
+                "{name}"
+            );
+        }
+    }
+
+    /// What a stream wrote before and after its switch to direct mode.
+    #[derive(Default)]
+    struct WriteRecorder {
+        padded: Vec<u8>,
+        raw: Vec<u8>,
+    }
+
+    impl AsyncRead for WriteRecorder {
+        fn poll_read(
+            self: Pin<&mut Self>,
+            _cx: &mut Context<'_>,
+            _output: &mut ReadBuf<'_>,
+        ) -> Poll<io::Result<()>> {
+            Poll::Ready(Ok(()))
+        }
+    }
+
+    impl AsyncWrite for WriteRecorder {
+        fn poll_write(
+            mut self: Pin<&mut Self>,
+            _cx: &mut Context<'_>,
+            input: &[u8],
+        ) -> Poll<io::Result<usize>> {
+            self.padded.extend_from_slice(input);
+            Poll::Ready(Ok(input.len()))
+        }
+
+        fn poll_flush(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+            Poll::Ready(Ok(()))
+        }
+
+        fn poll_shutdown(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+            Poll::Ready(Ok(()))
+        }
+    }
+
+    impl VisionStreamIo for WriteRecorder {
+        fn poll_read_direct(
+            self: Pin<&mut Self>,
+            cx: &mut Context<'_>,
+            output: &mut ReadBuf<'_>,
+        ) -> Poll<io::Result<()>> {
+            AsyncRead::poll_read(self, cx, output)
+        }
+
+        fn poll_write_direct(
+            mut self: Pin<&mut Self>,
+            _cx: &mut Context<'_>,
+            input: &[u8],
+        ) -> Poll<io::Result<usize>> {
+            self.raw.extend_from_slice(input);
+            Poll::Ready(Ok(input.len()))
+        }
+    }
+
+    /// Writes `stream` in `batches`, then 64 KiB each, once TLS is known.
+    /// Returns the content of the padded frames, the last frame's command and
+    /// the recorder.
+    async fn write_in_batches(
+        stream: &[u8],
+        batches: &[usize],
+        enable_xtls: bool,
+    ) -> (Vec<u8>, VisionCommand, WriteRecorder) {
+        use tokio::io::AsyncWriteExt;
+
+        let mut writer = VisionStream::new(WriteRecorder::default(), USER_ID, [0, 0, 0, 0]);
+        writer.packets_to_filter = 0;
+        writer.is_tls = true;
+        writer.is_tls12_or_above = true;
+        writer.enable_xtls = enable_xtls;
+        let mut rest = stream;
+        let mut batches = batches.iter().copied();
+        while !rest.is_empty() {
+            let len = batches.next().unwrap_or(65536).min(rest.len());
+            writer.write_all(&rest[..len]).await.unwrap();
+            rest = &rest[len..];
+        }
+        let recorder = writer.into_inner();
+
+        let mut frames = recorder.padded.strip_prefix(&USER_ID).unwrap();
+        let mut content = Vec::new();
+        loop {
+            let command = VisionCommand::try_from(frames[0]).unwrap();
+            let len = |at: usize| u16::from_be_bytes([frames[at], frames[at + 1]]) as usize;
+            let (content_len, padding_len) = (len(1), len(3));
+            content.extend_from_slice(&frames[HEADER_LEN..HEADER_LEN + content_len]);
+            frames = &frames[HEADER_LEN + content_len + padding_len..];
+            if command != VisionCommand::Continue || frames.is_empty() {
+                // After `End` the rest follows on the same carrier, unpadded.
+                let unpadded = frames.to_vec();
+                return (
+                    content,
+                    command,
+                    WriteRecorder {
+                        padded: unpadded,
+                        raw: recorder.raw,
+                    },
+                );
+            }
+        }
+    }
+
+    /// Xray-core's `TestVisionWriterSwitchesOnBackToBackRecords`: an upload
+    /// that never pauses between its records still leaves the padding, on a
+    /// record boundary, and loses no byte.
+    #[tokio::test]
+    async fn padding_ends_on_a_record_boundary_of_back_to_back_records() {
+        // What each side writes after its own handshake messages, then
+        // full-size records with no pause in between.
+        let mut up = [tls_record(0x14, 1), tls_record(0x17, 53)].concat();
+        let mut down = tls_record(0x16, 1679);
+        for _ in 0..8 {
+            up.extend(tls_record(0x17, 16401));
+            down.extend(tls_record(0x17, 16401));
+        }
+        for (name, stream, batches, want) in [
+            ("first batch ends on the boundary", &up, &[64][..], 64),
+            ("8 KiB first batch", &up, &[8192], 64),
+            ("boundary inside a short batch", &up, &[100], 64),
+            (
+                "records cut by every batch",
+                &down,
+                &[1684, 8192, 16384],
+                1684 + 16406,
+            ),
+            ("64 KiB batches", &down, &[1684], 1684 + 3 * 16406),
+        ] {
+            let (content, command, after) = write_in_batches(stream, batches, true).await;
+            assert_eq!(command, VisionCommand::Direct, "{name}");
+            assert_eq!(content.len(), want, "{name}: where the padding ended");
+            assert!(after.padded.is_empty(), "{name}: written past Direct");
+            assert!([content, after.raw].concat() == *stream, "{name}: bytes");
+
+            // Without TLS 1.3 confirmed the same boundary ends the padding,
+            // and the rest stays on the encrypted carrier.
+            let (content, command, after) = write_in_batches(stream, batches, false).await;
+            assert_eq!(command, VisionCommand::End, "{name}");
+            assert_eq!(content.len(), want, "{name}: where the padding ended");
+            assert!(after.raw.is_empty(), "{name}: written directly after End");
+            assert!([content, after.padded].concat() == *stream, "{name}: bytes");
+        }
     }
 
     #[cfg(target_os = "linux")]

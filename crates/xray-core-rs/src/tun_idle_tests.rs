@@ -389,8 +389,10 @@ async fn fin_wait_2_flow_is_reset_at_the_linger_with_no_other_input() {
     );
     assert_eq!(tun.stats().await.active_tcp_flows, 1);
 
-    // The turn that saw FIN-WAIT-2 ran within a second of the app's ACK.
-    tokio::time::sleep_until(start + TUN_TCP_LINGER + Duration::from_secs(2)).await;
+    // The linger starts once the bridge, which waits `uplinkOnly` for more
+    // upload, has ended and a turn has seen it: turns are a second apart.
+    let uplink_only = crate::policy::EffectivePolicy::default().uplink_only;
+    tokio::time::sleep_until(start + uplink_only + TUN_TCP_LINGER + Duration::from_secs(2)).await;
     assert!(
         drain_reset(tun).await,
         "the app was not told the flow is gone"
