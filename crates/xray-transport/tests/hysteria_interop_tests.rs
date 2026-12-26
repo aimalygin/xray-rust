@@ -171,10 +171,12 @@ async fn pinned_reference_rejects_wrong_auth_and_closes_failed_tcp_destination()
     let target = Target::new(TargetAddr::Ip(address.ip()), address.port(), Network::Tcp);
     if server.is_native() {
         // Native Hysteria dials before acknowledging the request.
-        assert!(matches!(
-            client.open_tcp(&target).await,
-            Err(HysteriaError::TcpRejected)
-        ));
+        let mut tcp = client.open_tcp(&target).await.unwrap();
+        let error = timeout(DEADLINE, tcp.read(&mut [0]))
+            .await
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::ConnectionRefused);
     } else {
         // Xray acknowledges before DispatchLink dials; failure arrives on the stream.
         let mut tcp = client.open_tcp(&target).await.unwrap();
