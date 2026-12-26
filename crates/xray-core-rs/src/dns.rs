@@ -45,7 +45,11 @@ const DNS_DATAGRAM_RESEND_INTERVAL: Duration = Duration::from_secs(1);
 /// How many managed exchanges may wait for a place for every one that runs.
 /// A wait ends with its lookup's own time, so the queue holds what the
 /// ingresses admit within a server's few seconds and no more than this.
-const MANAGED_DNS_WAITERS_PER_OPERATION: usize = 4;
+///
+/// Sixteen, so that places and queue together hold every query a TUN admits at
+/// once (`MAX_DNS_UDP_TASKS`) on the phone profiles, which run sixteen
+/// exchanges at a time.
+const MANAGED_DNS_WAITERS_PER_OPERATION: usize = 16;
 
 /// DNS roles used by one runtime ingress context.
 ///
@@ -2190,7 +2194,7 @@ mod tests {
             Vec::new(),
             DnsDirectPoolConfig::from_runtime_limit(1, Duration::from_secs(30)),
         ));
-        // One exchange at a time, and so four places in the queue.
+        // One exchange at a time, and so sixteen places in the queue.
         let transport = Arc::new(RoutedDnsQueryTransport::with_direct_executor(
             Arc::new(OutboundRouter::new(Arc::new(config))),
             bootstrap,
@@ -2217,14 +2221,14 @@ mod tests {
         };
         let first = exchange(0x3001);
         observed_rx.await.expect("the first exchange has the place");
-        let waiting: Vec<_> = (0x3002..=0x3005).map(exchange).collect();
+        let waiting: Vec<_> = (0x3002..=0x3011).map(exchange).collect();
         tokio::time::sleep(Duration::from_millis(100)).await;
         assert!(
             waiting.iter().all(|exchange| !exchange.is_finished()),
             "an exchange past the cap waits instead of failing"
         );
         // The queue is full: the next one is refused at once.
-        let refused = timeout(Duration::from_millis(500), exchange(0x3006))
+        let refused = timeout(Duration::from_millis(500), exchange(0x3012))
             .await
             .expect("an exchange past the queue is refused without waiting")
             .expect("join the refused exchange")

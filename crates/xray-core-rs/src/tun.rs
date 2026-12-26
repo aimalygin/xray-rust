@@ -136,7 +136,10 @@ const TCP_BRIDGE_COALESCE_BUFFER_IDLE: Duration = Duration::from_secs(1);
 const MAX_TUN_INBOUND_DRAIN_PER_TICK: usize = 256;
 const MAX_BRIDGE_TASK_COMPLETIONS_PER_TICK: usize = 64;
 const MAX_UDP_TASK_COMPLETIONS_PER_TICK: usize = MAX_TUN_INBOUND_DRAIN_PER_TICK + 1;
-const MAX_DNS_UDP_TASKS: usize = 64;
+/// A page load or a tunnel that has just started asks for sixty names and more
+/// in one moment, each for A and AAAA. A query past the limit is answered with
+/// SERVFAIL at once, so the limit has room for such a burst.
+const MAX_DNS_UDP_TASKS: usize = 256;
 const MAX_DNS_TCP_FLOWS: usize = 32;
 const TCP_REMOTE_DRAIN_MAX_PASSES_PER_TICK: usize = 4;
 const TCP_REMOTE_DRAIN_MAX_BYTES_PER_TICK: usize = 4 * 1024 * 1024;
@@ -1879,7 +1882,7 @@ fn dns_udp_task_limit(global_udp_task_limit: usize) -> usize {
     if global_udp_task_limit == 0 {
         return 0;
     }
-    (global_udp_task_limit / 4).clamp(1, MAX_DNS_UDP_TASKS)
+    (global_udp_task_limit / 2).clamp(1, MAX_DNS_UDP_TASKS)
 }
 
 /// The size of `udp_task_permits`: a full flow table and every DNS query task
@@ -9275,15 +9278,15 @@ mod tests {
         assert_eq!(dns_udp_task_limit(1), 1);
         assert_eq!(
             dns_udp_task_limit(LOW_MEMORY_FLOW_BUDGET_POLICY.udp.max_active_flows),
-            32
+            64
         );
         assert_eq!(
             dns_udp_task_limit(MOBILE_FLOW_BUDGET_POLICY.udp.max_active_flows),
-            64
+            256
         );
         assert_eq!(
             dns_udp_task_limit(THROUGHPUT_FLOW_BUDGET_POLICY.udp.max_active_flows),
-            64
+            256
         );
     }
 
