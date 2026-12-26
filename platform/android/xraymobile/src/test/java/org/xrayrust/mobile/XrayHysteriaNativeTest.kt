@@ -69,7 +69,7 @@ class XrayHysteriaNativeTest {
     fun limitsRejectInvalidValues() {
         assertEquals(64, XrayHysteriaStreamLimits().maxTcpStreams)
         assertEquals(128, XrayHysteriaStreamLimits().maxUdpSessions)
-        for ((tcp, udp) in listOf(0 to 32, 257 to 32, 64 to 0, 64 to 129, -1 to 32)) {
+        for ((tcp, udp) in listOf(0 to 32, 1025 to 32, 64 to 0, 64 to 129, -1 to 32)) {
             assertThrows(IllegalArgumentException::class.java) { XrayHysteriaStreamLimits(tcp, udp) }
         }
     }
@@ -84,7 +84,7 @@ class XrayHysteriaNativeTest {
             "network":"hysteria","security":"tls","tlsSettings":{"serverName":"localhost"},
             "hysteriaSettings":{"version":2,"auth":"synthetic-test-password"},
             "finalmask":{"quicParams":{"disableChromeParrot":true}}}}]}"""
-        val core = XrayCore.create(config, hysteriaStreamLimits = XrayHysteriaStreamLimits(256, 128))
+        val core = XrayCore.create(config, hysteriaStreamLimits = XrayHysteriaStreamLimits(1024, 128))
         core.use {
             assertEquals(0L, it.rebindHysteria())
             assertEquals(0L, it.rebindWireGuard())

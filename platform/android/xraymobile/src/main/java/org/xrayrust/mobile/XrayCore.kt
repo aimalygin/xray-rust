@@ -71,7 +71,7 @@ data class XrayNetworkChangeResult(
  */
 data class XrayHysteriaStreamLimits(val maxTcpStreams: Int = 64, val maxUdpSessions: Int = 128) {
     init {
-        require(maxTcpStreams in 1..256) { "Hysteria TCP limit must be in 1..256" }
+        require(maxTcpStreams in 1..1024) { "Hysteria TCP limit must be in 1..1024" }
         require(maxUdpSessions in 1..128) { "Hysteria UDP limit must be in 1..128" }
     }
 }
