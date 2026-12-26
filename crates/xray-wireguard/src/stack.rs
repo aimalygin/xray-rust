@@ -42,11 +42,12 @@ const TCP_SEND_BUDGET: usize = crate::FlowLimits::MAX_TCP_BUFFER;
 // hello with a post-quantum key share, in a block of the allocator's; a ring
 // of 16 KiB and more is a mapping (see `RingMemory`).
 const TCP_SEND_RING_STEP: usize = 2 * 1024;
-// How often the stack looks at what its flows hold: each flow's send ring,
-// and the pipes between the flow's application and the stack. One that held
-// little or nothing since the last look is replaced by a smaller one or
-// given up; so the memory of a flow that went quiet is gone after this long
-// at least and twice this long at most.
+// How often the stack looks at what its flows hold: each flow's two rings,
+// and the pipes between the flow's application and the stack. A send ring or
+// a pipe that held little or nothing since the last look is replaced by a
+// smaller one or given up, and a receive ring that is empty and was quiet
+// gives its pages back; so the memory of a flow that went quiet is gone after
+// this long at least and twice this long at most.
 const TCP_BUFFER_REVIEW: Duration = Duration::from_secs(5);
 // How long past a round trip the retransmission timer of a CONNECT-IP stack
 // waits at least. RFC 6298 says a second; Linux uses this value. It stays
@@ -159,9 +160,13 @@ struct TcpFlow {
     read_bytes: usize,
     last_read: Option<Clock>,
     /// The memory of the socket's receive ring, which the socket holds
-    /// until the flow is removed: the socket leaves the set first. Nothing
-    /// reads it here; the flow owns it so that it goes with the flow.
-    _receive_ring: RingMemory,
+    /// until the flow is removed: the socket leaves the set first.
+    receive_ring: RingMemory,
+    /// Whether data has passed through the receive ring since its pages were
+    /// last given back, so that it may hold some.
+    receive_ring_used: bool,
+    /// Whether data has left the receive ring since the stack last looked.
+    receive_ring_busy: bool,
     /// The memory of the socket's send ring, while it has one. The socket
     /// has taken another, or none, before this one is dropped.
     send_ring: Option<RingMemory>,
@@ -181,6 +186,26 @@ impl TcpFlow {
         if socket.grow_send_buffer(unsafe { ring.lend() }) {
             self.send_ring = Some(ring);
         }
+    }
+    /// The stack's look at the receive ring: one that data has passed
+    /// through, but none since the last look, gives its pages back once it
+    /// is empty. The ring keeps its size, which the window scale the flow
+    /// offered depends on. Data beyond a gap lies in the ring while its queue
+    /// is empty, and keeps the pages too. Returns whether the ring may still
+    /// hold pages.
+    fn review_receive_ring(&mut self, socket: &tcp::Socket<'static>) -> bool {
+        let busy = std::mem::take(&mut self.receive_ring_busy);
+        if self.receive_ring_used
+            && !busy
+            && socket.recv_queue() == 0
+            && !socket.has_out_of_order_data()
+        {
+            // SAFETY: the socket holds the slice, but no byte in it that it
+            // will read: it writes each one again first.
+            unsafe { self.receive_ring.discard() };
+            self.receive_ring_used = false;
+        }
+        self.receive_ring_used
     }
     /// The stack's look at the send ring: one that held less than it could
     /// since the last look is marked for a ring that fits what it held, or
@@ -281,7 +306,7 @@ pub(crate) struct Stack<P: IpPacket = Packet<Ip>> {
     mtu: usize,
     /// Each TCP flow's receive ring, and the most its send ring grows to.
     tcp_buffer: usize,
-    /// When the stack next looks at the send rings and the pipes its flows
+    /// When the stack next looks at the rings and the pipes its flows
     /// hold; `None` while there are none, and then no timer runs for it.
     buffer_review: Option<Clock>,
     buffer_review_period: Duration,
@@ -617,6 +642,8 @@ impl<P: IpPacket> Stack<P> {
                                     }
                                     flow.read_bytes = flow.read_bytes.saturating_add(n);
                                     flow.last_read = Some(activity_now);
+                                    flow.receive_ring_used = true;
+                                    flow.receive_ring_busy = true;
                                     (n, ())
                                 }
                                 Poll::Ready(_) => {
@@ -788,7 +815,8 @@ impl<P: IpPacket> Stack<P> {
             let queued = socket.send_queue();
             flow.review_send_ring(queued);
             flow.fit_send_ring(socket, queued);
-            held |= flow.bridge.review() | flow.send_ring.is_some();
+            held |=
+                flow.review_receive_ring(socket) | flow.bridge.review() | flow.send_ring.is_some();
         }
         self.buffer_review = held.then(|| now + self.buffer_review_period);
     }
@@ -815,7 +843,7 @@ impl<P: IpPacket> Stack<P> {
                 // of sending every flow's entire window into bounded queues.
                 let mut socket = tcp_socket(
                     // SAFETY: the flow keeps the memory until its socket has
-                    // left the set (see `TcpFlow::_receive_ring`).
+                    // left the set (see `TcpFlow::receive_ring`).
                     tcp::SocketBuffer::new(unsafe { receive_ring.lend() }),
                     tcp::SocketBuffer::new(Vec::new()),
                     P::TCP_RETRANSMISSION_FLOOR,
@@ -846,7 +874,9 @@ impl<P: IpPacket> Stack<P> {
                         read_eof: false,
                         read_bytes: 0,
                         last_read: None,
-                        _receive_ring: receive_ring,
+                        receive_ring,
+                        receive_ring_used: false,
+                        receive_ring_busy: false,
                         send_ring: None,
                         send_peak: 0,
                         send_ring_fit: None,

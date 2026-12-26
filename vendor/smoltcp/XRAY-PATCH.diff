@@ -2976,7 +2976,7 @@
 -name = "smoltcp"
 +name = "xray-smoltcp"
 -version = "0.14.0"
-+version = "0.14.3"
++version = "0.14.4"
  authors = ["whitequark <whitequark@whitequark.org>"]
  build = "build.rs"
 +exclude = [
@@ -3041,7 +3041,7 @@
  
  [[package]]
 +name = "xray-smoltcp"
-+version = "0.14.3"
++version = "0.14.4"
 +dependencies = [
 + "bitflags 1.1.0",
 + "byteorder",
@@ -3078,11 +3078,11 @@
 +The library is still named `smoltcp`:
 +
 +```toml
-+smoltcp = { package = "xray-smoltcp", version = "0.14.3" }
++smoltcp = { package = "xray-smoltcp", version = "0.14.4" }
 +```
 +
 +The patch number of a version is smoltcp's patch release times 100 plus the
-+fork's release: `0.14.3` is smoltcp 0.14.0, fork release 3.
++fork's release: `0.14.4` is smoltcp 0.14.0, fork release 4.
 +`XRAY-PATCH.md` in this package describes every change, and `XRAY-PATCH.diff`
 +is the whole difference from the crates.io archive of smoltcp 0.14.0.
 +
@@ -3209,3 +3209,57 @@
 -            pointer: 40,
 +            pointer: 6,
              header: Ipv6Repr {
+--- a/src/socket/tcp.rs
++++ b/src/socket/tcp.rs
+@@ -1710,6 +1710,13 @@ impl<'a> Socket<'a> {
+         self.rx_buffer.len()
+     }
+ 
++    /// Whether the receive buffer holds octets that arrived beyond a gap.
++    /// `recv_queue` does not count them. While it is zero and this is `false`,
++    /// nothing in the storage of the receive buffer will be read.
++    pub fn has_out_of_order_data(&self) -> bool {
++        !self.assembler.is_empty()
++    }
++
+     fn set_state(&mut self, state: State) {
+         if self.state != state {
+             tcp_trace!("state={}=>{}", self.state, state);
+@@ -5064,6 +5071,37 @@ mod test {
+         assert_eq!(s.scaled_window(), 64);
+     }
+ 
++    #[test]
++    fn test_out_of_order_data_is_reported_while_the_queue_is_empty() {
++        let mut s = socket_established_with_buffer_sizes(64, 16);
++        let put = |s: &mut TestSocket, offset, payload| {
++            send(
++                s,
++                Instant::ZERO,
++                &TcpRepr {
++                    seq_number: REMOTE_SEQ + 1 + offset,
++                    ack_number: Some(LOCAL_SEQ + 1),
++                    payload,
++                    ..SEND_TEMPL
++                },
++            );
++        };
++        assert!(!s.has_out_of_order_data());
++        put(&mut s, 0, b"abc");
++        assert_eq!(s.recv_queue(), 3);
++        assert!(!s.has_out_of_order_data());
++        let mut data = [0; 6];
++        assert_eq!(s.recv_slice(&mut data).unwrap(), 3);
++
++        put(&mut s, 6, b"ghi");
++        assert_eq!(s.recv_queue(), 0);
++        assert!(s.has_out_of_order_data());
++        put(&mut s, 3, b"def");
++        assert!(!s.has_out_of_order_data());
++        assert_eq!(s.recv_slice(&mut data).unwrap(), 6);
++        assert_eq!(&data, b"defghi");
++    }
++
+     #[test]
+     fn test_grow_recv_buffer_window_scale() {
+         // Before a SYN the scale follows the new capacity, as in `new`.

@@ -392,11 +392,13 @@ buffer bounds an upload the same way. The stack shares 1 MiB of receive and
 of send credit among its busy flows; a receiving one has 64 KiB at least.
 
 The table's sizes are bounds on address space, and a flow holds memory only
-as far as it uses them. An open flow that has carried nothing holds no buffer,
-and one that received keeps the pages data reached until it closes. The shared
-credit is what keeps the memory of busy flows far below the last column: a
-flow that receives alone may fill 1 MiB, and of many each may fill its part,
-never less than 64 KiB, so 16 MiB for 256 that all receive at once.
+as far as it uses them. An open flow that is idle holds no buffer. The shared
+credit bounds what the flows hold at one moment: a flow that receives alone may
+fill 1 MiB, and of many each may fill its part, never less than 64 KiB, so
+16 MiB for 256 that all receive at once. It does not bound what they keep from
+earlier: a flow that filled its buffer keeps that memory until it has been
+quiet for five to ten seconds. Flows that fill their buffers one after another
+within that time add up.
 
 `Mobile` and `MobilePlus` took 64 flows of 256 KiB through 0.12.0. Measured
 on macOS as `phys_footprint` of a process that runs the core with the
@@ -411,7 +413,9 @@ stopped reading 22.9 and 23.6 MB; 250 connections, of which 64 opened before,
   data has reached are memory. A flow whose application reads as fast as
   data arrives touches the first of them over and over; one whose
   application is slow, or whose path loses packets, touches as much as its
-  window let the peer send. Those pages stay until the flow closes.
+  window let the peer send. Every five seconds the stack looks at the buffer,
+  and one that is empty and passed no data on since the last look gives its
+  pages back and keeps its size. Data that waits behind a gap keeps them too.
 - The send buffer is there from the first bytes the flow sends: 2 KiB,
   which double each time the application has more to send than the buffer
   holds, up to the flow's share of the send credit. What makes it grow is
@@ -456,9 +460,9 @@ Two figures in one cell of the 0.11.0 column are the allocator's doing: the
 memory a closed flow freed did or did not leave the footprint. An idle flow
 cost nothing measurable before either, since the pages of a buffer nothing
 was written to are not memory until the allocator hands out one that was
-used. What a download's flows keep while open is the pages of their receive
-buffers, which leave when the flows close: 0.4 MiB here, 1.4 to 1.5 MiB when
-the readers were late.
+used. What a download's flows kept while open in 0.12.0 is the pages of their
+receive buffers, which left when the flows closed: 0.4 MiB here, 1.4 to 1.5 MiB
+when the readers were late. Idle flows now give those back too.
 
 A TCP flow past the limit waits for an earlier one to close, in arrival
 order, for up to three seconds, and only then tries its addresses; one that

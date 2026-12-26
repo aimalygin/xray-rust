@@ -50,6 +50,10 @@ struct Rig {
     /// What each has still to send.
     answers: Vec<VecDeque<u8>>,
     replies: VecDeque<Bytes>,
+    /// Whether the next of the far end's packets that carries data is kept
+    /// in `lost` and not given to the stack.
+    losing: bool,
+    lost: Option<Bytes>,
     started: Clock,
 }
 
@@ -110,6 +114,8 @@ impl Rig {
             answers: vec![VecDeque::new(); listeners.len()],
             listeners,
             replies: VecDeque::new(),
+            losing: false,
+            lost: None,
             started: Clock::now(),
         }
     }
@@ -167,6 +173,11 @@ impl Rig {
         }
         self.replies.extend(self.wire.tx.drain(..));
         while let Some(packet) = self.replies.pop_front() {
+            if self.losing && packet.len() > 200 {
+                self.losing = false;
+                self.lost = Some(packet);
+                continue;
+            }
             match self.incoming.try_send(packet) {
                 Ok(()) => moved = true,
                 Err(mpsc::error::TrySendError::Full(packet)) => {
@@ -312,6 +323,16 @@ impl Rig {
             panic!("the flow is open");
         };
         flow.bridge.held()
+    }
+
+    /// Whether the flow's receive ring may hold pages, and whether it holds
+    /// data beyond a gap.
+    fn receive_ring(&self, index: usize) -> (bool, bool) {
+        let Some(Entry::Tcp(flow)) = self.stack.flows.get(&(index as u64 + 1)) else {
+            panic!("the flow is open");
+        };
+        let socket = self.stack.sockets.get::<tcp::Socket>(flow.handle);
+        (flow.receive_ring_used, socket.has_out_of_order_data())
     }
 
     fn queued(&self, index: usize) -> usize {
@@ -564,4 +585,65 @@ fn a_flow_that_goes_with_its_rings_leaves_the_stack_nothing_to_look_at() {
     rig.close(second, app);
     rig.look();
     assert!(rig.stack.buffer_review.is_none());
+}
+
+#[test]
+fn a_quiet_flow_gives_the_pages_of_its_receive_ring_back_and_receives_again() {
+    let mut rig = Rig::new(1024 * 1024, 1);
+    let (flow, mut app) = rig.open();
+    assert_eq!(rig.receive_ring(flow), (false, false));
+
+    let mut read = 0;
+    for _ in 0..2 {
+        rig.answers[0].extend(pattern(3, read..read + 100_000));
+        assert!(rig.read(&mut app, 100_000) == pattern(3, read..read + 100_000));
+        read += 100_000;
+        // The first look sees that data passed; the second, that none did.
+        rig.look();
+        assert!(rig.receive_ring(flow).0);
+        assert!(rig.stack.buffer_review.is_some());
+        rig.look();
+        assert!(!rig.receive_ring(flow).0, "a quiet flow holds no pages");
+        assert!(rig.stack.buffer_review.is_none());
+    }
+}
+
+#[test]
+fn a_receive_ring_keeps_its_pages_while_data_waits_in_it() {
+    let mut rig = Rig::new(1024 * 1024, 1);
+    let (flow, mut app) = rig.open();
+    rig.answers[0].extend(pattern(4, 0..10_000));
+    assert!(rig.read(&mut app, 10_000) == pattern(4, 0..10_000));
+
+    // What the application does not read fills its pipe and then the ring.
+    let waiting = 10_000..10_000 + PIPE_FULL + 30_000;
+    rig.answers[0].extend(pattern(4, waiting.clone()));
+    rig.until("data waits in the ring", |rig| rig.answers[0].is_empty());
+    for _ in 0..50 {
+        rig.step();
+    }
+    for _ in 0..3 {
+        rig.look();
+        assert!(rig.receive_ring(flow).0);
+    }
+    assert!(rig.read(&mut app, waiting.len()) == pattern(4, waiting.clone()));
+
+    // Behind a gap the queue is empty, and the bytes are in the ring.
+    rig.losing = true;
+    let beyond = waiting.end..waiting.end + 3_000;
+    rig.answers[0].extend(pattern(4, beyond.clone()));
+    rig.until("a packet arrives beyond a gap", |rig| {
+        rig.receive_ring(flow).1
+    });
+    for _ in 0..3 {
+        rig.look();
+        assert_eq!(rig.receive_ring(flow), (true, true));
+    }
+    let lost = rig.lost.take().expect("a packet was kept");
+    rig.replies.push_front(lost);
+    assert!(rig.read(&mut app, beyond.len()) == pattern(4, beyond));
+
+    rig.look();
+    rig.look();
+    assert_eq!(rig.receive_ring(flow), (false, false));
 }

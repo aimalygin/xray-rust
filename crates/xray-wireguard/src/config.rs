@@ -116,10 +116,12 @@ impl FlowLimits {
     };
     /// 256 TCP flows, as many as the TUN carries for a phone, of up to 1 MiB
     /// each way; 32 may wait. Phones keep hundreds of idle connections, and
-    /// a flow that has carried nothing holds next to no memory. The 1 MiB is
-    /// what one flow may use: the flows that carry data share 1 MiB of credit
-    /// each way, but each may receive 64 KiB, so 256 that all do may hold
-    /// 16 MiB.
+    /// an idle flow holds next to no memory. The 1 MiB is what one flow may
+    /// use. The flows that carry data share 1 MiB of credit each way, but
+    /// each may receive 64 KiB, so 256 that all do may hold 16 MiB. The
+    /// credit bounds what they hold at one moment, not what they held before:
+    /// a flow keeps the memory its data reached until it has been quiet for
+    /// five to ten seconds.
     pub const MOBILE: Self = Self {
         tcp: 256,
         tcp_waiting: 32,

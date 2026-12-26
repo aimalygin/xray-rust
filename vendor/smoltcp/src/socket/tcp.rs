@@ -1710,6 +1710,13 @@ impl<'a> Socket<'a> {
         self.rx_buffer.len()
     }
 
+    /// Whether the receive buffer holds octets that arrived beyond a gap.
+    /// `recv_queue` does not count them. While it is zero and this is `false`,
+    /// nothing in the storage of the receive buffer will be read.
+    pub fn has_out_of_order_data(&self) -> bool {
+        !self.assembler.is_empty()
+    }
+
     fn set_state(&mut self, state: State) {
         if self.state != state {
             tcp_trace!("state={}=>{}", self.state, state);
@@ -5062,6 +5069,37 @@ mod test {
         assert_eq!(&reassembled, b"abcdefghijklmno");
         assert!(s.assembler.is_empty());
         assert_eq!(s.scaled_window(), 64);
+    }
+
+    #[test]
+    fn test_out_of_order_data_is_reported_while_the_queue_is_empty() {
+        let mut s = socket_established_with_buffer_sizes(64, 16);
+        let put = |s: &mut TestSocket, offset, payload| {
+            send(
+                s,
+                Instant::ZERO,
+                &TcpRepr {
+                    seq_number: REMOTE_SEQ + 1 + offset,
+                    ack_number: Some(LOCAL_SEQ + 1),
+                    payload,
+                    ..SEND_TEMPL
+                },
+            );
+        };
+        assert!(!s.has_out_of_order_data());
+        put(&mut s, 0, b"abc");
+        assert_eq!(s.recv_queue(), 3);
+        assert!(!s.has_out_of_order_data());
+        let mut data = [0; 6];
+        assert_eq!(s.recv_slice(&mut data).unwrap(), 3);
+
+        put(&mut s, 6, b"ghi");
+        assert_eq!(s.recv_queue(), 0);
+        assert!(s.has_out_of_order_data());
+        put(&mut s, 3, b"def");
+        assert!(!s.has_out_of_order_data());
+        assert_eq!(s.recv_slice(&mut data).unwrap(), 6);
+        assert_eq!(&data, b"defghi");
     }
 
     #[test]

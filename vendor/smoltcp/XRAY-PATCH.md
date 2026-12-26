@@ -52,7 +52,7 @@ Upstream's licenses are unchanged.
 
 ## Package
 
-The copy is the package `xray-smoltcp` 0.14.3: smoltcp 0.14.0, fork release 3
+The copy is the package `xray-smoltcp` 0.14.4: smoltcp 0.14.0, fork release 4
 (`docs/vendored-forks.md`). The library is still named `smoltcp`.
 `XRAY-PATCH.diff` carries that in three more files: the manifest, the root
 entry of `Cargo.lock`, and a notice above upstream's README. The manifest
@@ -311,3 +311,12 @@ of the field containing the unrecognized value. The base header carries
 this field at byte 6. With a Hop-by-Hop header, the field is at byte 40.
 The ICMPv6 quote keeps the Hop-by-Hop header so the pointer identifies
 the same byte in the original packet and in the reply.
+
+## Asking for data beyond a gap
+
+`Socket::has_out_of_order_data` says whether the receive buffer holds octets
+past a gap, which `recv_queue` does not count. The WireGuard adapter gives the
+pages under an idle receive buffer back to the system, and may do that only
+while neither kind of data is in it. The method reads the assembler and changes
+nothing. One test covers a gap behind an empty queue, before and after it is
+filled.
