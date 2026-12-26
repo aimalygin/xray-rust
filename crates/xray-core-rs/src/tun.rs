@@ -3633,10 +3633,20 @@ fn read_socket_data_to_remote(
         .tcp_upload
         .capacity_waiting
         .store(false, Ordering::SeqCst);
-    let uploading = flows
-        .values()
-        .filter(|flow| flow.upload_pending.load(Ordering::Relaxed) > 0)
-        .count();
+    // Without a budget the share does not depend on how many flows upload.
+    let uploading = if flow_budget_state
+        .policy
+        .tcp_remote
+        .upload_budget_bytes
+        .is_some()
+    {
+        flows
+            .values()
+            .filter(|flow| flow.upload_pending.load(Ordering::Relaxed) > 0)
+            .count()
+    } else {
+        0
+    };
     let upload_share = flow_budget_state.upload_share(uploading);
     for (handle, flow) in flows {
         // Until the remote stream exists, leave client data in smoltcp's fixed
