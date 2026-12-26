@@ -435,11 +435,14 @@ selected runtime resource profile, scaling from mobile/low-memory bounds to the
 server-oriented Throughput profile. Direct DNS UDP and managed Freedom DNS UDP
 additionally share one Core-wide socket semaphore at the same profile limit;
 the permit is acquired only after bootstrap resolution and is held for the UDP
-socket lifetime. Saturation fails closed without queueing. The managed
-transport permit, UDP socket permit, ingress DNS policy permit, and TCP pool
-permits are deliberately distinct: a Hijack may hold its ingress permit while
-performing a bounded managed lookup, without recursively acquiring the same
-semaphore or deadlocking. UDP-source AXFR/IXFR is refused before a dial because
+socket lifetime. The managed transport permit, UDP socket permit, ingress DNS
+policy permit, and TCP pool permits are deliberately distinct: a Hijack may
+hold its ingress permit while performing a bounded managed lookup, without
+recursively acquiring the same semaphore or deadlocking. At saturation an
+operation waits for its permit until its own deadline. The ingress policy and
+managed transport permits have a bounded queue each (`dns_admission.rs`), and
+only an operation past it fails closed; the socket and pool queues hold no more
+than the holders of those two. UDP-source AXFR/IXFR is refused before a dial because
 a single datagram cannot carry a multi-message transfer; TCP transfers alone
 receive a dedicated non-pooled response-only handoff. The handoff carries its
 ingress operation permit together with the managed transfer session, including

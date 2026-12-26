@@ -5285,11 +5285,35 @@ place (32/64/128/128/256); past that queue saturation fails closed. It used to
 fail closed at the cap itself, which a TUN answers with SERVFAIL: a phone asks
 for a dozen names at once when its tunnel starts or its network changes, the
 moments when the exchanges before them are slow, and the system resolver keeps
-that SERVFAIL for the name. Direct DNS-outbound UDP and managed Freedom UDP
-also share a protected UDP-socket cap with the same profile values, which
-still fails closed without waiting. These budgets are separate from
-the ingress DNS policy semaphore and from TCP pool permits, so a Hijack that
-performs a managed lookup cannot self-deadlock by reacquiring its own permit.
+that SERVFAIL for the name.
+
+The DNS outbound has an operation cap of its own with the same profile values,
+shared by its Hijack lookups and Direct exchanges from every ingress: TUN,
+SOCKS, HTTP, and VLESS reverse sessions. A query past the cap waits for a place
+in the same way, in a queue of eight waiters for every place
+(64/128/256/256/512), and gets SERVFAIL at once only past that queue. The wait
+counts against the outbound's operation timeout, the smaller of `connIdle` and
+five seconds, so a query is answered within that time whether or not it had to
+wait. Drop, Return, a refused Hijack and an answer from the FakeIP mapper take
+no place. An AXFR/IXFR handoff takes one only if it is free: it holds the
+place while it streams, and its client sees a closed connection rather than an
+answer to keep.
+
+Direct DNS-outbound UDP and managed Freedom UDP also share a protected
+UDP-socket cap with the same profile values. An exchange past it waits too,
+against the same deadlines; every waiter already holds a place under one of
+the two operation caps, which bounds that queue. Direct over TCP waits for a
+connection of the keyed pool, so a burst to one upstream goes out over its
+1/2/4/4/8 connections, one query at a time on each.
+
+These budgets are separate and always taken in one order: a DNS-outbound place,
+then a managed place, then a UDP socket or a pooled TCP session. A managed
+exchange never takes a DNS-outbound place, not even when its own upstream is
+routed to a DNS outbound, and whoever holds a UDP socket takes nothing more, so
+a Hijack that performs a managed lookup cannot wait for its own permit. The one
+step against that order is the SRV or TXT lookup of `addressPortStrategy`: a
+pooled session makes it as it is dialed, in a managed place when the server is
+not a UDP one, and the deadlines above end it.
 
 Drop sends no response. Return synthesizes an empty response with the selected
 `rCode` while preserving the query ID and question. Hijack uses the shared
