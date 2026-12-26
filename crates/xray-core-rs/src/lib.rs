@@ -26,6 +26,7 @@ use xray_tun::{TunConfig, TunEndpoint};
 mod connection;
 mod debug_log;
 mod dns;
+mod dns_admission;
 mod dns_outbound;
 mod dns_outbound_runtime;
 mod fake_dns;
