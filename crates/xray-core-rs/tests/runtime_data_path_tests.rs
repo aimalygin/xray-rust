@@ -116,6 +116,8 @@ mod socks_inbound_wire;
 #[path = "runtime_data_path_tests/socks_outbound.rs"]
 mod socks_outbound;
 
+#[path = "runtime_data_path_tests/tun_dns_burst.rs"]
+mod tun_dns_burst;
 #[path = "runtime_data_path_tests/tun_download_backpressure.rs"]
 mod tun_download_backpressure;
 
