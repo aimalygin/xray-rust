@@ -2316,10 +2316,18 @@ at 4 MiB and takes that carrier out of the shared read limit.
 On constrained hosts, each adaptive download receives additional credit
 after its response headers arrive. Its share of a 4 MiB opening budget sets
 the window to between 64 KiB and 1 MiB. The window can then grow if the
-reader keeps up. The core pauses socket reads when these connections
-together hold 8 MiB of unread response data. Each connection may still
-finish the frame in progress. The 16 MiB connection window remains
-available on top of data held by the streams.
+reader keeps up, as far as the room that all adaptive downloads leave under
+a shared limit of 8 MiB: a lone download's window reaches 4 MiB, and each of
+three about 2 MiB. Downloads that an application stops reading, such as
+paused videos, therefore leave room for the others. The core pauses socket
+reads when these connections together hold 8 MiB of unread response data.
+Each connection may still finish the frame in progress. The 16 MiB
+connection window remains available on top of data held by the streams.
+
+A download whose reader has taken nothing for five seconds is reset only
+when such downloads crowd the others out. When together they hold more than
+7 MiB, those that stopped first are reset. If reads have been paused for
+five seconds, all of them are.
 
 This `streamSettings` fragment requests a fixed 4 MiB window on every host.
 

@@ -187,7 +187,9 @@ rather than the security connection Vision needs to splice into.
 
 XHTTP/H2 uses a fixed 4 MiB stream window on standard hosts. On constrained
 hosts, including the mobile profiles, 0.12.0 opens each stream at 65,535
-bytes and adapts its window up to 4 MiB as the application reads. An explicit
+bytes and adapts its window up to 4 MiB as the application reads. The
+release after 0.12.0 makes the windows share the room under the 8 MiB read
+limit, so that paused downloads do not stop the others. An explicit
 [`xhttpSettings.h2StreamReceiveWindow`](config-compatibility.md#http2-stream-receive-window)
 of 65,535–16,777,216 bytes fixes the window and bypasses the shared 8 MiB
 read limit. Independent downloads have their own setting. With a fixed
