@@ -98,9 +98,10 @@ impl Assembler {
         }
     }
 
-    /// Copy fragmented chunk data to new chunks backed by a single buffer
+    /// Copy fragmented chunk data to new chunks backed by few buffers
     ///
     /// This makes sure we're not unnecessarily holding on to many larger allocations.
+    /// Each fragmented chunk is freed as soon as it is copied.
     /// We merge contiguous chunks in the process of doing so.
     fn defragment(&mut self) {
         // Chunks smaller than min_chunk_size are merged regardless of fragmentation
@@ -110,18 +111,37 @@ impl Assembler {
         let mut buffers = old.into_sorted_vec();
         self.buffered = 0;
         let mut fragmented_buffered = 0;
+        // At least the number of chunks left if every contiguous run is copied into one
+        let mut spans = 0;
+        let mut copying = false;
         let mut offset = 0;
         for chunk in buffers.iter_mut().rev() {
             chunk.try_mark_defragment(offset);
             let size = chunk.bytes.len();
+            let contiguous = chunk.offset == offset;
             offset = chunk.offset + size as u64;
             self.buffered += size;
-            if !chunk.defragmented || size < min_chunk_size {
+            let copy = !chunk.defragmented || size < min_chunk_size;
+            if copy {
                 fragmented_buffered += size;
             }
+            if !(copy && copying && contiguous) {
+                spans += 1;
+            }
+            copying = copy;
         }
         self.allocated = self.buffered;
-        let mut buffer = BytesMut::with_capacity(fragmented_buffered);
+        // One buffer for everything would be a second copy of a whole receive
+        // window, held until its last byte is read. Splitting must not be what
+        // takes a stream past `MAX_CHUNKS`, though.
+        let blocks = fragmented_buffered.div_ceil(DEFRAGMENTED_BLOCK_SIZE);
+        let block_size = if spans + blocks <= MAX_CHUNKS {
+            DEFRAGMENTED_BLOCK_SIZE
+        } else {
+            fragmented_buffered
+        };
+        let mut remaining = fragmented_buffered;
+        let mut buffer = BytesMut::new();
         let mut offset = 0;
         for chunk in buffers.into_iter().rev() {
             // bytes might be empty after try_mark_defragment
@@ -140,7 +160,22 @@ impl Assembler {
                 }
                 offset = chunk.offset;
             }
-            buffer.extend_from_slice(&chunk.bytes);
+            let mut bytes = &chunk.bytes[..];
+            while !bytes.is_empty() {
+                if buffer.len() == buffer.capacity() {
+                    if !buffer.is_empty() {
+                        let full = buffer.split().freeze();
+                        let end = offset + full.len() as u64;
+                        self.data.push(Buffer::new_defragmented(offset, full));
+                        offset = end;
+                    }
+                    buffer = BytesMut::with_capacity(remaining.min(block_size));
+                }
+                let count = bytes.len().min(buffer.capacity() - buffer.len());
+                buffer.extend_from_slice(&bytes[..count]);
+                bytes = &bytes[count..];
+                remaining -= count;
+            }
         }
         if !buffer.is_empty() {
             self.data
@@ -365,6 +400,10 @@ const MAX_CHUNKS: usize = 1024;
 /// Chunks below this size will be copied on every compaction. 128 bytes balances
 /// being cheap to copy while reducing the overhead of many small buffer nodes.
 const MIN_RETAINED_CHUNK_SIZE: usize = 128;
+
+/// Size of the buffers `defragment` copies into, unless that would leave more than
+/// `MAX_CHUNKS` chunks
+const DEFRAGMENTED_BLOCK_SIZE: usize = 64 * 1024;
 
 /// Chunk count past which `insert` compacts before deciding whether to reject
 ///
@@ -714,6 +753,63 @@ mod test {
         x.insert(offset, Bytes::from_static(b"x"), 1).unwrap();
         x.defragment();
         assert!(x.data.len() <= MAX_CHUNKS);
+    }
+
+    #[test]
+    fn defrag_copies_into_bounded_blocks() {
+        // A window's worth of packets behind a lost first one.
+        const FRAME: usize = 1200;
+        let data: Vec<u8> = (0..FRAME * (COMPACT_THRESHOLD + 1))
+            .map(|i| (i / 7) as u8)
+            .collect();
+        let mut x = Assembler::new();
+        for (i, frame) in data.chunks(FRAME).enumerate().skip(1) {
+            // A second gap, which no block may span.
+            if i != 500 {
+                x.insert((i * FRAME) as u64, Bytes::copy_from_slice(frame), FRAME)
+                    .unwrap();
+            }
+        }
+        x.defragment();
+        let buffered = data.len() - 2 * FRAME;
+        assert_eq!((x.buffered, x.allocated), (buffered, buffered));
+        assert!(x.data.len() <= buffered / DEFRAGMENTED_BLOCK_SIZE + 2);
+        assert!(
+            x.data
+                .iter()
+                .all(|chunk| chunk.bytes.len() <= DEFRAGMENTED_BLOCK_SIZE)
+        );
+        assert_matches!(x.read(usize::MAX, true), None);
+        for i in [0, 500] {
+            let frame = Bytes::copy_from_slice(&data[i * FRAME..(i + 1) * FRAME]);
+            x.insert((i * FRAME) as u64, frame, FRAME).unwrap();
+        }
+        let mut read = Vec::new();
+        while let Some(chunk) = x.read(usize::MAX, true) {
+            assert_eq!(chunk.offset, read.len() as u64);
+            read.extend_from_slice(&chunk.bytes);
+        }
+        assert!(read == data);
+        assert_eq!((x.buffered, x.allocated), (0, 0));
+    }
+
+    #[test]
+    fn defrag_blocks_do_not_exceed_max_chunks() {
+        // As many separate spans as allowed, the last one longer than a block.
+        let mut x = Assembler::new();
+        let mut offset = 1;
+        for _ in 0..MAX_CHUNKS - 1 {
+            x.insert(offset, Bytes::from_static(b"x"), 1).unwrap();
+            offset += 2;
+        }
+        let data = Bytes::from(vec![0; 80]);
+        for _ in 0..=COMPACT_THRESHOLD + 1 - MAX_CHUNKS {
+            // The last one compacts, and would be refused above the bound.
+            x.insert(offset, data.clone(), data.len()).unwrap();
+            offset += data.len() as u64;
+        }
+        assert!(x.data.iter().any(|c| c.bytes.len() > DEFRAGMENTED_BLOCK_SIZE));
+        assert_eq!(x.data.len(), MAX_CHUNKS);
     }
 
     #[test]

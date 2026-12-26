@@ -9,8 +9,8 @@ and the protocol tests from an isolated copy.
 
 ## Package
 
-The copy is the package `xray-quinn-proto` 0.11.1900: quinn-proto 0.11.19,
-fork release 0 (`docs/vendored-forks.md`). The library is still named
+The copy is the package `xray-quinn-proto` 0.11.1901: quinn-proto 0.11.19,
+fork release 1 (`docs/vendored-forks.md`). The library is still named
 `quinn_proto`. `XRAY-PATCH.diff` carries that in the manifest, the lockfile
 and a README. The manifest changes the name, version, description and
 `repository`, names the README, and excludes `Cargo.toml.orig` and
@@ -171,6 +171,18 @@ unit test `a_resized_stream_window_is_offered_from_the_next_read` covers a
 grown window, a smaller one with a resent update and the reader catching up,
 and a stream that opens under the smaller window; each of the three changes
 fails it when reverted. The complete 299-test library suite passes.
+
+## Chunks behind a gap merge into blocks
+
+A stream that holds more than 2048 chunks behind a lost packet, about 2.5 MB
+of full-size packets, merges them. Upstream allocates one buffer for all of
+them: a second copy of what the window let the peer send, which stays until
+its last byte is read. `Assembler::defragment` now fills buffers of 64 KiB one
+after another, and each old chunk is freed as it is copied. Where separate
+spans and blocks together would come to more than 1024 chunks, the bound past
+which a connection closes, it copies into one buffer as upstream does. Tests
+cover the block bound, the bytes and accounting across two gaps, and a stream
+at the chunk bound with a span longer than a block.
 
 ## Xray-core's ChromeParrot client handshake
 
