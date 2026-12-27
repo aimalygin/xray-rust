@@ -138,8 +138,9 @@ const MAX_BRIDGE_TASK_COMPLETIONS_PER_TICK: usize = 64;
 const MAX_UDP_TASK_COMPLETIONS_PER_TICK: usize = MAX_TUN_INBOUND_DRAIN_PER_TICK + 1;
 /// A page load or a tunnel that has just started asks for sixty names and more
 /// in one moment, each for A and AAAA. A query past the limit is answered with
-/// SERVFAIL at once, so the limit has room for such a burst.
-const MAX_DNS_UDP_TASKS: usize = 256;
+/// SERVFAIL at once, so the limit has room for such a burst. Each waiting
+/// query holds heap while its upstream does not answer, so it has no more.
+const MAX_DNS_UDP_TASKS: usize = 128;
 const MAX_DNS_TCP_FLOWS: usize = 32;
 const TCP_REMOTE_DRAIN_MAX_PASSES_PER_TICK: usize = 4;
 const TCP_REMOTE_DRAIN_MAX_BYTES_PER_TICK: usize = 4 * 1024 * 1024;
@@ -9282,11 +9283,11 @@ mod tests {
         );
         assert_eq!(
             dns_udp_task_limit(MOBILE_FLOW_BUDGET_POLICY.udp.max_active_flows),
-            256
+            128
         );
         assert_eq!(
             dns_udp_task_limit(THROUGHPUT_FLOW_BUDGET_POLICY.udp.max_active_flows),
-            256
+            128
         );
     }
 
