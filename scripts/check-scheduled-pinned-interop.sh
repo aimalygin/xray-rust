@@ -65,7 +65,9 @@ export XRAY_REALITY_INTEROP_BURST_FLOWS="32"
 export XRAY_XHTTP_INTEROP_CASES="all"
 
 # Remote-profile acceptance is a separate owner-supplied WAN check; the
-# scheduled local gate has no remote profile or credentials.
+# scheduled local gate has no remote profile or credentials. XMC and XDRIVE
+# still speak the protocols of Xray-core v26.11.9 and run against it alone, in
+# check-xmc-interop.sh and check-xdrive-interop.sh.
 env \
   -u GOFLAGS \
   -u GOEXPERIMENT \
@@ -77,6 +79,7 @@ env \
   CGO_ENABLED=0 \
   cargo test --locked -p xray-core-rs --test local_xray_interop_tests \
     -- --ignored --skip vless_encryption:: --skip xhttp_download:: \
+    --skip xmc:: --skip xdrive:: \
     --skip rust_socks_client_reaches_target_through_remote_xhttp_profile \
     --nocapture --test-threads=1
 

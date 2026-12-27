@@ -24,11 +24,12 @@ alone still run against v26.11.9. The
 and SS2022 changes described next. The dated main evidence below remains
 historical.
 
-REALITY draws `random`/`randomized` from the five hybrid profiles that the new
-server accepts. Explicit X25519-only and draft-Kyber profiles still parse and
+`random` and `randomized` draw from the five hybrid profiles that the new
+server accepts, on REALITY and plain TLS alike; Xray-core v26.12.22 narrowed
+its own `random` to the same five. Explicit X25519-only and draft-Kyber profiles still parse and
 dial, as with Xray-core's client, but with a warning that v26.10.21 servers
 refuse them; only profiles with no X25519 key share are rejected before
-dialing. Plain TLS keeps its existing profile support. The new SS2022 oracle
+dialing. Plain TLS still takes every profile by name. The new SS2022 oracle
 imports Xray's replacement implementation directly; its deterministic vectors
 canonicalize only its internal wall-clock timestamp after authenticating the
 generated ciphertext.

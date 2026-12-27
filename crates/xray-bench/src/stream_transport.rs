@@ -1110,14 +1110,10 @@ fn xray_client_config(
             "tag": "proxy",
             "protocol": "vless",
             "settings": {
-                "vnext": [{
-                    "address": vless_addr.ip().to_string(),
-                    "port": vless_addr.port(),
-                    "users": [{
-                        "id": super::TEST_VLESS_UUID_STRING,
-                        "encryption": "none"
-                    }]
-                }]
+                "address": vless_addr.ip().to_string(),
+                "port": vless_addr.port(),
+                "id": super::TEST_VLESS_UUID_STRING,
+                "encryption": "none"
             },
             "streamSettings": stream_settings
         }]

@@ -759,9 +759,9 @@ mod utls_tls_shaping_tests {
     /// hand our whole user base one shared signature -- the opposite of what
     /// the name promises.
     ///
-    /// A thousand draws from eleven names leave a given name unseen with
-    /// probability `(10/11)^1000`, about `4e-42`, so requiring all eleven is
-    /// not a flaky assertion; it is how a stuck draw gets caught.
+    /// A thousand draws from five names leave a given name unseen with
+    /// probability `(4/5)^1000`, about `1e-97`, so requiring all five is not
+    /// a flaky assertion; it is how a stuck draw gets caught.
     #[test]
     fn the_random_draw_covers_every_modern_fingerprint() {
         let mut seen = std::collections::BTreeSet::new();
@@ -787,7 +787,7 @@ mod utls_tls_shaping_tests {
     ///
     /// Every modern fingerprint is checked rather than one representative,
     /// because which name exposes a per-connection field moves with the
-    /// profiles. `hellofirefox_120`'s ECH GREASE redraws a config id, an X25519
+    /// profiles. `hellofirefox_148`'s ECH GREASE redraws a config id, an X25519
     /// encapsulated key, a payload *and* the HPKE AEAD id per hello, so a
     /// signature that leaves any of the four alone differs between
     /// connections, whereas `chrome` cannot expose the AEAD at all --
@@ -798,12 +798,11 @@ mod utls_tls_shaping_tests {
     /// (`ECH_GREASE_BORING`), which Firefox's scheme of a single length never
     /// does; so naming either one blinds the guard to the other's field.
     ///
-    /// Only a handful of the eleven names carry ECH at all, so a field left
-    /// unblanked reaches
-    /// `random_names_are_stable_for_the_life_of_the_process` as a failure on
-    /// the few runs in eleven that draw an affected name. Repeating each draw
-    /// makes this guard itself deterministic instead: sixteen further hellos
-    /// agree with the first by chance with probability 2^-16.
+    /// A field left unblanked reaches
+    /// `random_names_are_stable_for_the_life_of_the_process` as a failure only
+    /// on the runs that draw an affected name. Repeating each draw makes this
+    /// guard itself deterministic instead: sixteen further hellos agree with
+    /// the first by chance with probability 2^-16.
     #[test]
     fn every_fingerprint_reduces_to_one_shape_across_connections() {
         for fingerprint in xray_utls::XRAY_MODERN_FINGERPRINTS {

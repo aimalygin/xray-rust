@@ -4991,26 +4991,14 @@ pub(crate) fn profile_for_fingerprint(
     }
 }
 
-/// REALITY has its own cached draws so every choice meets the new server's
-/// hybrid key-share requirement. Ordinary TLS retains the full browser pool.
+/// As [`profile_for_fingerprint`], for the names REALITY supports. `random`
+/// and `randomized` are the same draws as plain TLS's, as in Xray.
 pub(crate) fn reality_profile_for_fingerprint(
     fingerprint: &str,
 ) -> Option<&'static UtlsClientHelloProfile> {
-    let fingerprint = xray_utls::normalize_reality_supported_fingerprint(fingerprint)?;
-    static RANDOM: OnceLock<&'static str> = OnceLock::new();
-    static RANDOMIZED: OnceLock<&'static str> = OnceLock::new();
-    let draw = || {
-        let names = xray_utls::XRAY_REALITY_MODERN_FINGERPRINTS;
-        let mut entropy = [0u8; 8];
-        let _ = OsRng.try_fill_bytes(&mut entropy);
-        let index = (u128::from(u64::from_be_bytes(entropy)) * names.len() as u128) >> 64;
-        names[index as usize]
-    };
-    named_profile(match fingerprint {
-        "random" => RANDOM.get_or_init(draw),
-        "randomized" => RANDOMIZED.get_or_init(draw),
-        name => name,
-    })
+    profile_for_fingerprint(xray_utls::normalize_reality_supported_fingerprint(
+        fingerprint,
+    )?)
 }
 
 /// The name `random` resolves to for the rest of this process.
@@ -5050,10 +5038,10 @@ pub fn draw_modern_fingerprint() -> &'static str {
 
 /// Maps 64 bits of entropy onto the name table.
 ///
-/// Multiply-shift rather than `% len`: 12 has the factor 3, which divides no
-/// power of two, so a modulo would make the first names likelier than the last. This
-/// keeps the skew under `len / 2^64` -- around 6e-19 -- and, unlike the
-/// rejection sampling an exactly-uniform draw needs, it cannot loop.
+/// Multiply-shift rather than `% len`: 5 divides no power of two, so a modulo
+/// would make the first names likelier than the last. This keeps the skew under
+/// `len / 2^64` -- around 3e-19 -- and, unlike the rejection sampling an
+/// exactly-uniform draw needs, it cannot loop.
 fn modern_fingerprint_at(entropy: u64) -> &'static str {
     let names = xray_utls::XRAY_MODERN_FINGERPRINTS;
     let index = (u128::from(entropy) * names.len() as u128) >> 64;

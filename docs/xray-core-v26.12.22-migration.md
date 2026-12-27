@@ -35,6 +35,17 @@ migration keeps every old form working and moves the two protocols later; see
 - **ChromeParrot** sends the `trust_anchors` extension (`0xca34`) in its QUIC
   ClientHello. `tests/fixtures/chrome-parrot/initials.json` is regenerated from
   v26.12.22's own dialer.
+- **VLESS encryption's 0-RTT ticket** (#7692) runs out on the wall clock, as
+  the server's copy does. The monotonic clock stops while a phone sleeps, so
+  the first connection after a long sleep offered a ticket the server had
+  dropped, and failed. The client keeps the monotonic limit as well.
+- **Vision** (#7452) follows the inner TLS records across writes and ends its
+  padding on the last record boundary in a write. An upload whose writes never
+  end on a boundary used to stay padded and encrypted twice to its end.
+- **`random`** (#7432) draws from the five browsers that send an
+  X25519MLKEM768 key share, on plain TLS as REALITY already did.
+- **ALPS** (#7539): a hello that offers `http/1.1` alone goes without the
+  `application_settings` extension `0x44cd`.
 - **Bandwidth units are decimal**: `100 mbps` is 100,000,000 bits per second,
   4.6% below the binary value read before.
 - **Checks**: an XHTTP `scMaxEachPostBytes` that is negative or starts at 0
@@ -65,9 +76,9 @@ and the rest, which used to fail the configuration, gets the same warning.
   does not connect to a v26.12.22 server; the new settings are refused.
 - **XDRIVE** stores sessions in a new form (#7548). The client
   speaks the form of v26.11.9.
-- VLESS encryption's 0-RTT ticket on the wall clock (#7692), Vision's TLS
-  record boundaries (#7452), the fingerprints `random` draws from (#7432) and
-  the ALPS extension under ALPN `http/1.1` alone (#7539).
+- Closing a uTLS or REALITY connection without a `close_notify` alert (#7661).
+  The client still sends one when a flow's upload ends, because it closes that
+  direction alone and the download may go on.
 - Chromium-like HTTP/2 (#7674, #7613 with `h2Params`) and the TURN mask (#7532).
 - `udp+local://` and `udp://` DNS servers (#7420), Hysteria's reworked Brutal
   (#7356), and the VLESS UDP/443 refusal's new form (#7467).
