@@ -17,6 +17,7 @@
 
 use std::{
     collections::HashMap,
+    net::Ipv6Addr,
     sync::{
         atomic::{AtomicUsize, Ordering},
         Arc, LazyLock, Mutex,
@@ -257,7 +258,7 @@ where
     // Go's "Do not close the connection" does, until the lifetime ends.
     let _keep_open = send_request.clone();
     let mut connection = std::pin::pin!(connection);
-    let prefix = format!("https://{server_name}");
+    let prefix = site_origin(&server_name);
     let first_path = {
         let mut maps = lock_paths();
         let paths = maps
@@ -282,6 +283,15 @@ where
         () = work => {}
     }
     let _ = connection.await;
+}
+
+/// The crawled site's origin. An IPv6 address stands in brackets, as in
+/// Xray-core, whose name for one is `net.Address.String()`.
+fn site_origin(server_name: &str) -> String {
+    match server_name.parse::<Ipv6Addr>() {
+        Ok(_) => format!("https://[{server_name}]"),
+        Err(_) => format!("https://{server_name}"),
+    }
 }
 
 struct Crawler {
@@ -466,6 +476,18 @@ mod tests {
         assert!((7..9).contains(&rand_between(9, 7)));
         for _ in 0..64 {
             assert!((10..20).contains(&rand_between(10, 20)));
+        }
+    }
+
+    #[test]
+    fn the_crawled_origin_is_a_url_for_every_server_name() {
+        for (server_name, origin) in [
+            ("site.example", "https://site.example"),
+            ("192.0.2.1", "https://192.0.2.1"),
+            ("2001:db8::1", "https://[2001:db8::1]"),
+        ] {
+            assert_eq!(site_origin(server_name), origin);
+            assert!(http::Request::get(format!("{origin}/")).body(()).is_ok());
         }
     }
 

@@ -203,6 +203,40 @@ fn udp_header_custom_reaches_the_kcp_carrier_in_order() {
 }
 
 #[test]
+fn an_empty_server_name_is_the_address_the_stream_dials() {
+    let servers = [
+        (TargetAddr::Ip("192.0.2.1".parse().unwrap()), "192.0.2.1"),
+        (
+            TargetAddr::Ip("2001:db8::1".parse().unwrap()),
+            "2001:db8::1",
+        ),
+        (
+            TargetAddr::Domain("server.example".into()),
+            "server.example",
+        ),
+    ];
+    for security in ["tls", "reality"] {
+        let name = |configured: &str, server: &TargetAddr| {
+            let mut settings = json!({"serverName": configured, "fingerprint": "chrome"});
+            if security == "reality" {
+                settings["publicKey"] = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE".into();
+            }
+            let mut stream = json!({"network": "raw", "security": security});
+            stream[format!("{security}Settings")] = settings;
+            match build_connector(&vless(stream).stream.security, server) {
+                ConnectorConfig::Tls(tls) => tls.server_name,
+                ConnectorConfig::Reality(reality) => reality.server_name.clone(),
+                ConnectorConfig::Tcp => panic!("{security} was dropped"),
+            }
+        };
+        for (server, address) in &servers {
+            assert_eq!(name("", server), *address, "{security}");
+            assert_eq!(name("front.example", server), "front.example", "{security}");
+        }
+    }
+}
+
+#[test]
 fn udp_header_custom_reaches_xhttp_h3_and_not_xhttp_h2() {
     let mut outbound = vless(json!({"network":"xhttp","security":"tls",
         "tlsSettings":{"serverName":"server.example","alpn":["h3"]},

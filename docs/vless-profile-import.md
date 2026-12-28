@@ -30,12 +30,13 @@ redacted.
   them.
 - `encryption` is `none` (default) or a VLESS encryption string, validated by
   the bounded VLESS encryption parser.
-- `security` is `none` (default), `tls` or `reality`. TLS reads `sni` (default:
-  the host), `fp`, `alpn` (comma-separated, without empty entries or spaces),
-  `pcs` and `vcn`; `allowInsecure` is accepted only as `0`/`false`, and `cs`
-  (cipher suites) is refused. REALITY requires `pbk`, reads `sni` (default: the
-  host), `fp`, `sid` (default: empty, as Xray-core reads a missing shortId),
-  `spx` and `pqv`, and accepts only `alpn=h2`, which it drops.
+- `security` is `none` (default), `tls` or `reality`. TLS reads `sni` (absent
+  or empty: the host), `fp`, `alpn` (comma-separated, without empty entries or
+  spaces), `pcs` and `vcn`; `allowInsecure` is accepted only as `0`/`false`,
+  and `cs` (cipher suites) is refused. REALITY requires `pbk`, reads `sni`
+  (absent or empty: the host), `fp`, `sid` (default: empty, as Xray-core reads
+  a missing shortId), `spx` and `pqv`, and accepts only `alpn=h2`, which it
+  drops.
 - `type` is `tcp`/`raw` (default), `ws`/`websocket`, `httpupgrade`, `grpc` or
   `xhttp`/`splithttp`, with the same carrier fields as the Trojan and VMess
   links: `host`, `path`, `serviceName`, `authority`, `mode`, `extra` (also

@@ -1291,15 +1291,18 @@ TCP transport to `raw` and XHTTP from `splithttp`; both pairs are accepted alias
   `pinnedPeerCertSha256` and `verifyPeerCertByName`; `allowInsecure` may be
   absent, `null`, or `false`, while `true` is a hard error matching Xray-core
   v26.7.28;
-- `reality`, with `serverName`, a supported `fingerprint`, the server's
-  base64url key in `password` or `publicKey` (a nonempty `password` wins, as
-  in Xray-core's `REALITYConfig.Build`), hexadecimal `shortId` (absent,
-  `null` or empty is the empty id, as in Xray-core), optional `spiderX`, and
-  optional `mldsa65Verify`. `spiderX` is the path crawled when the server answers
-  with a real certificate instead of a REALITY one: empty means `/`, and any
-  other value must start with `/`, as in Xray-core; its `p`, `c`, `t`, `i` and
-  `r` query parameters set padding, concurrency, repeats, interval and return
-  delay as in Xray-core, within the bounds listed in
+- `reality`, with `serverName` (absent, `null` or empty is the address the
+  stream dials, as in Xray-core; an IP address is not sent as SNI, so the
+  server has to list `""` in its `serverNames`), a supported `fingerprint`,
+  the server's base64url key in `password` or `publicKey` (a nonempty
+  `password` wins, as in Xray-core's `REALITYConfig.Build`), hexadecimal
+  `shortId` (absent, `null` or empty is the empty id, as in Xray-core),
+  optional `spiderX`, and optional `mldsa65Verify`. `spiderX` is the path
+  crawled when the server answers with a real certificate instead of a REALITY
+  one: empty means `/`, and any other value must start with `/`, as in
+  Xray-core; its `p`, `c`, `t`, `i` and `r` query parameters set padding,
+  concurrency, repeats, interval and return delay as in Xray-core, within the
+  bounds listed in
   [REALITY real-certificate crawl](xray-core-differences.md#reality-real-certificate-crawl).
 
 `tcpSettings.header.type` — equally `rawSettings.header.type`, which wins

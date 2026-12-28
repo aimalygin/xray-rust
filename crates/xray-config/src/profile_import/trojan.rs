@@ -91,11 +91,17 @@ pub(super) fn stream_settings(
         .remove("security")
         .unwrap_or_else(|| Zeroizing::new("tls".into()));
     let mut stream = SecretJson(json!({"network":network.as_str(),"security":security.as_str()}));
+    // Without a name the client presents the server's address, which is what
+    // Xray-core does with an empty `serverName` too.
+    let server_name = |params: &mut BTreeMap<String, Zeroizing<String>>| {
+        params
+            .remove("sni")
+            .filter(|sni| !sni.is_empty())
+            .unwrap_or_else(|| Zeroizing::new(host.into()))
+    };
     match security.as_str() {
         "tls" => {
-            let sni = params
-                .remove("sni")
-                .unwrap_or_else(|| Zeroizing::new(host.into()));
+            let sni = server_name(params);
             if !valid_host(&sni) {
                 return Err(ImportError::Syntax);
             }
@@ -132,7 +138,7 @@ pub(super) fn stream_settings(
             }
         }
         "reality" => {
-            let sni = params.remove("sni").ok_or(ImportError::Configuration)?;
+            let sni = server_name(params);
             let key = params.remove("pbk").ok_or(ImportError::Configuration)?;
             if !valid_host(&sni) {
                 return Err(ImportError::Syntax);

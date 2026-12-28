@@ -139,9 +139,6 @@ pub(super) fn import(text: &str, dns: &[String]) -> Result<ImportedProfile, Impo
         if params.remove("alpn").is_some_and(|v| v.as_str() != "h2") {
             return Err(ImportError::UnsupportedParameter("alpn"));
         }
-        if !params.contains_key("sni") {
-            params.insert("sni".into(), Zeroizing::new(host.clone()));
-        }
         // Xray-core reads a missing shortId as the empty one.
         params
             .entry("sid".into())
