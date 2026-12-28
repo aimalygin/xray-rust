@@ -1,28 +1,53 @@
 use std::fs::File;
-use std::io::{self, BufWriter, Write};
+use std::io::{self, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError, TrySendError};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const LOG_QUEUE_CAPACITY: usize = 4096;
 const LOG_FLUSH_INTERVAL: Duration = Duration::from_millis(100);
 const LOG_FLUSH_BATCH_SIZE: usize = 256;
+const LOG_TRIM_CHUNK_BYTES: usize = 64 * 1024;
+
+/// How long a log file may get, and how much of its end stays once it is longer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct LogFileLimit {
+    max_bytes: u64,
+    kept_bytes: u64,
+}
+
+impl LogFileLimit {
+    /// Keeping half leaves room for as much again before the next trim, and
+    /// keeps the copied end clear of the place it is copied to.
+    const DEFAULT: Self = Self {
+        max_bytes: 32 * 1024 * 1024,
+        kept_bytes: 16 * 1024 * 1024,
+    };
+}
+
+const _: () = assert!(LogFileLimit::DEFAULT.kept_bytes * 2 <= LogFileLimit::DEFAULT.max_bytes);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RuntimeLogConfig {
     access_path: PathBuf,
     error_path: PathBuf,
+    file_limit: LogFileLimit,
 }
 
 impl RuntimeLogConfig {
+    /// Logs to `xray-access.log` and `xray-error.log` in `dir`.
+    ///
+    /// Each file holds up to 32 MiB. A longer one, left by an earlier run or
+    /// grown in this one, keeps its newest 16 MiB of whole lines.
     pub fn directory(dir: impl AsRef<Path>) -> Self {
         let dir = dir.as_ref();
         Self {
             access_path: dir.join("xray-access.log"),
             error_path: dir.join("xray-error.log"),
+            file_limit: LogFileLimit::DEFAULT,
         }
     }
 
@@ -50,12 +75,14 @@ impl RuntimeLogger {
     }
 
     fn with_queue_capacity(config: RuntimeLogConfig, queue_capacity: usize) -> io::Result<Self> {
-        let access = open_log_file(config.access_path())?;
-        let error = open_log_file(config.error_path())?;
+        let files = LogFiles {
+            access: LogFile::open(config.access_path(), config.file_limit)?,
+            error: LogFile::open(config.error_path(), config.file_limit)?,
+        };
         let (sender, receiver) = mpsc::sync_channel(queue_capacity);
         let worker = thread::Builder::new()
             .name("xray-runtime-log".to_owned())
-            .spawn(move || writer_loop(receiver, access, error))?;
+            .spawn(move || writer_loop(receiver, files))?;
 
         Ok(Self {
             inner: Some(Arc::new(RuntimeLoggerInner {
@@ -219,65 +246,236 @@ fn enqueue_nonblocking(
     }
 }
 
-fn writer_loop(
-    receiver: Receiver<LogRecord>,
-    mut access: BufWriter<File>,
-    mut error: BufWriter<File>,
-) {
+fn writer_loop(receiver: Receiver<LogRecord>, mut files: LogFiles) {
     let mut pending_since_flush = 0usize;
+
+    // An earlier run may have left files over the limit. This thread trims
+    // them, so opening a log never makes the core's start wait for the copy.
+    files.flush();
 
     loop {
         match receiver.recv_timeout(LOG_FLUSH_INTERVAL) {
             Ok(record) => {
-                write_record(&mut access, &mut error, record);
+                files.write_record(&record);
                 pending_since_flush += 1;
 
                 while pending_since_flush < LOG_FLUSH_BATCH_SIZE {
                     match receiver.try_recv() {
                         Ok(record) => {
-                            write_record(&mut access, &mut error, record);
+                            files.write_record(&record);
                             pending_since_flush += 1;
                         }
                         Err(TryRecvError::Empty) => break,
                         Err(TryRecvError::Disconnected) => {
-                            flush_logs(&mut access, &mut error);
+                            files.flush();
                             return;
                         }
                     }
                 }
 
                 if pending_since_flush >= LOG_FLUSH_BATCH_SIZE {
-                    flush_logs(&mut access, &mut error);
+                    files.flush();
                     pending_since_flush = 0;
                 }
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {
                 if pending_since_flush > 0 {
-                    flush_logs(&mut access, &mut error);
+                    files.flush();
                     pending_since_flush = 0;
                 }
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => {
-                flush_logs(&mut access, &mut error);
+                files.flush();
                 return;
             }
         }
     }
 }
 
-fn write_record(access: &mut BufWriter<File>, error: &mut BufWriter<File>, record: LogRecord) {
-    let writer = match record.destination {
-        LogDestination::Access => access,
-        LogDestination::Error => error,
-    };
-    let message = single_line_message(&record.message);
-    let _ = writeln!(
-        writer,
-        "{} {} {}",
-        timestamp_millis(),
-        record.level,
-        message
-    );
+struct LogFiles {
+    access: LogFile,
+    error: LogFile,
+}
+
+impl LogFiles {
+    fn write_record(&mut self, record: &LogRecord) {
+        let file = match record.destination {
+            LogDestination::Access => &mut self.access,
+            LogDestination::Error => &mut self.error,
+        };
+        file.write_line(record.level, &record.message);
+    }
+
+    /// Hands the buffered lines to the system, then applies the size limit.
+    fn flush(&mut self) {
+        let access_removed = self.access.flush();
+        let error_removed = self.error.flush();
+        for (name, removed) in [("access", access_removed), ("error", error_removed)] {
+            if removed > 0 {
+                self.error.write_line(
+                    "debug",
+                    &format!("Debug runtimeLog trimmed file={name} removedBytes={removed}"),
+                );
+            }
+        }
+        if access_removed > 0 || error_removed > 0 {
+            let _ = self.error.writer.flush();
+        }
+    }
+}
+
+struct LogFile {
+    writer: BufWriter<File>,
+    /// `None` once the file could not be shortened: trying again on every
+    /// flush would repeat the copy for nothing.
+    limit: Option<LogFileLimit>,
+    #[cfg(not(unix))]
+    path: PathBuf,
+}
+
+impl LogFile {
+    fn open(path: &Path, limit: LogFileLimit) -> io::Result<Self> {
+        Ok(Self {
+            writer: open_log_file(path)?,
+            limit: Some(limit),
+            #[cfg(not(unix))]
+            path: path.to_path_buf(),
+        })
+    }
+
+    fn write_line(&mut self, level: &str, message: &str) {
+        let message = single_line_message(message);
+        let _ = writeln!(self.writer, "{} {} {}", timestamp_millis(), level, message);
+    }
+
+    /// Returns how many of the oldest bytes the size limit removed.
+    fn flush(&mut self) -> u64 {
+        let _ = self.writer.flush();
+        let Some(limit) = self.limit else {
+            return 0;
+        };
+        match self.trim(limit) {
+            Ok(removed) => removed,
+            Err(_) => {
+                self.limit = None;
+                0
+            }
+        }
+    }
+
+    fn trim(&self, limit: LogFileLimit) -> io::Result<u64> {
+        // Two cores of one process may log to the same files.
+        static TRIM: Mutex<()> = Mutex::new(());
+
+        let file = self.writer.get_ref();
+        if file.metadata()?.len() <= limit.max_bytes {
+            return Ok(0);
+        }
+        let _trim = TRIM.lock().unwrap_or_else(PoisonError::into_inner);
+        let length = file.metadata()?.len();
+        if length <= limit.max_bytes {
+            return Ok(0);
+        }
+
+        #[cfg(unix)]
+        {
+            without_append(file, |file| shorten(file, length, limit.kept_bytes))
+        }
+        #[cfg(not(unix))]
+        {
+            // An append-only handle cannot write anywhere but the end.
+            let file = File::options().read(true).write(true).open(&self.path)?;
+            shorten(&file, length, limit.kept_bytes)
+        }
+    }
+}
+
+/// Keeps the newest `kept` bytes of a file of `length` bytes, or none of it if
+/// they cannot be copied, which a full disk may cause: the limit holds anyway.
+fn shorten(file: &File, length: u64, kept: u64) -> io::Result<u64> {
+    match move_end_to_start(file, length.saturating_sub(kept)) {
+        Ok(removed) => Ok(removed),
+        Err(_) => {
+            file.set_len(0)?;
+            Ok(length)
+        }
+    }
+}
+
+/// Moves everything from the first line that starts at or after `offset` to
+/// the start of `file` and cuts the file after it. Returns how many bytes were
+/// in front of that line.
+///
+/// The move is in place, so it needs no room for a second copy and other
+/// writers of the file keep appending to it. If the process dies halfway, the
+/// file is still over the limit and its end is untouched, so the next run does
+/// the same move again.
+fn move_end_to_start(mut file: &File, offset: u64) -> io::Result<u64> {
+    let mut chunk = vec![0; LOG_TRIM_CHUNK_BYTES];
+
+    let mut removed = offset;
+    // The byte before `offset` tells whether a line starts right there.
+    if let Some(search_from) = offset.checked_sub(1) {
+        file.seek(SeekFrom::Start(search_from))?;
+        let searched = read_some(file, &mut chunk)?;
+        if let Some(newline) = chunk[..searched].iter().position(|&byte| byte == b'\n') {
+            removed = search_from + newline as u64 + 1;
+        }
+    }
+
+    let mut moved = 0u64;
+    loop {
+        file.seek(SeekFrom::Start(removed + moved))?;
+        let read = read_some(file, &mut chunk)?;
+        if read == 0 {
+            break;
+        }
+        file.seek(SeekFrom::Start(moved))?;
+        file.write_all(&chunk[..read])?;
+        moved += read as u64;
+    }
+    file.set_len(moved)?;
+    Ok(removed)
+}
+
+fn read_some(mut file: &File, buffer: &mut [u8]) -> io::Result<usize> {
+    loop {
+        match file.read(buffer) {
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            result => return result,
+        }
+    }
+}
+
+/// Runs `operation` with `O_APPEND` off, which otherwise sends every write to
+/// the end of the file. The flag belongs to this open file alone, so another
+/// logger's appends are not affected.
+#[cfg(unix)]
+fn without_append<T>(
+    mut file: &File,
+    operation: impl FnOnce(&File) -> io::Result<T>,
+) -> io::Result<T> {
+    use std::os::fd::AsRawFd;
+
+    // SAFETY: `file` owns a live descriptor and F_GETFL takes no argument.
+    let flags = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETFL) };
+    if flags < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: same live descriptor; the flags are its own, less O_APPEND.
+    if unsafe { libc::fcntl(file.as_raw_fd(), libc::F_SETFL, flags & !libc::O_APPEND) } < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let result = operation(file);
+    // SAFETY: same live descriptor and its original flags.
+    let restored = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_SETFL, flags) };
+    if restored < 0 {
+        let error = io::Error::last_os_error();
+        // Without the flag, writes continue from the file position.
+        file.seek(SeekFrom::End(0))?;
+        return Err(error);
+    }
+    result
 }
 
 fn single_line_message(message: &str) -> String {
@@ -294,11 +492,6 @@ fn single_line_message(message: &str) -> String {
         }
     }
     sanitized
-}
-
-fn flush_logs(access: &mut BufWriter<File>, error: &mut BufWriter<File>) {
-    let _ = access.flush();
-    let _ = error.flush();
 }
 
 fn open_log_file(path: &Path) -> io::Result<BufWriter<File>> {
@@ -353,7 +546,8 @@ fn open_log_file_unix(path: &Path) -> io::Result<File> {
     let path = CString::new(path.into_os_string().into_vec()).map_err(|_| {
         io::Error::new(io::ErrorKind::InvalidInput, "runtime log path contains NUL")
     })?;
-    let flags = libc::O_WRONLY
+    // Read access lets a trim copy the end of the file.
+    let flags = libc::O_RDWR
         | libc::O_APPEND
         | libc::O_CREAT
         | libc::O_CLOEXEC
@@ -452,7 +646,8 @@ fn open_log_file_unix(path: &Path) -> io::Result<File> {
             "runtime log file name contains NUL",
         )
     })?;
-    let flags = libc::O_WRONLY
+    // Read access lets a trim copy the end of the file.
+    let flags = libc::O_RDWR
         | libc::O_APPEND
         | libc::O_CREAT
         | libc::O_CLOEXEC
@@ -514,7 +709,8 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use super::{
-        monotonic_millis, LogThrottle, RuntimeLogConfig, RuntimeLogger, RuntimeLoggerInner,
+        monotonic_millis, move_end_to_start, shorten, LogFileLimit, LogThrottle, RuntimeLogConfig,
+        RuntimeLogger, RuntimeLoggerInner,
     };
 
     #[test]
@@ -624,6 +820,167 @@ mod tests {
             std::fs::read_to_string(dir.join("xray-error.log")).expect("error log should exist");
         assert_eq!(error_log.lines().count(), 1);
         assert!(error_log.contains(r"proxy\n123 error forged\r\u{7}"));
+    }
+
+    #[test]
+    fn file_left_over_the_limit_keeps_its_newest_whole_lines() {
+        let dir = unique_temp_dir("xray-runtime-log-left-over");
+        let path = dir.join("xray-error.log");
+        let old = numbered_lines(0..1_000);
+        std::fs::write(&path, &old).unwrap();
+
+        drop(RuntimeLogger::new(limited_config(&dir, 4_096, 2_048)).unwrap());
+
+        let log = std::fs::read_to_string(&path).unwrap();
+        let (kept, note) = log.split_at(log.find("Debug runtimeLog").unwrap());
+        let kept = &kept[..=kept.rfind('\n').unwrap()];
+        assert!(old.ends_with(kept), "{kept}");
+        assert!(kept.starts_with("line "), "{kept}");
+        assert!((2_048 - 10..=2_048).contains(&kept.len()), "{}", kept.len());
+        assert_eq!(
+            note.trim_end(),
+            format!(
+                "Debug runtimeLog trimmed file=error removedBytes={}",
+                old.len() - kept.len()
+            )
+        );
+    }
+
+    #[test]
+    fn trimmed_access_log_is_noted_in_the_error_log() {
+        let dir = unique_temp_dir("xray-runtime-log-access-note");
+        std::fs::write(dir.join("xray-access.log"), numbered_lines(0..1_000)).unwrap();
+
+        drop(RuntimeLogger::new(limited_config(&dir, 4_096, 2_048)).unwrap());
+
+        let access = std::fs::read_to_string(dir.join("xray-access.log")).unwrap();
+        assert!(access.ends_with("line 0999\n"));
+        assert!(access.len() <= 2_048);
+        let error = std::fs::read_to_string(dir.join("xray-error.log")).unwrap();
+        assert!(error.contains("trimmed file=access removedBytes="));
+    }
+
+    #[test]
+    fn file_within_the_limit_is_only_appended_to() {
+        let dir = unique_temp_dir("xray-runtime-log-within");
+        let path = dir.join("xray-error.log");
+        let old = numbered_lines(0..400);
+        assert_eq!(old.len(), 4_000);
+        std::fs::write(&path, &old).unwrap();
+
+        let logger = RuntimeLogger::new(limited_config(&dir, 4_096, 2_048)).unwrap();
+        logger.debug(|| "new".to_owned());
+        drop(logger);
+
+        let log = std::fs::read_to_string(&path).unwrap();
+        assert!(log.starts_with(&old));
+        assert!(log.ends_with(" debug new\n"));
+    }
+
+    #[test]
+    fn growing_log_stays_near_the_limit_without_losing_recent_lines() {
+        let dir = unique_temp_dir("xray-runtime-log-growing");
+        let logger = RuntimeLogger::new(limited_config(&dir, 65_536, 32_768)).unwrap();
+
+        for index in 0..3_000 {
+            logger.debug(|| format!("record {index:04} {}", "x".repeat(60)));
+        }
+        assert_eq!(logger.dropped_lines(), 0);
+        drop(logger);
+
+        let log = std::fs::read_to_string(dir.join("xray-error.log")).unwrap();
+        assert!(log.len() <= 65_536 + 200, "{}", log.len());
+        assert!(log.contains("runtimeLog trimmed file=error"));
+        let records: Vec<usize> = log
+            .lines()
+            .filter_map(|line| line.split_once("record ")?.1[..4].parse().ok())
+            .collect();
+        assert_eq!(records.last(), Some(&2_999));
+        assert!(records.len() > 300, "{}", records.len());
+        assert!(records.windows(2).all(|pair| pair[1] == pair[0] + 1));
+    }
+
+    #[test]
+    fn two_loggers_share_a_trimmed_file() {
+        let dir = unique_temp_dir("xray-runtime-log-shared");
+        let path = dir.join("xray-error.log");
+        let first = RuntimeLogger::new(limited_config(&dir, 4_096, 2_048)).unwrap();
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .and_then(|mut file| {
+                std::io::Write::write_all(&mut file, numbered_lines(0..1_000).as_bytes())
+            })
+            .unwrap();
+
+        let second = RuntimeLogger::new(limited_config(&dir, 4_096, 2_048)).unwrap();
+        second.debug(|| "from the second".to_owned());
+        drop(second);
+        first.debug(|| "from the first".to_owned());
+        drop(first);
+
+        let log = std::fs::read_to_string(&path).unwrap();
+        assert!(log.len() <= 4_096, "{}", log.len());
+        assert!(log.contains("line 0999\n"));
+        assert!(log.contains(" debug from the second\n"));
+        assert!(log.ends_with(" debug from the first\n"));
+    }
+
+    #[test]
+    fn moved_end_starts_with_a_whole_line() {
+        let dir = unique_temp_dir("xray-runtime-log-move");
+        let path = dir.join("log");
+        for (offset, removed) in [(50, 50), (51, 60), (59, 60), (0, 0)] {
+            std::fs::write(&path, numbered_lines(0..10)).unwrap();
+            let file = read_write(&path);
+
+            assert_eq!(move_end_to_start(&file, offset).unwrap(), removed);
+
+            let first = usize::try_from(removed / 10).unwrap();
+            assert_eq!(
+                std::fs::read_to_string(&path).unwrap(),
+                numbered_lines(first..10)
+            );
+        }
+
+        std::fs::write(&path, "no line ends here").unwrap();
+        assert_eq!(move_end_to_start(&read_write(&path), 8).unwrap(), 8);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "ends here");
+    }
+
+    #[test]
+    fn file_that_cannot_be_copied_is_emptied() {
+        let dir = unique_temp_dir("xray-runtime-log-no-copy");
+        let path = dir.join("log");
+        std::fs::write(&path, numbered_lines(0..10)).unwrap();
+        let write_only = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+
+        assert_eq!(shorten(&write_only, 100, 50).unwrap(), 100);
+
+        assert_eq!(std::fs::metadata(&path).unwrap().len(), 0);
+    }
+
+    fn limited_config(dir: &std::path::Path, max_bytes: u64, kept_bytes: u64) -> RuntimeLogConfig {
+        RuntimeLogConfig {
+            file_limit: LogFileLimit {
+                max_bytes,
+                kept_bytes,
+            },
+            ..RuntimeLogConfig::directory(dir)
+        }
+    }
+
+    /// Lines of ten bytes each.
+    fn numbered_lines(range: std::ops::Range<usize>) -> String {
+        range.map(|index| format!("line {index:04}\n")).collect()
+    }
+
+    fn read_write(path: &std::path::Path) -> std::fs::File {
+        std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(path)
+            .unwrap()
     }
 
     #[cfg(unix)]

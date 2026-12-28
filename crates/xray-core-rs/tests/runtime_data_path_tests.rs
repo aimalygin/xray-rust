@@ -10486,7 +10486,9 @@ async fn run_tun_regular_vision_udp443_rejection_storm_scenario() {
 
         if let Some(log_dir) = &log_dir {
             let error_log = std::fs::read_to_string(log_dir.path.join("xray-error.log")).unwrap();
-            assert!(error_log.contains("Debug udpVisionUDP443Rejected"));
+            // Counted, not logged as an error each: apps retry QUIC all the time.
+            assert!(!error_log.contains("udpVisionUDP443Rejected"));
+            assert!(error_log.contains(&format!("udpVisionUDP443Rejections={FLOW_COUNT} ")));
         }
         eprintln!(
             "UDP/443 storm logging={logging_enabled} flows={FLOW_COUNT} elapsed_ms={}",
