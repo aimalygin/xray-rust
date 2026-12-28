@@ -176,8 +176,8 @@ locks while waiting for inner delivery. TCP uses Reno with send and receive
 backing buffers per admitted flow. The runtime profile sets how many flows are
 admitted and how large their buffers are
 ([flow limits](config-compatibility.md#wireguard-flow-limits)): 32 flows of
-256 KiB each way (16 MiB) on `LowMemory`, 64 of 256 KiB (32 MiB, and 8 MiB of
-bridges) on the phone profiles, 128 of 1 MiB (256 MiB) on the desktop ones.
+256 KiB each way (16 MiB) on `LowMemory`, 256 of 1 MiB (512 MiB of address
+space) on the others.
 Flows past the limit wait up to three seconds for a place in a bounded queue
 instead of being refused at once; the adapter admitted 16 flows of 1 MiB
 through 0.10.0. These are storage capacity bounds, separate from sampled

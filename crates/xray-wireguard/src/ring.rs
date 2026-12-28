@@ -75,6 +75,44 @@ impl RingMemory {
         unsafe { std::slice::from_raw_parts_mut(self.start.as_ptr(), self.len) }
     }
 
+    /// Gives the pages back to the system and keeps the address space: the
+    /// bytes are zero again, and a page costs nothing until it is next
+    /// written. Memory that is not a mapping stays as it is, and so does all
+    /// of it when the system refuses.
+    ///
+    /// # Safety
+    ///
+    /// Whoever holds a slice `lend` gave must not count on what is in it.
+    pub(crate) unsafe fn discard(&mut self) {
+        #[cfg(unix)]
+        if self.mapped {
+            // On Linux this frees the pages of a private anonymous mapping at
+            // once, and a refusal leaves the mapping whole.
+            #[cfg(any(target_os = "linux", target_os = "android"))]
+            // SAFETY: the range is the mapping `new` made; the caller answers
+            // for its contents.
+            unsafe {
+                libc::madvise(self.start.as_ptr().cast(), self.len, libc::MADV_DONTNEED)
+            };
+            // Elsewhere the advice may leave the pages charged to the process
+            // until memory is short, so new pages take their place.
+            #[cfg(not(any(target_os = "linux", target_os = "android")))]
+            // SAFETY: the range is the mapping `new` made and nothing else;
+            // the new one has the same address, length and protection. The
+            // caller answers for its contents.
+            unsafe {
+                libc::mmap(
+                    self.start.as_ptr().cast(),
+                    self.len,
+                    libc::PROT_READ | libc::PROT_WRITE,
+                    libc::MAP_PRIVATE | libc::MAP_ANON | libc::MAP_FIXED,
+                    -1,
+                    0,
+                )
+            };
+        }
+    }
+
     /// The memory as the storage a socket's buffer is given.
     ///
     /// # Safety
@@ -122,6 +160,21 @@ mod tests {
             // SAFETY: the one slice of this memory in use, dropped before it.
             let lent = unsafe { memory.lend() };
             assert!(lent.iter().all(|byte| *byte == 0x5a));
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_discarded_mapping_is_zero_and_can_be_written_again() {
+        for len in [MAPPED_FROM, 200_000, 1024 * 1024] {
+            let mut memory = RingMemory::new(len);
+            for _ in 0..2 {
+                memory.as_mut_slice().fill(0x5a);
+                // SAFETY: no slice of this memory is in use.
+                unsafe { memory.discard() };
+                assert_eq!(memory.len(), len);
+                assert!(memory.as_mut_slice().iter().all(|byte| *byte == 0));
+            }
         }
     }
 }

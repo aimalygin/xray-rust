@@ -25,16 +25,17 @@
 //! those cross. The test is alone in its binary and runs on one thread, so
 //! nothing else moves the figure; `--nocapture` prints it.
 
-use bytes::{Bytes, BytesMut};
+#[path = "support/footprint.rs"]
+mod footprint;
+
+use footprint::{charged_memory, Wire};
 use smoltcp::{
     iface::{Config, Interface, SocketSet},
-    phy::{Device, DeviceCapabilities, Medium, RxToken, TxToken},
     socket::tcp,
     time::Instant,
     wire::{HardwareAddress, IpCidr},
 };
 use std::{
-    collections::VecDeque,
     net::{IpAddr, Ipv4Addr, SocketAddr},
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -66,77 +67,6 @@ const MTU: u16 = 1280;
 
 static CHUNK: [u8; 64 * 1024] = [0x5a; 64 * 1024];
 
-/// The memory the system charges this process for, in bytes.
-#[cfg(target_os = "macos")]
-fn charged_memory() -> Option<u64> {
-    let mut info = std::mem::MaybeUninit::<libc::rusage_info_v4>::uninit();
-    // SAFETY: the buffer is a writable `rusage_info_v4`, which is what the V4
-    // flavor fills, and it is read only once the call has succeeded.
-    let filled = unsafe {
-        libc::proc_pid_rusage(
-            libc::getpid(),
-            libc::RUSAGE_INFO_V4,
-            info.as_mut_ptr().cast::<libc::rusage_info_t>(),
-        )
-    } == 0;
-    // SAFETY: the call filled it.
-    filled.then(|| unsafe { info.assume_init() }.ri_phys_footprint)
-}
-
-#[cfg(any(target_os = "linux", target_os = "android"))]
-fn charged_memory() -> Option<u64> {
-    let status = std::fs::read_to_string("/proc/self/status").ok()?;
-    let line = status
-        .lines()
-        .find_map(|line| line.strip_prefix("RssAnon:"))?;
-    let kib: u64 = line.trim().strip_suffix("kB")?.trim().parse().ok()?;
-    Some(kib * 1024)
-}
-
-#[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "android")))]
-fn charged_memory() -> Option<u64> {
-    None
-}
-
-/// A far end's device: what arrived waits in `rx`, what it sends in `tx`.
-#[derive(Default)]
-struct Wire {
-    rx: VecDeque<Bytes>,
-    tx: VecDeque<Bytes>,
-}
-struct WireRx(Bytes);
-struct WireTx<'a>(&'a mut VecDeque<Bytes>);
-impl Device for Wire {
-    type RxToken<'a> = WireRx;
-    type TxToken<'a> = WireTx<'a>;
-    fn receive(&mut self, _: Instant) -> Option<(Self::RxToken<'_>, Self::TxToken<'_>)> {
-        let packet = self.rx.pop_front()?;
-        Some((WireRx(packet), WireTx(&mut self.tx)))
-    }
-    fn transmit(&mut self, _: Instant) -> Option<Self::TxToken<'_>> {
-        Some(WireTx(&mut self.tx))
-    }
-    fn capabilities(&self) -> DeviceCapabilities {
-        let mut caps = DeviceCapabilities::default();
-        caps.medium = Medium::Ip;
-        caps.max_transmission_unit = usize::from(MTU);
-        caps
-    }
-}
-impl RxToken for WireRx {
-    fn consume<R, F: FnOnce(&[u8]) -> R>(self, f: F) -> R {
-        f(&self.0)
-    }
-}
-impl TxToken for WireTx<'_> {
-    fn consume<R, F: FnOnce(&mut [u8]) -> R>(self, len: usize, f: F) -> R {
-        let mut bytes = BytesMut::zeroed(len);
-        let result = f(&mut bytes);
-        self.0.push_back(bytes.freeze());
-        result
-    }
-}
-
 /// What the far ends share with the test.
 #[derive(Default)]
 struct Far {
@@ -159,7 +89,7 @@ fn far_end(packets: NetstackPackets, far: Arc<Far>) -> tokio::task::JoinHandle<(
         let IpAddr::V4(address) = REMOTE.ip() else {
             unreachable!("the far end is on IPv4");
         };
-        let mut wire = Wire::default();
+        let mut wire = Wire::new(MTU);
         let mut interface =
             Interface::new(Config::new(HardwareAddress::Ip), &mut wire, Instant::ZERO);
         interface.update_ip_addrs(|ips| ips.push(IpCidr::new(address.into(), 32)).unwrap());

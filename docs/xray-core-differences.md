@@ -782,7 +782,7 @@ keepalive. Deliberate differences:
 - The stack is the WireGuard outbound's smoltcp stack, not Xray-core's own
   `proxy/tun` stack (which replaced gVisor in v26.10.21): its
   [flow limits](config-compatibility.md#wireguard-flow-limits) (512 UDP
-  flows a tunnel and 32 to 128 TCP flows by runtime profile, a TCP flow past
+  flows a tunnel and 32 or 256 TCP flows by runtime profile, a TCP flow past
   them waiting for a place), its buffers and its TCP. smoltcp does not act
   on ICMP Packet Too Big; the QUIC connection never goes below its 1350-byte
   first packets, so the stack's 1280-byte packets always fit.
@@ -1707,7 +1707,7 @@ differences:
   the bytes as its client does, carries TCP and UDP from a client with
   `reserved`, plain and under Salamander. Not tested against Cloudflare's
   WARP servers.
-- A WireGuard device carries 512 UDP flows and 32 to 128 TCP flows at once,
+- A WireGuard device carries 512 UDP flows and 32 or 256 TCP flows at once,
   by runtime profile, with fixed buffers; a TCP flow past them waits up to
   three seconds for a place and is then refused, and an idle flow is never
   closed to make room ([flow limits](config-compatibility.md#wireguard-flow-limits)).

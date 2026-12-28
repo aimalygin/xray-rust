@@ -561,9 +561,8 @@ fn flow_limits_bound_their_memory_and_reject_what_the_stack_cannot_hold() {
     }
     let buffers = |limits: FlowLimits| 2 * limits.tcp() * limits.tcp_buffer();
     assert_eq!(buffers(FlowLimits::LOW_MEMORY), 16 << 20);
-    // The bound 16 flows of 1 MiB each way had.
-    assert_eq!(buffers(FlowLimits::MOBILE), 32 << 20);
-    assert_eq!(buffers(FlowLimits::DESKTOP), 256 << 20);
+    assert_eq!(buffers(FlowLimits::MOBILE), 512 << 20);
+    assert_eq!(buffers(FlowLimits::DESKTOP), 512 << 20);
     for (tcp, waiting, buffer) in [
         (0, 0, FlowLimits::MIN_TCP_BUFFER),
         (FlowLimits::MAX_TCP + 1, 0, FlowLimits::MIN_TCP_BUFFER),
