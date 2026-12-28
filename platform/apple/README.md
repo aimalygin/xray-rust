@@ -306,10 +306,10 @@ WebSocket and HTTPUpgrade take `host` and `path`; gRPC takes `serviceName`,
 `authority`, and `mode=gun` or `mode=multi` (`multiMode`). A field that belongs
 to another transport fails closed, as does `allowInsecure=true` on raw TLS,
 WebSocket, HTTPUpgrade, and gRPC. TLS imports preserve `sni`, `fp`, comma-separated
-`alpn`, and a valid legacy `allowInsecure`; absent `sni` and `fp` use the share
-format defaults (the remote host and `chrome`). REALITY imports preserve
-`pbk`, `fp`, `sni`, `sid`, `spx`, and `pqv`; an absent `sni` also defaults to
-the remote host. Vision on XHTTP, WebSocket,
+`alpn`, and a valid legacy `allowInsecure`; an absent or empty `sni` becomes the
+remote host and an absent `fp` becomes `chrome`. REALITY imports preserve
+`pbk`, `fp`, `sni`, `sid`, `spx`, and `pqv`; an absent or empty `sni` also
+becomes the remote host. Vision on XHTTP, WebSocket,
 HTTPUpgrade, or gRPC requires VLESS encryption, as in Xray-core.
 
 An XHTTP `extra` JSON object is decoded from the usual single URL encoding or

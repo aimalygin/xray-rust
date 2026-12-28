@@ -458,13 +458,14 @@ one-level replacement rule; only the outer identity fields survive that
 replacement. An omitted XHTTP path reaches the transport as an empty string
 and is normalized to `/`, matching Xray's wire behavior.
 
-For TLS, an omitted `sni` reuses the remote host and an omitted `fp` selects
-`chrome`; `alpn` is a comma-separated list without whitespace. For REALITY,
-`fp` and `pbk` are required, `sni` defaults to the remote host, and a present
-`sid=` is a valid empty short ID. The current Xray share-link proposal calls
-`pbk` a `realitySettings.password`; xray-rust stores it in the legacy
-`publicKey` model field. Xray-core v26.7.28 accepts that alias and decodes the
-same 32-byte key, so this difference does not change the handshake wire.
+For TLS, an omitted or empty `sni` reuses the remote host and an omitted `fp`
+selects `chrome`; `alpn` is a comma-separated list without whitespace. For
+REALITY, `fp` and `pbk` are required, an omitted or empty `sni` becomes the
+remote host, and a present `sid=` is a valid empty short ID. The current Xray
+share-link proposal calls `pbk` a `realitySettings.password`; xray-rust stores
+it in the legacy `publicKey` model field. Xray-core v26.7.28 accepts that alias
+and decodes the same 32-byte key, so this difference does not change the
+handshake wire.
 
 This is deliberately not a claim of complete support for every field in the
 current Xray share-link proposal. The bounded

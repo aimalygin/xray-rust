@@ -1076,38 +1076,69 @@ final class XrayClientProfileTests: XCTestCase {
         XCTAssertEqual(reality["shortId"] as? String, "")
     }
 
-    func testVlessURLImporterRejectsExplicitEmptyXHTTPRealitySNIAndFingerprint() {
-        let baseURL = "vless://11111111-1111-4111-8111-111111111111@example.com:443"
+    func testVlessURLImporterRejectsExplicitEmptyXHTTPRealityFingerprint() {
+        let url = "vless://11111111-1111-4111-8111-111111111111@example.com:443"
             + "?type=xhttp&security=reality"
-            + "&pbk=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&sid="
-        for (field, otherField) in [("sni", "fp=chrome"), ("fp", "sni=example.com")] {
-            XCTAssertThrowsError(
-                try XrayVlessURLImporter.profile(
-                    from: baseURL + "&\(otherField)&\(field)="
-                ),
-                field
-            ) { error in
-                XCTAssertEqual(
-                    error as? XrayVlessURLImportError,
-                    .unsupportedQueryValue(
-                        name: field,
-                        value: "",
-                        expected: "non-empty"
+            + "&pbk=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&sid=&sni=example.com&fp="
+        XCTAssertThrowsError(try XrayVlessURLImporter.profile(from: url)) { error in
+            XCTAssertEqual(
+                error as? XrayVlessURLImportError,
+                .unsupportedQueryValue(name: "fp", value: "", expected: "non-empty")
+            )
+        }
+    }
+
+    func testVlessURLImporterUsesTheHostForAnAbsentOrEmptySNI() throws {
+        let reality = "security=reality&pbk=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            + "&fp=chrome&sid=0123456789ab"
+        let queries = [
+            ("type=tcp&security=tls", "tlsSettings"),
+            ("type=ws&security=tls", "tlsSettings"),
+            ("type=xhttp&security=tls", "tlsSettings"),
+            ("type=tcp&\(reality)", "realitySettings"),
+            ("type=tcp&\(reality)&flow=xtls-rprx-vision", "realitySettings"),
+            ("type=grpc&\(reality)", "realitySettings"),
+            ("type=xhttp&\(reality)", "realitySettings"),
+        ]
+        for host in ["server.example", "203.0.113.30"] {
+            for (query, settingsKey) in queries {
+                for sni in ["", "&sni=", "&sni"] {
+                    let url = "vless://11111111-1111-4111-8111-111111111111@\(host):443?\(query)\(sni)"
+                    let profile = try XrayVlessURLImporter.profile(from: url)
+                    let root = try XCTUnwrap(
+                        try JSONSerialization.jsonObject(with: Data(profile.configJSON.utf8)) as? [String: Any]
                     )
-                )
+                    let outbounds = try XCTUnwrap(root["outbounds"] as? [[String: Any]])
+                    let stream = try XCTUnwrap(outbounds[0]["streamSettings"] as? [String: Any])
+                    let settings = try XCTUnwrap(stream[settingsKey] as? [String: Any], url)
+                    XCTAssertEqual(settings["serverName"] as? String, host, url)
+                }
             }
         }
     }
 
-    func testVlessURLImporterPreservesRawRealitySNIAndShortIDRequirements() {
-        let withoutSNI = Self.sampleVlessURL.replacingOccurrences(
-            of: "&sni=example.com",
-            with: ""
+    func testVlessURLImporterRemovesIPv6URLBracketsFromTheAddressAndServerName() throws {
+        let profile = try XrayVlessURLImporter.profile(
+            from: "vless://11111111-1111-4111-8111-111111111111@[2001:db8::10]:443"
+                + "?type=tcp&security=reality&pbk=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+                + "&fp=chrome&sni=&sid=0123456789ab"
         )
-        XCTAssertThrowsError(try XrayVlessURLImporter.profile(from: withoutSNI)) { error in
-            XCTAssertEqual(error as? XrayVlessURLImportError, .missingQueryValue("sni"))
-        }
+        XCTAssertEqual(profile.serverAddress, "2001:db8::10")
+        XCTAssertEqual(profile.name, "[2001:db8::10]:443")
 
+        let root = try XCTUnwrap(
+            try JSONSerialization.jsonObject(with: Data(profile.configJSON.utf8)) as? [String: Any]
+        )
+        let outbounds = try XCTUnwrap(root["outbounds"] as? [[String: Any]])
+        let settings = try XCTUnwrap(outbounds[0]["settings"] as? [String: Any])
+        let vnext = try XCTUnwrap(settings["vnext"] as? [[String: Any]])
+        XCTAssertEqual(vnext[0]["address"] as? String, "2001:db8::10")
+        let stream = try XCTUnwrap(outbounds[0]["streamSettings"] as? [String: Any])
+        let reality = try XCTUnwrap(stream["realitySettings"] as? [String: Any])
+        XCTAssertEqual(reality["serverName"] as? String, "2001:db8::10")
+    }
+
+    func testVlessURLImporterPreservesRawRealityShortIDRequirement() {
         let emptyShortID = Self.sampleVlessURL.replacingOccurrences(
             of: "sid=0123456789ab",
             with: "sid="
@@ -1244,10 +1275,6 @@ final class XrayClientProfileTests: XCTestCase {
 
     func testVlessURLImporterRejectsInvalidXHTTPTLSFields() {
         let cases = [
-            (
-                "sni=",
-                "Unsupported VLESS sni ``. Expected `non-empty`."
-            ),
             (
                 "fp=",
                 "Unsupported VLESS fp ``. Expected `non-empty`."
