@@ -663,7 +663,7 @@ mod tests {
         .unwrap();
         core.start().await.unwrap();
         let pending = dns_udp_task_limit(LOW_MEMORY_FLOW_BUDGET_POLICY.udp.max_active_flows);
-        assert_eq!(pending, 32);
+        assert_eq!(pending, 64);
 
         // The first of the two datagrams of one ClientHello: its sniff waits
         // for the second, which never comes.
