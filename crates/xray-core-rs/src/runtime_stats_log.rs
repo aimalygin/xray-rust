@@ -314,9 +314,10 @@ fn format_tcp_remote_write_slow_event(event: &TunTcpRemoteWriteSlowEvent) -> Str
 
 fn format_tcp_open_error_event(event: &TunTcpOpenErrorEvent) -> String {
     format!(
-        "Debug tcpOpenError target={} outbound={} error=<redacted>",
+        "Debug tcpOpenError target={} outbound={} error={}",
         redact_target(&event.target),
-        crate::debug_log::configured_tag_label(event.outbound_tag.as_deref())
+        crate::debug_log::configured_tag_label(event.outbound_tag.as_deref()),
+        event.category
     )
 }
 
@@ -537,12 +538,13 @@ mod tests {
             target: "secret.example:8443".to_owned(),
             outbound_tag: Some("proxy".to_owned()),
             error: "lookup failed for another-secret.example".to_owned(),
+            category: "dns",
         };
 
         let line = format_tcp_open_error_event(&event);
 
         assert!(line.contains("target=<redacted>:8443"));
-        assert!(line.contains("error=<redacted>"));
+        assert!(line.ends_with(" error=dns"));
         assert!(!line.contains("secret.example"));
         assert!(!line.contains("another-secret.example"));
     }

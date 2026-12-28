@@ -540,7 +540,8 @@ async fn startup_probe_failure_is_written_to_runtime_error_log() {
         std::fs::read_to_string(log_dir.join("xray-error.log")).expect("error log should exist");
     assert!(error_log.contains("Debug startupProbe start"));
     assert!(error_log.contains("Debug startupProbe fail"));
-    assert!(error_log.contains("error=<redacted>"));
+    assert!(error_log.contains(" error=http-status\n"));
+    assert!(error_log.contains("Debug core startFailed error=http-status\n"));
     assert!(!error_log.contains("HTTP status 404"));
     assert!(error_log.contains(&format!("url=http://<redacted-host>:{}", addr.port())));
     assert!(!error_log.contains("probe.test"));

@@ -3253,6 +3253,14 @@ async fn tun_dns_proxy_forwards_udp_wire_response_from_local_anchor() {
         .unwrap();
 }
 
+/// The log says why an outbound did not open, and not where it leads.
+#[tokio::test]
+async fn failed_opens_are_logged_with_their_cause_and_without_the_address() {
+    timeout(Duration::from_secs(5), run_tun_failed_open_log_scenario())
+        .await
+        .unwrap();
+}
+
 /// Xray-core's `localhost` server answers addresses only. Another question
 /// must reach the next upstream, not end the proxy's walk with an empty
 /// NOERROR from the platform resolver.
@@ -5238,6 +5246,68 @@ async fn run_tun_tcp_freedom_echo_scenario_with_runtime_logger() -> TunStats {
     stats
 }
 
+async fn run_tun_failed_open_log_scenario() {
+    let log_dir = create_runtime_log_temp_dir("xray-rust-failed-open");
+    let port = allocate_unused_loopback_port();
+    let mut config = runtime_tun_config_with_freedom_outbound();
+    let raw = serde_json::json!({"outbounds": [{
+        "protocol": "trojan",
+        "tag": "secret-tag",
+        "settings": {"servers": [{"address": "127.0.0.1", "port": port, "password": "pw"}]}
+    }]});
+    config.outbounds = xray_config::parse_xray_json(&raw.to_string())
+        .unwrap()
+        .config
+        .outbounds;
+    config.default_outbound_tag = Some("secret-tag".to_owned());
+    let mut core = Core::new(config).unwrap();
+    core.set_runtime_logger(
+        RuntimeLogger::new(RuntimeLogConfig::directory(&log_dir.path)).unwrap(),
+    );
+    core.start().await.unwrap();
+
+    let mut client = TunTcpClient::new();
+    client.connect(SocketAddr::from(([203, 0, 113, 8], 443)));
+    core.tun()
+        .push_inbound(Bytes::from(ipv4_udp_packet(
+            Ipv4Addr::new(10, 10, 0, 2),
+            40_001,
+            Ipv4Addr::new(203, 0, 113, 9),
+            8443,
+            b"probe",
+        )))
+        .await
+        .unwrap();
+    loop {
+        pump_tun_once(&mut client, core.tun()).await;
+        let stats = core.tun().stats().await;
+        if stats.tcp_open_errors == 1 && stats.udp_open_errors == 1 {
+            break;
+        }
+    }
+    core.stop().await.unwrap();
+    drop(core);
+
+    let error_log = std::fs::read_to_string(log_dir.path.join("xray-error.log")).unwrap();
+    let access_log = std::fs::read_to_string(log_dir.path.join("xray-access.log")).unwrap();
+    for line in [
+        "Debug tcpOpenError target=<redacted-ip>:443 outbound=<configured> error=refused\n",
+        "Debug udpOpenError target=<redacted-ip>:8443 outbound=trojan error=refused\n",
+    ] {
+        assert!(error_log.contains(line), "{error_log}");
+    }
+    for line in [
+        "from tun rejected <redacted-ip>:443 reason=refused\n",
+        "from tun rejected <redacted-ip>:8443 reason=refused\n",
+    ] {
+        assert!(access_log.contains(line), "{access_log}");
+    }
+    for secret in ["127.0.0.1", "203.0.113", "secret-tag", &port.to_string()] {
+        assert!(!error_log.contains(secret), "{secret}: {error_log}");
+        assert!(!access_log.contains(secret), "{secret}: {access_log}");
+    }
+}
+
 async fn run_tun_tcp_vless_echo_scenario() {
     let (echo_addr, echo_handle) = spawn_echo_server().await;
     let (vless_addr, vless_handle) = spawn_fake_vless_server().await;
@@ -5577,7 +5647,7 @@ async fn run_tun_reality_bridge_panic_scenario() {
     core.stop().await.unwrap();
     drop(core);
     let log = std::fs::read_to_string(log_dir.path.join("xray-error.log")).unwrap();
-    assert!(log.contains("Debug tunBridgeTask failed error=<redacted>"));
+    assert!(log.contains("Debug tunBridgeTask failed error=panic"));
     assert!(!log.contains("injected Reality engine panic"));
 }
 
@@ -8405,6 +8475,10 @@ async fn run_tun_dns_proxy_udp_servfail_scenario() {
         blackhole_addr,
     ]))
     .unwrap();
+    let log_dir = create_runtime_log_temp_dir("xray-rust-dns-servfail");
+    core.set_runtime_logger(
+        RuntimeLogger::new(RuntimeLogConfig::directory(&log_dir.path)).unwrap(),
+    );
     core.start().await.unwrap();
 
     let client_addr = Ipv4Addr::new(10, 10, 0, 2);
@@ -8439,6 +8513,12 @@ async fn run_tun_dns_proxy_udp_servfail_scenario() {
 
     core.stop().await.unwrap();
     drop(blackhole);
+    drop(core);
+    let log = std::fs::read_to_string(log_dir.path.join("xray-error.log")).unwrap();
+    assert!(
+        log.contains("Debug udpDnsProxyError target=<redacted-ip>:53 error=timeout\n"),
+        "{log}"
+    );
 }
 
 async fn run_tun_dns_proxy_udp_truncated_scenario() {

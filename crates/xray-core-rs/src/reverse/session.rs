@@ -149,7 +149,7 @@ async fn serve_tcp(
         Ok(selected) => selected,
         Err(error) => {
             if let Some(label) = label.as_deref() {
-                crate::debug_log::log_access_rejected(logger, label, &route_target, error);
+                crate::debug_log::log_access_rejected(logger, label, &route_target, &error);
             }
             return true;
         }
@@ -254,7 +254,7 @@ async fn serve_tcp(
         Some(Ok(stream)) => stream,
         Some(Err(error)) => {
             if let Some(label) = label.as_deref() {
-                crate::debug_log::log_access_rejected(logger, label, &dial_target, error);
+                crate::debug_log::log_access_rejected(logger, label, &dial_target, &error);
             }
             return true;
         }
@@ -264,7 +264,7 @@ async fn serve_tcp(
                     logger,
                     label,
                     &dial_target,
-                    "outbound tcp open timed out",
+                    crate::error_category::ErrorCategory::Timeout,
                 );
             }
             return true;
