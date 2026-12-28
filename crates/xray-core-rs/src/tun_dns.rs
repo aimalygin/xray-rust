@@ -1078,7 +1078,7 @@ pub(super) async fn bridge_udp_query(
         };
         match response {
             Ok(response) => response,
-            Err(()) => {
+            Err(category) => {
                 if context.runtime_logger.is_enabled() {
                     if let Some(target) =
                         target_from_endpoint_with_network(packet.target, RoutingNetwork::Udp)
@@ -1087,11 +1087,11 @@ pub(super) async fn bridge_udp_query(
                             &context.runtime_logger,
                             "tun",
                             &target,
-                            "all DNS UDP upstream attempts failed",
+                            category,
                         );
                         context.runtime_logger.error(|| {
                             format!(
-                                "Debug udpDnsProxyError target={} error=<redacted>",
+                                "Debug udpDnsProxyError target={} error={category}",
                                 crate::debug_log::target_label(&target)
                             )
                         });
@@ -3360,12 +3360,17 @@ async fn open_raw_dns_tcp_candidate(
                 collect_tcp_timings,
             )
             .map(|selection| (selection.outbound, selection.tag))
-            .map_err(|error| error.to_string())
     };
     let (outbound, outbound_tag) = match selection {
         Ok(selection) => selection,
         Err(error) => {
-            record_raw_dns_tcp_open_failure(context, client_target, None, &error);
+            record_raw_dns_tcp_open_failure(
+                context,
+                client_target,
+                None,
+                &error,
+                ErrorCategory::from(&error),
+            );
             return RawDnsTcpOpenResult::Failed;
         }
     };
@@ -3376,6 +3381,7 @@ async fn open_raw_dns_tcp_candidate(
             client_target,
             outbound_tag.as_deref(),
             "DNS TCP proxy candidate deadline elapsed",
+            ErrorCategory::Timeout,
         );
         return RawDnsTcpOpenResult::TimedOut;
     }
@@ -3401,7 +3407,8 @@ async fn open_raw_dns_tcp_candidate(
                 context,
                 client_target,
                 outbound_tag.as_deref(),
-                &error.to_string(),
+                &error,
+                ErrorCategory::from(&error),
             );
             return RawDnsTcpOpenResult::Failed;
         }
@@ -3411,6 +3418,7 @@ async fn open_raw_dns_tcp_candidate(
                 client_target,
                 outbound_tag.as_deref(),
                 "DNS TCP upstream open timed out",
+                ErrorCategory::Timeout,
             );
             return if candidate_deadline <= TokioInstant::now() {
                 RawDnsTcpOpenResult::TimedOut
@@ -3466,12 +3474,24 @@ fn record_raw_dns_tcp_open_failure(
     context: &TunRuntimeContext,
     client_target: &Target,
     outbound_tag: Option<&str>,
-    error: &str,
+    error: impl std::fmt::Display,
+    category: ErrorCategory,
 ) {
     context.tun.record_tcp_open_error();
-    record_tcp_open_error_event(context.tun.as_ref(), client_target, outbound_tag, error);
+    record_tcp_open_error_event(
+        context.tun.as_ref(),
+        client_target,
+        outbound_tag,
+        error,
+        category,
+    );
     if context.runtime_logger.is_enabled() {
-        crate::debug_log::log_access_rejected(&context.runtime_logger, "tun", client_target, error);
+        crate::debug_log::log_access_rejected(
+            &context.runtime_logger,
+            "tun",
+            client_target,
+            category,
+        );
     }
 }
 
@@ -3588,11 +3608,13 @@ async fn proxy_udp_payload(
     plan: &DnsProxyPlan,
     packet: &UdpTunPacket,
     context: &TunRuntimeContext,
-) -> Result<Bytes, ()> {
+) -> Result<Bytes, ErrorCategory> {
     let total_deadline = TokioInstant::now() + DNS_PROXY_TOTAL_TIMEOUT;
     let path_payload_cap = dns_udp_path_payload_cap(context.tun.mtu(), packet.target);
     let max_payload = dns_udp_client_payload_limit(&packet.payload, path_payload_cap);
     let upstreams = plan.upstreams();
+    // Of the last upstream that was tried; without one the time ran out.
+    let mut failure = ErrorCategory::Timeout;
     for (index, upstream) in upstreams.iter().enumerate() {
         let candidate_started = TokioInstant::now();
         let remaining = total_deadline.saturating_duration_since(candidate_started);
@@ -3612,9 +3634,13 @@ async fn proxy_udp_payload(
                 let outbound = context
                     .outbound_router
                     .select_udp_outbound_for_session(Some(upstream.inbound_tag()), &target);
-                let Ok(outbound) = outbound else {
-                    record_dns_udp_failure(context, DnsUdpFailurePhase::Open);
-                    continue;
+                let outbound = match outbound {
+                    Ok(outbound) => outbound,
+                    Err(error) => {
+                        failure = ErrorCategory::from(&error);
+                        record_dns_udp_failure(context, DnsUdpFailurePhase::Open);
+                        continue;
+                    }
                 };
                 let outbound_timeout = match &outbound {
                     UdpOutbound::Freedom(_) => DNS_PROXY_FREEDOM_ATTEMPT_TIMEOUT,
@@ -3665,9 +3691,13 @@ async fn proxy_udp_payload(
                             (Some(selected.outbound), label)
                         })
                 };
-                let Ok((outbound, outbound_label)) = selected else {
-                    record_dns_udp_failure(context, DnsUdpFailurePhase::Open);
-                    continue;
+                let (outbound, outbound_label) = match selected {
+                    Ok(selected) => selected,
+                    Err(error) => {
+                        failure = ErrorCategory::from(&error);
+                        record_dns_udp_failure(context, DnsUdpFailurePhase::Open);
+                        continue;
+                    }
                 };
                 let attempt = timeout(
                     candidate_deadline.saturating_duration_since(TokioInstant::now()),
@@ -3694,10 +3724,12 @@ async fn proxy_udp_payload(
                     .expect("HTTP/2 DNS uses a managed transport");
                 let target = upstream.target(RoutingNetwork::Tcp);
                 let Some(query_transport) = context.dns_query_transport.as_ref() else {
+                    failure = ErrorCategory::Config;
                     record_dns_udp_failure(context, DnsUdpFailurePhase::Open);
                     continue;
                 };
                 let Some(https_path) = upstream.https_path() else {
+                    failure = ErrorCategory::Config;
                     record_dns_udp_failure(context, DnsUdpFailurePhase::Open);
                     continue;
                 };
@@ -3731,6 +3763,7 @@ async fn proxy_udp_payload(
             xray_config::DnsServerTransport::QuicLocal => {
                 let target = upstream.target(RoutingNetwork::Udp);
                 let Some(query_transport) = context.dns_query_transport.as_ref() else {
+                    failure = ErrorCategory::Config;
                     record_dns_udp_failure(context, DnsUdpFailurePhase::Open);
                     continue;
                 };
@@ -3760,6 +3793,7 @@ async fn proxy_udp_payload(
             xray_config::DnsServerTransport::System => {
                 let target = upstream.target(RoutingNetwork::Udp);
                 let Some(query_transport) = context.dns_query_transport.as_ref() else {
+                    failure = ErrorCategory::Config;
                     record_dns_udp_failure(context, DnsUdpFailurePhase::Open);
                     continue;
                 };
@@ -3786,7 +3820,13 @@ async fn proxy_udp_payload(
         };
         let response = match attempt {
             Ok(Ok(response)) => response,
-            Ok(Err(_)) | Err(_) => {
+            Ok(Err(error)) => {
+                failure = ErrorCategory::from(&error);
+                record_dns_udp_failure(context, failure_phase);
+                continue;
+            }
+            Err(_) => {
+                failure = ErrorCategory::Timeout;
                 record_dns_udp_failure(context, failure_phase);
                 continue;
             }
@@ -3794,10 +3834,12 @@ async fn proxy_udp_payload(
         if upstream.transport() != xray_config::DnsServerTransport::Classic
             && !response.is_successful_tcp_response()
         {
+            failure = ErrorCategory::Dns;
             record_dns_udp_failure(context, DnsUdpFailurePhase::Read);
             continue;
         }
         let Some(response) = response.into_udp_client_payload(&packet.payload, max_payload) else {
+            failure = ErrorCategory::Protocol;
             record_dns_udp_failure(context, DnsUdpFailurePhase::Read);
             continue;
         };
@@ -3810,7 +3852,7 @@ async fn proxy_udp_payload(
         );
         return Ok(response);
     }
-    Err(())
+    Err(failure)
 }
 
 #[expect(

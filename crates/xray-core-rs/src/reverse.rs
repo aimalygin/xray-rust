@@ -198,10 +198,13 @@ async fn run_tunnel(
         opened = opened => match opened {
             Ok(stream) => Some(stream),
             // Dial errors can name the server, which logs keep out.
-            Err(_) => {
-                context
-                    .logger
-                    .error(|| format!("Debug reverse tunnel failed tag={tag} error=<redacted>"));
+            Err(error) => {
+                context.logger.error(|| {
+                    format!(
+                        "Debug reverse tunnel failed tag={tag} error={}",
+                        crate::error_category::ErrorCategory::from(&error)
+                    )
+                });
                 None
             }
         },

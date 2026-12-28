@@ -9490,6 +9490,7 @@ async fn measure_phase2_connection_registry(
         target: "203.0.113.7:443".to_owned(),
         outbound_tag: Some("direct".to_owned()),
         error: "<redacted>".to_owned(),
+        category: "timeout",
     };
     let started = Instant::now();
     for _ in 0..iterations {

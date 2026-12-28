@@ -489,11 +489,13 @@ async fn tun_endpoint_buffers_tcp_open_error_events_in_fifo_order() {
         target: "youtube.example:443".to_owned(),
         outbound_tag: Some("proxy".to_owned()),
         error: "tcp connect failed: Network is unreachable".to_owned(),
+        category: "unreachable",
     });
     tun.record_tcp_open_error_event(TunTcpOpenErrorEvent {
         target: "203.0.113.10:32134".to_owned(),
         outbound_tag: None,
         error: "socket protect callback returned false".to_owned(),
+        category: "protect",
     });
 
     assert_eq!(
@@ -502,6 +504,7 @@ async fn tun_endpoint_buffers_tcp_open_error_events_in_fifo_order() {
             target: "youtube.example:443".to_owned(),
             outbound_tag: Some("proxy".to_owned()),
             error: "tcp connect failed: Network is unreachable".to_owned(),
+            category: "unreachable",
         })
     );
     assert_eq!(
@@ -510,6 +513,7 @@ async fn tun_endpoint_buffers_tcp_open_error_events_in_fifo_order() {
             target: "203.0.113.10:32134".to_owned(),
             outbound_tag: None,
             error: "socket protect callback returned false".to_owned(),
+            category: "protect",
         })
     );
     assert_eq!(tun.poll_tcp_open_error_event(), None);

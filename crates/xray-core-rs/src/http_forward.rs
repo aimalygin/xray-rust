@@ -21,6 +21,7 @@ use xray_transport::TransportDialer;
 
 use crate::connection::{wait_for_connection_close, ConnectionTraffic};
 use crate::dns::RuntimeDnsResolvers;
+use crate::error_category::ErrorCategory;
 use crate::outbound::{
     open_tcp_stream_with_resolvers_and_dialer, InboundSource, TcpSessionOutbound,
 };
@@ -98,7 +99,12 @@ pub(crate) async fn forward_plain_request(
         Ok(selected) => selected,
         Err(error) => {
             if let Some(source) = source.as_deref() {
-                crate::debug_log::log_access_rejected(context.logger, source, &route_target, error);
+                crate::debug_log::log_access_rejected(
+                    context.logger,
+                    source,
+                    &route_target,
+                    &error,
+                );
             }
             let _ = inbound.write_all(HTTP_SERVICE_UNAVAILABLE).await;
             return false;
@@ -135,20 +141,22 @@ pub(crate) async fn forward_plain_request(
                         client.as_ref(),
                     ),
                 ) => match result {
-                    Some(Ok(upstream)) => Some(upstream),
+                    Some(Ok(upstream)) => Ok(upstream),
                     Some(Err(error)) => {
                         context.router.report_open_error(selected.node, &error);
-                        None
+                        Err(ErrorCategory::from(&error))
                     }
                     None => {
                         context.router.report_open_timeout(selected.node);
-                        None
+                        Err(ErrorCategory::Timeout)
                     }
                 },
-                () = wait_for_connection_close(&mut connection_close) => None,
+                () = wait_for_connection_close(&mut connection_close) => {
+                    Err(ErrorCategory::Cancelled)
+                }
             };
             match opened {
-                Some(upstream) => {
+                Ok(upstream) => {
                     if let Some(source) = source.as_deref() {
                         crate::debug_log::log_access_accepted(
                             context.logger,
@@ -163,13 +171,13 @@ pub(crate) async fn forward_plain_request(
                         () = wait_for_connection_close(&mut connection_close) => false,
                     }
                 }
-                None => {
+                Err(category) => {
                     if let Some(source) = source.as_deref() {
                         crate::debug_log::log_access_rejected(
                             context.logger,
                             source,
                             &dial_target,
-                            "outbound tcp open failed",
+                            category,
                         );
                     }
                     let _ = inbound.write_all(HTTP_SERVICE_UNAVAILABLE).await;
