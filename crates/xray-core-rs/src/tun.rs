@@ -6122,12 +6122,6 @@ async fn bridge_udp_flow(
                         &dial_target,
                         crate::CoreError::VisionUdp443Rejected,
                     );
-                    context.runtime_logger.error(|| {
-                        format!(
-                            "Debug udpVisionUDP443Rejected target={} outbound=vless",
-                            crate::debug_log::target_label(&dial_target)
-                        )
-                    });
                 }
                 context.tun.record_udp_vision_udp443_rejection();
                 return;

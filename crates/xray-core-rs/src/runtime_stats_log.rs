@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
-use tokio::time::{sleep, Duration};
+use tokio::time::{sleep, Duration, Instant};
 use xray_tun::{
     TunEndpoint, TunStats, TunTcpFlowSummaryEvent, TunTcpOpenErrorEvent,
     TunTcpRemoteWriteSlowEvent, TunTcpSlowFlowEvent, TunTcpSlowFlowKind, TunUdpQuicBlockedEvent,
@@ -11,7 +11,12 @@ use xray_tun::{
 
 use crate::RuntimeLogger;
 
-const RUNTIME_STATS_LOG_INTERVAL: Duration = Duration::from_secs(5);
+/// How often events are drained and the statistics looked at.
+const RUNTIME_STATS_CHECK_INTERVAL: Duration = Duration::from_secs(5);
+/// How long statistics that show little traffic and no new failure wait.
+const RUNTIME_STATS_IDLE_LOG_INTERVAL: Duration = Duration::from_secs(60);
+/// Traffic between two checks that is worth writing the statistics for.
+const RUNTIME_STATS_BUSY_BYTES: u64 = 256 * 1024;
 const RUNTIME_EVENT_DRAIN_LIMIT_PER_KIND: usize = 64;
 
 pub(crate) fn spawn_runtime_stats_logger(
@@ -24,31 +29,86 @@ pub(crate) fn spawn_runtime_stats_logger(
     }
 
     Some(tokio::spawn(async move {
+        let mut schedule = StatsLogSchedule::default();
         loop {
             tokio::select! {
                 changed = shutdown.changed() => {
                     if changed.is_err() || *shutdown.borrow() {
+                        // The totals of the whole run.
+                        log_runtime_stats(&tun.stats().await, &logger);
+                        drain_runtime_events(&tun, &logger);
                         break;
                     }
                 }
-                () = sleep(RUNTIME_STATS_LOG_INTERVAL) => {
-                    log_runtime_stats_snapshot(tun.as_ref(), &logger).await;
+                () = sleep(RUNTIME_STATS_CHECK_INTERVAL) => {
+                    let stats = tun.stats().await;
+                    if schedule.is_due(&stats, Instant::now()) {
+                        log_runtime_stats(&stats, &logger);
+                    }
+                    drain_runtime_events(&tun, &logger);
                 }
             }
         }
     }))
 }
 
-async fn log_runtime_stats_snapshot(tun: &TunEndpoint, logger: &RuntimeLogger) {
-    let stats = tun.stats().await;
-    for message in format_tun_stats_debug_lines(&stats) {
+/// Decides which of the regular checks write the statistics. Written on every
+/// check, they were most of the log, though a tunnel is idle most of the time.
+#[derive(Debug, Default)]
+struct StatsLogSchedule {
+    written_at: Option<Instant>,
+    checked_bytes: u64,
+    checked_failures: u64,
+}
+
+impl StatsLogSchedule {
+    fn is_due(&mut self, stats: &TunStats, now: Instant) -> bool {
+        let bytes = [
+            stats.tcp_stack_to_remote_bytes,
+            stats.tcp_remote_read_bytes,
+            stats.udp_remote_written_bytes,
+            stats.udp_remote_read_bytes,
+        ]
+        .into_iter()
+        .fold(0, u64::wrapping_add);
+        let failures = [
+            stats.tcp_open_errors,
+            stats.tcp_remote_read_errors,
+            stats.tcp_remote_write_errors,
+            stats.udp_open_errors,
+            stats.udp_remote_read_errors,
+            stats.udp_remote_write_errors,
+            stats.dropped_packets,
+            stats.tun_fd_read_loop_exits,
+            stats.tun_fd_write_loop_exits,
+        ]
+        .into_iter()
+        .fold(0, u64::wrapping_add);
+        let busy = bytes.wrapping_sub(self.checked_bytes) >= RUNTIME_STATS_BUSY_BYTES;
+        let failed = failures != self.checked_failures;
+        self.checked_bytes = bytes;
+        self.checked_failures = failures;
+
+        let due = busy
+            || failed
+            || self.written_at.is_none_or(|written_at| {
+                now.saturating_duration_since(written_at) >= RUNTIME_STATS_IDLE_LOG_INTERVAL
+            });
+        if due {
+            self.written_at = Some(now);
+        }
+        due
+    }
+}
+
+fn log_runtime_stats(stats: &TunStats, logger: &RuntimeLogger) {
+    for message in format_tun_stats_debug_lines(stats) {
         logger.debug(|| message);
     }
     let dropped_lines = logger.dropped_lines();
     if dropped_lines > 0 {
         logger.debug(|| format!("Debug runtimeLog droppedLines={dropped_lines}"));
     }
-    drain_runtime_events(tun, logger);
 }
 
 fn drain_runtime_events(tun: &TunEndpoint, logger: &RuntimeLogger) {
@@ -312,9 +372,83 @@ mod tests {
 
     use super::{
         format_tcp_flow_summary_event, format_tcp_open_error_event, format_tun_stats_debug_lines,
-        spawn_runtime_stats_logger,
+        spawn_runtime_stats_logger, StatsLogSchedule, RUNTIME_STATS_BUSY_BYTES,
+        RUNTIME_STATS_CHECK_INTERVAL, RUNTIME_STATS_IDLE_LOG_INTERVAL,
     };
-    use crate::RuntimeLogger;
+    use crate::{RuntimeLogConfig, RuntimeLogger};
+
+    /// Which of the checks, one per entry of `stats`, write the statistics.
+    fn written_checks(stats: impl IntoIterator<Item = TunStats>) -> Vec<usize> {
+        let mut schedule = StatsLogSchedule::default();
+        let mut now = tokio::time::Instant::now();
+        stats
+            .into_iter()
+            .enumerate()
+            .filter_map(|(index, stats)| {
+                now += RUNTIME_STATS_CHECK_INTERVAL;
+                schedule.is_due(&stats, now).then_some(index)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn idle_statistics_are_written_once_a_minute() {
+        let per_minute = usize::try_from(
+            RUNTIME_STATS_IDLE_LOG_INTERVAL.as_secs() / RUNTIME_STATS_CHECK_INTERVAL.as_secs(),
+        )
+        .unwrap();
+        // A trickle below the threshold is idle too.
+        let trickle = (0..=2 * per_minute as u64).map(|check| TunStats {
+            tcp_remote_read_bytes: check * (RUNTIME_STATS_BUSY_BYTES - 1),
+            ..TunStats::default()
+        });
+
+        assert_eq!(written_checks(trickle), [0, per_minute, 2 * per_minute]);
+    }
+
+    #[test]
+    fn busy_statistics_are_written_on_every_check() {
+        let download = [0, 1, 2, 2, 3].map(|part| TunStats {
+            tcp_remote_read_bytes: part * RUNTIME_STATS_BUSY_BYTES / 2,
+            udp_remote_written_bytes: part * RUNTIME_STATS_BUSY_BYTES / 2,
+            ..TunStats::default()
+        });
+
+        assert_eq!(written_checks(download), [0, 1, 2, 4]);
+    }
+
+    #[test]
+    fn new_failure_writes_the_statistics() {
+        let failures = [0, 0, 1, 1, 2].map(|udp_open_errors| TunStats {
+            udp_open_errors,
+            ..TunStats::default()
+        });
+
+        assert_eq!(written_checks(failures), [0, 2, 4]);
+    }
+
+    #[tokio::test]
+    async fn stopping_writes_the_final_statistics() {
+        let dir =
+            std::env::temp_dir().join(format!("xray-runtime-stats-final-{}", std::process::id()));
+        let logger = RuntimeLogger::new(RuntimeLogConfig::directory(&dir)).unwrap();
+        let tun = Arc::new(xray_tun::TunEndpoint::new(TunConfig {
+            mtu: 1500,
+            queue_depth: 1,
+        }));
+        tun.record_udp_vision_udp443_rejection();
+        let (shutdown_tx, shutdown_rx) = watch::channel(false);
+
+        let task = spawn_runtime_stats_logger(tun, logger.clone(), shutdown_rx).unwrap();
+        shutdown_tx.send(true).unwrap();
+        task.await.unwrap();
+        drop(logger);
+
+        let log = std::fs::read_to_string(dir.join("xray-error.log")).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(log.matches("Debug stats core").count(), 1);
+        assert!(log.contains("udpVisionUDP443Rejections=1 "));
+    }
 
     #[test]
     fn format_tun_stats_debug_lines_includes_speedtest_diagnostics() {

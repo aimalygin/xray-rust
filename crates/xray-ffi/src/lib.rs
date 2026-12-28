@@ -803,6 +803,7 @@ unsafe fn xray_core_set_geodata_search_dir_inner(
 ///
 /// When enabled, `log_dir` is used to create `xray-access.log` and
 /// `xray-error.log` during config load. Set this before loading config.
+/// Each file holds up to 32 MiB; a longer one keeps its newest 16 MiB.
 ///
 /// # Safety
 ///
