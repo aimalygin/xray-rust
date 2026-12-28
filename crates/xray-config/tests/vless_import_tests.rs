@@ -144,6 +144,28 @@ fn vless_reality_over_grpc_and_xhttp_defaults_the_server_name() {
     }
 }
 
+/// Panels write `sni=` when the server has no name of its own.
+#[test]
+fn vless_link_with_an_empty_sni_uses_the_host() {
+    for (address, host) in [
+        ("192.0.2.10", "192.0.2.10"),
+        ("[2001:db8::10]", "2001:db8::10"),
+        ("edge.example.com", "edge.example.com"),
+    ] {
+        for (security, settings) in [("reality", "realitySettings"), ("tls", "tlsSettings")] {
+            let key = match security {
+                "reality" => format!("&pbk={PBK}"),
+                _ => String::new(),
+            };
+            let link = format!(
+                "vless://{ID}@{address}:443?type=tcp&security={security}{key}&fp=chrome&sni="
+            );
+            let config = import(&link).unwrap_or_else(|e| panic!("{address} {security}: {e}"));
+            assert_eq!(stream(&config)[settings]["serverName"], host, "{security}");
+        }
+    }
+}
+
 #[test]
 fn vless_reality_without_sid_uses_the_empty_short_id() {
     // Xray-core reads a missing shortId as the empty one.

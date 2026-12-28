@@ -384,32 +384,32 @@ pub(super) fn address_port_strategy(stream: &StreamSettings) -> xray_config::Add
         .unwrap_or_default()
 }
 
+/// The security layer for a stream to `destination`, whose address is the
+/// server name when none is configured, as in Xray-core
+/// (`tls.WithDestination`, `reality.UClient`).
 pub(super) fn build_connector(
     security: &StreamSecurity,
     destination: &TargetAddr,
 ) -> ConnectorConfig {
+    let server_name = |configured: Option<&str>| match configured {
+        Some(name) if !name.is_empty() => name.to_owned(),
+        Some(_) | None => match destination {
+            TargetAddr::Domain(domain) => domain.clone(),
+            TargetAddr::Ip(ip) => ip.to_string(),
+        },
+    };
     match security {
         StreamSecurity::None => ConnectorConfig::Tcp,
-        StreamSecurity::Tls(tls) => {
-            let server_name = match tls.server_name.as_deref() {
-                Some(name) if !name.is_empty() => name.to_owned(),
-                Some(_) | None => match destination {
-                    TargetAddr::Domain(domain) => domain.clone(),
-                    TargetAddr::Ip(ip) => ip.to_string(),
-                },
-            };
-
-            ConnectorConfig::Tls(TlsClientConfig {
-                server_name,
-                allow_insecure: tls.allow_insecure,
-                pinned_peer_cert_sha256: tls.pinned_peer_cert_sha256.clone(),
-                verify_peer_cert_by_name: tls.verify_peer_cert_by_name.clone(),
-                alpn: tls.alpn.clone(),
-                fingerprint: tls.fingerprint.clone(),
-            })
-        }
+        StreamSecurity::Tls(tls) => ConnectorConfig::Tls(TlsClientConfig {
+            server_name: server_name(tls.server_name.as_deref()),
+            allow_insecure: tls.allow_insecure,
+            pinned_peer_cert_sha256: tls.pinned_peer_cert_sha256.clone(),
+            verify_peer_cert_by_name: tls.verify_peer_cert_by_name.clone(),
+            alpn: tls.alpn.clone(),
+            fingerprint: tls.fingerprint.clone(),
+        }),
         StreamSecurity::Reality(reality) => ConnectorConfig::Reality(RealityClientConfig {
-            server_name: reality.server_name.clone(),
+            server_name: server_name(Some(&reality.server_name)),
             fingerprint: reality.fingerprint.clone(),
             public_key: reality.public_key,
             short_id: reality.short_id.as_slice().to_vec(),

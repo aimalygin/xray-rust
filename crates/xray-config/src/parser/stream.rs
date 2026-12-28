@@ -2177,17 +2177,20 @@ impl Parser<'_> {
         let base_path = format!("$.outbounds[{index}].streamSettings.realitySettings");
         let public_key = self.parse_reality_public_key(settings, &base_path)?;
         let short_id = self.parse_reality_short_id(settings, &format!("{base_path}.shortId"))?;
-        let server_name_path = format!("{base_path}.serverName");
-        let Some(server_name) =
-            settings.and_then(|settings| self.string_at(settings, "serverName"))
-        else {
-            self.error(server_name_path, "missing reality server name");
-            return None;
+        // Xray-core reads an absent or null serverName as the empty one, and
+        // its client presents the server's address in place of that
+        // (`transport/internet/reality/reality.go`, `UClient`).
+        let server_name = match settings.and_then(|settings| settings.get("serverName")) {
+            None | Some(Value::Null) => "",
+            Some(Value::String(server_name)) => server_name.as_str(),
+            Some(_) => {
+                self.error(
+                    format!("{base_path}.serverName"),
+                    "reality server name must be a string or null",
+                );
+                return None;
+            }
         };
-        if server_name.is_empty() {
-            self.error(server_name_path, "reality server name must not be empty");
-            return None;
-        }
 
         let fingerprint_path = format!("{base_path}.fingerprint");
         let raw_fingerprint = settings

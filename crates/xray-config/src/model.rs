@@ -3095,6 +3095,8 @@ pub struct TlsSettings {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RealitySettings {
+    /// `realitySettings.serverName`, verbatim. Empty, the client presents the
+    /// address it dials instead.
     pub server_name: String,
     pub fingerprint: String,
     pub public_key: [u8; 32],
