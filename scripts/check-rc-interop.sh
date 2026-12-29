@@ -41,7 +41,7 @@ env \
 "$xray_core_binary" run -test -format json \
   < "$WORKSPACE_ROOT/tests/fixtures/configs/v05_phase2_oracle.json"
 
-# XMC and XDRIVE still speak the protocols of Xray-core v26.11.9, so only
+# XMC and half of XDRIVE still speak the protocols of Xray-core v26.11.9, so only
 # check-xmc-interop.sh and check-xdrive-interop.sh, with that checkout, run them.
 # The encryption/download/v0.8 carrier suites require extra local oracle processes and run
 # in the blocking go-oracles job through their dedicated guarded scripts.

@@ -206,7 +206,8 @@ def wireguard_roles(client, server, roles, directory, first=10):
 def role_config(config, role):
     """The config one engine role runs: its own outbounds where the profile
     gives roles their own WireGuard key, the profile's otherwise. A role the
-    profile has no key for is an error, never a shared key."""
+    profile has no key for is an error, never a shared key. Xray-core's
+    client gets VLESS in the flat form."""
     config = copy.deepcopy(config)
     roles = config.pop(ROLE_OUTBOUNDS, None)
     config.pop(REFERENCE_OUTBOUNDS, None)
@@ -214,6 +215,19 @@ def role_config(config, role):
         if role not in roles:
             raise KeyError(f"no WireGuard key for role {role!r}")
         config["outbounds"] = roles[role]
+    return flat_vless(config) if role == "xray" else config
+
+
+def flat_vless(config):
+    """The config with the one server of every VLESS outbound written flat in
+    "settings". Xray-core refuses "vnext" since v26.12.22, and v0.9.0, the
+    performance gate's anchor, reads nothing else: the profiles keep "vnext"
+    and only the Xray-core client gets this form."""
+    for outbound in config["outbounds"]:
+        if outbound["protocol"] == "vless" and "vnext" in outbound["settings"]:
+            server, = outbound["settings"].pop("vnext")
+            user, = server["users"]
+            outbound["settings"].update(address=server["address"], port=server["port"], **user)
     return config
 
 
@@ -224,7 +238,7 @@ def client_config(config, version):
     reference = config.pop(REFERENCE_OUTBOUNDS, None)
     if reference and version != "candidate":
         config["outbounds"] = reference
-    return config
+    return flat_vless(config) if version == "xray" else config
 
 
 def full_set_configs(protocol, directory, port):

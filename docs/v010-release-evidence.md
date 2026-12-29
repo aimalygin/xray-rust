@@ -33,7 +33,11 @@ and the [0.9.0 report](device-results/2026-11-02-v090-candidate/README.md).
 
 ## What the fixtures generate
 
-Every fixture runs the pinned Xray-core v26.11.9 server
+This section describes 0.10 as it was collected. The fixtures now run Xray-core
+v26.12.22, and `smoke-v010` and `xmc` also need `--previous-reference-binary`;
+see [v0.13 evidence](v013-release-evidence.md#phones).
+
+Every fixture ran the pinned Xray-core v26.11.9 server
 (`676eaf66f8f05d4d558ee7a74b4736623d3feeb9`), verified by its clean Go build
 stamp or `--reference-sha256`, with fresh credentials in a new private
 directory that is removed on shutdown. Synthetic destinations `198.51.100.7`,

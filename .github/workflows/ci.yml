@@ -294,7 +294,7 @@ jobs:
           bash scripts/tests/check-v05-performance.test.sh
           bash scripts/tests/check-v05-host-hardening.test.sh
           bash scripts/tests/check-mobile-device-evidence.test.sh
-          python3 -m unittest scripts.tests.test_v06_release_evidence scripts.tests.test_v06_stable_promotion scripts.tests.test_v07_release_evidence scripts.tests.test_v07_stable_promotion scripts.tests.test_v08_release_evidence scripts.tests.test_v09_release_evidence scripts.tests.test_v010_release_evidence scripts.tests.test_v011_release_evidence scripts.tests.test_v012_release_evidence
+          python3 -m unittest scripts.tests.test_v06_release_evidence scripts.tests.test_v06_stable_promotion scripts.tests.test_v07_release_evidence scripts.tests.test_v07_stable_promotion scripts.tests.test_v08_release_evidence scripts.tests.test_v09_release_evidence scripts.tests.test_v010_release_evidence scripts.tests.test_v011_release_evidence scripts.tests.test_v012_release_evidence scripts.tests.test_v013_release_evidence
           python3 -m unittest scripts.tests.test_v07_protocol_parity scripts.tests.test_v07_performance_processes scripts.tests.test_v08_protocol_comparison scripts.tests.test_v08_android_fixture scripts.tests.test_migration_benchmarks scripts.tests.test_migration_campaign scripts.tests.test_build_isolated_release scripts.tests.test_v010_performance scripts.tests.test_v011_performance
           python3 -m unittest scripts.tests.test_candidate_ci scripts.tests.test_release_records scripts.tests.test_changelog scripts.tests.test_perf_gate scripts.tests.test_perf_gate_memory scripts.tests.test_run_perf_gate
           python3 -m unittest scripts.tests.test_report_code_size
@@ -445,8 +445,9 @@ jobs:
       - name: Verify the sudoku mask against pinned Xray-core
         run: bash scripts/check-sudoku-interop.sh
 
-      # XMC and XDRIVE changed their protocols in v26.12.22; the client still
-      # speaks those of the release before, which their checks run against.
+      # v26.12.22 changed XMC's login and two of XDRIVE's four services; the
+      # client still speaks the forms of the release before, which their checks
+      # run against.
       - name: Check out the previous Xray-core release for XMC and XDRIVE
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -496,7 +497,7 @@ jobs:
 
       - name: Verify the VLESS reverse proxy bridge against pinned Xray-core
         run: bash scripts/check-reverse-interop.sh
-      - name: Verify the XDRIVE client against Xray-core v26.11.9
+      - name: Verify the XDRIVE client against Xray-core v26.11.9 and, for local and s3, the pinned release
         run: bash scripts/check-xdrive-interop.sh
 
       - name: Recheck the freedom firewall, Mux, FinalMask filter and balancer config verdicts against pinned Xray-core

@@ -2,13 +2,16 @@
 set -euo pipefail
 
 readonly WORKSPACE_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
-# XDRIVE changed what it stores in Xray-core v26.12.22; the client speaks the
-# form of v26.11.9, so this check keeps a checkout of that release.
+# Xray-core v26.12.22 changed what XDRIVE stores on Google Drive and through a
+# template; the client speaks the form of v26.11.9, so this check keeps a
+# checkout of that release. A local folder and an S3 bucket kept their form: the
+# last step runs those two against the pinned release as well.
 readonly CHECKOUT="$(cd "${PREVIOUS_XRAY_CORE_CHECKOUT:-"$WORKSPACE_ROOT/Xray-core-v26.11.9"}" && pwd -P)"
+readonly PINNED_CHECKOUT="$(cd "${XRAY_CORE_CHECKOUT:-"$WORKSPACE_ROOT/Xray-core"}" && pwd -P)"
 readonly TEST_ROOT="$(mktemp -d)"
 trap 'rm -rf "$TEST_ROOT"' EXIT
 
-python3 - "$WORKSPACE_ROOT" "$CHECKOUT" <<'PY'
+python3 - "$WORKSPACE_ROOT" "$CHECKOUT" "$PINNED_CHECKOUT" <<'PY'
 import importlib.util
 import sys
 from pathlib import Path
@@ -24,6 +27,7 @@ module.verify_xray_core_checkout(
     module.PREVIOUS_XRAY_CORE_TAG,
     module.PREVIOUS_XRAY_CORE_COMMIT,
 )
+module.verify_xray_core_checkout(Path(sys.argv[3]))
 PY
 
 # What Xray-core's own XDRIVE code derives, names and stores: its tuning,
@@ -90,3 +94,11 @@ XRAY_VLESS_FULL_BINARY="$TEST_ROOT/xray" XRAY_CORE_CHECKOUT="$CHECKOUT" \
   XDRIVE_DRIVE_SERVER="$TEST_ROOT/xdrive-drive-server" \
   cargo test --locked -p xray-core-rs --test local_xray_interop_tests xdrive:: \
     -- --ignored --nocapture --test-threads=1
+
+env -u GOFLAGS -u GOEXPERIMENT GOENV=off GOWORK=off CGO_ENABLED=0 \
+  go -C "$PINNED_CHECKOUT" build -mod=readonly -o "$TEST_ROOT/xray-pinned" ./main
+XRAY_VLESS_FULL_BINARY="$TEST_ROOT/xray-pinned" XRAY_CORE_CHECKOUT="$PINNED_CHECKOUT" \
+  XDRIVE_STANDIN_BINARY="$TEST_ROOT/xdrive-standin" \
+  cargo test --locked -p xray-core-rs --test local_xray_interop_tests \
+    -- --ignored --nocapture --test-threads=1 \
+    xdrive::xdrive_local_ xdrive::xdrive_s3_

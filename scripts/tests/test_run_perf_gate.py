@@ -1,4 +1,5 @@
 """The collector's pure parts: metrics, samples, completeness, order, memory cases."""
+import copy
 import importlib.util
 import json
 from pathlib import Path
@@ -264,6 +265,38 @@ class WireguardKeys(unittest.TestCase):
         # Other protocols are the same for every engine.
         self.assertEqual(RUN.comparison.role_config(configs["hysteria2"], "cand"),
                          RUN.comparison.role_config(configs["hysteria2"], "anchor"))
+
+
+class EngineConfigs(unittest.TestCase):
+    """Xray-core v26.12.22 refuses "vnext"; v0.9.0 reads nothing else."""
+
+    def test_only_the_xray_client_gets_flat_vless(self):
+        with tempfile.TemporaryDirectory() as temp:
+            _, configs = RUN.write_server(Path(temp))
+        configs["idle"] = RUN.memory.idle_config()
+        vless = 0
+        for protocol, config in configs.items():
+            for engine in RUN.ENGINES:
+                if protocol == "wireguard":
+                    continue
+                # The whole config, so nothing but those settings may change.
+                want = copy.deepcopy(config)
+                for outbound in want["outbounds"] if engine == "xray" else []:
+                    if outbound["protocol"] == "vless" and "vnext" in outbound["settings"]:
+                        server, = outbound["settings"]["vnext"]
+                        user, = server["users"]
+                        outbound["settings"] = {"address": server["address"], "port": server["port"], **user}
+                        vless += 1
+                self.assertEqual(RUN.comparison.role_config(config, engine), want, (protocol, engine))
+        # Eight profiles in the campaign and the idle client.
+        self.assertEqual(vless, 9)
+
+    def test_the_contract_and_the_shared_fixture_name_one_reference(self):
+        pinned = CONTRACT["reference"]
+        self.assertEqual(pinned["commit"], RUN.bench.REFERENCE)
+        self.assertEqual(RUN.comparison.device.VERSIONS[pinned["commit"]], pinned["version"])
+        with self.assertRaisesRegex(ValueError, "names another reference"):
+            RUN.verify_reference(Path("x"), None, {**pinned, "commit": "0" * 40})
 
 
 if __name__ == "__main__":

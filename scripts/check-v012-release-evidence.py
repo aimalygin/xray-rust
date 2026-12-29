@@ -5,8 +5,8 @@ The device part is v0.11's contract until the 0.12 release page sets its own
 scenarios. The performance part replaces 0.11's release comparison and its
 three measurements against Xray-core with the "perf-gate" artifact: the
 archive run-perf-gate.py writes, judged here with the repository's contract
-and exceptions (scripts/perf-gate-contract.json, perf-gate-exceptions.json),
-never with numbers carried by the archive. It must be a release-scope run of
+and exceptions (scripts/perf-gate-contract-v012.json, 0.12's own copy, and
+perf-gate-exceptions.json), never with numbers carried by the archive. It must be a release-scope run of
 this candidate against this contract, and every row behind the Xray-core
 client must be named in known-limitations.
 """
@@ -33,7 +33,10 @@ def module(name, filename):
 V011 = module("v011_evidence", "check-v011-release-evidence.py")
 GATE = module("check_perf_gate", "check-perf-gate.py")
 COMMON = V011.COMMON
-CONTRACT = ROOT / "scripts" / "perf-gate-contract.json"
+# The archive names the SHA-256 of the contract it was collected against, so
+# this copy keeps the bytes of the v0.12.0 tag. The collector reads the
+# current release's perf-gate-contract.json.
+CONTRACT = ROOT / "scripts" / "perf-gate-contract-v012.json"
 EXCEPTIONS = ROOT / "scripts" / "perf-gate-exceptions.json"
 MAX_PERF_GATE_BYTES = 4 * 1024 * 1024
 
@@ -51,7 +54,7 @@ SHA256 = re.compile(r"^[0-9a-f]{64}$")
 COMMIT = re.compile(r"^[0-9a-f]{40}$")
 
 
-def check_identity(archive, revision: str, tree: str) -> None:
+def check_identity(archive, revision: str, tree: str, contract_path: Path = CONTRACT) -> None:
     """The archive's fields and identity: this candidate, this contract, and
     the engines the contract names. run-perf-gate.py calls this on its own
     release archive before it writes it."""
@@ -64,9 +67,9 @@ def check_identity(archive, revision: str, tree: str) -> None:
         COMMON.fail("perf-gate: a diagnostic archive is never release evidence")
     if archive["candidate"] != {"revision": revision, "tree": tree}:
         COMMON.fail("perf-gate.candidate does not match the release commit and tree")
-    if archive["contract_sha256"] != hashlib.sha256(CONTRACT.read_bytes()).hexdigest():
+    if archive["contract_sha256"] != hashlib.sha256(contract_path.read_bytes()).hexdigest():
         COMMON.fail("perf-gate was collected against another contract")
-    contract = json.loads(CONTRACT.read_text())
+    contract = json.loads(contract_path.read_text())
     engines = COMMON.require_object(archive["engines"], "perf-gate.engines")
     if set(engines) != set(GATE.ENGINES):
         COMMON.fail(f"perf-gate.engines must be exactly {sorted(GATE.ENGINES)}")
@@ -89,7 +92,8 @@ def check_identity(archive, revision: str, tree: str) -> None:
         COMMON.fail("perf-gate.engines name the same binary twice")
 
 
-def validate_perf_gate(data: bytes, revision: str, tree: str, limitations: bytes) -> dict:
+def validate_perf_gate(data: bytes, revision: str, tree: str, limitations: bytes,
+                       contract_path: Path = CONTRACT) -> dict:
     if len(data) > MAX_PERF_GATE_BYTES:
         COMMON.fail("perf-gate exceeds 4 MiB")
     try:
@@ -97,7 +101,7 @@ def validate_perf_gate(data: bytes, revision: str, tree: str, limitations: bytes
                              parse_constant=GATE.reject_constant)
     except (UnicodeDecodeError, ValueError) as error:
         COMMON.fail(f"invalid perf-gate: {error}")
-    check_identity(archive, revision, tree)
+    check_identity(archive, revision, tree, contract_path)
     try:
         limitations.decode()
     except UnicodeDecodeError:
@@ -106,7 +110,7 @@ def validate_perf_gate(data: bytes, revision: str, tree: str, limitations: bytes
         known = Path(directory) / "known-limitations.txt"
         known.write_bytes(limitations)
         try:
-            result = GATE.evaluate(archive, json.loads(CONTRACT.read_text()), EXCEPTIONS, known,
+            result = GATE.evaluate(archive, json.loads(contract_path.read_text()), EXCEPTIONS, known,
                                    require_release=True)
         except GATE.GateError as error:
             COMMON.fail(f"perf-gate: {error}")
@@ -119,13 +123,13 @@ def validate_perf_gate(data: bytes, revision: str, tree: str, limitations: bytes
     return result
 
 
-def validate_archive(path: Path, revision: str, tree: str) -> None:
-    COMMON.validate_archive(path, revision, tree, POLICY)
+def validate_archive(path: Path, revision: str, tree: str, policy=POLICY, contract_path: Path = CONTRACT) -> None:
+    COMMON.validate_archive(path, revision, tree, policy)
     with zipfile.ZipFile(path) as archive:
         manifest = json.loads(archive.read("manifest.json"))
         paths = {item["kind"]: item["path"] for item in manifest["performance"]["artifacts"]}
         limitations = archive.read(paths["known-limitations"])
-        validate_perf_gate(archive.read(paths["perf-gate"]), revision, tree, limitations)
+        validate_perf_gate(archive.read(paths["perf-gate"]), revision, tree, limitations, contract_path)
 
     # The device policy permits omitting network changes on Android. A
     # transition measured on only one backend is still missing on the other.
@@ -133,7 +137,7 @@ def validate_archive(path: Path, revision: str, tree: str) -> None:
         transition
         for device in manifest["devices"] if device["platform"] == "android"
         for scenario in device["scenarios"]
-        for transition in POLICY.transitions(scenario["id"]) - set(scenario["transitions"])
+        for transition in policy.transitions(scenario["id"]) - set(scenario["transitions"])
     }
     if skipped:
         words = set(re.findall(r"[a-z0-9_-]+", limitations.decode().lower()))

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The M family of the v012 performance contract: memory of one engine process.
+"""The M family of the performance contract: memory of one engine process.
 
 Imported by run-perf-gate.py; run as `perf_gate_memory.py target-server` it is
 the target the flows reach. Each scenario starts one engine (the client CLI,
@@ -333,9 +333,10 @@ def idle_config():
             {"type": "field", "network": "tcp,udp", "outboundTag": "direct"}]}}
 
 
-def idle(binary, work, env=None):
-    """M-idle: the typical client, 5 s after the path first carried a byte."""
-    with Stand(binary, work, config=idle_config(), env=env) as stand:
+def idle(binary, work, config, env=None):
+    """M-idle: the typical client (`idle_config`, in the engine's own form),
+    5 s after the path first carried a byte."""
+    with Stand(binary, work, config=config, env=env) as stand:
         time.sleep(IDLE_SECONDS)
         stand.alive()
         return {"footprint_kib": footprint_kib(stand.pid), "live_heap_kib": live_heap_kib(stand.pid)}

@@ -31,5 +31,6 @@
   as `512 kbps`, now falls below it and fails the configuration. An XHTTP
   `scMaxEachPostBytes` that is negative or starts at 0 and an invalid TUN
   `guid` now fail the configuration.
-- Known limits: the `xmc` mask and the `xdrive` transport still speak the
-  protocols of Xray-core v26.11.9 and do not work with v26.12.22 servers.
+- Known limits: the `xmc` mask and the `google-drive` and `template` services of
+  the `xdrive` transport still speak the protocols of Xray-core v26.11.9 and do
+  not work with v26.12.22 servers. The `local` and `s3` services do.

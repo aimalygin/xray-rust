@@ -74,8 +74,10 @@ and the rest, which used to fail the configuration, gets the same warning.
 - **xmc** has a new login, padding settings and Yggdrasil accounts (#6769,
   #7416, #7423, #7593 and others). The client speaks the login of v26.11.9 and
   does not connect to a v26.12.22 server; the new settings are refused.
-- **XDRIVE** stores sessions in a new form (#7548). The client
-  speaks the form of v26.11.9.
+- **XDRIVE** stores sessions in a new form on Google Drive and through a
+  template (#7548): new slot frames, and a `.commit` object after each segment.
+  There the client speaks the form of v26.11.9. The `local` and `s3` services
+  kept their form and work with both releases.
 - Closing a uTLS or REALITY connection without a `close_notify` alert (#7661).
   The client still sends one when a flow's upload ends, because it closes that
   direction alone and the download may go on.
@@ -84,5 +86,5 @@ and the rest, which used to fail the configuration, gets the same warning.
   (#7356), and the VLESS UDP/443 refusal's new form (#7467).
 
 `scripts/check-xmc-interop.sh` and `scripts/check-xdrive-interop.sh` therefore
-run against a second checkout, of v26.11.9. Every other check runs against
-v26.12.22.
+run against a second checkout, of v26.11.9; the latter repeats its `local` and
+`s3` cases against v26.12.22. Every other check runs against v26.12.22.

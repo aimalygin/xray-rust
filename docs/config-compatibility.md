@@ -3285,8 +3285,9 @@ services: `local`, a folder; `google-drive`, a Google Drive folder, its
 sessions in rings of slots; `s3`, a bucket; and `template`, an HTTP storage a
 JSON template describes.
 
-**The server must be Xray-core v26.11.9 or older.** v26.12.22 changed what a
-session stores; that format is not supported yet.
+**For `google-drive` and `template` the server must be Xray-core v26.11.9 or
+older.** v26.12.22 changed what a session stores there; that format is not
+supported yet. `local` and `s3` work with v26.12.22 too.
 
 ```json
 {"protocol": "vless",

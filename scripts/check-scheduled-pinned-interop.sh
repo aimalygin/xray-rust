@@ -65,9 +65,9 @@ export XRAY_REALITY_INTEROP_BURST_FLOWS="32"
 export XRAY_XHTTP_INTEROP_CASES="all"
 
 # Remote-profile acceptance is a separate owner-supplied WAN check; the
-# scheduled local gate has no remote profile or credentials. XMC and XDRIVE
-# still speak the protocols of Xray-core v26.11.9 and run against it alone, in
-# check-xmc-interop.sh and check-xdrive-interop.sh.
+# scheduled local gate has no remote profile or credentials. XMC and
+# half of XDRIVE still speak the protocols of Xray-core v26.11.9; both run in
+# check-xmc-interop.sh and check-xdrive-interop.sh, which have its checkout.
 env \
   -u GOFLAGS \
   -u GOEXPERIMENT \

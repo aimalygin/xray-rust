@@ -35,11 +35,14 @@ loopback.KEPT = {"server.log", "xdrive-standin.log"}
 loopback.UDP_PAYLOADS = (1392, 1372)
 
 if __name__ == "__main__":
-    # --xdrive-standin <binary> goes on to the fixture, which otherwise builds one.
-    if "--xdrive-standin" in sys.argv:
-        at = sys.argv.index("--xdrive-standin")
-        loopback.FIXTURE_ARGUMENTS = sys.argv[at:at + 2]
-        del sys.argv[at:at + 2]
+    # Go on to the fixture: --xdrive-standin <binary>, which it otherwise
+    # builds, and --previous-reference-binary <xray>, which smoke-v010 needs,
+    # with its pinned SHA-256.
+    for option in ("--xdrive-standin", "--previous-reference-binary", "--previous-reference-sha256"):
+        if option in sys.argv:
+            at = sys.argv.index(option)
+            loopback.FIXTURE_ARGUMENTS = [*loopback.FIXTURE_ARGUMENTS, *sys.argv[at:at + 2]]
+            del sys.argv[at:at + 2]
     # --vless-encryption goes on too: the cases a public-server run uses.
     if "--vless-encryption" in sys.argv:
         sys.argv.remove("--vless-encryption")

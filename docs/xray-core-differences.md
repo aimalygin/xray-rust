@@ -19,7 +19,7 @@ The active oracle pin is `cb0b20ee851d7fd68a903756b0c6ae3cd6486349`
 (v26.12.22), built with Go 1.27.3; see the
 [v26.12.22 migration record](xray-core-v26.12.22-migration.md) and, before it,
 the [v26.11.9 one](xray-core-v26.11.9-migration.md). The XMC and XDRIVE checks
-alone still run against v26.11.9. The
+alone still run against v26.11.9, XDRIVE's `local` and `s3` cases against both. The
 [v26.10.21 migration](xray-core-v26.10.21-migration.md) introduced the REALITY
 and SS2022 changes described next. The dated main evidence below remains
 historical.
@@ -883,8 +883,9 @@ dials again for the next flow at once.
 
 ## XDRIVE
 
-**It works with Xray-core servers up to v26.11.9.** v26.12.22 changed what a
-session stores, and the newer format is planned.
+**The `google-drive` and `template` services work with Xray-core servers up to
+v26.11.9.** v26.12.22 changed what a session stores there, and the newer format
+is planned. `local` and `s3` work with v26.12.22 too.
 
 The `xdrive` transport runs Xray-core v26.10.31's XDRIVE client with all
 four services, `local`, `google-drive`, `s3` and `template`: its

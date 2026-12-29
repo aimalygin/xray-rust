@@ -9,7 +9,7 @@ samples of each engine. The thresholds, modes, anchors and exceptions come
 from the repository, never from the archive. For each row:
 
 - the reference is the better median of the anchor (v0.9.0) and prev
-  (v0.11.0); a row absent at the anchor, by its protocol or by a row
+  (the release before); a row absent at the anchor, by its protocol or by a row
   override, is judged against prev alone;
 - A/A is |median(copy) / median(cand) - 1|; the row may be worse than its
   reference by at most its limit, max(floor, 2 x A/A); an A/A above the

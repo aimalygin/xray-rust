@@ -371,10 +371,12 @@ git -C "$XRAY_CORE_CHECKOUT" rev-parse --verify HEAD
 
 `scripts/check-xmc-interop.sh` and `scripts/check-xdrive-interop.sh` need the
 release before, `v26.11.9` at
-`676eaf66f8f05d4d558ee7a74b4736623d3feeb9`: v26.12.22 changed both protocols,
-and the client still speaks the older ones. They take that checkout from
+`676eaf66f8f05d4d558ee7a74b4736623d3feeb9`: v26.12.22 changed XMC's login and
+what XDRIVE stores on Google Drive and through a template, and the client still
+speaks the older forms. They take that checkout from
 `PREVIOUS_XRAY_CORE_CHECKOUT`, or from `Xray-core-v26.11.9` in the repository
-root.
+root. The XDRIVE check needs `XRAY_CORE_CHECKOUT` as well, for its `local` and
+`s3` cases against v26.12.22.
 
 Run a focused REALITY+Vision interoperability test:
 
@@ -668,7 +670,7 @@ and the ephemeral TLS certificate is SHA-256-pinned without allowInsecure.
 The generic ignored interop invocation skips `vless_encryption::` and
 `xhttp_download::`; their dedicated scripts run them with all prerequisites.
 It also skips `xmc::` and `xdrive::`, which their own scripts run against
-Xray-core v26.11.9.
+Xray-core v26.11.9; the XDRIVE one repeats `local` and `s3` against v26.12.22.
 Transport tests independently check headers/session identity, both usage leases,
 setup cancellation, download failure, upload rollover and H3 request cancellation.
 The config/FFI fuzz corpora include valid and recursively invalid download stacks.

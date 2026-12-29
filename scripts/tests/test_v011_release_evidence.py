@@ -115,6 +115,7 @@ class V011ReleaseEvidenceTests(unittest.TestCase):
         self.assertEqual(self.profile("0.9.1"), (0, "v09"))
         # 0.12 has its own profile; it never falls back to this one.
         self.assertEqual(self.profile("0.12.0"), (0, "v012"))
+        self.assertEqual(self.profile("0.13.0"), (0, "v013"))
         # "0.1" is a prefix of "0.11": neither it nor a longer minor may match.
         for version in ["0.1.1", "v0.1.11", "0.110.0", "0.111.0", "0.11", "0.11.", "0.11.01",
                         "v0.11.0-rc.0", "v1.0.0", "1.11.0", "00.11.0", "0.11.0 ", "0.11.0/../x"]:

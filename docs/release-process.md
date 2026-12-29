@@ -33,7 +33,8 @@ gate and publishes the GitHub prerelease itself.
    `vXY-release-evidence.yml` workflow for the minor version on the candidate
    with the archive URL and SHA-256. From 0.12 the performance part is the
    `perf-gate` artifact that `scripts/run-perf-gate.py` writes on the candidate
-   ([v0.12 evidence](v012-release-evidence.md)); up to 0.11 it was the release
+   ([v0.13 evidence](v013-release-evidence.md), which builds on
+   [v0.12's](v012-release-evidence.md)); up to 0.11 it was the release
    comparison and the protocol suite of that release's evidence page.
 4. **Publish the evidence on `main`**: `docs/releases/vX.Y.Z-owner-decisions.json`,
    `vX.Y.Z-device-evidence.json` and `.zip`, and the dated report directory under

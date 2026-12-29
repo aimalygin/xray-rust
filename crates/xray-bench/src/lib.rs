@@ -1344,8 +1344,8 @@ impl Default for Phase2ProbeOptions {
 impl Default for RealityMatrixOptions {
     fn default() -> Self {
         Self {
-            // The pinned server fixture is v26.11.9, which refuses the
-            // X25519-only profiles; `--fingerprints` still selects them.
+            // The pinned REALITY server, as every one since v26.9.9, refuses
+            // the X25519-only profiles; `--fingerprints` still selects them.
             fingerprints: XRAY_REALITY_HYBRID_FINGERPRINTS
                 .iter()
                 .map(|fingerprint| (*fingerprint).to_owned())
