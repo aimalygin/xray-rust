@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
-  "release": "0.12.0",
-  "comment": "The v012 performance contract. check-perf-gate.py expands the families into rows. A class in mode gate needs floorPercent and capPercent; the first A/A campaign set the numbers of the classes in gate; the others stay in record (docs/v012-release-evidence.md).",
+  "release": "0.13.0",
+  "comment": "The v013 performance contract. check-perf-gate.py expands the families into rows. A class in mode gate needs floorPercent and capPercent; the first A/A campaign, before 0.12.0, set the numbers of the classes in gate; the others stay in record (docs/v012-release-evidence.md). What changed since 0.12.0 is prev and the reference (docs/v013-release-evidence.md).",
   "engines": {
     "cand": "the candidate",
     "copy": "a byte-identical copy of the candidate (A/A)",
     "anchor": "a build of the published v0.9.0 tag",
-    "prev": "a build of the published v0.11.0 tag",
+    "prev": "a build of the published v0.12.0 tag",
     "xray": "the pinned Xray-core client"
   },
   "builds": {
@@ -16,14 +16,14 @@
       "tree": "e55a6c3f021643bd507a611c247f2781aaabbb83"
     },
     "prev": {
-      "version": "0.11.0",
-      "revision": "fbe58be6056c8ab8417e651dd7fef9e4ffdfbbbb",
-      "tree": "5fe9cb7f17b93ada2caaea4a497fc09f1b98d35b"
+      "version": "0.12.0",
+      "revision": "166e1537fc4fe1bd0e7a54f09a10cb5963c751bc",
+      "tree": "c348a499edbc6058271967f00408971d0c04ebda"
     }
   },
   "reference": {
-    "version": "v26.11.9",
-    "commit": "676eaf66f8f05d4d558ee7a74b4736623d3feeb9"
+    "version": "v26.12.22",
+    "commit": "cb0b20ee851d7fd68a903756b0c6ae3cd6486349"
   },
   "minRounds": {
     "T": 5,

@@ -22,6 +22,10 @@ measured too little to see slow growth:
   10 % more every release, and a regression only had to be named;
 - every release compared a different set of protocols with Xray-core's client.
 
+This page describes 0.12 as it was collected. Its contract is now the frozen
+`scripts/perf-gate-contract-v012.json`; `scripts/perf-gate-contract.json` is
+[0.13's](v013-release-evidence.md).
+
 ## What the campaign measures
 
 One campaign on the release Mac runs five clients ("engines"), in an order that

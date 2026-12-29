@@ -26,7 +26,7 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 # Recorded in manifests; the fixture verifies the binary against the same pin.
-REFERENCE = "676eaf66f8f05d4d558ee7a74b4736623d3feeb9"
+REFERENCE = "cb0b20ee851d7fd68a903756b0c6ae3cd6486349"
 UUID = "00010203-0405-0607-0809-0a0b0c0d0e0f"
 
 

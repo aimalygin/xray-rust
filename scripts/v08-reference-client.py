@@ -63,8 +63,8 @@ def carrier_client(config, mode, cert):
 
 
 def full_set_client(config, mode, cert):
-    """A v0.11 full-set profile goes to Xray-core as the device fixture wrote
-    it, once it is the plain loopback one."""
+    """A v0.11 full-set profile goes to Xray-core as the comparison wrote it,
+    VLESS in the flat form, once it is the plain loopback one."""
     if mode != "xray":
         raise ValueError("the v0.11 suite measures the pinned Xray-core client alone")
     outbound, = config["outbounds"]
@@ -72,11 +72,9 @@ def full_set_client(config, mode, cert):
     if stream.get("finalmask") or stream.get("sockopt") or outbound.get("mux"):
         raise ValueError("the full-set comparison adds no mask, socket option or Mux")
     if protocol == "vless":
-        server, = settings["vnext"]
-        user, = server["users"]
-        if (server["address"] != "127.0.0.1" or stream.get("network") != "raw"
-                or stream.get("security") != "reality" or user.get("flow") != "xtls-rprx-vision"
-                or user.get("encryption") != "none"):
+        if (settings.get("address") != "127.0.0.1" or stream.get("network") != "raw"
+                or stream.get("security") != "reality" or settings.get("flow") != "xtls-rprx-vision"
+                or settings.get("encryption") != "none"):
             raise ValueError("VLESS over REALITY with Vision on the loopback required")
     elif protocol == "hysteria":
         if settings.get("address") != "127.0.0.1" or stream.get("network") != "hysteria":

@@ -459,6 +459,47 @@ class HostServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(log, "refused PUT /k : bad signature\n")  # refusals kept, the request log dropped
         self.assertEqual(remaining, ["server.log", "xdrive-standin.log"])
 
+    def test_xmc_gets_the_previous_releases_server(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for protocol, expected in [("smoke-v010", [("server.json", False), ("server-previous.json", True)]),
+                                       ("xmc", [("server-previous.json", True)]),
+                                       ("xdrive", [("server.json", False)]), ("v010", [("server.json", False)])]:
+                with patch.object(device, "openssl", side_effect=fake_openssl):
+                    device.write_fixtures(root, "127.0.0.1", 1, 2, 3, protocol=protocol, services=SERVICES)
+                whole = json.loads((root / "server.json").read_text())
+                self.assertEqual(device.reference_servers(root), expected, protocol)
+                parts = {previous: json.loads((root / name).read_text()) for name, previous in expected}
+                # Every inbound has one server, and both servers the same exits.
+                self.assertEqual(sorted(i["port"] for part in parts.values() for i in part["inbounds"]),
+                                 sorted(i["port"] for i in whole["inbounds"]))
+                for part in parts.values():
+                    self.assertEqual({k: v for k, v in part.items() if k != "inbounds"},
+                                     {k: v for k, v in whole.items() if k != "inbounds"})
+                if protocol == "smoke-v010":
+                    self.assertEqual(len(parts[True]["inbounds"]), 1)
+                    self.assertIn('"type": "xmc"', json.dumps(parts[True]["inbounds"]))
+                    self.assertNotIn("xmc", json.dumps(parts[False]["inbounds"]))
+
+    def test_that_case_needs_the_previous_release(self):
+        for protocol in ("smoke-v010", "xmc"):
+            argv = ["fixture", "--bind", "127.0.0.1", "--reference-binary", "x", "--output", "y", "--protocol", protocol]
+            with patch.object(device.sys, "argv", argv), patch.object(device.sys, "stderr"), \
+                    self.assertRaises(SystemExit) as refused:
+                device.main()
+            self.assertEqual(refused.exception.code, 2)
+
+    def test_each_reference_has_its_own_build_identity(self):
+        def info(revision, modified="false"):
+            return f"x: go1.27.3\n\tbuild\tvcs.revision={revision}\n\tbuild\tvcs.modified={modified}\n"
+        with patch.object(device.subprocess, "check_output", return_value=info(device.PREVIOUS_REFERENCE)):
+            device.verify_reference(Path("x"), revision=device.PREVIOUS_REFERENCE)
+            with self.assertRaisesRegex(ValueError, "v26.12.22 build identity"):
+                device.verify_reference(Path("x"))
+        with patch.object(device.subprocess, "check_output", return_value=info(device.REFERENCE, "true")):
+            with self.assertRaisesRegex(ValueError, "clean v26.12.22"):
+                device.verify_reference(Path("x"))
+
     def test_xicmp_fixture_refuses_to_start_without_raw_icmp_sockets(self):
         with patch.object(device.socket, "socket", side_effect=PermissionError):
             with self.assertRaisesRegex(SystemExit, "raw ICMP"):

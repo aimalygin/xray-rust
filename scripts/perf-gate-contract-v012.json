@@ -1,0 +1,203 @@
+{
+  "schemaVersion": 1,
+  "release": "0.12.0",
+  "comment": "The v012 performance contract. check-perf-gate.py expands the families into rows. A class in mode gate needs floorPercent and capPercent; the first A/A campaign set the numbers of the classes in gate; the others stay in record (docs/v012-release-evidence.md).",
+  "engines": {
+    "cand": "the candidate",
+    "copy": "a byte-identical copy of the candidate (A/A)",
+    "anchor": "a build of the published v0.9.0 tag",
+    "prev": "a build of the published v0.11.0 tag",
+    "xray": "the pinned Xray-core client"
+  },
+  "builds": {
+    "anchor": {
+      "version": "0.9.0",
+      "revision": "30928ad51b4a434546cf143f8e385a8746523172",
+      "tree": "e55a6c3f021643bd507a611c247f2781aaabbb83"
+    },
+    "prev": {
+      "version": "0.11.0",
+      "revision": "fbe58be6056c8ab8417e651dd7fef9e4ffdfbbbb",
+      "tree": "5fe9cb7f17b93ada2caaea4a497fc09f1b98d35b"
+    }
+  },
+  "reference": {
+    "version": "v26.11.9",
+    "commit": "676eaf66f8f05d4d558ee7a74b4736623d3feeb9"
+  },
+  "minRounds": {
+    "T": 5,
+    "M": 3
+  },
+  "classes": {
+    "instr-stream": {
+      "mode": "gate",
+      "floorPercent": 2.5,
+      "capPercent": 3,
+      "evidence": "first A/A campaign (2026-12-07, bceb64b9, release scope): 20 rows, A/A median 0.4 %, largest 2.05 %"
+    },
+    "instr-quic": {
+      "mode": "gate",
+      "floorPercent": 2,
+      "capPercent": 5,
+      "evidence": "first A/A campaign (2026-12-07, bceb64b9, release scope): 6 rows, A/A median 0.35 %, largest 0.8 %"
+    },
+    "instr-other": {
+      "mode": "gate",
+      "floorPercent": 2,
+      "capPercent": 5,
+      "evidence": "first A/A campaign (2026-12-07, bceb64b9, release scope): 15 rows, A/A median 0.3 %, largest 0.8 %; mkcp-ul-instructions (A/A 7.0 %) is recorded by a row override"
+    },
+    "throughput": {
+      "mode": "record",
+      "floorPercent": null,
+      "capPercent": null,
+      "evidence": "first A/A campaign (2026-12-07, bceb64b9, release scope): 39 rows, A/A median 1.2 %, largest 9.0 %, on a Mac that was in use (load 3 to 7); left in record until a campaign on a quiet Mac"
+    },
+    "latency": {
+      "mode": "record",
+      "floorPercent": null,
+      "capPercent": null,
+      "evidence": "first A/A campaign (2026-12-07, bceb64b9, release scope): 11 rows, A/A median 5.4 %, largest 18.7 %; left in record"
+    },
+    "peak-footprint": {
+      "mode": "record",
+      "floorPercent": null,
+      "capPercent": null,
+      "evidence": "first A/A campaign (2026-12-07, bceb64b9, release scope): 17 rows, A/A median 1.6 %, largest 5.6 %, and one row 13 % apart between builds; left in record"
+    },
+    "idle-footprint": {
+      "mode": "gate",
+      "floorPercent": 3,
+      "capPercent": 3,
+      "evidence": "first A/A campaign (2026-12-07, bceb64b9, release scope): 1 row, A/A 0.9 %, about one 16 KiB page of 1.8 MiB"
+    },
+    "per-flow": {
+      "mode": "gate",
+      "floorPercent": 2,
+      "capPercent": 1,
+      "evidence": "first A/A campaign (2026-12-07, bceb64b9, release scope): 2 rows, A/A 0.1 % and 0.4 %"
+    },
+    "residue": {
+      "mode": "gate",
+      "floorPercent": 2,
+      "capPercent": 1,
+      "evidence": "first A/A campaign (2026-12-07, bceb64b9, release scope): 4 rows, A/A 0.0 %; each row also has a ceiling about 10 % above its measured level"
+    },
+    "recorded": {
+      "mode": "record",
+      "floorPercent": null,
+      "capPercent": null,
+      "evidence": "recorded by decision: never gated"
+    }
+  },
+  "protocols": {
+    "stream": ["socks", "shadowsocks-aead", "shadowsocks2022", "vmess", "trojan", "vless-reality", "xhttp-h1", "xhttp-h2"],
+    "quic": ["hysteria2", "xhttp-h3", "masque"],
+    "netstack": ["wireguard", "mkcp"],
+    "transports": ["vless-ws-tls", "vless-grpc-tls"],
+    "absentAtAnchor": ["mkcp", "masque"]
+  },
+  "families": [
+    {
+      "id": "dl-instructions", "family": "T", "traffic": "download", "flows": 1,
+      "metric": "instructions_per_gib", "unit": "Minstr/GiB", "better": "lower", "xray": true,
+      "classes": {"instr-stream": ["stream", "transports"], "instr-quic": ["quic"], "instr-other": ["netstack"]}
+    },
+    {
+      "id": "ul-instructions", "family": "T", "traffic": "upload", "flows": 1,
+      "metric": "instructions_per_gib", "unit": "Minstr/GiB", "better": "lower", "xray": true,
+      "classes": {"instr-stream": ["stream", "transports"], "instr-quic": ["quic"], "instr-other": ["netstack"]}
+    },
+    {
+      "id": "dl-throughput", "family": "T", "traffic": "download", "flows": 1,
+      "metric": "throughput_mib_s", "unit": "MiB/s", "better": "higher", "xray": true,
+      "classes": {"throughput": ["stream", "quic", "netstack"]}
+    },
+    {
+      "id": "ul-throughput", "family": "T", "traffic": "upload", "flows": 1,
+      "metric": "throughput_mib_s", "unit": "MiB/s", "better": "higher", "xray": true,
+      "classes": {"throughput": ["stream", "quic", "netstack"]}
+    },
+    {
+      "id": "fd-throughput", "family": "T", "traffic": "full-duplex", "flows": 1,
+      "metric": "throughput_mib_s", "unit": "MiB/s", "better": "higher", "xray": true,
+      "classes": {"throughput": ["stream", "quic", "netstack"], "recorded": [["http"]]}
+    },
+    {
+      "id": "fd-peak-footprint", "family": "T", "traffic": "full-duplex", "flows": 1,
+      "metric": "peak_footprint_kib", "unit": "KiB", "better": "lower", "xray": true,
+      "classes": {"peak-footprint": ["stream", "quic", "netstack"]}
+    },
+    {
+      "id": "fd-instructions", "family": "T", "traffic": "full-duplex", "flows": 1,
+      "metric": "instructions_per_gib", "unit": "Minstr/GiB", "better": "lower", "xray": true,
+      "classes": {"recorded": ["stream", "quic", "netstack"]}
+    },
+    {
+      "id": "lat-p95", "family": "T", "traffic": "tcp-latency", "flows": 1,
+      "metric": "latency_p95_us", "unit": "us p95", "better": "lower", "xray": true,
+      "classes": {"latency": [["socks", "shadowsocks-aead", "shadowsocks2022", "vmess", "trojan", "vless-reality", "xhttp-h2"], "quic", ["wireguard"]], "recorded": [["xhttp-h1", "mkcp"]]}
+    },
+    {
+      "id": "udp-instructions", "family": "T", "traffic": "udp", "flows": 1,
+      "engines": ["cand", "copy", "prev"],
+      "metric": "instructions_per_round_trip", "unit": "instr/round trip", "better": "lower", "xray": true,
+      "classes": {"instr-other": ["stream", "quic", ["wireguard"]]}
+    },
+    {
+      "id": "idle-footprint", "family": "M", "scenario": "idle", "flows": 0,
+      "metric": "footprint_kib", "unit": "KiB", "better": "lower", "xray": true,
+      "classes": {"idle-footprint": [["client"]]}
+    },
+    {
+      "id": "held-per-flow", "family": "M", "scenario": "held", "flows": 1000,
+      "metric": "footprint_per_flow_kib", "unit": "KiB/flow", "better": "lower", "xray": true,
+      "classes": {"per-flow": [["freedom", "vless-tls"]]}
+    },
+    {
+      "id": "held-100-footprint", "family": "M", "scenario": "held", "flows": 100,
+      "metric": "footprint_kib", "unit": "KiB", "better": "lower", "xray": true,
+      "classes": {"recorded": [["freedom", "vless-tls"]]}
+    },
+    {
+      "id": "burst-peak-footprint", "family": "M", "scenario": "burst",
+      "metric": "peak_footprint_kib", "unit": "KiB", "better": "lower", "xray": false,
+      "classes": {"peak-footprint": [["freedom", "xhttp-h2-packet-up", "hysteria2", "wireguard"]]}
+    },
+    {
+      "id": "burst-held-heap", "family": "M", "scenario": "burst",
+      "metric": "live_heap_kib", "unit": "KiB", "better": "lower", "xray": false,
+      "classes": {"residue": [["freedom", "xhttp-h2-packet-up", "hysteria2", "wireguard"]]}
+    },
+    {
+      "id": "held-per-flow", "family": "M", "scenario": "held", "flows": 1000, "memoryClass": "mobile",
+      "metric": "footprint_per_flow_kib", "unit": "KiB/flow", "better": "lower", "xray": false,
+      "engines": ["cand", "prev"],
+      "classes": {"recorded": [["freedom"]]}
+    },
+    {
+      "id": "burst-peak-footprint", "family": "M", "scenario": "burst", "memoryClass": "mobile",
+      "metric": "peak_footprint_kib", "unit": "KiB", "better": "lower", "xray": false,
+      "engines": ["cand", "prev"],
+      "classes": {"recorded": [["freedom", "xhttp-h2-packet-up", "hysteria2", "wireguard"]]}
+    },
+    {
+      "id": "burst-held-heap", "family": "M", "scenario": "burst", "memoryClass": "mobile",
+      "metric": "live_heap_kib", "unit": "KiB", "better": "lower", "xray": false,
+      "engines": ["cand", "prev"],
+      "classes": {"recorded": [["freedom", "xhttp-h2-packet-up", "hysteria2", "wireguard"]]}
+    }
+  ],
+  "rowOverrides": {
+    "mkcp-ul-instructions": {"class": "recorded"},
+    "freedom-burst-held-heap": {"ceiling": 320},
+    "xhttp-h2-packet-up-burst-held-heap": {"ceiling": 500},
+    "hysteria2-burst-held-heap": {"ceiling": 420},
+    "wireguard-burst-held-heap": {"ceiling": 355},
+    "freedom-burst-held-heap-mobile": {"ceiling": 320},
+    "xhttp-h2-packet-up-burst-held-heap-mobile": {"ceiling": 500},
+    "hysteria2-burst-held-heap-mobile": {"ceiling": 420},
+    "wireguard-burst-held-heap-mobile": {"ceiling": 355}
+  }
+}

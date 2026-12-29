@@ -17,11 +17,11 @@ import shutil
 import subprocess
 import zipfile
 
-# Must equal the device fixture's REFERENCE (Xray-core v26.11.9), which the
+# Must equal the device fixture's REFERENCE (Xray-core v26.12.22), which the
 # comparison verifies again before measuring.
-XRAY = "676eaf66f8f05d4d558ee7a74b4736623d3feeb9"
+XRAY = "cb0b20ee851d7fd68a903756b0c6ae3cd6486349"
 SINGBOX = "56f91dfeabd6f4edbd437dfcc1e5b0ebc856b778"
-# Xray-core v26.11.9 is built with the Go release CI uses for it.
+# Xray-core v26.12.22 is built with the Go release CI uses for it.
 GO_RELEASES = {"xray": "go1.27.3", "singbox": "go1.26.0"}
 
 
@@ -112,7 +112,7 @@ def main():
         inputs[name] = {"path": str(path), "sha256": sha(path)}
     inputs["candidate"].update(rust_identity)
     inputs["harness"].update({k: harness[k] for k in rust_identity})
-    inputs["xray"].update(commit=XRAY, version="26.11.9", build_info=go_info["xray"])
+    inputs["xray"].update(commit=XRAY, version="26.12.22", build_info=go_info["xray"])
     if a.singbox:
         inputs["singbox"].update(commit=SINGBOX, version="1.13.20", build_info=go_info["singbox"],
                                   module_identity={**expected, "Origin": source["Origin"]},

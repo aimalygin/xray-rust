@@ -76,13 +76,14 @@ class FullSetSuiteTests(unittest.TestCase):
     def test_the_launcher_hands_xray_the_profiles_and_refuses_anything_else(self):
         with patch.object(launcher, "pinned", return_value={}):
             for profile in comparison.V011_PROFILES:
-                config, args, kind = launcher.translate(socks(generated(profile)[0]), "xray", "cert", "v011")
+                client = comparison.client_config(generated(profile)[0], "xray")
+                config, args, kind = launcher.translate(socks(client), "xray", "cert", "v011")
                 self.assertEqual((args, kind), (["run", "-config"], "xray"))
-            reality = socks(generated("vless-reality")[0])
+            reality = socks(comparison.client_config(generated("vless-reality")[0], "xray"))
             with self.assertRaisesRegex(ValueError, "Xray-core client alone"):
                 launcher.translate(reality, "singbox", "cert", "v011")
             no_vision = json.loads(json.dumps(reality))
-            no_vision["outbounds"][0]["settings"]["vnext"][0]["users"][0].pop("flow")
+            no_vision["outbounds"][0]["settings"].pop("flow")
             with self.assertRaisesRegex(ValueError, "REALITY with Vision"):
                 launcher.translate(no_vision, "xray", "cert", "v011")
             muxed = json.loads(json.dumps(reality))

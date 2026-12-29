@@ -2,11 +2,11 @@
 
 The benchmark harness compares `xray-rust`, the cloned Xray-core, and sing-box under the same compatible local workloads. It is a process-level harness: each engine runs as a child process with an equivalent generated config, the workload sends validated traffic through SOCKS5, and the harness samples OS RSS/CPU counters while the process is alive.
 
-The active Xray-core oracle is `v26.11.9` at
-`676eaf66f8f05d4d558ee7a74b4736623d3feeb9`. Auto-builds require that exact
+The active Xray-core oracle is `v26.12.22` at
+`cb0b20ee851d7fd68a903756b0c6ae3cd6486349`. Auto-builds require that exact
 checkout and reject source changes; caller-supplied binaries must report Xray
-`26.11.9` and are identified by their executable SHA-256. Published
-`v26.10.21`, `v26.7.28` and `v26.5.9` groups retain their original inputs and
+`26.12.22` and are identified by their executable SHA-256. Published
+`v26.11.9`, `v26.10.21`, `v26.7.28` and `v26.5.9` groups retain their original inputs and
 results.
 
 ## Paired before/after measurements

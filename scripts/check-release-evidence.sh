@@ -12,4 +12,5 @@ case "$profile" in
   v010) python3 "$ROOT/scripts/check-v010-release-evidence.py" "$@" ;;
   v011) python3 "$ROOT/scripts/check-v011-release-evidence.py" "$@" ;;
   v012) python3 "$ROOT/scripts/check-v012-release-evidence.py" "$@" ;;
+  v013) python3 "$ROOT/scripts/check-v013-release-evidence.py" "$@" ;;
 esac

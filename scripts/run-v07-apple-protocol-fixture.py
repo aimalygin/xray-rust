@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
 """Temporary echo fixture for the DEBUG-only Swift v0.7 device probe.
 
-Requires Xray-core v26.11.9, openssl, and either Go (to inspect its clean build
+Requires Xray-core v26.12.22, openssl, and either Go (to inspect its clean build
 identity) or an explicitly pinned binary SHA-256. Hash pinning alone does not
-verify upstream provenance. Creates a new private directory containing ephemeral
-credentials; removes those credentials when stopped. Never changes host routes.
+verify upstream provenance. The xmc case also needs Xray-core v26.11.9
+(--previous-reference-binary): v26.12.22 changed the mask's login and the
+client still speaks the older one. Creates a new private directory containing
+ephemeral credentials; removes those credentials when stopped. Never changes
+host routes.
 --protocol v09 serves SOCKS5 (password, UDP), HTTP CONNECT (Basic, plain and
 TLS) and classic Shadowsocks AEAD; see docs/v09-release-evidence.md.
 --protocol v010 serves mKCP and MASQUE, smoke-v010 the masks, XDRIVE and the
@@ -38,7 +41,11 @@ from urllib.parse import quote, urlencode
 
 
 ROOT = Path(__file__).resolve().parents[1]
-REFERENCE = "676eaf66f8f05d4d558ee7a74b4736623d3feeb9"
+REFERENCE = "cb0b20ee851d7fd68a903756b0c6ae3cd6486349"
+# The release before, for the xmc case: v26.12.22 changed the mask's login, which
+# the client does not speak yet (docs/xray-core-v26.12.22-migration.md).
+PREVIOUS_REFERENCE = "676eaf66f8f05d4d558ee7a74b4736623d3feeb9"
+VERSIONS = {REFERENCE: "v26.12.22", PREVIOUS_REFERENCE: "v26.11.9"}
 V08_PROTOCOLS = ("trojan", "shadowsocks2022", "vmess")
 V09_PROTOCOLS = ("socks", "http", "https", "shadowsocks-aead")
 SHADOWSOCKS_AEAD_METHOD = "aes-256-gcm"
@@ -93,15 +100,15 @@ def openssl(*args):
     return subprocess.check_output(["openssl", *args], stderr=subprocess.DEVNULL)
 
 
-def verify_reference(binary, expected_sha256=None):
+def verify_reference(binary, expected_sha256=None, revision=REFERENCE):
     if expected_sha256:
         if hashlib.sha256(binary.read_bytes()).hexdigest() != expected_sha256:
             raise ValueError("reference binary SHA-256 does not match the expected identity")
         return
     info = subprocess.check_output(["go", "version", "-m", str(binary)], text=True)
     fields = [line.strip() for line in info.splitlines()]
-    if f"build\tvcs.revision={REFERENCE}" not in fields or "build\tvcs.modified=false" not in fields:
-        raise ValueError("reference must have the exact, clean v26.11.9 build identity")
+    if f"build\tvcs.revision={revision}" not in fields or "build\tvcs.modified=false" not in fields:
+        raise ValueError(f"{binary} must have the exact, clean {VERSIONS[revision]} build identity")
 
 
 class Echo(asyncio.DatagramProtocol):
@@ -1003,6 +1010,28 @@ def vlessenc(reference_binary):
     return value("decryption"), value("encryption")
 
 
+def previous_inbound(inbound):
+    """Whether the client reaches this inbound only on the previous release."""
+    masks = inbound.get("streamSettings", {}).get("finalmask", {}).get("tcp", [])
+    return any(mask["type"] == "xmc" for mask in masks)
+
+
+def reference_servers(root):
+    """The servers to start: [(config file name, whether it is the previous
+    release's)]. server.json gives up the previous release's inbounds to
+    server-previous.json, which has the same outbounds and routing."""
+    server = json.loads((root / "server.json").read_text())
+    previous = [inbound for inbound in server["inbounds"] if previous_inbound(inbound)]
+    if not previous:
+        return [("server.json", False)]
+    (root / "server-previous.json").write_text(json.dumps({**server, "inbounds": previous}, indent=2) + "\n")
+    current = [inbound for inbound in server["inbounds"] if not previous_inbound(inbound)]
+    if not current:
+        return [("server-previous.json", True)]
+    (root / "server.json").write_text(json.dumps({**server, "inbounds": current}, indent=2) + "\n")
+    return [("server.json", False), ("server-previous.json", True)]
+
+
 def require_raw_icmp():
     try:
         socket.socket(socket.AF_INET, socket.SOCK_RAW, socket.IPPROTO_ICMP).close()
@@ -1053,7 +1082,7 @@ async def serve(args):
     for sig in (signal.SIGINT, signal.SIGTERM):
         loop.add_signal_handler(sig, stop.set)
     direct_targets = getattr(args, "direct_targets", False)
-    transports, child, tcp, tcp6, dns_tcp = [], None, None, None, None
+    transports, children, tcp, tcp6, dns_tcp = [], [], None, None, None
     needed = set(GROUPS.get(args.protocol, (args.protocol,))) if SERVICES is None else set(SERVICES)
     services, listeners, storage, storage_log, rendezvous, realm = {}, [], None, None, None, None
     watch, sources_log = None, None
@@ -1113,11 +1142,12 @@ async def serve(args):
                 local_addr=(relay["listen"], relay["port"]))
             transports.append(transport)
         with (args.output / "server.log").open("wb") as log:
-            child = await asyncio.create_subprocess_exec(
-                str(args.reference_binary), "run", "-config", str(args.output / "server.json"),
-                stdout=log, stderr=log)
+            for name, previous in reference_servers(args.output):
+                children.append(await asyncio.create_subprocess_exec(
+                    str(args.previous_reference_binary if previous else args.reference_binary),
+                    "run", "-config", str(args.output / name), stdout=log, stderr=log))
             await asyncio.sleep(0.5)
-            if child.returncode is not None:
+            if any(child.returncode is not None for child in children):
                 raise RuntimeError("reference exited; inspect private server.log")
             # A realm client is introduced only to a server that registered.
             for _ in range(200 if realm else 0):
@@ -1129,19 +1159,21 @@ async def serve(args):
                     raise RuntimeError("the reference never registered its realm; inspect private server.log")
             print(f"Fixture ready: {args.output / 'v07-probe.json'}", flush=True)
             stopper = asyncio.create_task(stop.wait())
-            exited = asyncio.create_task(child.wait())
+            exited = [asyncio.create_task(child.wait()) for child in children]
             try:
-                done, _ = await asyncio.wait([stopper, exited], timeout=args.seconds,
+                done, _ = await asyncio.wait([stopper, *exited], timeout=args.seconds,
                                              return_when=asyncio.FIRST_COMPLETED)
-                if exited in done:
+                if done & set(exited):
                     raise RuntimeError("reference exited before fixture shutdown")
             finally:
-                stopper.cancel()
-                exited.cancel()
-                await asyncio.gather(stopper, exited, return_exceptions=True)
+                for task in (stopper, *exited):
+                    task.cancel()
+                await asyncio.gather(stopper, *exited, return_exceptions=True)
     finally:
-        if child and child.returncode is None:
-            child.terminate()
+        for child in children:
+            if child.returncode is None:
+                child.terminate()
+        for child in children:
             try:
                 await asyncio.wait_for(child.wait(), 5)
             except TimeoutError:
@@ -1167,8 +1199,8 @@ async def serve(args):
             server.close()
         for transport in transports:
             transport.close()
-        for name in ("server-wg.pem", "client-wg.pem", "tls.key", "tls.crt", "server.json", "v07-probe.json",
-                     "xdrive-standin", WIREGUARD_WATCH):
+        for name in ("server-wg.pem", "client-wg.pem", "tls.key", "tls.crt", "server.json",
+                     "server-previous.json", "v07-probe.json", "xdrive-standin", WIREGUARD_WATCH):
             (args.output / name).unlink(missing_ok=True)
         # Combined suites generate each part's keys in its own directory.
         shutil.rmtree(args.output / "parts", ignore_errors=True)
@@ -1178,7 +1210,9 @@ def main():
     global VLESS_ENCRYPTION_BINARY
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bind", required=True, help="host IPv4 address reachable from the iPhone")
-    parser.add_argument("--reference-binary", required=True, type=Path)
+    parser.add_argument("--reference-binary", required=True, type=Path, help="Xray-core v26.12.22")
+    parser.add_argument("--previous-reference-binary", type=Path,
+                        help="Xray-core v26.11.9, which serves the xmc case and is required for it")
     parser.add_argument("--output", required=True, type=Path, help="new private directory")
     parser.add_argument("--seconds", type=int, default=600, help="maximum fixture lifetime (1..1800)")
     parser.add_argument("--protocol", choices=("both", "wireguard", "hysteria2", "v08", *V08_PROTOCOLS, "v09", *V09_PROTOCOLS,
@@ -1187,6 +1221,7 @@ def main():
     parser.add_argument("--port", type=int, help="explicit carrier port; requires a single protocol")
     parser.add_argument("--mode", choices=("smoke", "transitions", "lock-wake", "transitions-reset", "lifecycle", "resources", "udp-sweep"), default="smoke")
     parser.add_argument("--reference-sha256", help="expected binary SHA-256, instead of a clean Go VCS stamp check")
+    parser.add_argument("--previous-reference-sha256", help="the same for --previous-reference-binary")
     parser.add_argument("--direct-targets", action="store_true",
                         help="bind pre-provisioned synthetic loopback targets without Freedom redirect")
     parser.add_argument("--xdrive-standin", type=Path,
@@ -1205,11 +1240,17 @@ def main():
     several = args.protocol in ("both", "import-v010", V011_SNIFF, V011_IMPORT, *GROUPS) and not SINGLE_CASE
     if args.port is not None and (several or not 1 <= args.port <= 65535):
         parser.error("an explicit port requires one protocol and a port in 1..65535")
-    if args.reference_sha256 and (len(args.reference_sha256) != 64 or any(c not in "0123456789abcdef" for c in args.reference_sha256)):
-        parser.error("reference SHA-256 must be 64 lowercase hex characters")
+    for digest in (args.reference_sha256, args.previous_reference_sha256):
+        if digest and (len(digest) != 64 or any(c not in "0123456789abcdef" for c in digest)):
+            parser.error("reference SHA-256 must be 64 lowercase hex characters")
+    if "xmc" in GROUPS.get(args.protocol, (args.protocol,)) and not args.previous_reference_binary:
+        parser.error("the xmc case needs --previous-reference-binary, Xray-core v26.11.9")
     args.output = args.output.absolute()
     args.reference_binary = args.reference_binary.resolve(strict=True)
     verify_reference(args.reference_binary, args.reference_sha256)
+    if args.previous_reference_binary:
+        args.previous_reference_binary = args.previous_reference_binary.resolve(strict=True)
+        verify_reference(args.previous_reference_binary, args.previous_reference_sha256, PREVIOUS_REFERENCE)
     if args.vless_encryption:
         VLESS_ENCRYPTION_BINARY = args.reference_binary
     os.umask(0o077)

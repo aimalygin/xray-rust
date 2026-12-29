@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Collect the T family of the v012 performance contract and judge it.
+"""Collect the T family of the v013 performance contract and judge it.
 
     run-perf-gate.py --campaign DIR --reference XRAY --output NEW_DIR [--build]
                      [--protocol P ...] [--traffic T ...] [--rounds N] [--smoke]
 
 Five engines run every case on one SOCKS flow, in an order that rotates every
 round: cand (the candidate), copy (a clone of the candidate's binary, the A/A
-control), anchor (a build of v0.9.0), prev (a build of v0.11.0) and xray (the
+control), anchor (a build of v0.9.0), prev (a build of v0.12.0) and xray (the
 pinned Xray-core client). The campaign directory holds bin/NAME and
 build/NAME.json from build-isolated-release.py for cand, anchor, prev and
 harness (the candidate's xray-bench); --build makes the missing ones, one
@@ -55,11 +55,12 @@ def module(name, filename):
 
 gate = module("check_perf_gate", "check-perf-gate.py")
 memory = module("perf_gate_memory", "perf_gate_memory.py")
-release = module("v012_evidence", "check-v012-release-evidence.py")
+release = module("v013_evidence", "check-v013-release-evidence.py")
 v011 = module("v011_comparison", "run-v011-release-comparison.py")
 collector = v011.collector
 comparison, bench, followup = collector.comparison, collector.bench, collector.followup
 
+CONTRACT_PATH = release.CONTRACT
 BUILDS = ("cand", "anchor", "prev", "harness")
 ENGINES = ("cand", "copy", "anchor", "prev", "xray")
 # traffic -> the contract families it yields.
@@ -202,8 +203,10 @@ def shares(result):
             for level in levels}
 
 
-def verify_reference(reference, go):
-    """The pinned, clean v26.11.9 build, read with `go version -m`."""
+def verify_reference(reference, go, pinned):
+    """The contract's reference, built clean, read with `go version -m`."""
+    if pinned["commit"] != bench.REFERENCE:
+        raise ValueError(f"the contract names another reference than run-v07-performance.py: {pinned['version']}")
     go = go or shutil.which("go")
     if not go or not Path(go).exists():
         raise RuntimeError("go not found: pass --go PATH (go version -m checks the Xray-core build identity)")
@@ -211,7 +214,7 @@ def verify_reference(reference, go):
                                    env={**os.environ, "GOTOOLCHAIN": "local"})
     fields = [line.strip() for line in info.splitlines()]
     if f"build\tvcs.revision={bench.REFERENCE}" not in fields or "build\tvcs.modified=false" not in fields:
-        raise ValueError("reference must have the exact, clean v26.11.9 build identity")
+        raise ValueError(f"reference must have the exact, clean {pinned['version']} build identity")
 
 
 def order_for(engines, index, round_):
@@ -251,13 +254,12 @@ def m_cases(rows, held_flows, smoke):
 
 def m_run(case, binary, work, configs, address, engine):
     """One memory scenario on one engine: {row id: value}. The engine runs
-    its own outbounds where a profile has them (WireGuard's key per engine),
-    as in the T runs."""
+    its own form of the config (`comparison.role_config`), as in the T runs."""
     outbounds = None
     if case.get("protocol") not in (None, "freedom"):
         outbounds = comparison.role_config(configs[case["protocol"]], engine)["outbounds"]
     if case["scenario"] == "idle":
-        result = memory.idle(binary, work, env=case["env"])
+        result = memory.idle(binary, work, comparison.role_config(memory.idle_config(), engine), env=case["env"])
         values = {case["rows"][0]: result["footprint_kib"]}
     elif case["scenario"] == "held":
         result = memory.held(binary, work, outbounds, case["counts"], address, env=case["env"])
@@ -288,7 +290,7 @@ def is_complete(rows, samples, smoke, failed_runs, held_flows, rounds_given):
 
 
 def build_archive(builds, reference_sha256, samples, complete, contract_path):
-    """The perf-gate archive, in the shape check-v012-release-evidence.py checks.
+    """The perf-gate archive, in the shape check-v013-release-evidence.py checks.
     builds: cand, copy, anchor and prev, each with commit, tree and sha256."""
     engines = {name: {"commit": builds[name]["commit"], "sha256": builds[name]["sha256"]}
                for name in ("cand", "copy", "anchor", "prev")}
@@ -436,8 +438,7 @@ def main():
     p.add_argument("--keep-going", action="store_true",
                    help="diagnostic: record a failed run and go on (a leaked process still stops the run)")
     a = p.parse_args()
-    contract_path = ROOT / "scripts/perf-gate-contract.json"
-    contract = json.loads(contract_path.read_text())
+    contract = json.loads(CONTRACT_PATH.read_text())
     rows = gate.expand(contract)
     families = a.family or ["T", "M"]
     t_protocols = sorted({r["protocol"] for r in rows.values() if r["family"] == "T"})
@@ -455,7 +456,7 @@ def main():
     campaign = a.campaign.resolve()
     reference = a.reference.resolve(strict=True)
     builds = campaign_builds(campaign, contract, a.build)
-    verify_reference(reference, a.go)
+    verify_reference(reference, a.go, contract["reference"])
     paths = {name: Path(builds[name]["path"]) for name in ("cand", "copy", "anchor", "prev")}
     paths["xray"] = reference
     harness = Path(builds["harness"]["path"])
@@ -480,7 +481,7 @@ def main():
                               "payload_size": 1200 if traffic == "udp" else 1024 if traffic == "tcp-latency" else 65536,
                               "families": yielded})
     memory_cases = m_cases(rows, a.held_flows, a.smoke) if "M" in families else []
-    hashes = {str(f): bench.sha(f) for f in [*engines_all, contract_path, Path(__file__).resolve(),
+    hashes = {str(f): bench.sha(f) for f in [*engines_all, CONTRACT_PATH, Path(__file__).resolve(),
                                             Path(gate.__file__), Path(memory.__file__), Path(v011.__file__),
                                             Path(collector.__file__)]}
     manifest = {"schema_version": 1, "smoke": a.smoke, "rounds": rounds, "families": families,
@@ -586,7 +587,7 @@ def main():
     if any(bench.sha(path) != expected for path, expected in hashes.items()):
         raise RuntimeError("input changed during measurement")
     complete = is_complete(rows, samples, a.smoke, manifest.get("failed_runs"), a.held_flows, a.rounds)
-    archive = build_archive(builds, bench.sha(reference), samples, complete, contract_path)
+    archive = build_archive(builds, bench.sha(reference), samples, complete, CONTRACT_PATH)
     if complete:
         # Refuse to leave a release archive the release checker would not read.
         release.check_identity(archive, builds["cand"]["commit"], builds["cand"]["tree"])
