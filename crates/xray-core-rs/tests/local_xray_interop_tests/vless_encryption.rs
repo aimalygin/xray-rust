@@ -397,12 +397,15 @@ impl FullMatrix {
             }
         }
         let config = serde_json::json!({"outbounds":[{"protocol":"vless","settings":{"vnext":[{"address":"127.0.0.1","port":xray.addr.port(),"users":[{"id":TEST_UUID,"encryption":encryption,"flow":flow.unwrap_or("")}]}]},"streamSettings":stream}]});
-        let parsed = parse_xray_json(&config.to_string()).unwrap();
-        let TcpOutbound::Vless(outbound) = OutboundRouter::new(Arc::new(parsed.config))
-            .select_tcp_outbound()
-            .unwrap()
-        else {
-            panic!("VLESS required")
+        let select = || {
+            let parsed = parse_xray_json(&config.to_string()).unwrap();
+            let TcpOutbound::Vless(outbound) = OutboundRouter::new(Arc::new(parsed.config))
+                .select_tcp_outbound()
+                .unwrap()
+            else {
+                panic!("VLESS required")
+            };
+            *outbound
         };
         let dialer = match xray.tls_client_config.as_ref() {
             Some(trust) => {
@@ -424,11 +427,15 @@ impl FullMatrix {
             None => TransportDialer::system().unwrap(),
         };
         if security == XrayInboundSecurity::Reality {
+            // A flow that arrives before the server has probed its cover origin
+            // waits there for five seconds, and the origin's own five-second
+            // deadline then ends its connection. The outbound owns the shared
+            // XHTTP and gRPC connections, so the warm-up takes one of its own.
             let target = Target::new(TargetAddr::Ip(Ipv4Addr::LOCALHOST.into()), 9, Network::Tcp);
             let _ = timeout(
                 Duration::from_secs(5),
                 open_vless_tcp_stream_with_resolver_and_dialer(
-                    &outbound,
+                    &select(),
                     &target,
                     &SystemDnsResolver,
                     &dialer,
@@ -436,7 +443,7 @@ impl FullMatrix {
             )
             .await;
         }
-        (xray, *outbound, dialer)
+        (xray, select(), dialer)
     }
 }
 
