@@ -670,7 +670,7 @@ and the ephemeral TLS certificate is SHA-256-pinned without allowInsecure.
 The generic ignored interop invocation skips `vless_encryption::` and
 `xhttp_download::`; their dedicated scripts run them with all prerequisites.
 It also skips `xmc::` and `xdrive::`, which their own scripts run against
-Xray-core v26.11.9.
+Xray-core v26.11.9; the XDRIVE one repeats `local` and `s3` against v26.12.22.
 Transport tests independently check headers/session identity, both usage leases,
 setup cancellation, download failure, upload rollover and H3 request cancellation.
 The config/FFI fuzz corpora include valid and recursively invalid download stacks.

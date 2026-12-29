@@ -80,12 +80,13 @@ These changes since 0.12.0 have not run on a phone. Record each result in the
 candidate's device report:
 
 1. **Network change.** Wi-Fi to cellular and back with the app reporting it
-   through `networkChanged()` (ABI 1.20): open flows on pooled carriers end,
-   and new ones connect at once.
+   through `networkChanged()` (ABI 1.20): new flows connect at once, on new
+   connections. The call closes no open flow. One on a pooled carrier goes on
+   while the old network works and otherwise fails with it.
 2. **Paused XHTTP downloads.** A video paused for a minute over XHTTP on HTTP/2
    resumes, and other flows go on meanwhile.
 3. **DNS burst.** An app that sends about 100 queries at once gets an answer to
-   each.
+   each on the `Mobile` profile. `LowMemory` takes 64.
 4. **Core log.** It stays within 32 MiB per file and carries the reasons of
    failures and the start and stop lines.
 5. **Memory.** Parallel uploads, and WireGuard with many flows, stay within the

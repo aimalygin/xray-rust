@@ -39,7 +39,7 @@ changes, `bae0ed5b` against `57b5a655`; nothing moved beyond the run-to-run
 spread.
 
 `scripts/run-migration-benchmarks.py` compares two frozen Rust release builds.
-Both use one driver and the same local Xray-core v26.10.21 server, so this
+Both use one driver and the same local Xray-core v26.12.22 server, so this
 controls for server and driver changes. It does not measure old versus new Go
 Xray, SDK packaging, mobile-device energy or WAN behavior.
 
@@ -711,7 +711,7 @@ traffic client -> SOCKS 127.0.0.1:<ephemeral> -> xray-rust Core
 ```
 
 By default, the command runs every `XRAY_REALITY_HYBRID_FINGERPRINTS`
-fingerprint, the profiles the pinned v26.10.21 server accepts, and every
+fingerprint, the profiles the pinned v26.12.22 server accepts, and every
 traffic kind. `--fingerprints` also takes the other REALITY-capable names for
 runs against an older server. The traffic kinds are:
 

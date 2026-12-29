@@ -1,4 +1,5 @@
 """The collector's pure parts: metrics, samples, completeness, order, memory cases."""
+import copy
 import importlib.util
 import json
 from pathlib import Path
@@ -278,19 +279,15 @@ class EngineConfigs(unittest.TestCase):
             for engine in RUN.ENGINES:
                 if protocol == "wireguard":
                     continue
-                nested = [o for o in config["outbounds"] if o["protocol"] == "vless" and "vnext" in o["settings"]]
-                given = RUN.comparison.role_config(config, engine)
-                if engine != "xray":
-                    self.assertEqual(given["outbounds"], config["outbounds"], (protocol, engine))
-                    continue
-                self.assertNotIn("vnext", json.dumps(given), protocol)
-                for outbound in nested:
-                    server, = outbound["settings"]["vnext"]
-                    user, = server["users"]
-                    flat = next(o for o in given["outbounds"] if o.get("tag") == outbound.get("tag"))
-                    self.assertEqual(flat["settings"], {"address": server["address"], "port": server["port"], **user})
-                    self.assertEqual(flat["streamSettings"], outbound["streamSettings"])
-                    vless += 1
+                # The whole config, so nothing but those settings may change.
+                want = copy.deepcopy(config)
+                for outbound in want["outbounds"] if engine == "xray" else []:
+                    if outbound["protocol"] == "vless" and "vnext" in outbound["settings"]:
+                        server, = outbound["settings"]["vnext"]
+                        user, = server["users"]
+                        outbound["settings"] = {"address": server["address"], "port": server["port"], **user}
+                        vless += 1
+                self.assertEqual(RUN.comparison.role_config(config, engine), want, (protocol, engine))
         # Eight profiles in the campaign and the idle client.
         self.assertEqual(vless, 9)
 
