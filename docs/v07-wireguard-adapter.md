@@ -183,7 +183,8 @@ instead of being refused at once; the adapter admitted 16 flows of 1 MiB
 through 0.10.0. These are storage capacity bounds, separate from sampled
 process RSS: since 0.12.0 a flow holds its send buffer and its bridge's memory
 only while bytes pass through them, and of its receive buffer the pages data
-has reached. New flows start with a 64 KiB receive advertisement. The
+has reached. Since the release after 0.12.0 it gives those pages back after five
+to ten quiet seconds. New flows start with a 64 KiB receive advertisement. The
 adapter divides a 1 MiB receive allowance among bulk-active flows and a
 1 MiB transmit allowance among flows with queued data. Idle open
 connections do not divide a transferring flow's allowance. Newly active flows

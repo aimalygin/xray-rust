@@ -15,17 +15,45 @@ use std::{
     pin::Pin,
     sync::{
         atomic::{AtomicBool, Ordering},
-        Arc,
+        Arc, Mutex,
     },
     task::{ready, Context, Poll},
+    time::{Duration, Instant},
 };
+
+/// How often a socket that loses packets to failed sends says so.
+const LOSS_WARNING_PERIOD: Duration = Duration::from_secs(60);
+
+/// The pause before a retry on a socket that reports room and has none.
+const FULL_SOCKET_PAUSE: Duration = Duration::from_millis(1);
+
+/// What a send that fails outright, not for want of room, is to the caller.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FailedSend {
+    /// The packet is lost, as Quinn's own UDP sockets have it. A Quinn
+    /// connection whose socket reports an error stops being driven, and
+    /// while more than one handle to it is held nothing closes it: it looks
+    /// live, and everything opened on it waits. A phone between two networks
+    /// has no route for a moment, and a full interface queue fails a send
+    /// too. When sends keep failing, the connection's own idle timeout ends
+    /// it.
+    Loss,
+    /// The caller gets the error, as a plain UDP flow's socket gives it.
+    Error,
+}
 
 /// A socket over `client` whose packets report `peer` as their source, the
 /// address the carrier above it expects.
-pub(crate) fn socket(client: Arc<XicmpClient>, peer: SocketAddr) -> Arc<dyn AsyncUdpSocket> {
+pub(crate) fn socket(
+    client: Arc<XicmpClient>,
+    peer: SocketAddr,
+    failed_send: FailedSend,
+) -> Arc<dyn AsyncUdpSocket> {
     Arc::new(XicmpSocket {
         client,
         peer,
+        failed_send,
+        last_warning: Mutex::new(None),
         blocked: AtomicBool::new(false),
     })
 }
@@ -33,6 +61,8 @@ pub(crate) fn socket(client: Arc<XicmpClient>, peer: SocketAddr) -> Arc<dyn Asyn
 struct XicmpSocket {
     client: Arc<XicmpClient>,
     peer: SocketAddr,
+    failed_send: FailedSend,
+    last_warning: Mutex<Option<Instant>>,
     /// Only a readiness hint. A racing sender can always fill the socket
     /// again between a ready poll and the next send.
     blocked: AtomicBool,
@@ -43,6 +73,37 @@ impl fmt::Debug for XicmpSocket {
         f.debug_struct("XicmpQuicSocket")
             .field("peer", &self.peer)
             .finish_non_exhaustive()
+    }
+}
+
+impl XicmpSocket {
+    fn warn_of_loss(&self, error: &io::Error) {
+        let now = Instant::now();
+        let mut last = self.last_warning.lock().unwrap_or_else(|e| e.into_inner());
+        if last.is_none_or(|last| now.saturating_duration_since(last) >= LOSS_WARNING_PERIOD) {
+            tracing::warn!(%error, peer = %self.peer, "xicmp QUIC send failed");
+            *last = Some(now);
+        }
+    }
+}
+
+/// Waits until a socket whose send had no room may take another.
+///
+/// Such a send clears Tokio's readiness, and the wait ends with the next
+/// event. But once epoll has reported an error on a socket, as it does for an
+/// ICMP error that came back before the next send, Tokio holds the socket
+/// writable for good. The wait then ends at once, and Quinn, which sends again
+/// right after it, would go round without yielding until the system drained
+/// the socket.
+async fn wait_for_room(client: Arc<XicmpClient>) -> io::Result<()> {
+    let mut writable = std::pin::pin!(client.writable());
+    let first = std::future::poll_fn(|cx| Poll::Ready(writable.as_mut().poll(cx))).await;
+    match first {
+        Poll::Ready(result) => {
+            tokio::time::sleep(FULL_SOCKET_PAUSE).await;
+            result
+        }
+        Poll::Pending => writable.await,
     }
 }
 
@@ -70,7 +131,7 @@ impl UdpPoller for Writable {
         }
         let pending = this.pending.get_or_insert_with(|| {
             let client = this.socket.client.clone();
-            Box::pin(async move { client.writable().await })
+            Box::pin(wait_for_room(client))
         });
         let result = ready!(pending.as_mut().poll(cx));
         this.pending = None;
@@ -97,13 +158,17 @@ impl AsyncUdpSocket for XicmpSocket {
                 "xicmp sends one packet at a time",
             ));
         }
-        self.client
-            .try_send(transmit.contents)
-            .inspect_err(|error| {
-                if error.kind() == io::ErrorKind::WouldBlock {
-                    self.blocked.store(true, Ordering::Relaxed);
-                }
-            })
+        match self.client.try_send(transmit.contents) {
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                self.blocked.store(true, Ordering::Relaxed);
+                Err(error)
+            }
+            Err(error) if self.failed_send == FailedSend::Loss => {
+                self.warn_of_loss(&error);
+                Ok(())
+            }
+            result => result,
+        }
     }
 
     fn poll_recv(

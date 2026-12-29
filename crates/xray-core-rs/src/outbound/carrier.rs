@@ -170,11 +170,17 @@ impl StreamCarrier {
         source: InboundSource,
     ) -> Option<TransportDialer> {
         let version = self.proxy_protocol?;
-        if matches!(self.transport_layer, TransportLayer::Grpc(_)) {
+        if self.dials_for_every_stream() {
             return None;
         }
         let preamble = proxy_protocol::tcp_preamble(version, Some(source));
         Some(dialer.clone().with_tcp_preamble(preamble))
+    }
+
+    /// Whether the connections are dialed for every stream alike and never
+    /// for one client's: gRPC's.
+    pub(super) fn dials_for_every_stream(&self) -> bool {
+        matches!(self.transport_layer, TransportLayer::Grpc(_))
     }
 
     /// Whether every stream this carrier opens is a connection of its own.

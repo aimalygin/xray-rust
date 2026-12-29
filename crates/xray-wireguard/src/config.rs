@@ -71,8 +71,8 @@ impl Config {
 /// the most its send ring grows to. So `2 × tcp × tcp_buffer` bounds the
 /// admitted flows' buffers, and a flow holds its part of that only as far as
 /// it uses it. The receive ring is address space from the start, of which
-/// the pages that data has reached are memory, until the flow closes. The
-/// send ring is there from the first bytes the flow sends: 2 KiB that double
+/// the pages that data has reached are memory, until the flow has been quiet
+/// for five to ten seconds. The send ring is there from the first bytes the flow sends: 2 KiB that double
 /// while more waits to be sent than the ring holds, up to the flow's share
 /// of the 1 MiB of send credit a stack's flows divide. Every five seconds
 /// the stack looks at the send rings, and one that held little or nothing

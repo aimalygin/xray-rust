@@ -58,9 +58,10 @@ The safe path is:
    crates.io, with `xray-h3-quinn` 0.0.1000 on top;
 4. do the same for the other overridden crates: send upstream what upstream
    can take, and publish the rest under names of their own. The publishing
-   is done: `xray-h2` 0.4.2000, `xray-h3` 0.0.800, `xray-smoltcp` 0.14.0 and
-   `xray-gotatun` 0.9.100 are on crates.io. Sending upstream what upstream
-   can take remains open and blocks nothing;
+   is done: `xray-h2`, `xray-h3`, `xray-smoltcp` and `xray-gotatun` are on
+   crates.io, and `scripts/check-vendored-published.sh` records every version
+   published. Sending upstream what upstream can take remains open and blocks
+   nothing;
 5. give every internal `xray-*` path dependency a matching registry version;
 6. package and publish the workspace in dependency order;
 7. verify every package with `cargo publish --dry-run` and build documentation

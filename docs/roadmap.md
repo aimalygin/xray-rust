@@ -2,9 +2,9 @@
 
 Status: living document, last reviewed 2026-09-30 (America/Chicago).
 
-Update (2026-12-03): since that review 0.8.0, 0.8.1, 0.9.0, 0.10.0, 0.10.1
-and 0.11.0 have been published; the latest is 0.11.0, with C ABI 1.18 and
-Xray-core v26.11.9 as the compatibility reference. The
+Update (2026-12-28): since that review 0.8.0, 0.8.1, 0.9.0, 0.10.0, 0.10.1,
+0.11.0 and 0.12.0 have been published; the latest is 0.12.0, with C ABI 1.19
+and Xray-core v26.11.9 as the compatibility reference. The
 [status page](status.md) and the [changelog](../CHANGELOG.md) hold the
 current state. The paragraphs below keep the 2026-09-30 plan; items that
 have shipped since are marked where they are listed.
