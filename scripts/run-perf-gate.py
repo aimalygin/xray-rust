@@ -455,8 +455,8 @@ def main():
     fd_limit = memory.raise_fd_limit()
     campaign = a.campaign.resolve()
     reference = a.reference.resolve(strict=True)
-    builds = campaign_builds(campaign, contract, a.build)
     verify_reference(reference, a.go, contract["reference"])
+    builds = campaign_builds(campaign, contract, a.build)
     paths = {name: Path(builds[name]["path"]) for name in ("cand", "copy", "anchor", "prev")}
     paths["xray"] = reference
     harness = Path(builds["harness"]["path"])
