@@ -1078,7 +1078,7 @@
         "servers"
       ],
       "id": "HTTP_OUTBOUND",
-      "notes": "One flattened server or exactly one servers entry; mixing forms is rejected, while headers belongs to both. Credentials are absent (no authentication) or a user of 1..1024 bytes without `:` plus an optional pass of at most 1024 bytes, neither with control characters (RFC 7617 Basic); a lone pass is rejected and credentials are redacted. Level 0..255; email is type-checked and ignored. headers are set on each CONNECT after the credentials, so a Proxy-Authorization among them replaces theirs; a name is canonicalized, a null value is empty, and each value is a Go template that may name {{.Source}} and {{.Target}} and their .Address, .Port, .Network and .NetAddr. Other template actions, invalid names, control characters other than tabs and line breaks, more than 64 headers and values over 8 KiB are refused. CONNECT over raw/tcp with none or TLS, status 200 required: HTTP/2 when the proxy's TLS picks h2, HTTP/1.1 otherwise; TLS offers the ALPN Xray-core offers; no Mux or UDP. Without TLS the credentials travel in cleartext."
+      "notes": "One flattened server or exactly one servers entry; mixing forms is rejected, while headers belongs to both. Credentials are absent (no authentication) or a user of 1..1024 bytes without `:` plus an optional pass of at most 1024 bytes, neither with control characters (RFC 7617 Basic); a lone pass is rejected and credentials are redacted. Level 0..255; email is type-checked and ignored. headers are set on each CONNECT after the credentials, so a Proxy-Authorization among them replaces theirs; a name is canonicalized, a null value is empty, and each value is a Go template that may name {{.Source}} and {{.Target}} and their .Address, .Port, .Network and .NetAddr. Other template actions, invalid names, control characters other than tabs and line breaks, more than 64 headers and values over 8 KiB are refused. CONNECT over raw, WebSocket, HTTPUpgrade, gRPC, XHTTP or mKCP with none or TLS security, or REALITY on raw, gRPC and XHTTP, status 200 required: HTTP/2 when the raw transport's TLS picks h2, HTTP/1.1 otherwise; TLS offers the ALPN Xray-core offers; no UDP, and an enabled mux is ignored with a warning. Without TLS or REALITY the credentials travel in cleartext."
     },
     {
       "context": "$.outbounds[].settings.servers[0] (http)",
@@ -1519,7 +1519,7 @@
         "servers"
       ],
       "id": "SOCKS_OUTBOUND",
-      "notes": "One flattened server or exactly one servers entry; mixing forms is rejected. user and pass are both absent (no authentication) or both strings of 1..255 UTF-8 bytes (RFC 1929); credentials are redacted. Level 0..255; email is type-checked and ignored. TCP CONNECT only over raw/tcp with none or TLS security; no Mux or UDP. Without TLS the credentials travel in cleartext."
+      "notes": "One flattened server or exactly one servers entry; mixing forms is rejected. user and pass are both absent (no authentication) or both strings of 1..255 UTF-8 bytes (RFC 1929); credentials are redacted. Level 0..255; email is type-checked and ignored. TCP CONNECT and UDP ASSOCIATE over raw, WebSocket, HTTPUpgrade, gRPC, XHTTP or mKCP with none or TLS security, or REALITY on raw, gRPC and XHTTP, which cover the control connection and not the datagrams; an enabled mux is ignored with a warning. Without TLS or REALITY the credentials travel in cleartext."
     },
     {
       "context": "$.outbounds[].settings.servers[0] (socks)",
@@ -1626,7 +1626,7 @@
         "remoteDNS"
       ],
       "id": "MASQUE",
-      "notes": "A nonempty address and a nonzero port, as Xray-core requires. remoteDNS takes up to 8 IP addresses, scoped IPv6 ones refused; absent, null or empty means Cloudflare's 1.1.1.1, 1.0.0.1, 2606:4700:4700::1111 and 2606:4700:4700::1001. Destination domains resolve through the tunnel with the servers of the families the tunnel has an address of, IPv6 first when it has one. Requires network masque, security tls and no chaining or Mux; every TCP and UDP flow rides a CONNECT-IP tunnel through a userspace TCP/IP stack of MTU 1280: per tunnel 512 UDP flows and the runtime profile's TCP flows (32 LowMemory, 64 Mobile, 128 Desktop), a TCP flow past them waiting up to three seconds for a place."
+      "notes": "A nonzero port; an absent or empty address reads as 0.0.0.0, as in Xray-core v26.12.22. remoteDNS takes up to 8 IP addresses, scoped IPv6 ones refused; absent, null or empty means Cloudflare's 1.1.1.1, 1.0.0.1, 2606:4700:4700::1111 and 2606:4700:4700::1001. Destination domains resolve through the tunnel with the servers of the families the tunnel has an address of, IPv6 first when it has one. Requires network masque, security tls and no chaining; every TCP and UDP flow rides a CONNECT-IP tunnel through a userspace TCP/IP stack of MTU 1280: per tunnel 512 UDP flows and the runtime profile's TCP flows (32 on LowMemory, 256 on the others), a TCP flow past them waiting up to three seconds for a place."
     },
     {
       "context": "streamSettings.masqueSettings",

@@ -255,8 +255,9 @@ silently accepting or ignoring them. `level` also applies without credentials;
 
 At the reviewed main snapshot, the outbound implements TCP CONNECT and UDP
 ASSOCIATE over every transport, with none, TLS or REALITY, as Xray-core does
-since 0.10.0. It ignores enabled Mux with a warning, and UDP proxy chaining remains
-rejected.
+since 0.10.0. It ignores enabled Mux with a warning. UDP goes through a
+`dialerProxy` chain over a VLESS, VMess, Trojan, Shadowsocks or SOCKS hop since
+0.12.0; a freedom or HTTP hop is refused.
 Development mobile profile import additionally accepts `socks://` and
 `socks5://` through the shared Rust parser and Swift/Kotlin APIs under ABI 1.13;
 see the [accepted link subset and capability guard](socks-profile-import.md).
@@ -312,9 +313,9 @@ TCP, chain and probe cases.
 
 These loopback tests do not establish physical-device routing or NAT traversal.
 For UDP, TLS protects only the SOCKS control connection; relay datagrams remain
-plain. UDP proxy chaining and Mux remain rejected. The interoperability tests
-do not change host ownership contracts. The separate share-link importer adds
-the ABI 1.13 capability and retains those runtime limits.
+plain. An enabled Mux is ignored with a warning. The interoperability tests do
+not change host ownership contracts. The separate share-link importer adds the
+ABI 1.13 capability and retains those runtime limits.
 
 ## Mobile SDK and the resolved SOCKS bootstrap gap
 
@@ -790,13 +791,14 @@ keepalive. Deliberate differences:
   last, as the WireGuard outbound does; Xray's stack divides the handshake
   timeout between them. A flow's open deadline is the handshake timeout plus
   the ten-second tunnel dial.
-- An empty `address` fails the configuration; Xray-core accepts it and fails
-  every dial. `remoteDNS` takes at most 8 servers and no scoped IPv6
-  address; Xray-core takes any.
-- Chaining (`proxySettings`, `dialerProxy`) and Mux fail the configuration,
-  as for Hysteria and WireGuard, and so does the TCP fragment mask, which
-  Xray-core's HTTP/3 dial ignores; over HTTP/3 the other TCP masks fail
-  when the core starts. Unknown fields fail, as everywhere.
+- An absent or empty `address` reads as `0.0.0.0`, as in Xray-core v26.12.22.
+  `remoteDNS` takes at most 8 servers and no scoped IPv6 address; Xray-core
+  takes any.
+- Chaining (`proxySettings`, `dialerProxy`) fails the configuration, as for
+  Hysteria and WireGuard, and an enabled `mux` is ignored with a warning, as
+  there. Over HTTP/3 the TCP fragment mask, which Xray-core's dial ignores,
+  fails the configuration, and the other TCP masks fail when the core starts.
+  Unknown fields fail, as everywhere.
 - The HTTP/3 request lists its pseudo-fields in h3's order and its fields
   sorted; quic-go starts with `:authority` and sends fields in map order.
   Neither is visible outside the TLS session.
@@ -1148,9 +1150,12 @@ Deliberate differences:
 - If the chosen echo socket is full, QUIC and masked UDP try the other
   configured addresses and wait for writable space if all are full. If one
   of those other addresses fails outright instead, the packet is lost and
-  the error is not reported: only the chosen socket's own error reaches the
-  carrier, where it ends a QUIC connection.
-  mKCP keeps its nonblocking write and handles a full socket as packet loss.
+  the error is not reported. When the chosen socket itself fails, as it does
+  while a phone has no route, a QUIC carrier (Hysteria, XHTTP H3, MASQUE)
+  loses the packet and logs a warning at most once a minute; if sends keep
+  failing, its idle timeout ends the connection. A masked UDP flow gets the
+  error. mKCP keeps its nonblocking write and handles a full socket as packet
+  loss.
 
 Evidence: `tools/xicmp-oracle` records `Xicmp.Build`'s verdicts on 36
 addresses and 13 settings, 44 echoes from Xray-core's `marshal`, 32
