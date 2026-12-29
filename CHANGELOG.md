@@ -15,6 +15,240 @@ are folded into this file when a release is prepared. This command prints
 this section as it will read at release, those files first, newest first,
 then the entries below: `python3 scripts/changelog.py unreleased`.
 
+## 0.13.0 - 2026-12-29
+
+- XDRIVE closes a retired storage connection when its last request ends at the
+  same moment. Before, on x86-64 and on Apple silicon Macs, each side could
+  leave the closing to the other, and the connection stayed open until the
+  outbound's next request. Thanks to carlosqwqqwq for #503.
+- A `dialerProxy` hop no longer names the first client on a connection that
+  Mux.Cool, `testpre` or gRPC shares between many. Freedom's `proxyProtocol`
+  writes the connection's own address there, and `{{.Source}}` in the headers
+  of an HTTP hop is `tcp:0.0.0.0:0`, as in Xray-core. A freedom connection that
+  no client opened, such as a probe's, also names its own address now instead
+  of none.
+- The 32 MiB limit on a geodata entry now applies only to the categories a
+  configuration selects. A larger entry elsewhere in the file no longer stops
+  the configuration from loading.
+- Fix Hysteria, XHTTP over HTTP/3 and MASQUE through the `xicmp` mask hanging
+  after a moment without a route, as when a phone changes networks. One failed
+  ICMP send stopped the QUIC connection without closing it, and new connections
+  waited on it until the tunnel was restarted. A failed send is now a lost
+  packet, as on the ordinary UDP path.
+- A QUIC stream that waits for a lost packet with more than about 2.5 MB
+  behind it no longer copies all of that into one new buffer, unless what it
+  holds is in about a thousand separate pieces. A Hysteria download over a
+  lossy 120 ms path peaked at 13 to 14 MB instead of 15 to 21.
+- A Hysteria TCP stream takes the application's bytes as soon as its request
+  is written, as Xray-core's client does, instead of a round trip later when
+  the server has answered. A refusal, a malformed answer or a missing one now
+  fails the stream's first read instead of the open.
+- TUN uploads share a memory budget on the phone profiles, as downloads
+  already do: 2 MiB on `Mobile`, 4 MiB on `MobilePlus`, 1 MiB on `LowMemory`.
+  Each flow could queue 256 KiB towards its outbound whatever the others
+  held, and 60 uploads at once took the process past the 50 MB or so that iOS
+  allows a packet tunnel. Up to 8 uploading flows keep their whole queue on
+  `Mobile`, and none gets less than 32 KiB.
+- WireGuard devices and MASQUE tunnels carry 256 TCP flows at once on the phone
+  profiles, up from 64, and on the desktop ones, up from 128. One flow on a
+  phone may use 1 MiB each way instead of 256 KiB, so a single download over a
+  40 ms path reached 104 Mbit/s instead of 34. The busy flows of a stack still
+  share 1 MiB of credit, with 64 KiB for each at least when receiving, so 256
+  that receive at once may hold 16 MiB where 64 held 4, and as much again on
+  the way to applications that read slowly. A flow used to keep the memory of
+  its receive buffer until it closed; it now gives it back after five to ten
+  seconds without data.
+- A burst of DNS lookups that the TUN answers through the managed
+  `dns.servers` no longer gets SERVFAIL for the part past the 64th query (the
+  32nd on `LowMemory`): the limit is now half the profile's UDP flows, at most
+  128, and the queue behind the exchanges has eight places for each of them
+  instead of four. With 0.12.0 on a phone, sixty names asked for at once, each
+  for A and AAAA, left 18 to 26 of them without an address. `LowMemory` now
+  admits 64 such queries at once, so a burst of that size still gets SERVFAIL
+  for the rest there: 56 of 120 queries instead of 88.
+- The Swift `XrayVlessURLImporter` and Kotlin `XrayVlessUrlImporter` accept a
+  `vless://` link with an empty `sni=` and use the server's address as the
+  TLS or REALITY server name, as the core importer does. A RAW REALITY link
+  without `sni` now imports too, where both importers refused it.
+- The Swift `XrayVlessURLImporter` no longer keeps the URL's brackets in the
+  server address of an IPv6 link; the packet tunnel provider refused to start
+  on such an address.
+- The runtime log says why something failed. Where `xray-error.log` and
+  `xray-access.log` had `error=<redacted>` or `reason=<redacted>`, they now
+  have one fixed word: `address-in-use`, `auth`, `cancelled`, `closed`,
+  `config`, `denied`, `dns`, `http-status`, `io`, `limit`, `other`, `panic`,
+  `protect`, `protocol`, `reality`, `refused`, `rejected`, `reset`,
+  `routing`, `timeout`, `tls`, `transport`, `udp443` or `unreachable`. It
+  comes from the type of the error, never from its text, so addresses and
+  names stay out of the logs as before. gRPC, XHTTP and other transports that
+  keep only the text of an error are `transport`.
+- `xray-error.log` records when a core starts, fails to start and stops, and
+  when the host reports a network change or asks for a rebind, as lines that
+  begin with `Debug core`.
+- A UDP flow from the tunnel whose outbound does not open is logged for every
+  proxy protocol. Only VLESS was, and the others were just counted.
+- Runtime log files no longer grow without bound. `xray-access.log` and
+  `xray-error.log` each hold up to 32 MiB. A longer file, including one left
+  by an earlier version, keeps its newest 16 MiB under the same name, so a host
+  that collects the logs needs no change. `xray-error.log` notes every such cut
+  as `Debug runtimeLog trimmed`.
+- The runtime log writes tunnel statistics every five seconds only while there
+  is traffic or a new failure, otherwise once a minute, and once more when the
+  core stops. QUIC flows that Vision refuses no longer add an error line each.
+  They stay in the `udpVisionUDP443Rejections` counter and in
+  `xray-access.log`. On one phone's log of 23 days this would have halved the
+  size of `xray-error.log`.
+- An empty or absent REALITY `serverName` no longer refuses the whole
+  configuration. As in Xray-core, the client presents the server's address in
+  its place: the domain, or no SNI when the address is an IP. `vless://`,
+  `trojan://` and `vmess://` links with an empty `sni=`, and `trojan://`
+  REALITY links without `sni`, import with the host as the server name
+  instead of failing.
+- The Hysteria TCP stream limit that a host sets before config load now goes up
+  to 1024 instead of 256, in `xray_core_set_hysteria_stream_limits`, Kotlin and
+  Swift (ABI 1.20). The default stays 64 streams, and the UDP range is
+  unchanged. A phone whose whole traffic runs through one Hysteria outbound can
+  hold more than 256 connections at once.
+- A burst of DNS queries that routing sends to a `dns` outbound now waits for a
+  place instead of getting SERVFAIL for the part past the 8 to 64 the profile
+  runs at once. A system resolver keeps a SERVFAIL for the name, so sites did
+  not open right after the tunnel started or the network changed: of 24 names
+  asked for at once on `Mobile`, 8 failed. The wait is part of the query's
+  five-second limit, up to eight queries wait for every one that runs, and TUN,
+  SOCKS and HTTP clients share the queue. Direct queries and `dns.servers`
+  exchanges through freedom also wait for one of the UDP sockets they share.
+  Answers from the fake IP pool no longer take a place.
+- XHTTP over HTTP/2 on mobile profiles: downloads that an application stops
+  reading, such as paused videos, no longer freeze all other XHTTP traffic
+  for up to five seconds, and are no longer reset for it. This regression came
+  with the shared read limit in 0.12.0: each fast download's window grew to
+  4 MiB, so two paused ones filled the 8 MiB limit. Windows now grow only into
+  the room that all downloads leave under the limit. Stalled downloads are
+  reset only when they leave the others less than an eighth of it, those that
+  stopped first going first, or when reads have been paused for five seconds.
+  A few parallel downloads on a fast, distant path get smaller windows than
+  in 0.12.0: about 2 MiB each for three.
+- **Fixed: the first VLESS connection after the phone slept could fail** with
+  0-RTT `encryption`. The ticket's lifetime ran on a clock that stops during
+  sleep, so the client offered a ticket the server had already dropped. It now
+  runs on the wall clock too, as in Xray-core v26.12.22.
+- **Fixed: a continuous upload under `xtls-rprx-vision` could stay padded and
+  encrypted twice to its end**, when none of its writes ended exactly on an
+  inner TLS record boundary. Records are now followed across writes, as in
+  Xray-core v26.12.22, and the switch to direct mode comes at the last boundary
+  in a write.
+- **Changed: `fingerprint: "random"` and `"randomized"` draw from five
+  browsers** on plain TLS, as REALITY already did: Firefox 148, Chrome 131, 133
+  and 155, and Safari 26.3. The seven older ones Xray-core v26.12.22 took out
+  still work by name.
+- WebSocket, HTTPUpgrade and RAW with `alpn` `["http/1.1"]` no longer send
+  Chrome's `application_settings` extension, which Chrome leaves out of
+  HTTP/1.1 connections.
+- **The Xray-core reference is now v26.12.22**
+  ([migration record](docs/xray-core-v26.12.22-migration.md)). Profiles written
+  for older releases keep working: `vnext`, `servers`, `proxySettings` and the
+  top-level `mux` of VLESS and VMess are still read, though the new Xray-core
+  dropped them.
+  - VLESS and VMess take `settings.multiplex` (`maxInnerConns`,
+    `xudpMaxInnerConns`, `maxReuseTimes`, `xudpMaxReuseTimes`,
+    `xudpProxyUDP443`), which wins over `mux`.
+  - Freedom takes `firewall`, the new name of `finalRules`, with a `reply` for
+    blocked connections and UDP flows. `finalRules` still works, with a
+    deprecation warning.
+  - The `proxy-protocol` TCP mask writes a PROXY protocol header on proxy
+    connections, freedom's and MASQUE's over HTTP/2.
+  - xdns takes an `alphabet` and sends names outside ASCII in Punycode. For
+    such a name an older server needs the Punycode form in its own settings.
+  - MASQUE reads an absent or empty `address` as `0.0.0.0` instead of failing
+    the configuration.
+  - Browser headers follow the two-week releases of Chrome and Firefox, and the
+    QUIC handshake carries Chrome's `trust_anchors` extension.
+- **Changed: Mux over Trojan and Shadowsocks is ignored with a warning**, as in
+  Xray-core v26.12.22, whose servers drop such connections. Shadowsocks UDP
+  then leaves as datagrams to the server's port, also when TCP uses WebSocket
+  or gRPC, and no longer passes an HTTP proxy or a freedom outbound it is
+  chained through. UDP/443 over either, refused before unless `xudpProxyUDP443`
+  allowed it, now passes.
+  An enabled `mux` on the other outbounds gets the same warning instead of an
+  error.
+- **Changed: bandwidths such as `100 mbps` are decimal**, 4.6% lower than the
+  binary values read before, as in Xray-core v26.12.22. A `brutalUp` or
+  `brutalDown` at the minimum of 65,536 bytes per second or just above it, such
+  as `512 kbps`, now falls below it and fails the configuration. An XHTTP
+  `scMaxEachPostBytes` that is negative or starts at 0 and an invalid TUN
+  `guid` now fail the configuration.
+- Known limits: the `xmc` mask and the `google-drive` and `template` services of
+  the `xdrive` transport still speak the protocols of Xray-core v26.11.9 and do
+  not work with v26.12.22 servers. The `local` and `s3` services do.
+- `random`, `roundRobin` and `leastPing` balancers accept an object or `null`
+  in `strategy.settings` and ignore its contents as Xray-core's empty strategy
+  config does. Other JSON types are refused with the settings path; `leastLoad`
+  continues to interpret its settings.
+- `leastLoad` balancers accept `regexp: true` tag costs, matched with the
+  bounded `regex` engine as Go's `regexp.FindString` finds the first match, and
+  Xray's automatic cost from the first decimal number in the matched text when
+  `value` is absent, null or non-positive. Invalid regexes fail configuration
+  parsing; explicit values remain bounded at 1000.
+- XHTTP `downloadSettings` outbounds of every protocol can now be used in
+  transport-layer chains, as the entry or as a `dialerProxy` target. The upload
+  leg uses the outbound's chain; the download leg uses it under
+  `sockopt.penetrate` and otherwise dials with its own `sockopt`, as in
+  Xray-core. Nested downloads and HTTP/3 on a leg that dials through a chain
+  are still refused.
+- XHTTP `downloadSettings.sockopt.dialerProxy` now gives the download leg a
+  chain of its own, separate from the upload's, for TCP and UDP. Upload
+  `sockopt.penetrate` still replaces the download leg's whole `sockopt`, as in
+  Xray-core. A `domainStrategy` or `addressPortStrategy` next to it is still
+  refused.
+- ABI 1.20: `xray_core_network_changed(handle, wireguard_accepted,
+  quic_accepted, error)` and capability bit 32, `NETWORK_CHANGE`: one call by
+  which the host reports that the OS network changed, Wi-Fi to cellular or
+  back. It makes the WireGuard and Hysteria/QUIC rebind requests and returns
+  their counts, and it retires what the core kept of the old network and
+  cannot move, which until now was handed to the next flow and failed there
+  after a timeout: the pooled connections of Mux.Cool and XUDP, gRPC, XHTTP
+  over HTTP/1.1 and HTTP/2, an HTTP outbound's HTTP/2 connection, MASQUE
+  tunnels over HTTP/2 and XDRIVE storages over HTTP/1.1 and HTTP/2, the VLESS
+  `testpre` connections, the cached DNS answers (name errors and `serveStale`
+  answers included) and the persistent DNS connections over TCP, TLS, HTTPS
+  and QUIC. An idle connection closes; one that carries flows takes no new
+  flow and closes with its last one. No flow is closed, nothing is dialed or
+  warmed up, and FakeDNS mappings stay. The call is nonblocking, safe to
+  repeat for every path update, and returns zero counts without a loaded
+  configuration, before start and after stop. Swift and Kotlin
+  `XrayCore.networkChanged()` return `XrayNetworkChangeResult`; the Apple
+  packet-tunnel provider and Android's `XrayNetworkChangeCoordinator` make
+  this one call when the library has it and the two rebind calls otherwise.
+  `xray_core_rebind_wireguard` and `xray_core_rebind_hysteria` are unchanged.
+- Select the TUN outbound once per TCP or UDP flow after sniffing. Domain and
+  protocol rules can now take precedence over a DNS route, and subsequent UDP
+  datagrams keep the same balancer selection.
+  Routed UDP DNS queries use per-query permits and a separate, bounded cache
+  of route choices. DNS bursts can no longer evict ordinary UDP relays.
+  Each UDP query that the TUN routes to a `dns` outbound is now a connection
+  in the registry for as long as it is in flight: the outbound's accounting
+  counts it and its bytes, and closing it cancels the query.
+- A TUN TCP flow no longer drops the rest of an upload when the server
+  finishes its response. The last downloaded bytes and the server FIN still
+  reach the application, and the upload continues until the application
+  finishes it, the flow is cancelled, or `uplinkOnly` elapses. A failed
+  read of the server still ends the flow instead of half-closing it.
+  `tcp_remote_closed_events` still counts each clean server EOF, which no
+  longer means that the flow ended with it. Until the upload ends, such a
+  flow keeps its relay and outbound connection, about 4 KiB more than before.
+- Keep fresh HTTPS, h2c and DoQ queries running when a stalled connection
+  returns a malformed or truncated DNS reply, a server error or a stream
+  failure. A fresh reply still returns without waiting for the stalled connection.
+- With a plain `fakedns` first in `dns.servers`, TUN and DNS outbounds now
+  honor later domain matches that restrict IPv4 answers. Rejected answers
+  leave the fake address pool unchanged.
+- When a WireGuard or MASQUE UDP socket's send queue fills, TUN now counts
+  each dropped datagram in `udp_remote_write_errors` and excludes its bytes
+  from `udp_remote_written_bytes`. TUN and SOCKS exclude these drops from
+  outbound uplink totals. The UDP flow stays open as before.
+- Report XICMP send backpressure and retry QUIC and masked UDP writes when an
+  ICMP socket can send again.
+
 ## 0.12.0 - 2026-12-16
 
 - Dropping a core after a startup probe now releases the DNS transport and
