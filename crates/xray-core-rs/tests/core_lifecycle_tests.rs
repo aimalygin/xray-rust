@@ -12,7 +12,8 @@ use xray_config::{
     VlessOutboundSettings, VlessUser,
 };
 use xray_core_rs::{
-    Core, CoreError, CoreState, OutboundNodeKind, TunMtu, TunRuntimeOptions, TunRuntimeProfile,
+    Core, CoreError, CoreState, OutboundNodeKind, RuntimeLogConfig, RuntimeLogger, TunMtu,
+    TunRuntimeOptions, TunRuntimeProfile,
 };
 use xray_transport::{SystemDnsResolver, TransportDialer};
 
@@ -323,6 +324,71 @@ async fn core_starts_and_stops_with_only_tun_inbound() {
 
     core.stop().await.unwrap();
     assert_eq!(core.state(), CoreState::Stopped);
+}
+
+/// What `run` made a core with a log in a new directory write to
+/// `xray-error.log`, without the time and the level.
+async fn logged_by(config: CoreConfig, name: &str, run: impl AsyncFnOnce(&mut Core)) -> String {
+    let dir = std::env::temp_dir().join(format!("xray-lifecycle-{name}-{}", std::process::id()));
+    let mut core = Core::new(config).unwrap();
+    core.set_runtime_logger(RuntimeLogger::new(RuntimeLogConfig::directory(&dir)).unwrap());
+    run(&mut core).await;
+    drop(core);
+    let log = std::fs::read_to_string(dir.join("xray-error.log")).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    log.lines()
+        .filter_map(|line| line.splitn(3, ' ').nth(2))
+        .filter(|message| message.starts_with("Debug core "))
+        .map(|message| format!("{message}\n"))
+        .collect()
+}
+
+#[tokio::test]
+async fn lifecycle_and_network_changes_are_logged_once_and_only_while_running() {
+    let log = logged_by(tun_runtime_config(), "running", async |core| {
+        core.network_changed();
+        core.start().await.unwrap();
+        core.network_changed();
+        core.rebind_quic();
+        core.stop().await.unwrap();
+        core.network_changed();
+        core.stop().await.unwrap();
+    })
+    .await;
+
+    assert_eq!(
+        log,
+        format!(
+            "Debug core starting version={} os={} profile=Default inbounds=1 outbounds=1\n\
+             Debug core started\n\
+             Debug core networkChanged wireguard=0 quic=0\n\
+             Debug core rebind kind=quic accepted=0\n\
+             Debug core stopping\n\
+             Debug core stopped\n",
+            xray_core_rs::version(),
+            std::env::consts::OS,
+        )
+    );
+}
+
+#[tokio::test]
+async fn failed_start_is_logged_with_its_cause() {
+    let taken = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+        .await
+        .unwrap();
+    let mut config = runtime_config();
+    config.inbounds[0].port = taken.local_addr().unwrap().port();
+
+    let log = logged_by(config, "failed", async |core| {
+        core.start().await.unwrap_err();
+    })
+    .await;
+
+    assert!(log.starts_with("Debug core starting "), "{log}");
+    assert!(
+        log.ends_with("\nDebug core startFailed error=address-in-use\n"),
+        "{log}"
+    );
 }
 
 #[tokio::test]

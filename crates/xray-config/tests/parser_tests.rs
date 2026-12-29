@@ -7307,23 +7307,34 @@ fn rejects_non_string_ws_header_value_with_path() {
     );
 }
 
+/// Xray-core's client presents the server's address in place of an empty name.
 #[test]
-fn rejects_missing_reality_server_name_with_path() {
-    let raw = vless_raw_with_reality_settings(
-        r#""publicKey": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE", "shortId": "02030405", "fingerprint": "chrome""#,
-    );
+fn reads_an_absent_null_or_empty_reality_server_name_as_the_empty_one() {
+    for field in ["", r#""serverName": null, "#, r#""serverName": "", "#] {
+        let raw = vless_raw_with_reality_settings(&format!(
+            r#"{field}"publicKey": "{}", "shortId": "02030405", "fingerprint": "chrome""#,
+            valid_public_key()
+        ));
 
-    assert_parse_error_path(
-        &raw,
-        "$.outbounds[0].streamSettings.realitySettings.serverName",
-    );
+        let parsed = parse_xray_json(&raw).unwrap_or_else(|error| panic!("{field}: {error:?}"));
+        assert!(
+            parsed.diagnostics.is_empty(),
+            "{field}: {:?}",
+            parsed.diagnostics
+        );
+        let StreamSecurity::Reality(reality) = &parsed.config.outbounds[0].stream.security else {
+            panic!("expected reality security");
+        };
+        assert_eq!(reality.server_name, "", "{field}");
+    }
 }
 
 #[test]
-fn rejects_empty_reality_server_name_with_path() {
-    let raw = vless_raw_with_reality_settings(
-        r#""serverName": "", "publicKey": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE", "shortId": "02030405", "fingerprint": "chrome""#,
-    );
+fn rejects_non_string_reality_server_name_with_path() {
+    let raw = vless_raw_with_reality_settings(&format!(
+        r#""serverName": 42, "publicKey": "{}", "shortId": "02030405", "fingerprint": "chrome""#,
+        valid_public_key()
+    ));
 
     assert_parse_error_path(
         &raw,

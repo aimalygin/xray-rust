@@ -378,6 +378,9 @@ pub(crate) enum DnsTcpConnector {
         alpn: Vec<String>,
         fingerprint: Option<String>,
     },
+    /// The same for REALITY: `server_name` is empty until the destination
+    /// fills it.
+    RealityFromTarget(RealityClientConfig),
 }
 
 /// Distinguishes an omitted Happy Eyeballs policy from Xray's explicit
@@ -815,6 +818,11 @@ impl DnsOutbound {
         if self.payload.stream_network != Network::Tcp {
             return Err(CoreError::UnsupportedOutboundNetwork);
         }
+        let target_server_name = || match &target.addr {
+            RoutingTargetAddr::Domain(domain) if !domain.is_empty() => Ok(domain.clone()),
+            RoutingTargetAddr::Domain(_) => Err(CoreError::UnsupportedOutboundSecurity),
+            RoutingTargetAddr::Ip(ip) => Ok(ip.to_string()),
+        };
         match &self.payload.tcp_connector {
             DnsTcpConnector::Static(connector) => Ok(connector.clone()),
             DnsTcpConnector::TlsFromTarget {
@@ -823,22 +831,18 @@ impl DnsOutbound {
                 verify_peer_cert_by_name,
                 alpn,
                 fingerprint,
-            } => {
-                let server_name = match &target.addr {
-                    RoutingTargetAddr::Domain(domain) if !domain.is_empty() => domain.clone(),
-                    RoutingTargetAddr::Domain(_) => {
-                        return Err(CoreError::UnsupportedOutboundSecurity);
-                    }
-                    RoutingTargetAddr::Ip(ip) => ip.to_string(),
-                };
-                Ok(ConnectorConfig::Tls(TlsClientConfig {
-                    server_name,
-                    allow_insecure: *allow_insecure,
-                    pinned_peer_cert_sha256: pinned_peer_cert_sha256.clone(),
-                    verify_peer_cert_by_name: verify_peer_cert_by_name.clone(),
-                    alpn: alpn.clone(),
-                    fingerprint: fingerprint.clone(),
-                }))
+            } => Ok(ConnectorConfig::Tls(TlsClientConfig {
+                server_name: target_server_name()?,
+                allow_insecure: *allow_insecure,
+                pinned_peer_cert_sha256: pinned_peer_cert_sha256.clone(),
+                verify_peer_cert_by_name: verify_peer_cert_by_name.clone(),
+                alpn: alpn.clone(),
+                fingerprint: fingerprint.clone(),
+            })),
+            DnsTcpConnector::RealityFromTarget(reality) => {
+                let mut reality = reality.clone();
+                reality.server_name = target_server_name()?;
+                Ok(ConnectorConfig::Reality(reality))
             }
         }
     }
@@ -5379,16 +5383,21 @@ fn dns_tcp_connector(stream: &StreamSettings) -> Result<DnsTcpConnector, CoreErr
                 fingerprint: tls.fingerprint.clone(),
             }),
         },
-        StreamSecurity::Reality(reality) => Ok(DnsTcpConnector::Static(ConnectorConfig::Reality(
-            RealityClientConfig {
+        StreamSecurity::Reality(reality) => {
+            let client = RealityClientConfig {
                 server_name: reality.server_name.clone(),
                 fingerprint: reality.fingerprint.clone(),
                 public_key: reality.public_key,
                 short_id: reality.short_id.as_slice().to_vec(),
                 spider_x: reality.spider_x.clone(),
                 mldsa65_verify: reality.mldsa65_verify.clone(),
-            },
-        ))),
+            };
+            Ok(if client.server_name.is_empty() {
+                DnsTcpConnector::RealityFromTarget(client)
+            } else {
+                DnsTcpConnector::Static(ConnectorConfig::Reality(client))
+            })
+        }
     }
 }
 
@@ -7073,6 +7082,45 @@ mod tests {
             .tcp_connector_for(&domain_tcp_target("resolver.example"))
             .expect_err("unsupported DNS stream network must fail closed for TCP");
         assert!(matches!(error, CoreError::UnsupportedOutboundNetwork));
+    }
+
+    #[test]
+    fn dns_outbound_derives_an_empty_reality_name_from_target() {
+        let parsed = xray_config::parse_xray_json(
+            r#"{"outbounds":[{"protocol":"dns","streamSettings":{"network":"raw",
+                "security":"reality","realitySettings":{"serverName":"","fingerprint":"chrome",
+                "publicKey":"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE","shortId":"01020304"}}}]}"#,
+        )
+        .expect("a DNS outbound takes REALITY without a server name");
+        let outbound = DnsOutbound::new_with_stream(
+            DnsOutboundSettings::default(),
+            &parsed.config.outbounds[0].stream,
+            Duration::from_secs(60),
+        )
+        .expect("compile target-derived DNS Reality transport");
+
+        for (target, server_name) in [
+            (domain_tcp_target("resolver.example"), "resolver.example"),
+            (
+                Target::new(
+                    RoutingTargetAddr::Ip("192.0.2.53".parse().unwrap()),
+                    853,
+                    RoutingNetwork::Tcp,
+                ),
+                "192.0.2.53",
+            ),
+        ] {
+            let ConnectorConfig::Reality(reality) = outbound
+                .tcp_connector_for(&target)
+                .expect("derive DNS Reality connector")
+            else {
+                panic!("expected a REALITY connector");
+            };
+            assert_eq!(reality.server_name, server_name);
+            assert_eq!(reality.fingerprint, "chrome");
+            assert_eq!(reality.public_key, [1; 32]);
+            assert_eq!(reality.short_id, [1, 2, 3, 4]);
+        }
     }
 
     #[test]

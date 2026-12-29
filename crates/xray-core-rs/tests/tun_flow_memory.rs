@@ -14,8 +14,9 @@
 //! their uploads and after `uplinkOnly` has ended them. One more
 //! opens UDP flows through the same TUN to a loopback echo server and keeps
 //! them open, and another sends DNS queries the TUN routes to a `dns`
-//! outbound and measures the route choices the runtime keeps for them. The
-//! tests measure one at a time.
+//! outbound and measures the route choices the runtime keeps for them. One
+//! measures the queries that wait for a place in that outbound. The tests
+//! measure one at a time.
 //!
 //! The measurement is printed with `--nocapture`:
 //!
@@ -517,13 +518,154 @@ fn measure_kept_dns_route_choices() -> (isize, isize) {
     (per_choice, expired)
 }
 
+/// Upper bound for the heap one DNS query holds while it waits for a place in
+/// a `dns` outbound, its route choice and its entry among the connections
+/// included. It measured 8.2 KiB while the waiting task had the room for the
+/// exchange to come, and 4.6 KiB since that is allocated with the place.
+const WAITING_DNS_QUERY_HEAP_LIMIT: isize = 6 * 1024;
+
+#[test]
+fn waiting_tun_dns_query_heap() {
+    for action in ["hijack", "direct"] {
+        let per_query = measure_waiting_dns_queries(action);
+        assert!(
+            per_query <= WAITING_DNS_QUERY_HEAP_LIMIT,
+            "a waiting {action} DNS query holds {per_query} bytes of heap"
+        );
+    }
+}
+
+/// Heap the runtime gains per DNS query that waits in the queue of a `dns`
+/// outbound, with as many of them as the TUN admits behind the ones that run.
+/// The upstream holds every query until the heap is read.
+fn measure_waiting_dns_queries(action: &str) -> isize {
+    let _measuring = MEASURING.lock().unwrap_or_else(PoisonError::into_inner);
+    let (profile, profile_name) = profile_from_env();
+    let (running, waiting) = match profile {
+        TunRuntimeProfile::Mobile => (16, 48),
+        TunRuntimeProfile::Desktop => (32, 32),
+        _ => (8, 24),
+    };
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let (per_running, per_waiting) = runtime.block_on(async move {
+        let upstream = Arc::new(UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap());
+        let addr = upstream.local_addr().unwrap();
+        let asked = Arc::new(AtomicUsize::new(0));
+        let (hold, mut held) = tokio::sync::watch::channel(false);
+        let server = tokio::spawn({
+            let asked = Arc::clone(&asked);
+            async move {
+                let mut queries = Vec::with_capacity(running);
+                let mut buffer = [0; 512];
+                loop {
+                    let received = tokio::select! {
+                        received = upstream.recv_from(&mut buffer) => Some(received.unwrap()),
+                        _ = held.changed() => None,
+                    };
+                    if let Some((len, peer)) = received {
+                        asked.fetch_add(1, Ordering::SeqCst);
+                        buffer[2..4].copy_from_slice(&[0x81, 0x80]);
+                        queries.push((buffer, len, peer));
+                    }
+                    if !*held.borrow() {
+                        for (answer, len, peer) in queries.drain(..) {
+                            upstream.send_to(&answer[..len], peer).await.unwrap();
+                        }
+                    }
+                }
+            }
+        });
+        let config = parse_xray_json(&format!(
+            r#"{{
+                "dns":{{"servers":[{{"address":"{ip}","port":{port}}}]}},
+                "inbounds":[{{"protocol":"tun"}}],
+                "outbounds":[
+                    {{"protocol":"freedom"}},
+                    {{"protocol":"dns","tag":"dns-out","settings":{{
+                        "rewriteAddress":"{ip}","rewritePort":{port},
+                        "rules":[{{"action":"{action}"}}]}}}}
+                ],
+                "routing":{{"rules":[{{"port":53,"outboundTag":"dns-out"}}]}}
+            }}"#,
+            ip = addr.ip(),
+            port = addr.port(),
+        ))
+        .unwrap();
+        let mut core = Core::with_tun_runtime_options(
+            config.config,
+            TunRuntimeOptions {
+                profile,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        core.start().await.unwrap();
+        let tun = core.tun();
+        let resolver = SocketAddrV4::new(Ipv4Addr::new(192, 0, 2, 53), 53);
+        let push = |ids: std::ops::Range<u16>| async move {
+            for id in ids {
+                let query = dns_query(id, &format!("waiting-{id}"));
+                tun.push_inbound(udp_packet(20000 + id, resolver, &query))
+                    .await
+                    .unwrap();
+            }
+        };
+
+        // One query first, so lazily created runtime state is in place
+        // before the baseline.
+        dns_round_trip(tun, 19999, resolver, 0).await;
+        settle_udp(tun).await;
+        hold.send(true).unwrap();
+        asked.store(0, Ordering::SeqCst);
+
+        let before = live_bytes();
+        push(0..running as u16).await;
+        settle_udp(tun).await;
+        let with_running = live_bytes();
+        push(running as u16..(running + waiting) as u16).await;
+        settle_udp(tun).await;
+        let with_waiting = live_bytes();
+        assert_eq!(
+            asked.load(Ordering::SeqCst),
+            running,
+            "the queries past the places wait"
+        );
+
+        hold.send(false).unwrap();
+        let mut answered = 0;
+        while answered < running + waiting {
+            let packet = tokio::time::timeout(Duration::from_secs(5), tun.poll_outbound())
+                .await
+                .expect("a waiting DNS query was not answered")
+                .unwrap();
+            let ip = Ipv4Packet::new_checked(&packet[..]).unwrap();
+            if ip.next_header() == IpProtocol::Udp {
+                assert_eq!(ip.payload()[8 + 3] & 0x0f, 0, "a waiting query failed");
+                answered += 1;
+            }
+        }
+        core.stop().await.unwrap();
+        server.abort();
+        (
+            (with_running - before) / running as isize,
+            (with_waiting - with_running) / waiting as isize,
+        )
+    });
+    println!(
+        "profile {profile_name}, {action}: {per_running} bytes of heap per running DNS query, \
+         {per_waiting} per waiting one"
+    );
+    per_waiting
+}
+
 /// Sends an A query for `tun.test` from the app's `port` to `resolver` and
 /// waits for its answer.
 async fn dns_round_trip(tun: &TunEndpoint, port: u16, resolver: SocketAddrV4, id: u16) {
-    let mut query = id.to_be_bytes().to_vec();
-    query.extend_from_slice(&[0x01, 0x00, 0, 1, 0, 0, 0, 0, 0, 0]);
-    query.extend_from_slice(b"\x03tun\x04test\x00\x00\x01\x00\x01");
-    tun.push_inbound(udp_packet(port, resolver, &query))
+    tun.push_inbound(udp_packet(port, resolver, &dns_query(id, "tun")))
         .await
         .unwrap();
     loop {
@@ -835,6 +977,16 @@ async fn settle_udp(tun: &TunEndpoint) {
         while tun.try_poll_outbound().await.unwrap().is_some() {}
         sleep(Duration::from_millis(2)).await;
     }
+}
+
+/// An A query for `label` under `test`.
+fn dns_query(id: u16, label: &str) -> Vec<u8> {
+    let mut query = id.to_be_bytes().to_vec();
+    query.extend_from_slice(&[0x01, 0x00, 0, 1, 0, 0, 0, 0, 0, 0]);
+    query.push(label.len() as u8);
+    query.extend_from_slice(label.as_bytes());
+    query.extend_from_slice(b"\x04test\x00\x00\x01\x00\x01");
+    query
 }
 
 /// An IPv4 UDP datagram from the app at 10.10.0.2 to `target`.

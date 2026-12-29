@@ -379,27 +379,43 @@ with a receive and a send buffer of its own that may grow this far:
 | Profile | TCP flows | Waiting | Buffer each way, at most | All buffers, at most |
 | --- | --- | --- | --- | --- |
 | `LowMemory` | 32 | 16 | 256 KiB | 16 MiB |
-| `Mobile` | 64 | 32 | 256 KiB | 32 MiB |
-| `MobilePlus` | 64 | 48 | 256 KiB | 32 MiB |
-| `Desktop` | 128 | 256 | 1 MiB | 256 MiB |
-| `Throughput` | 128 | 512 | 1 MiB | 256 MiB |
+| `Mobile` | 256 | 32 | 1 MiB | 512 MiB |
+| `MobilePlus` | 256 | 48 | 1 MiB | 512 MiB |
+| `Desktop` | 256 | 256 | 1 MiB | 512 MiB |
+| `Throughput` | 256 | 512 | 1 MiB | 512 MiB |
 
 `Default` takes `Mobile`'s on Android and Apple's mobile systems and
 `Desktop`'s elsewhere. One flow's receive window, and so its download rate,
-is bounded by its buffer: 256 KiB a round trip on a phone, about 21 Mbit/s
-at 100 ms and 10 Mbit/s at 200 ms, where the 1 MiB buffers before allowed
-about 84 and 42. The send buffer bounds an upload the same way. The stack
-shares 1 MiB of receive and of send credit among its busy flows, as before.
+is bounded by its buffer: 1 MiB a round trip, about 84 Mbit/s at 100 ms and
+42 Mbit/s at 200 ms, and on `LowMemory` 256 KiB, about 21 and 10. The send
+buffer bounds an upload the same way. The stack shares 1 MiB of receive and
+of send credit among its busy flows; a receiving one has 64 KiB at least.
 
-The table's sizes are bounds, and a flow holds memory only as far as it uses
-them. An open flow that is idle holds no buffer.
+The table's sizes are bounds on address space, and a flow holds memory only
+as far as it uses them. An open flow that is idle holds no buffer. The shared
+credit bounds what the flows hold at one moment: a flow that receives alone may
+fill 1 MiB, and of many each may fill its part, never less than 64 KiB, so
+16 MiB for 256 that all receive at once. It does not bound what they keep from
+earlier: a flow that filled its buffer keeps that memory until it has been
+quiet for five to ten seconds. Flows that fill their buffers one after another
+within that time add up.
+
+`Mobile` and `MobilePlus` took 64 flows of 256 KiB through 0.12.0. Measured
+on macOS as `phys_footprint` of a process that runs the core with the
+`Mobile` profile on a TUN, against Xray-core's WireGuard server, before and
+after: one download over a 40 ms, 200 Mbit/s path 34 and 104 Mbit/s at 6.4
+and 6.7 MB; 60 open connections 13 and 13 MB; 60 downloads their application
+stopped reading 22.9 and 23.6 MB; 250 connections, of which 64 opened before,
+36 MB after.
 
 - The receive buffer has its full size from the start, since the size fixes
   the window scale the flow offers, but as address space: only the pages
   data has reached are memory. A flow whose application reads as fast as
   data arrives touches the first of them over and over; one whose
   application is slow, or whose path loses packets, touches as much as its
-  window let the peer send. Those pages stay until the flow closes.
+  window let the peer send. Every five seconds the stack looks at the buffer,
+  and one that is empty and passed no data on since the last look gives its
+  pages back and keeps its size. Data that waits behind a gap keeps them too.
 - The send buffer is there from the first bytes the flow sends: 2 KiB,
   which double each time the application has more to send than the buffer
   holds, up to the flow's share of the send credit. What makes it grow is
@@ -444,9 +460,9 @@ Two figures in one cell of the 0.11.0 column are the allocator's doing: the
 memory a closed flow freed did or did not leave the footprint. An idle flow
 cost nothing measurable before either, since the pages of a buffer nothing
 was written to are not memory until the allocator hands out one that was
-used. What a download's flows keep while open is the pages of their receive
-buffers, which leave when the flows close: 0.4 MiB here, 1.4 to 1.5 MiB when
-the readers were late.
+used. What a download's flows kept while open in 0.12.0 is the pages of their
+receive buffers, which left when the flows closed: 0.4 MiB here, 1.4 to 1.5 MiB
+when the readers were late. Idle flows now give those back too.
 
 A TCP flow past the limit waits for an earlier one to close, in arrival
 order, for up to three seconds, and only then tries its addresses; one that
@@ -1291,15 +1307,18 @@ TCP transport to `raw` and XHTTP from `splithttp`; both pairs are accepted alias
   `pinnedPeerCertSha256` and `verifyPeerCertByName`; `allowInsecure` may be
   absent, `null`, or `false`, while `true` is a hard error matching Xray-core
   v26.7.28;
-- `reality`, with `serverName`, a supported `fingerprint`, the server's
-  base64url key in `password` or `publicKey` (a nonempty `password` wins, as
-  in Xray-core's `REALITYConfig.Build`), hexadecimal `shortId` (absent,
-  `null` or empty is the empty id, as in Xray-core), optional `spiderX`, and
-  optional `mldsa65Verify`. `spiderX` is the path crawled when the server answers
-  with a real certificate instead of a REALITY one: empty means `/`, and any
-  other value must start with `/`, as in Xray-core; its `p`, `c`, `t`, `i` and
-  `r` query parameters set padding, concurrency, repeats, interval and return
-  delay as in Xray-core, within the bounds listed in
+- `reality`, with `serverName` (absent, `null` or empty is the address the
+  stream dials, as in Xray-core; an IP address is not sent as SNI, so the
+  server has to list `""` in its `serverNames`), a supported `fingerprint`,
+  the server's base64url key in `password` or `publicKey` (a nonempty
+  `password` wins, as in Xray-core's `REALITYConfig.Build`), hexadecimal
+  `shortId` (absent, `null` or empty is the empty id, as in Xray-core),
+  optional `spiderX`, and optional `mldsa65Verify`. `spiderX` is the path
+  crawled when the server answers with a real certificate instead of a REALITY
+  one: empty means `/`, and any other value must start with `/`, as in
+  Xray-core; its `p`, `c`, `t`, `i` and `r` query parameters set padding,
+  concurrency, repeats, interval and return delay as in Xray-core, within the
+  bounds listed in
   [REALITY real-certificate crawl](xray-core-differences.md#reality-real-certificate-crawl).
 
 `tcpSettings.header.type` — equally `rawSettings.header.type`, which wins
@@ -2316,10 +2335,18 @@ at 4 MiB and takes that carrier out of the shared read limit.
 On constrained hosts, each adaptive download receives additional credit
 after its response headers arrive. Its share of a 4 MiB opening budget sets
 the window to between 64 KiB and 1 MiB. The window can then grow if the
-reader keeps up. The core pauses socket reads when these connections
-together hold 8 MiB of unread response data. Each connection may still
-finish the frame in progress. The 16 MiB connection window remains
-available on top of data held by the streams.
+reader keeps up, as far as the room that all adaptive downloads leave under
+a shared limit of 8 MiB: a lone download's window reaches 4 MiB, and each of
+three about 2 MiB. Downloads that an application stops reading, such as
+paused videos, therefore leave room for the others. The core pauses socket
+reads when these connections together hold 8 MiB of unread response data.
+Each connection may still finish the frame in progress. The 16 MiB
+connection window remains available on top of data held by the streams.
+
+A download whose reader has taken nothing for five seconds is reset only
+when such downloads crowd the others out. When together they hold more than
+7 MiB, those that stopped first are reset. If reads have been paused for
+five seconds, all of them are.
 
 This `streamSettings` fragment requests a fixed 4 MiB window on every host.
 
@@ -3202,8 +3229,8 @@ capsules are queued for the stream, and the stream is read no further while
 
 Each tunnel runs the WireGuard outbound's userspace TCP/IP stack, MTU 1280,
 on the assigned addresses, with its flow limits
-([WireGuard flow limits](#wireguard-flow-limits)): 512 UDP flows, and 32, 64
-or 128 TCP flows at once by runtime profile, a TCP flow past them waiting
+([WireGuard flow limits](#wireguard-flow-limits)): 512 UDP flows, and 32 or
+256 TCP flows at once by runtime profile, a TCP flow past them waiting
 for a place. TCP and UDP flows from SOCKS, HTTP and TUN go to their destination
 through it; a name resolves through the tunnel, with the `remoteDNS`
 servers of the families the tunnel has an address of (all of them when none
@@ -4565,7 +4592,10 @@ refuses, a destination that does not resolve and the local network errors
 and `AddrNotAvailable` are not reported. Neither are XHTTP, gRPC, XDRIVE,
 WebSocket, HTTP upgrade, HTTP/2 CONNECT and chained-hop errors, which carry
 only a message whatever the cause; such an outbound is reported only when its
-open times out. Only outbounds with a server of their own are watched:
+open times out. A Hysteria TCP flow opens without waiting for the server's
+response, so when the server disappears while its QUIC session is still
+cached, opens keep succeeding until the session's idle timeout, 30 seconds by
+default, and only then can a failed open be reported. Only outbounds with a server of their own are watched:
 freedom, blackhole, DNS and loopback outbounds are never reported.
 
 A timeout is also what a local network that is down or changing produces, and
@@ -5280,16 +5310,40 @@ All managed `dns.servers` exchanges have a separate Core-wide operation cap of
 8/16/32/32/64 for `LowMemory`/`Mobile`/`MobilePlus`/`Desktop`/`Throughput`.
 It applies uniformly to routed and local TCP, VLESS UDP/TCP, Freedom UDP, and a
 selected DNS outbound. An exchange past the cap waits for a place, for as long
-as its lookup's own deadline lets it, in a queue of four waiters for every
-place (32/64/128/128/256); past that queue saturation fails closed. It used to
+as its lookup's own deadline lets it, in a queue of eight waiters for every
+place (64/128/256/256/512); past that queue saturation fails closed. It used to
 fail closed at the cap itself, which a TUN answers with SERVFAIL: a phone asks
 for a dozen names at once when its tunnel starts or its network changes, the
 moments when the exchanges before them are slow, and the system resolver keeps
-that SERVFAIL for the name. Direct DNS-outbound UDP and managed Freedom UDP
-also share a protected UDP-socket cap with the same profile values, which
-still fails closed without waiting. These budgets are separate from
-the ingress DNS policy semaphore and from TCP pool permits, so a Hijack that
-performs a managed lookup cannot self-deadlock by reacquiring its own permit.
+that SERVFAIL for the name.
+
+The DNS outbound has an operation cap of its own with the same profile values,
+shared by its Hijack lookups and Direct exchanges from every ingress: TUN,
+SOCKS, HTTP, and VLESS reverse sessions. A query past the cap waits for a place
+in the same way, in a queue of eight waiters for every place
+(64/128/256/256/512), and gets SERVFAIL at once only past that queue. The wait
+counts against the outbound's operation timeout, the smaller of `connIdle` and
+five seconds, so a query is answered within that time whether or not it had to
+wait. Drop, Return, a refused Hijack and an answer from the FakeIP mapper take
+no place. An AXFR/IXFR handoff takes one only if it is free: it holds the
+place while it streams, and its client sees a closed connection rather than an
+answer to keep.
+
+Direct DNS-outbound UDP and managed Freedom UDP also share a protected
+UDP-socket cap with the same profile values. An exchange past it waits too,
+against the same deadlines; every waiter already holds a place under one of
+the two operation caps, which bounds that queue. Direct over TCP waits for a
+connection of the keyed pool, so a burst to one upstream goes out over its
+1/2/4/4/8 connections, one query at a time on each.
+
+These budgets are separate and always taken in one order: a DNS-outbound place,
+then a managed place, then a UDP socket or a pooled TCP session. A managed
+exchange never takes a DNS-outbound place, not even when its own upstream is
+routed to a DNS outbound, and whoever holds a UDP socket takes nothing more, so
+a Hijack that performs a managed lookup cannot wait for its own permit. The one
+step against that order is the SRV or TXT lookup of `addressPortStrategy`: a
+pooled session makes it as it is dialed, in a managed place when the server is
+not a UDP one, and the deadlines above end it.
 
 Drop sends no response. Return synthesizes an empty response with the selected
 `rCode` while preserving the query ID and question. Hijack uses the shared

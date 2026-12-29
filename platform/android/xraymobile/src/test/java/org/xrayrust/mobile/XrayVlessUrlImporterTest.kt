@@ -153,6 +153,31 @@ class XrayVlessUrlImporterTest {
     }
 
     @Test
+    fun usesTheHostForAnAbsentOrEmptySni() {
+        val reality = "security=reality&pbk=$PUBLIC_KEY&fp=chrome&sid=0123456789ab"
+        val queries = listOf(
+            "type=tcp&security=tls" to "tlsSettings",
+            "type=ws&security=tls" to "tlsSettings",
+            "type=xhttp&security=tls" to "tlsSettings",
+            "type=tcp&$reality" to "realitySettings",
+            "type=tcp&$reality&flow=xtls-rprx-vision" to "realitySettings",
+            "type=grpc&$reality" to "realitySettings",
+            "type=xhttp&$reality" to "realitySettings",
+        )
+        for (host in listOf("server.example", "203.0.113.30")) {
+            for ((query, settingsKey) in queries) {
+                for (sni in listOf("", "&sni=", "&sni")) {
+                    val url = "vless://$TEST_USER_ID@$host:443?$query$sni"
+                    val settings = proxy(XrayVlessUrlImporter.profile(url))
+                        .getJSONObject("streamSettings")
+                        .getJSONObject(settingsKey)
+                    assertEquals(url, host, settings.getString("serverName"))
+                }
+            }
+        }
+    }
+
+    @Test
     fun acceptsPastedSchemeLessRawAliasAndUdp443Flow() {
         val schemeLess = sampleRealityUrl
             .removePrefix("vless://")

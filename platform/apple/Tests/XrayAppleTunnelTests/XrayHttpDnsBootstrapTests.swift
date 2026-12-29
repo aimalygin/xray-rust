@@ -78,6 +78,16 @@ final class XrayHttpDnsBootstrapTests: XCTestCase {
         }
     }
 
+    func testImportedIPv6VLESSLinkSkipsLookupAndExcludesCarrierRoute() throws {
+        let profile = try XrayVlessURLImporter.profile(
+            from: "vless://11111111-1111-4111-8111-111111111111@[2001:db8::8]:443"
+                + "?type=tcp&security=reality&pbk=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+                + "&fp=chrome&sni=&sid=0123456789ab"
+        )
+        let prepared = try prepare(profile.configJSON)
+        XCTAssertEqual(prepared.excludedServerAddresses, ["2001:db8::8"])
+    }
+
     func testRejectsTunnelOwnedLiteralResolvedAndAliasedCarriers() throws {
         for legacy in [false, true] {
             for address in ["198.18.0.1", "198.18.0.2", "fd00:7872::2", "::ffff:198.18.0.1"] {

@@ -1,3 +1,4 @@
+use std::future::Future;
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::num::NonZeroUsize;
@@ -7,7 +8,6 @@ use std::time::Duration;
 use async_trait::async_trait;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::UdpSocket;
-use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::time::{timeout, Instant};
 use xray_config::{DnsHostTarget, DomainHostIndex};
 use xray_proxy::vless::{
@@ -22,6 +22,7 @@ use xray_transport::{
     TlsClientConfig, TlsConnector, TransportDialer,
 };
 
+use crate::dns_admission::DnsAdmission;
 use crate::dns_outbound_runtime::DnsDirectExecutor;
 use crate::outbound::{
     open_tcp_stream_with_resolver_and_dialer, open_vless_udp_stream_with_resolver_and_dialer,
@@ -45,7 +46,10 @@ const DNS_DATAGRAM_RESEND_INTERVAL: Duration = Duration::from_secs(1);
 /// How many managed exchanges may wait for a place for every one that runs.
 /// A wait ends with its lookup's own time, so the queue holds what the
 /// ingresses admit within a server's few seconds and no more than this.
-const MANAGED_DNS_WAITERS_PER_OPERATION: usize = 4;
+///
+/// Eight, so that places and queue together hold every query a TUN admits at
+/// once (`MAX_DNS_UDP_TASKS`) on every profile.
+const MANAGED_DNS_WAITERS_PER_OPERATION: usize = 8;
 
 /// DNS roles used by one runtime ingress context.
 ///
@@ -70,9 +74,9 @@ pub(crate) struct RoutedDnsQueryTransport {
     transport_dialer: Arc<TransportDialer>,
     forbidden_servers: Arc<[SocketAddr]>,
     direct_executor: Arc<DnsDirectExecutor>,
-    operation_permits: Arc<Semaphore>,
-    /// The places in the queue for `operation_permits`.
-    waiter_permits: Semaphore,
+    /// The exchanges that run at once, with a queue of
+    /// [`MANAGED_DNS_WAITERS_PER_OPERATION`] behind each.
+    operations: DnsAdmission,
     tls_connector: Result<Arc<TlsConnector>, String>,
     /// The HTTP/2 and QUIC connections kept between queries. They follow the
     /// dialer's network changes and close with this transport.
@@ -177,11 +181,9 @@ impl RoutedDnsQueryTransport {
             transport_dialer,
             forbidden_servers: forbidden_servers.into(),
             direct_executor,
-            operation_permits: Arc::new(Semaphore::new(max_concurrent_operations.max(1))),
-            waiter_permits: Semaphore::new(
-                max_concurrent_operations
-                    .max(1)
-                    .saturating_mul(MANAGED_DNS_WAITERS_PER_OPERATION),
+            operations: DnsAdmission::new(
+                max_concurrent_operations,
+                MANAGED_DNS_WAITERS_PER_OPERATION,
             ),
             tls_connector: TlsConnector::system()
                 .map(Arc::new)
@@ -193,36 +195,6 @@ impl RoutedDnsQueryTransport {
     fn with_tls_connector(mut self, tls_connector: Arc<TlsConnector>) -> Self {
         self.tls_connector = Ok(tls_connector);
         self
-    }
-
-    /// A place among the exchanges that run at once. When all are taken the
-    /// exchange waits its turn, for as long as its caller's deadline lets
-    /// it, in a queue of [`MANAGED_DNS_WAITERS_PER_OPERATION`] for each
-    /// place; only past that queue is it refused.
-    ///
-    /// It used to be refused at once, which a TUN answers with SERVFAIL. A
-    /// phone asks for a dozen names in one moment when its network changes
-    /// or its tunnel starts, the moments when the exchanges before them are
-    /// slow, and a system resolver keeps a SERVFAIL for the name: iOS for
-    /// half a minute and more.
-    async fn reserve_operation(&self) -> io::Result<OwnedSemaphorePermit> {
-        match Arc::clone(&self.operation_permits).try_acquire_owned() {
-            Ok(permit) => return Ok(permit),
-            Err(tokio::sync::TryAcquireError::NoPermits) => {}
-            Err(error @ tokio::sync::TryAcquireError::Closed) => {
-                return Err(io::Error::other(error))
-            }
-        }
-        let _waiter = self.waiter_permits.try_acquire().map_err(|_| {
-            io::Error::new(
-                io::ErrorKind::WouldBlock,
-                "managed DNS operation limit reached",
-            )
-        })?;
-        Arc::clone(&self.operation_permits)
-            .acquire_owned()
-            .await
-            .map_err(io::Error::other)
     }
 
     fn target(&self, server: &NameServer, network: RoutingNetwork) -> Target {
@@ -330,7 +302,7 @@ impl RoutedDnsQueryTransport {
         match outbound {
             UdpOutbound::Freedom(freedom) => {
                 let server = self.resolved_server(server).await?;
-                let _udp_exchange_permit = self.direct_executor.try_reserve_udp_exchange()?;
+                let _udp_exchange_permit = self.direct_executor.reserve_udp_exchange().await?;
                 // The query socket takes freedom's socket options, as the
                 // socket Xray-core's freedom dials for it does.
                 let dialer = freedom.dialer(&self.transport_dialer);
@@ -684,7 +656,7 @@ pub(crate) async fn exchange_direct_dns_query(
         bootstrap,
         dialer,
         forbidden,
-        || Ok(()),
+        async { Ok(()) },
     )
     .await
 }
@@ -696,11 +668,11 @@ pub(crate) async fn exchange_direct_dns_query_with_udp_admission<G, F>(
     bootstrap: &dyn DnsResolver,
     dialer: &TransportDialer,
     forbidden: &[SocketAddr],
-    acquire_udp_guard: F,
+    udp_guard: F,
 ) -> io::Result<Vec<u8>>
 where
     G: Send,
-    F: FnOnce() -> io::Result<G> + Send,
+    F: Future<Output = io::Result<G>> + Send,
 {
     let target = outbound.rewrite_target(original);
     validate_direct_dns_port(target.port)?;
@@ -722,7 +694,7 @@ where
             prepare_direct_dns_dial(outbound, &target, bootstrap, dialer, forbidden).await?;
         match target.network {
             RoutingNetwork::Udp => {
-                let _udp_guard = acquire_udp_guard()?;
+                let _udp_guard = udp_guard.await?;
                 exchange_direct_dns_udp_candidates(&candidates, query, dialer.socket_protector())
                     .await
             }
@@ -1070,7 +1042,7 @@ impl DnsQueryTransport for RoutedDnsQueryTransport {
         metadata: DnsQueryMetadata<'_>,
         query: &[u8],
     ) -> io::Result<Vec<u8>> {
-        let _operation_permit = self.reserve_operation().await?;
+        let _operation_permit = self.operations.reserve().await?;
         match transport {
             // Xray-core's `localhost`: the bootstrap resolver, never routed.
             DnsQueryTransportKind::System => {
@@ -1881,9 +1853,14 @@ mod tests {
                 .send_to(&response, peer)
                 .await
                 .expect("send admitted DNS response");
-            timeout(Duration::from_millis(100), socket.recv_from(&mut buffer))
+            let (read, peer) = socket
+                .recv_from(&mut buffer)
                 .await
-                .is_ok()
+                .expect("read the DNS query that waited");
+            socket
+                .send_to(&dns_response(&buffer[..read]), peer)
+                .await
+                .expect("answer the DNS query that waited");
         });
 
         let original_server = SocketAddr::from((Ipv4Addr::new(192, 0, 2, 53), 53));
@@ -1959,34 +1936,39 @@ mod tests {
             .expect("managed own-link query should occupy the UDP budget");
 
         let ingress_query = dns_query(0x2352, "ingress-budget.test");
-        let outcome = timeout(
-            Duration::from_millis(200),
-            runtime.execute_message(
-                &selected,
-                &target,
-                ingress_query.into(),
-                DnsClientTransport::Udp {
-                    path_payload_cap: 1_232,
-                },
-            ),
-        )
-        .await
-        .expect("saturated ingress Direct must fail closed without waiting");
-        let DnsMessageOutcome::Reply(response) = outcome else {
-            panic!("valid saturated ingress query should return SERVFAIL");
-        };
-        assert_eq!(response[3] & 0x0f, 2);
-        assert_eq!(protector.calls.load(Ordering::Relaxed), 1);
+        let ingress = tokio::spawn(async move {
+            runtime
+                .execute_message(
+                    &selected,
+                    &target,
+                    ingress_query.into(),
+                    DnsClientTransport::Udp {
+                        path_payload_cap: 1_232,
+                    },
+                )
+                .await
+        });
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(
+            !ingress.is_finished(),
+            "an ingress Direct query waits for the UDP socket"
+        );
+        assert_eq!(
+            protector.calls.load(Ordering::Relaxed),
+            1,
+            "it opens no second socket meanwhile"
+        );
 
         release_tx.send(()).expect("release managed DNS query");
         managed_task
             .await
             .expect("join managed DNS query")
             .expect("managed DNS query should complete");
-        assert!(
-            !server.await.expect("join shared-budget DNS server"),
-            "saturated ingress Direct opened a second UDP socket"
-        );
+        let DnsMessageOutcome::Reply(response) = ingress.await.expect("join ingress query") else {
+            panic!("the ingress query should be answered");
+        };
+        assert_eq!(response[3] & 0x0f, 0);
+        server.await.expect("join shared-budget DNS server");
     }
 
     #[tokio::test]
@@ -2010,9 +1992,19 @@ mod tests {
                 .send_to(&response, peer)
                 .await
                 .expect("send Freedom DNS response");
-            timeout(Duration::from_millis(100), socket.recv_from(&mut buffer))
-                .await
-                .is_ok()
+            let mut ids = Vec::new();
+            for _ in 0..2 {
+                let (read, peer) = socket
+                    .recv_from(&mut buffer)
+                    .await
+                    .expect("read a DNS query that waited");
+                ids.push(u16::from_be_bytes([buffer[0], buffer[1]]));
+                socket
+                    .send_to(&dns_response(&buffer[..read]), peer)
+                    .await
+                    .expect("answer a DNS query that waited");
+            }
+            ids
         });
 
         let config = Arc::new(CoreConfig {
@@ -2118,37 +2110,65 @@ mod tests {
             Arc::clone(&direct_executor),
             1,
         );
-        let outcome = timeout(
-            Duration::from_millis(200),
-            runtime.execute_message(
-                &ingress_outbound,
-                &Target::new(
-                    TargetAddr::Ip(IpAddr::V4(Ipv4Addr::new(192, 0, 2, 53))),
-                    53,
-                    RoutingNetwork::Udp,
-                ),
-                dns_query(0x2363, "ingress-behind-freedom.test").into(),
-                DnsClientTransport::Udp {
-                    path_payload_cap: 1_232,
-                },
-            ),
-        )
-        .await
-        .expect("saturated ingress UDP must fail closed without waiting");
-        let DnsMessageOutcome::Reply(response) = outcome else {
-            panic!("valid saturated ingress query should return SERVFAIL");
-        };
-        assert_eq!(response[3] & 0x0f, 2);
-        assert_eq!(protector.calls.load(Ordering::Relaxed), 1);
+        let ingress = tokio::spawn(async move {
+            runtime
+                .execute_message(
+                    &ingress_outbound,
+                    &Target::new(
+                        TargetAddr::Ip(IpAddr::V4(Ipv4Addr::new(192, 0, 2, 53))),
+                        53,
+                        RoutingNetwork::Udp,
+                    ),
+                    dns_query(0x2363, "ingress-behind-freedom.test").into(),
+                    DnsClientTransport::Udp {
+                        path_payload_cap: 1_232,
+                    },
+                )
+                .await
+        });
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        // A managed query gets the operation place next, and stands behind
+        // the ingress query for the socket.
+        let third_query = dns_query(0x2364, "third-freedom-budget.test");
+        let third_transport = Arc::clone(&transport);
+        let third_task = tokio::spawn(async move {
+            third_transport
+                .exchange(
+                    &NameServer::Socket(server_addr),
+                    DnsQueryTransportKind::Udp,
+                    DnsQueryMetadata::new(None),
+                    &third_query,
+                )
+                .await
+        });
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(
+            !ingress.is_finished() && !third_task.is_finished(),
+            "no query is refused while the UDP socket is taken"
+        );
+        assert_eq!(
+            protector.calls.load(Ordering::Relaxed),
+            1,
+            "a waiting query opens no socket"
+        );
 
         release_tx.send(()).expect("release Freedom DNS query");
         first_task
             .await
             .expect("join Freedom DNS query")
             .expect("Freedom DNS query should complete");
-        assert!(
-            !server.await.expect("join Freedom budget DNS server"),
-            "a saturated managed or ingress query opened a second UDP socket"
+        let DnsMessageOutcome::Reply(response) = ingress.await.expect("join ingress query") else {
+            panic!("the ingress query should be answered");
+        };
+        assert_eq!(response[3] & 0x0f, 0);
+        third_task
+            .await
+            .expect("join the managed query that waited")
+            .expect("the managed query that waited is answered");
+        assert_eq!(
+            server.await.expect("join Freedom budget DNS server"),
+            [0x2363, 0x2364],
+            "the sockets go in turn to whichever side waited longer"
         );
     }
 
@@ -2190,7 +2210,7 @@ mod tests {
             Vec::new(),
             DnsDirectPoolConfig::from_runtime_limit(1, Duration::from_secs(30)),
         ));
-        // One exchange at a time, and so four places in the queue.
+        // One exchange at a time, and so eight places in the queue.
         let transport = Arc::new(RoutedDnsQueryTransport::with_direct_executor(
             Arc::new(OutboundRouter::new(Arc::new(config))),
             bootstrap,
@@ -2217,14 +2237,14 @@ mod tests {
         };
         let first = exchange(0x3001);
         observed_rx.await.expect("the first exchange has the place");
-        let waiting: Vec<_> = (0x3002..=0x3005).map(exchange).collect();
+        let waiting: Vec<_> = (0x3002..=0x3009).map(exchange).collect();
         tokio::time::sleep(Duration::from_millis(100)).await;
         assert!(
             waiting.iter().all(|exchange| !exchange.is_finished()),
             "an exchange past the cap waits instead of failing"
         );
         // The queue is full: the next one is refused at once.
-        let refused = timeout(Duration::from_millis(500), exchange(0x3006))
+        let refused = timeout(Duration::from_millis(500), exchange(0x300a))
             .await
             .expect("an exchange past the queue is refused without waiting")
             .expect("join the refused exchange")

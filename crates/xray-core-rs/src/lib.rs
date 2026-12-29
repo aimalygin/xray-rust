@@ -26,8 +26,10 @@ use xray_tun::{TunConfig, TunEndpoint};
 mod connection;
 mod debug_log;
 mod dns;
+mod dns_admission;
 mod dns_outbound;
 mod dns_outbound_runtime;
+mod error_category;
 mod fake_dns;
 mod health;
 mod http;
@@ -44,6 +46,8 @@ mod tun;
 mod tun_admission;
 mod tun_fd;
 mod udp_ingress;
+
+use error_category::ErrorCategory;
 
 #[cfg(feature = "fuzzing")]
 #[doc(hidden)]
@@ -163,7 +167,7 @@ impl Default for HysteriaStreamLimits {
 
 impl HysteriaStreamLimits {
     pub fn new(max_tcp_streams: u32, max_udp_sessions: u32) -> Result<Self, CoreError> {
-        if !(1..=256).contains(&max_tcp_streams) || !(1..=128).contains(&max_udp_sessions) {
+        if !(1..=1024).contains(&max_tcp_streams) || !(1..=128).contains(&max_udp_sessions) {
             return Err(xray_transport::hysteria::HysteriaError::Configuration.into());
         }
         Ok(Self {
@@ -289,9 +293,8 @@ impl TunRuntimeProfile {
     }
 
     /// The TCP flows each WireGuard device and MASQUE tunnel carries at
-    /// once, the queue for more, and each flow's buffers: phones keep the
-    /// 32 MiB that 16 flows of 1 MiB took before, in 64 smaller flows; a
-    /// desktop sizes them for throughput. `Default` follows the target.
+    /// once, the queue for more, and each flow's buffers. `Default` follows
+    /// the target.
     fn tunnel_flow_limits(self) -> xray_wireguard::FlowLimits {
         use xray_wireguard::FlowLimits;
         let limits = match self {
@@ -1117,7 +1120,9 @@ impl Core {
     /// Queues fresh protected carrier sockets for live Hysteria connections.
     /// Retains QUIC state and endpoints; count denotes acceptance, not recovery.
     pub fn rebind_hysteria(&self) -> u64 {
-        self.outbound_factory().rebind_hysteria()
+        let accepted = self.outbound_factory().rebind_hysteria();
+        self.log_rebind("hysteria", accepted);
+        accepted
     }
 
     /// Asks the live QUIC connections that are not Hysteria's for a fresh
@@ -1133,14 +1138,27 @@ impl Core {
     /// DNS-over-QUIC connections are not told or counted: they are dropped,
     /// and the next query dials on the new network.
     pub fn rebind_quic(&self) -> u64 {
-        self.transport_dialer.network_changes().notify()
+        let accepted = self.transport_dialer.network_changes().notify();
+        self.log_rebind("quic", accepted);
+        accepted
     }
 
     /// Rebinds live WireGuard carrier transports after an OS network change.
     /// Returns accepted (coalesced) requests, not completed handshakes. Lazy
     /// outbounds remain lazy; current endpoints and inner flows are retained.
     pub fn rebind_wireguard(&self) -> u64 {
-        self.outbound_factory().rebind_wireguard()
+        let accepted = self.outbound_factory().rebind_wireguard();
+        self.log_rebind("wireguard", accepted);
+        accepted
+    }
+
+    /// A host that does not call [`Core::network_changed`] tells of a new
+    /// network by the rebinds alone.
+    fn log_rebind(&self, kind: &'static str, accepted: u64) {
+        if self.state == CoreState::Running {
+            self.runtime_logger
+                .debug(|| format!("Debug core rebind kind={kind} accepted={accepted}"));
+        }
     }
 
     /// The host's one report that the OS network changed, Wi-Fi to cellular
@@ -1178,11 +1196,21 @@ impl Core {
         // The caches and pools first, so that nothing a rebind sets off
         // finds an answer or a connection of the old network.
         self.transport_dialer.network_changes().retire_pooled();
-        self.outbound_factory().network_changed();
-        NetworkChangeReport {
-            wireguard: self.rebind_wireguard(),
-            quic: self.rebind_hysteria() + self.rebind_quic(),
+        let factory = self.outbound_factory();
+        factory.network_changed();
+        let report = NetworkChangeReport {
+            wireguard: factory.rebind_wireguard(),
+            quic: factory.rebind_hysteria() + self.transport_dialer.network_changes().notify(),
+        };
+        if self.state == CoreState::Running {
+            self.runtime_logger.debug(|| {
+                format!(
+                    "Debug core networkChanged wireguard={} quic={}",
+                    report.wireguard, report.quic
+                )
+            });
         }
+        report
     }
 
     /// Cancels current and future preflight probes, and on-demand probes on a running core.
@@ -1257,9 +1285,12 @@ impl Core {
             Ok(()) => self
                 .runtime_logger
                 .debug(|| "Debug startupProbe preflight success".to_owned()),
-            Err(_) => self
-                .runtime_logger
-                .error(|| "Debug startupProbe preflight fail error=<redacted>".to_owned()),
+            Err(error) => self.runtime_logger.error(|| {
+                format!(
+                    "Debug startupProbe preflight fail error={}",
+                    ErrorCategory::from(error)
+                )
+            }),
         }
         result
     }
@@ -1340,8 +1371,9 @@ impl Core {
                         _ => String::new(),
                     };
                     format!(
-                        "Debug outboundProbe fail url={probe_url} kind={}{status} error=<redacted>",
-                        startup_probe::health_failure_label(failure)
+                        "Debug outboundProbe fail url={probe_url} kind={}{status} error={}",
+                        startup_probe::health_failure_label(failure),
+                        ErrorCategory::from(&error)
                     )
                 });
                 OutboundProbeOutcome::Failed(failure)
@@ -1527,6 +1559,32 @@ impl Core {
             return Err(CoreError::AlreadyStopped);
         }
 
+        self.runtime_logger.debug(|| {
+            format!(
+                "Debug core starting version={} os={} profile={:?} inbounds={} outbounds={}",
+                version(),
+                std::env::consts::OS,
+                self.tun_runtime_options.profile,
+                self.config.inbounds.len(),
+                self.config.outbounds.len(),
+            )
+        });
+        let result = self.start_runtime().await;
+        match &result {
+            Ok(()) => self
+                .runtime_logger
+                .debug(|| "Debug core started".to_owned()),
+            Err(error) => self.runtime_logger.error(|| {
+                format!(
+                    "Debug core startFailed error={}",
+                    ErrorCategory::from(error)
+                )
+            }),
+        }
+        result
+    }
+
+    async fn start_runtime(&mut self) -> Result<(), CoreError> {
         let mut bound_listeners = Vec::new();
         let mut tun_inbounds = Vec::new();
         let mut tproxy_inbounds = Vec::new();
@@ -1786,8 +1844,12 @@ impl Core {
             )
             .await
             {
-                self.runtime_logger
-                    .error(|| format!("Debug startupProbe fail url={probe_url} error=<redacted>"));
+                self.runtime_logger.error(|| {
+                    format!(
+                        "Debug startupProbe fail url={probe_url} error={}",
+                        ErrorCategory::from(&error)
+                    )
+                });
                 let _ = self.stop().await;
                 return Err(CoreError::StartupProbe(error));
             }
@@ -1858,6 +1920,12 @@ impl Core {
         self.probe_shutdown.signal();
         self.shutdown.signal();
         self.outbound_factory().close_sessions();
+        // A core that never ran, or has stopped already, has nothing to tell.
+        let was_running = self.runtime.is_some();
+        if was_running {
+            self.runtime_logger
+                .debug(|| "Debug core stopping".to_owned());
+        }
         if let Some(runtime) = self.runtime.take() {
             for task in runtime.tasks {
                 // Runtime owners observe the shutdown signal and join their
@@ -1874,6 +1942,10 @@ impl Core {
         self.unconfigured_records.set(None);
         self.tun.close();
         self.state = CoreState::Stopped;
+        if was_running {
+            self.runtime_logger
+                .debug(|| "Debug core stopped".to_owned());
+        }
         Ok(())
     }
 
@@ -2735,22 +2807,22 @@ mod tests {
             (
                 TunRuntimeProfile::Mobile,
                 FlowLimits::MOBILE,
-                Some((64, 32)),
+                Some((256, 32)),
             ),
             (
                 TunRuntimeProfile::MobilePlus,
                 FlowLimits::MOBILE,
-                Some((64, 48)),
+                Some((256, 48)),
             ),
             (
                 TunRuntimeProfile::Desktop,
                 FlowLimits::DESKTOP,
-                Some((128, 256)),
+                Some((256, 256)),
             ),
             (
                 TunRuntimeProfile::Throughput,
                 FlowLimits::DESKTOP,
-                Some((128, 512)),
+                Some((256, 512)),
             ),
         ] {
             let limits = profile.tunnel_flow_limits();

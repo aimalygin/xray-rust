@@ -242,9 +242,14 @@ private struct VlessEndpoint {
             throw XrayVlessURLImportError.invalidUserID(userID)
         }
 
-        guard let host = components.host, !host.isEmpty else {
+        // `URLComponents` keeps the brackets of an IPv6 literal, which belong to
+        // the URL and not to the address.
+        guard let urlHost = components.host, !urlHost.isEmpty else {
             throw XrayVlessURLImportError.missingHost
         }
+        let host = urlHost.hasPrefix("[") && urlHost.hasSuffix("]")
+            ? String(urlHost.dropFirst().dropLast())
+            : urlHost
         guard let port = components.port else {
             throw XrayVlessURLImportError.missingPort
         }
@@ -309,7 +314,13 @@ private struct VlessEndpoint {
                 }
                 rawSecurity = try Self.verifiedTLS(from: query, defaultServerName: host)
             case "reality":
-                rawSecurity = .reality(try Self.rawRealityParameters(from: query, flow: flow.isEmpty ? nil : flow))
+                rawSecurity = .reality(
+                    try Self.rawRealityParameters(
+                        from: query,
+                        defaultServerName: host,
+                        flow: flow.isEmpty ? nil : flow
+                    )
+                )
             default:
                 throw XrayVlessURLImportError.unsupportedQueryValue(name: "security", value: security, expected: "tls or reality")
             }
@@ -394,7 +405,7 @@ private struct VlessEndpoint {
         self.finalMask = try rawFinalMask.isEmpty ? nil : Self.decodeFinalMask(rawFinalMask)
         self.profileName = components.fragment?.isEmpty == false
             ? components.fragment!
-            : "\(host):\(port)"
+            : "\(urlHost):\(port)"
     }
 
     func mobileConfigJSON() throws -> String {
@@ -617,14 +628,6 @@ private struct VlessEndpoint {
         from query: QueryValues,
         defaultServerName: String
     ) throws -> TLSParameters {
-        let serverName: String
-        if let rawServerName = query.value("sni") {
-            try requireNonEmpty(rawServerName, named: "sni")
-            serverName = rawServerName
-        } else {
-            serverName = defaultServerName
-        }
-
         let fingerprint: String
         if let rawFingerprint = query.value("fp") {
             try requireNonEmpty(rawFingerprint, named: "fp")
@@ -670,7 +673,7 @@ private struct VlessEndpoint {
         }
 
         return TLSParameters(
-            serverName: serverName,
+            serverName: serverName(from: query, defaultServerName: defaultServerName),
             fingerprint: fingerprint,
             alpn: alpn,
             allowInsecure: allowInsecure
@@ -702,15 +705,23 @@ private struct VlessEndpoint {
         return settings
     }
 
+    // Without a name the client presents the server's address, as Xray-core does
+    // with an empty `serverName`.
+    private static func serverName(from query: QueryValues, defaultServerName: String) -> String {
+        let serverName = query.optional("sni", default: "")
+        return serverName.isEmpty ? defaultServerName : serverName
+    }
+
     private static func rawRealityParameters(
         from query: QueryValues,
+        defaultServerName: String,
         flow: String?
     ) throws -> RealityParameters {
         let mldsa65Verify = query.optional("pqv", default: "")
         return RealityParameters(
             publicKey: try query.required("pbk"),
             fingerprint: try query.required("fp"),
-            serverName: try query.required("sni"),
+            serverName: serverName(from: query, defaultServerName: defaultServerName),
             shortID: try query.required("sid"),
             spiderX: try spiderX(from: query),
             mldsa65Verify: mldsa65Verify.isEmpty ? nil : mldsa65Verify,
@@ -722,13 +733,6 @@ private struct VlessEndpoint {
         from query: QueryValues,
         defaultServerName: String
     ) throws -> RealityParameters {
-        let serverName: String
-        if let rawServerName = query.value("sni") {
-            try requireNonEmpty(rawServerName, named: "sni")
-            serverName = rawServerName
-        } else {
-            serverName = defaultServerName
-        }
         guard let fingerprint = query.value("fp") else {
             throw XrayVlessURLImportError.missingQueryValue("fp")
         }
@@ -737,7 +741,7 @@ private struct VlessEndpoint {
         return RealityParameters(
             publicKey: try query.required("pbk"),
             fingerprint: fingerprint,
-            serverName: serverName,
+            serverName: serverName(from: query, defaultServerName: defaultServerName),
             shortID: try query.requiredPresent("sid"),
             spiderX: try spiderX(from: query),
             mldsa65Verify: mldsa65Verify.isEmpty ? nil : mldsa65Verify,

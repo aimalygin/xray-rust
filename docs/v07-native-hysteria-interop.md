@@ -69,8 +69,8 @@ boundary test derives the exact header size from the echo address and checks an
 echo whose serialized reply is exactly 4096 bytes. No patch is applied to the
 reference, and the Rust client's existing payload budget is unchanged.
 
-Native Hysteria rejects a refused TCP destination in the protocol response;
-Xray acknowledges first and then closes the data stream. Tests require the correct
+Native Hysteria rejects a refused TCP destination in the protocol response,
+which fails the first read of the stream; Xray acknowledges first and then closes the data stream. Tests require the correct
 failure at each boundary. The native server also closes both relay directions
 when one copy finishes; these live cases read replies before sending TCP FIN.
 The existing mock tests continue to check the Rust stream's own half-close behavior.

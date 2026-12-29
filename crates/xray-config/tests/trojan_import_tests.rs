@@ -168,6 +168,24 @@ fn trojan_uri_reality_without_sid_uses_the_empty_short_id() {
     assert!(reality["realitySettings"].get("shortId").is_none());
 }
 
+/// As a `vless://` link does, whether `sni` is empty or absent.
+#[test]
+fn trojan_uri_without_a_server_name_uses_the_host() {
+    let reality = "security=reality&pbk=AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE&fp=chrome";
+    for sni in ["", "&sni=", "&peer="] {
+        assert_eq!(
+            stream(&format!("{reality}{sni}"))["realitySettings"]["serverName"],
+            "example.test",
+            "{sni}"
+        );
+        assert_eq!(
+            stream(&format!("security=tls{sni}"))["tlsSettings"]["serverName"],
+            "example.test",
+            "{sni}"
+        );
+    }
+}
+
 fn import_error(query: &str) -> ImportError {
     import_profile(
         ProfileFormat::Trojan,

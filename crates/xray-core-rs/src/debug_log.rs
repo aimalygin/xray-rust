@@ -1,6 +1,7 @@
 use xray_config::SniffingDestination;
 use xray_routing::{Network, Target, TargetAddr as RoutingTargetAddr};
 
+use crate::error_category::ErrorCategory;
 use crate::{RuntimeLogger, TcpOutbound, UdpOutbound};
 
 pub(crate) struct RouteDecisionLog<'a> {
@@ -68,13 +69,31 @@ pub(crate) fn log_access_rejected(
     logger: &RuntimeLogger,
     source: &str,
     target: &Target,
-    _reason: impl std::fmt::Display,
+    reason: impl Into<ErrorCategory>,
 ) {
     logger.access(|| {
         format!(
-            "from {} rejected {} reason=<redacted>",
+            "from {} rejected {} reason={}",
             source_label(source),
-            target_label(target)
+            target_label(target),
+            reason.into()
+        )
+    });
+}
+
+/// A UDP flow from the tunnel whose outbound did not open, in both logs.
+pub(crate) fn log_udp_open_error(
+    logger: &RuntimeLogger,
+    target: &Target,
+    outbound: &'static str,
+    error: &crate::CoreError,
+) {
+    log_access_rejected(logger, "tun", target, error);
+    logger.error(|| {
+        format!(
+            "Debug udpOpenError target={} outbound={outbound} error={}",
+            target_label(target),
+            ErrorCategory::from(error)
         )
     });
 }
@@ -255,12 +274,16 @@ mod tests {
             Network::Udp,
         );
 
-        log_access_rejected(&logger, "tun", &target, "failed for secret.example:443");
+        let error = crate::CoreError::Transport(xray_transport::TransportError::DnsNameError(
+            "secret.example".to_owned(),
+            443,
+        ));
+        log_access_rejected(&logger, "tun", &target, &error);
         drop(logger);
 
         let access_log =
             std::fs::read_to_string(dir.join("xray-access.log")).expect("access log should exist");
-        assert!(access_log.contains("from tun rejected <redacted-domain>:443 reason=<redacted>"));
+        assert!(access_log.contains("from tun rejected <redacted-domain>:443 reason=dns"));
         assert!(!access_log.contains("speedtest.example"));
         assert!(!access_log.contains("secret.example"));
     }

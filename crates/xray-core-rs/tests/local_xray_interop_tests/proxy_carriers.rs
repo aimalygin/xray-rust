@@ -368,3 +368,49 @@ async fn every_transport_and_security(protocol: &str, datagram: bool) {
         );
     }
 }
+
+/// Without `serverName` the client presents the server's address: no SNI for
+/// an IP address, which the server admits as the empty name, and the domain
+/// for a domain.
+#[tokio::test]
+#[ignore = "requires local pinned oracles; run check-v08-carrier-interop.sh"]
+async fn reality_without_a_server_name_presents_the_server_address() {
+    let checkout = resolve_xray_checkout();
+    let build_dir = create_temp_dir("xray-rust-reality-server-name-oracle");
+    let origin_binary = encryption_oracle(&checkout, &build_dir);
+    let (_origin, origin) = json_process(&origin_binary, &["origin"]);
+    for (address, admitted) in [("127.0.0.1", ""), (SERVER, SERVER)] {
+        let server = start_xray_vless_server_customized(
+            &checkout,
+            XrayVlessServerConfig {
+                security: XrayInboundSecurity::Reality,
+                transport: XrayInboundTransport::Raw,
+                flow: Some("xtls-rprx-vision"),
+            },
+            |config| {
+                let settings = &mut config["inbounds"][0]["streamSettings"]["realitySettings"];
+                settings["dest"] = origin["address"].clone();
+                settings["serverNames"] = json!([admitted]);
+            },
+        )
+        .await;
+        let config = json!({
+            "inbounds":[{"tag":"socks-in","protocol":"socks","listen":"127.0.0.1","port":0}],
+            "outbounds":[{"tag":"proxy","protocol":"vless",
+                "settings":{"vnext":[{"address":address,"port":server.addr.port(),
+                    "users":[{"id":TEST_UUID,"encryption":"none","flow":"xtls-rprx-vision"}]}]},
+                "streamSettings":{"network":"raw","security":"reality",
+                    "realitySettings":{"serverName":"","fingerprint":"chrome",
+                        "publicKey":REALITY_PUBLIC_KEY_BASE64,"shortId":REALITY_SHORT_ID_HEX}}}]
+        });
+        // A server without SNI spends up to five seconds on its cover-origin
+        // detector after the start, so one bounded warmup comes first.
+        let _ = timeout(Duration::from_secs(30), exercise(config.clone(), false)).await;
+        let result = timeout(Duration::from_secs(30), exercise(config, false)).await;
+        assert!(
+            matches!(result, Ok(Ok(()))),
+            "{address}: {result:?}; {}",
+            server.logs()
+        );
+    }
+}

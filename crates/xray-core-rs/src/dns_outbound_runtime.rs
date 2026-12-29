@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::future::Future;
 use std::io;
 use std::net::{IpAddr, SocketAddr};
 use std::pin::Pin;
@@ -22,6 +23,7 @@ use crate::dns::{
     exchange_direct_dns_query_with_udp_admission, static_dns_host_target_from_index,
     DirectDnsTcpSession,
 };
+use crate::dns_admission::DnsAdmission;
 use crate::dns_outbound::{parse_dns_query, parse_dns_query_prefix, DnsOutboundQuery};
 use crate::fake_dns::{FakeIpLookup, FakeIpMapper};
 use crate::{DnsOutbound, DnsOutboundDecision};
@@ -44,6 +46,12 @@ const DNS_RCODE_NXDOMAIN: u16 = 3;
 const DNS_RCODE_SERVFAIL: u16 = 2;
 const DNS_HIJACK_DEFAULT_TTL: u32 = 300;
 const DNS_STATIC_HOST_TTL: Duration = Duration::from_secs(10);
+/// How many queries may wait for a place for every one that runs. Places and
+/// queue together hold 72 queries on `LowMemory` and 144 on `Mobile`, more than
+/// the TUN admits at once, so a burst meets that one limit and not a second
+/// one here. The queue bounds what the SOCKS and HTTP listeners add to it. All
+/// of it is answered in time when an exchange takes up to half a second.
+const DNS_OUTBOUND_WAITERS_PER_OPERATION: usize = 8;
 
 /// Framing and response-size semantics of the client side of a DNS outbound.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -589,21 +597,24 @@ impl DnsDirectExecutor {
         }
     }
 
-    /// Reserves one Core-wide DNS UDP exchange slot without waiting.
+    /// Reserves one Core-wide DNS UDP exchange slot, waiting for one in turn
+    /// when all are taken, for as long as the caller's deadline lets it.
     ///
     /// Managed `dns.servers` Freedom UDP and DNS-outbound Direct UDP both use
-    /// this guard. It is intentionally distinct from the ingress operation
-    /// semaphore: an ingress may hold its policy permit while acquiring this
-    /// socket permit, and saturation fails closed instead of self-deadlocking.
-    pub(crate) fn try_reserve_udp_exchange(&self) -> io::Result<OwnedSemaphorePermit> {
-        match Arc::clone(&self.udp_exchange_permits).try_acquire_owned() {
-            Ok(permit) => Ok(permit),
-            Err(tokio::sync::TryAcquireError::NoPermits) => Err(io::Error::new(
-                io::ErrorKind::WouldBlock,
-                "DNS UDP exchange limit reached",
-            )),
-            Err(error @ tokio::sync::TryAcquireError::Closed) => Err(io::Error::other(error)),
-        }
+    /// this guard. It is the last thing either takes: whoever holds it only
+    /// sends a query and reads the answer, so a wait for it always ends, and
+    /// no cycle goes through it. It is distinct from the operation places
+    /// for the same reason, since an operation holds its place meanwhile. The
+    /// queue needs no bound of its own: every waiter has such a place.
+    ///
+    /// Both sides wait, or neither could: a permit goes to the queue first,
+    /// so one side that only tried would find none for as long as the other
+    /// waited.
+    pub(crate) async fn reserve_udp_exchange(&self) -> io::Result<OwnedSemaphorePermit> {
+        Arc::clone(&self.udp_exchange_permits)
+            .acquire_owned()
+            .await
+            .map_err(io::Error::other)
     }
 
     async fn open_managed_session(
@@ -677,7 +688,7 @@ impl DnsDirectExecutor {
                 self.bootstrap.as_ref(),
                 self.dialer.as_ref(),
                 self.forbidden_servers.as_ref(),
-                || self.try_reserve_udp_exchange(),
+                self.reserve_udp_exchange(),
             )
             .await;
         }
@@ -746,7 +757,13 @@ pub(crate) struct DnsOutboundRuntime {
     /// a split `fakedns`, whose fakes `resolver` hands out.
     restore_fake_ip_mapper: Option<Arc<Mutex<FakeIpMapper>>>,
     static_hosts: Arc<DomainHostIndex<DnsHostTarget>>,
-    operation_permits: Arc<Semaphore>,
+    /// The lookups and exchanges that run at once for every ingress, with a
+    /// queue of [`DNS_OUTBOUND_WAITERS_PER_OPERATION`] behind each.
+    ///
+    /// An operation holds its place while it takes one of the managed
+    /// exchanges, a UDP socket or a pooled TCP session. None of those ever
+    /// takes a place here, so a wait for one cannot be a wait for itself.
+    operations: Arc<DnsAdmission>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -804,7 +821,10 @@ impl DnsOutboundRuntime {
             restore_fake_ip_mapper: fake_ip_mapper.clone(),
             fake_ip_mapper,
             static_hosts,
-            operation_permits: Arc::new(Semaphore::new(max_concurrent_operations.max(1))),
+            operations: Arc::new(DnsAdmission::new(
+                max_concurrent_operations,
+                DNS_OUTBOUND_WAITERS_PER_OPERATION,
+            )),
         }
     }
 
@@ -898,10 +918,6 @@ impl DnsOutboundRuntime {
                 .ok()
                 .map_or(DnsMessageOutcome::Drop, DnsMessageOutcome::Reply),
             DnsOutboundDecision::Hijack => {
-                let Some(_permit) = Arc::clone(&self.operation_permits).try_acquire_owned().ok()
-                else {
-                    return dns_reply_or_servfail(&query, None);
-                };
                 let parsed = match parse_dns_query(&query) {
                     Ok(parsed) => parsed,
                     Err(_) => {
@@ -910,15 +926,14 @@ impl DnsOutboundRuntime {
                     }
                 };
                 let payload_limit = client_transport.response_payload_limit(&parsed);
+                // A fake address comes from memory and waits for nothing.
                 let response = if let Some(resolution) = self.resolve_fake_ip_hijack(&parsed) {
                     build_hijack_response(&query, &parsed, resolution, payload_limit)
                 } else {
-                    timeout(
-                        outbound.operation_timeout(),
-                        resolve_hijack(self.resolver.as_ref(), &query, &parsed, payload_limit),
-                    )
+                    self.run_operation(outbound, || {
+                        resolve_hijack(self.resolver.as_ref(), &query, &parsed, payload_limit)
+                    })
                     .await
-                    .ok()
                     .flatten()
                 };
                 dns_reply_or_servfail(&query, response)
@@ -931,20 +946,13 @@ impl DnsOutboundRuntime {
                         .ok()
                         .map_or(DnsMessageOutcome::Drop, DnsMessageOutcome::Reply);
                 }
-                let Some(_permit) = Arc::clone(&self.operation_permits).try_acquire_owned().ok()
-                else {
+                let response = self
+                    .run_operation(outbound, || {
+                        self.exchange_direct(outbound, original_target, &query)
+                    })
+                    .await;
+                let Some(Ok(response)) = response else {
                     return dns_reply_or_servfail(&query, None);
-                };
-                let response = timeout(
-                    outbound.operation_timeout(),
-                    self.exchange_direct(outbound, original_target, &query),
-                )
-                .await;
-                let response = match response {
-                    Ok(Ok(response)) => response,
-                    Ok(Err(_)) | Err(_) => {
-                        return dns_reply_or_servfail(&query, None);
-                    }
                 };
                 match client_transport {
                     DnsClientTransport::Tcp => DnsMessageOutcome::Reply(Bytes::from(response)),
@@ -970,6 +978,29 @@ impl DnsOutboundRuntime {
                 }
             }
         }
+    }
+
+    /// Runs `operation` in one of the outbound's places, waiting for one in
+    /// turn when all are taken. The wait and the operation share the
+    /// outbound's operation timeout. `None` when that ran out, or when the
+    /// queue was full.
+    async fn run_operation<F>(
+        &self,
+        outbound: &DnsOutbound,
+        operation: impl FnOnce() -> F,
+    ) -> Option<F::Output>
+    where
+        F: Future,
+    {
+        timeout(outbound.operation_timeout(), async {
+            let _place = self.operations.reserve().await.ok()?;
+            // Boxed, so that a query in the queue does not hold the room for
+            // its exchange.
+            Some(Box::pin(operation()).await)
+        })
+        .await
+        .ok()
+        .flatten()
     }
 
     fn resolve_fake_ip_hijack(&self, parsed: &DnsOutboundQuery) -> Option<HijackResolution> {
@@ -1055,11 +1086,10 @@ impl DnsOutboundRuntime {
         outbound: &DnsOutbound,
         original_target: &Target,
     ) -> io::Result<ManagedDirectDnsTcpSession> {
-        let operation_permit = Arc::clone(&self.operation_permits)
-            .try_acquire_owned()
-            .map_err(|_| {
-                io::Error::new(io::ErrorKind::WouldBlock, "DNS operation budget exhausted")
-            })?;
+        // A transfer keeps its place for as long as it streams, and its
+        // client sees a closed connection, not an answer a resolver would
+        // keep: it does not join the queue.
+        let operation_permit = self.operations.try_reserve()?;
         self.direct_executor
             .open_transfer_session(outbound, original_target)
             .await
@@ -1410,6 +1440,7 @@ fn dns_error_response_with_limit(
 #[cfg(test)]
 mod tests {
     use std::net::Ipv4Addr;
+    use std::sync::atomic::AtomicUsize;
 
     use tokio::net::TcpListener;
     use tokio::sync::oneshot;
@@ -1931,6 +1962,167 @@ mod tests {
                 .expect("close short-lived DNS connection");
         }
         total
+    }
+
+    /// Resolves nothing until the test opens its gate.
+    struct GatedResolver {
+        gate: Semaphore,
+        asked: AtomicUsize,
+    }
+
+    impl GatedResolver {
+        fn new() -> Arc<Self> {
+            Arc::new(Self {
+                gate: Semaphore::new(0),
+                asked: AtomicUsize::new(0),
+            })
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl DnsResolver for GatedResolver {
+        async fn resolve(&self, _domain: &str, port: u16) -> Result<SocketAddr, TransportError> {
+            self.asked.fetch_add(1, Ordering::SeqCst);
+            let _open = self.gate.acquire().await.unwrap();
+            Ok(SocketAddr::from((Ipv4Addr::new(192, 0, 2, 7), port)))
+        }
+    }
+
+    /// A runtime with one place, whose Hijack waits for `resolver`.
+    fn runtime_with_one_place(resolver: &Arc<GatedResolver>) -> Arc<DnsOutboundRuntime> {
+        Arc::new(DnsOutboundRuntime::new(
+            Arc::clone(resolver) as Arc<dyn DnsResolver>,
+            Arc::new(SystemDnsResolver),
+            Arc::new(TransportDialer::system().unwrap()),
+            Vec::new(),
+            1,
+        ))
+    }
+
+    /// Sends one query through `outbound` in a task of its own, which returns
+    /// the reply code.
+    fn ask(
+        runtime: &Arc<DnsOutboundRuntime>,
+        outbound: &DnsOutbound,
+        id: u16,
+    ) -> tokio::task::JoinHandle<u8> {
+        let (runtime, outbound) = (Arc::clone(runtime), outbound.clone());
+        tokio::spawn(async move {
+            let outcome = runtime
+                .execute_message(
+                    &outbound,
+                    &udp_dns_target(),
+                    query(id, "queued.test"),
+                    DnsClientTransport::Udp {
+                        path_payload_cap: 1_232,
+                    },
+                )
+                .await;
+            let DnsMessageOutcome::Reply(response) = outcome else {
+                panic!("the query must be answered");
+            };
+            assert_eq!(response[..2], id.to_be_bytes());
+            response[3] & 0x0f
+        })
+    }
+
+    /// Hijack and Direct queries past the places wait in one bounded queue.
+    /// Only a query past the queue is refused, and that one at once.
+    #[tokio::test]
+    async fn queries_past_the_places_wait_and_a_full_queue_refuses() {
+        let upstream = tokio::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))
+            .await
+            .unwrap();
+        let server_addr = upstream.local_addr().unwrap();
+        let exchanged = Arc::new(AtomicUsize::new(0));
+        let seen = Arc::clone(&exchanged);
+        let server = tokio::spawn(async move {
+            let mut buffer = [0; 512];
+            loop {
+                let (read, peer) = upstream.recv_from(&mut buffer).await.unwrap();
+                seen.fetch_add(1, Ordering::SeqCst);
+                let response = response_for(&buffer[..read]);
+                upstream.send_to(&response, peer).await.unwrap();
+            }
+        });
+        let hijack = hijack_outbound();
+        let direct = DnsOutbound::new(DnsOutboundSettings {
+            rewrite_network: Some(Network::Udp),
+            ..direct_tcp_outbound(server_addr).settings().clone()
+        });
+        let resolver = GatedResolver::new();
+        let runtime = runtime_with_one_place(&resolver);
+
+        let outbounds = [&hijack, &direct];
+        let admitted = 1 + DNS_OUTBOUND_WAITERS_PER_OPERATION;
+        let mut queries = Vec::new();
+        for (id, outbound) in (0x4000..).zip(outbounds.iter().cycle()).take(admitted) {
+            queries.push(ask(&runtime, outbound, id));
+            tokio::task::yield_now().await;
+        }
+        sleep(Duration::from_millis(50)).await;
+        assert!(queries.iter().all(|query| !query.is_finished()));
+        assert_eq!(resolver.asked.load(Ordering::SeqCst), 1);
+        assert_eq!(exchanged.load(Ordering::SeqCst), 0);
+
+        for (id, outbound) in (0x5000..).zip(outbounds) {
+            let refused = timeout(Duration::from_secs(1), ask(&runtime, outbound, id))
+                .await
+                .expect("a query past the queue is refused without waiting");
+            assert_eq!(refused.unwrap(), DNS_RCODE_SERVFAIL as u8);
+        }
+
+        resolver.gate.add_permits(1);
+        for query in queries {
+            let answered = timeout(Duration::from_secs(2), query)
+                .await
+                .expect("a query that waited gets its place");
+            assert_eq!(answered.unwrap(), DNS_RCODE_NOERROR as u8);
+        }
+        assert_eq!(
+            resolver.asked.load(Ordering::SeqCst) + exchanged.load(Ordering::SeqCst),
+            admitted
+        );
+        server.abort();
+    }
+
+    /// A query's wait is part of its operation timeout: behind a resolver
+    /// that never answers, each query ends that long after it was asked, and
+    /// not that long after it got its place.
+    #[tokio::test(start_paused = true)]
+    async fn the_wait_for_a_place_counts_against_the_operation_timeout() {
+        let runtime = runtime_with_one_place(&GatedResolver::new());
+        let hijack = hijack_outbound();
+        let limit = hijack.operation_timeout();
+
+        let mut queries = Vec::new();
+        for id in 0x4100..0x4104 {
+            queries.push((Instant::now(), ask(&runtime, &hijack, id)));
+            sleep(Duration::from_secs(1)).await;
+        }
+        for (asked, query) in queries {
+            assert_eq!(query.await.unwrap(), DNS_RCODE_SERVFAIL as u8);
+            // Tokio's timer is a millisecond coarse.
+            let late = asked.elapsed().saturating_sub(limit);
+            assert!(late < Duration::from_millis(10), "ended {late:?} late");
+        }
+        assert!(runtime.operations.try_reserve().is_ok());
+    }
+
+    /// The fake IP mapper answers from memory, so its answers do not queue
+    /// behind the exchanges.
+    #[tokio::test(start_paused = true)]
+    async fn a_fake_address_waits_for_no_place() {
+        let (runtime, _mapper) = test_runtime_with_fake_ip();
+        let _places: Vec<_> =
+            std::iter::from_fn(|| runtime.operations.try_reserve().ok()).collect();
+        let asked = Instant::now();
+
+        let response = hijack_reply(&runtime, query(0x4200, "fake.example")).await;
+
+        assert_eq!(response[3] & 0x0f, 0);
+        assert_eq!(response[6..8], [0, 1]);
+        assert_eq!(asked.elapsed(), Duration::ZERO);
     }
 
     #[test]

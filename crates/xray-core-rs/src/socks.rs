@@ -819,7 +819,7 @@ pub(crate) async fn handle_socks_connect<const SOCKS_REPLY: bool>(
                     &runtime_logger,
                     source,
                     &route_target,
-                    error,
+                    &error,
                 );
             }
             if SOCKS_REPLY && !sniff_tcp {
@@ -941,7 +941,7 @@ pub(crate) async fn handle_socks_connect<const SOCKS_REPLY: bool>(
                         &runtime_logger,
                         source,
                         &dial_target,
-                        error,
+                        &error,
                     );
                 }
                 if SOCKS_REPLY && !sniff_tcp {
@@ -956,7 +956,7 @@ pub(crate) async fn handle_socks_connect<const SOCKS_REPLY: bool>(
                         &runtime_logger,
                         source,
                         &dial_target,
-                        "outbound tcp open timed out",
+                        crate::error_category::ErrorCategory::Timeout,
                     );
                 }
                 if SOCKS_REPLY && !sniff_tcp {
@@ -1622,7 +1622,7 @@ async fn bridge_socks_udp_flow(
                     &context.runtime_logger,
                     &source,
                     &route_target,
-                    error,
+                    &error,
                 );
             }
             return;
@@ -1769,7 +1769,7 @@ async fn bridge_socks_udp_flow(
                     &context.runtime_logger,
                     &source,
                     &dial_target,
-                    error,
+                    &error,
                 );
             }
             return;

@@ -294,7 +294,7 @@ object XrayVlessUrlImporter {
                 query.rejectParameters("host", "path", "mode", "extra")
                 verifiedTls(query, host)
             }
-            "reality" -> StreamSecurity.Reality(rawRealityParameters(query, flow))
+            "reality" -> StreamSecurity.Reality(rawRealityParameters(query, host, flow))
             else -> throw unsupportedValue("security", security, "tls or reality")
         }
 
@@ -365,8 +365,6 @@ object XrayVlessUrlImporter {
     }
 
     private fun tlsParameters(query: QueryValues, defaultServerName: String): TlsParameters {
-        val serverName = query.value("sni")?.also { requireNonEmpty(it, "sni") }
-            ?: defaultServerName
         val fingerprint = query.value("fp")?.also { requireNonEmpty(it, "fp") }
             ?: "chrome"
         val alpn = query.value("alpn")?.let { raw ->
@@ -391,15 +389,24 @@ object XrayVlessUrlImporter {
                 )
             }
         }
-        return TlsParameters(serverName, fingerprint, alpn, allowInsecure)
+        return TlsParameters(serverName(query, defaultServerName), fingerprint, alpn, allowInsecure)
     }
 
-    private fun rawRealityParameters(query: QueryValues, flow: String?): RealityParameters {
+    // Without a name the client presents the server's address, as Xray-core does
+    // with an empty `serverName`.
+    private fun serverName(query: QueryValues, defaultServerName: String): String =
+        query.optional("sni", "").ifEmpty { defaultServerName }
+
+    private fun rawRealityParameters(
+        query: QueryValues,
+        defaultServerName: String,
+        flow: String?,
+    ): RealityParameters {
         val pqv = query.optional("pqv", "").ifEmpty { null }
         return RealityParameters(
             publicKey = query.required("pbk"),
             fingerprint = query.required("fp"),
-            serverName = query.required("sni"),
+            serverName = serverName(query, defaultServerName),
             shortId = query.required("sid"),
             spiderX = spiderX(query),
             mldsa65Verify = pqv,
@@ -411,14 +418,12 @@ object XrayVlessUrlImporter {
         query: QueryValues,
         defaultServerName: String,
     ): RealityParameters {
-        val serverName = query.value("sni")?.also { requireNonEmpty(it, "sni") }
-            ?: defaultServerName
         val fingerprint = query.value("fp") ?: throw missingQueryValue("fp")
         requireNonEmpty(fingerprint, "fp")
         return RealityParameters(
             publicKey = query.required("pbk"),
             fingerprint = fingerprint,
-            serverName = serverName,
+            serverName = serverName(query, defaultServerName),
             shortId = query.requiredPresent("sid"),
             spiderX = spiderX(query),
             mldsa65Verify = query.optional("pqv", "").ifEmpty { null },

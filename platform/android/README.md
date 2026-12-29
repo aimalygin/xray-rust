@@ -170,9 +170,10 @@ pasted text, or a scheme-less UUID authority. The supported subset matches the
 Apple importer: `tcp`/`raw` with TLS (optionally Vision) or REALITY,
 `xhttp`/`splithttp` with no security, TLS, or REALITY, `ws`/`websocket` and
 `httpupgrade` with TLS (`host`, `path`), and `grpc` with TLS or REALITY
-(`serviceName`, `authority`, `mode=gun|multi`). A JSON-object `fm` (Remnawave's
-percent-encoded `streamSettings.finalmask`) is copied unchanged and validated
-by the core when the profile loads. The generated profile uses the TUN inbound, VLESS
+(`serviceName`, `authority`, `mode=gun|multi`). An absent or empty `sni` becomes
+the remote host. A JSON-object `fm` (Remnawave's percent-encoded
+`streamSettings.finalmask`) is copied unchanged and validated by the core when
+the profile loads. The generated profile uses the TUN inbound, VLESS
 `proxy`, private-address Freedom split, and bounded IPv4 fake-IP defaults. Its
 TUN inbound sniffs with `routeOnly`: a flow to a fake IP the fake DNS no longer
 knows recovers its domain, and every other flow is dialed by the address its
@@ -513,7 +514,7 @@ offline/recovery, stop/restart, a host inside its own VPN and an explicit
 To increase Hysteria concurrency, pass
 `hysteriaStreamLimits = XrayHysteriaStreamLimits(maxTcpStreams = 128)`
 to `XrayCore.create`. This requires ABI 1.10 plus `HysteriaStreamLimits` capability.
-The defaults are 64/128 (UDP 32 before 0.11.0); bounds are 1..256 and 1..128.
+The defaults are 64/128 (UDP 32 before 0.11.0); bounds are 1..1024 and 1..128.
 A new TCP stream past its limit fails; a new UDP session past its limit closes
 the least recently active one. Limits are shared by
 all inbounds using one outbound. TUN admission limits remain separate: choose

@@ -56,6 +56,12 @@ pub(super) async fn bridge(
             .inspect_err(|error| {
                 context.tun.record_udp_open_error();
                 context.outbound_router.report_open_error(node, error);
+                crate::debug_log::log_udp_open_error(
+                    &context.runtime_logger,
+                    &target,
+                    crate::debug_log::udp_outbound_label(&outbound),
+                    error,
+                );
             })?;
             connection.mark_active();
             context.tun.record_udp_remote_open(target.port == 443);

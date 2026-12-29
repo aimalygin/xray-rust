@@ -208,6 +208,9 @@ pub struct TunTcpOpenErrorEvent {
     pub target: String,
     pub outbound_tag: Option<String>,
     pub error: String,
+    /// The cause of `error` in one fixed word. Unlike the text of `error`, it
+    /// names no address, so it can go to a log.
+    pub category: &'static str,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
