@@ -63,6 +63,39 @@ impl XicmpClient {
     }
 }
 
+impl XicmpClient {
+    /// A client for 127.0.0.1 over a UDP socket in the place of its ICMP
+    /// one, which needs no privilege. It sends as a connected socket does,
+    /// so until the test connects `socket` every send fails outright.
+    pub(in super::super) fn over(socket: std::net::UdpSocket) -> Self {
+        socket.set_nonblocking(true).unwrap();
+        let address = "127.0.0.1".parse().unwrap();
+        let io = UdpSocket::from_std(socket.try_clone().unwrap()).unwrap();
+        let shared = Arc::new(Shared {
+            addresses: vec![address],
+            sockets: vec![Socket {
+                address,
+                socket,
+                io,
+                connected: true,
+                scope: scope::Scope::KEPT,
+            }],
+            protector: None,
+            client_id: ID,
+            id: 7,
+            seq: Mutex::new(1),
+            dgram: true,
+        });
+        let (inject, received) = mpsc::channel(RECEIVE_QUEUE);
+        Self {
+            tasks: vec![tokio::spawn(read(shared.clone(), 0, inject.clone()))],
+            shared,
+            received: Mutex::new(received),
+            inject,
+        }
+    }
+}
+
 #[test]
 fn a_spares_failure_is_not_reported_as_the_drawn_sockets() {
     use io::ErrorKind::{ConnectionRefused, WouldBlock};
@@ -98,8 +131,8 @@ fn a_spares_failure_is_not_reported_as_the_drawn_sockets() {
         ),
         (Err(WouldBlock), 3)
     );
-    // A spare that fails outright loses the packet. It must not end the
-    // QUIC connection, and it stays writable, so it must not start a wait.
+    // A spare that fails outright loses the packet. It must not end a UDP
+    // flow, and it stays writable, so it must not start a wait.
     assert_eq!(
         run(
             Some(WouldBlock),

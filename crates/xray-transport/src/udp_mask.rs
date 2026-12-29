@@ -33,9 +33,12 @@ use std::{
 use quinn::{udp, AsyncUdpSocket, UdpPoller};
 use tokio::io::ReadBuf;
 
-use crate::hysteria::{
-    carrier::{self, CarrierSession},
-    HysteriaCarrierConfig,
+use crate::{
+    hysteria::{
+        carrier::{self, CarrierSession},
+        HysteriaCarrierConfig,
+    },
+    xicmp::quic::FailedSend,
 };
 
 /// Datagrams one poll reads, dropped or kept, before it yields.
@@ -96,10 +99,11 @@ impl MaskedUdpSocket {
         let mut session = CarrierSession::new(masks)?;
         session.open_xdns(masks, protector.clone()).await?;
         session.open_xicmp(masks, peer.ip(), protector).await?;
-        let wire: Arc<dyn AsyncUdpSocket> = match carrier::tunnel(masks, &session, peer)? {
-            Some(tunnel) => tunnel,
-            None => Arc::new(PlainSocket::connect(socket, peer)?),
-        };
+        let wire: Arc<dyn AsyncUdpSocket> =
+            match carrier::tunnel(masks, &session, peer, FailedSend::Error)? {
+                Some(tunnel) => tunnel,
+                None => Arc::new(PlainSocket::connect(socket, peer)?),
+            };
         let held = masks
             .header_custom
             .as_ref()

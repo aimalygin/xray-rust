@@ -29,6 +29,7 @@ use crate::{
     header_custom::{quic::HeaderCustomState, udp::UdpHeader, HeaderCustomUdpConfig},
     stream::H3UdpHopConfig,
     udp_noise::UdpNoiseState,
+    xicmp::quic::FailedSend,
 };
 
 pub(crate) const SALT_LEN: usize = 8;
@@ -471,7 +472,7 @@ pub(crate) fn wrap(
     config: &HysteriaCarrierConfig,
     session: &CarrierSession,
 ) -> io::Result<Arc<dyn AsyncUdpSocket>> {
-    if let Some(tunnel) = tunnel(config, session, wire_peer)? {
+    if let Some(tunnel) = tunnel(config, session, wire_peer, FailedSend::Loss)? {
         drop(socket);
         return wrap_masks(tunnel, logical_peer, wire_peer, config, session);
     }
@@ -503,17 +504,24 @@ pub(crate) fn wrap(
 
 /// The client that carries every datagram when the masks name xicmp or
 /// xdns. The UDP socket then goes unused: Xray-core dials none under
-/// xicmp, and the one it dials under xdns stays idle.
+/// xicmp, and the one it dials under xdns stays idle. `failed_send` is what
+/// the caller makes of an echo the system refuses to send; the xdns client
+/// reports no such failure.
 pub(crate) fn tunnel(
     config: &HysteriaCarrierConfig,
     session: &CarrierSession,
     wire_peer: SocketAddr,
+    failed_send: FailedSend,
 ) -> io::Result<Option<Arc<dyn AsyncUdpSocket>>> {
     if config.xicmp.is_some() {
         let client = session.xicmp.clone().ok_or_else(|| {
             io::Error::new(io::ErrorKind::NotConnected, "the xicmp client is not open")
         })?;
-        return Ok(Some(crate::xicmp::quic::socket(client, wire_peer)));
+        return Ok(Some(crate::xicmp::quic::socket(
+            client,
+            wire_peer,
+            failed_send,
+        )));
     }
     if config.xdns.is_some() {
         let client = session.xdns.clone().ok_or_else(|| {

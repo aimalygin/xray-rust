@@ -111,12 +111,12 @@ impl Socket {
 ///
 /// The drawn socket's result is the caller's, as it is when there is one
 /// address. A spare is only a way around the wait, so its failure is not
-/// reported as the drawn socket's: quinn ends a connection on any send error
-/// but `WouldBlock`. The packet is then lost, as every packet that met a full
-/// socket was before sends could wait. It cannot wait here: a spare that
-/// fails outright stays writable to Tokio, so [`XicmpClient::writable`] would
-/// return at once and the carrier would retry without yielding. `WouldBlock`
-/// is therefore reported only when every socket reported it.
+/// reported as the drawn socket's, which would end a UDP flow. The packet is
+/// then lost, as every packet that met a full socket was before sends could
+/// wait. It cannot wait here: a spare that fails outright stays writable to
+/// Tokio, so [`XicmpClient::writable`] would return at once and the carrier
+/// would retry for as long as the spare fails. `WouldBlock` is therefore
+/// reported only when every socket reported it.
 fn send_on_drawn_or_spare<'a, S: 'a>(
     drawn: &'a S,
     spares: impl Iterator<Item = &'a S>,
