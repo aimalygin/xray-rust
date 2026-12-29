@@ -31,8 +31,8 @@ impl XmuxConn for Arc<PoolConn> {
     }
 
     fn close(&self) {
-        self.closing.store(true, Ordering::Release);
-        if self.inflight.load(Ordering::Acquire) == 0 {
+        self.closing.store(true, Ordering::SeqCst);
+        if self.inflight.load(Ordering::SeqCst) == 0 {
             self.client.close();
         }
     }
@@ -46,8 +46,8 @@ impl PoolConn {
         impl Drop for Inflight<'_> {
             fn drop(&mut self) {
                 let conn = self.0;
-                if conn.inflight.fetch_sub(1, Ordering::AcqRel) == 1
-                    && conn.closing.load(Ordering::Acquire)
+                if conn.inflight.fetch_sub(1, Ordering::SeqCst) == 1
+                    && conn.closing.load(Ordering::SeqCst)
                 {
                     conn.client.close();
                 }
