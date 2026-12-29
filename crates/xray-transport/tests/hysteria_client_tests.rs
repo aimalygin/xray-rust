@@ -27,6 +27,7 @@ enum Mode {
     Malformed,
     AuthStall,
     TcpStall,
+    EarlyData,
     Prefetch,
     HalfClose,
     TcpRejected,
@@ -122,6 +123,7 @@ impl Mock {
             if matches!(
                 mode,
                 Mode::TcpStall
+                    | Mode::EarlyData
                     | Mode::Prefetch
                     | Mode::HalfClose
                     | Mode::TcpRejected
@@ -138,14 +140,35 @@ impl Mock {
                 if matches!(mode, Mode::TcpStall) {
                     let _ = send.stopped().await;
                     cancelled.store(true, Ordering::Release);
+                } else if matches!(mode, Mode::EarlyData) {
+                    let (_, header) = decode_tcp_request(&wire).unwrap();
+                    while wire.len() < header + 5 {
+                        let mut bytes = [0; 1024];
+                        let n = recv.read(&mut bytes).await.unwrap().unwrap();
+                        wire.extend_from_slice(&bytes[..n]);
+                    }
+                    let data = wire.split_off(header);
+                    // Byte by byte: the client reassembles a split header.
+                    for byte in b"\x00\x02ok\x03pad".iter().chain(&data) {
+                        send.write_all(&[*byte]).await.unwrap();
+                        tokio::task::yield_now().await;
+                    }
+                    send.finish().unwrap();
                 } else if matches!(mode, Mode::HalfClose) {
                     send.write_all(b"\x00\x00\x00").await.unwrap();
-                    let data = recv.read_to_end(4096).await.unwrap();
+                    // The first bytes may have come with the request.
+                    let (_, header) = decode_tcp_request(&wire).unwrap();
+                    let mut data = wire.split_off(header);
+                    data.extend(recv.read_to_end(4096).await.unwrap());
                     send.write_all(&data).await.unwrap();
                     send.finish().unwrap();
                 } else if matches!(mode, Mode::TcpRejected) {
                     send.write_all(b"\x07\x06secret\x00").await.unwrap();
                     send.finish().unwrap();
+                    // Dropping it would ask the client to stop sending, which
+                    // wakes a blocked write by itself.
+                    connection.closed().await;
+                    drop(recv);
                 } else if matches!(mode, Mode::Sink) {
                     send.write_all(b"\x00\x00\x00").await.unwrap();
                     connection.closed().await;
@@ -316,10 +339,14 @@ async fn tcp_response_deadline_resets_stream_and_releases_slot() {
     config.limits.operation_timeout = Duration::from_millis(150);
     config.limits.max_tcp_streams = 1;
     let client = HysteriaClient::connect(config, &tls).await.unwrap();
-    assert!(matches!(
-        client.open_tcp(&target()).await,
-        Err(HysteriaError::Timeout)
-    ));
+    let mut stream = client.open_tcp(&target()).await.unwrap();
+    let error = timeout(DEADLINE, stream.read(&mut [0; 1]))
+        .await
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+    assert_eq!(hysteria_error(&error), HysteriaError::Timeout);
+    drop(stream);
     timeout(DEADLINE, async {
         while !server.tcp_cancelled.load(Ordering::Acquire) {
             tokio::task::yield_now().await;
@@ -329,10 +356,12 @@ async fn tcp_response_deadline_resets_stream_and_releases_slot() {
     .unwrap();
     // A second attempt reaches the peer (then times out), rather than leaking
     // the only local slot from the cancelled request.
-    assert!(matches!(
-        client.open_tcp(&target()).await,
-        Err(HysteriaError::Timeout)
-    ));
+    let mut stream = client.open_tcp(&target()).await.unwrap();
+    let error = timeout(DEADLINE, stream.read(&mut [0; 1]))
+        .await
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(hysteria_error(&error), HysteriaError::Timeout);
     client.close();
 }
 
@@ -381,6 +410,60 @@ async fn tcp_response_preserves_prefetched_application_bytes() {
     assert_eq!(output, b"prefetched-data");
 }
 
+/// A refusal ends a write that waits for the peer's credit as well as the read
+/// that finds it.
+#[tokio::test]
+async fn tcp_refusal_wakes_a_blocked_write() {
+    let (server, tls) = Mock::start(Mode::TcpRejected);
+    let client = HysteriaClient::connect(server.config(), &tls)
+        .await
+        .unwrap();
+    let stream = client.open_tcp(&target()).await.unwrap();
+    let (mut read, mut write) = tokio::io::split(stream);
+    // More than the stream's send window, which the peer never reads.
+    let upload = tokio::spawn(async move { write.write_all(&vec![0; 16 << 20]).await });
+    // The write is waiting by the time anyone looks at the response.
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(!upload.is_finished());
+    let error = timeout(DEADLINE, read.read(&mut [0; 1]))
+        .await
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(hysteria_error(&error), HysteriaError::TcpRejected);
+    let error = timeout(DEADLINE, upload)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(hysteria_error(&error), HysteriaError::TcpRejected);
+}
+
+/// The server answers only once it has the application's bytes, so a client
+/// that held them back until the response would never finish.
+#[tokio::test]
+async fn tcp_sends_application_bytes_before_the_response() {
+    let (server, tls) = Mock::start(Mode::EarlyData);
+    let client = HysteriaClient::connect(server.config(), &tls)
+        .await
+        .unwrap();
+    let mut output = Vec::new();
+    timeout(DEADLINE, async {
+        let mut stream = client.open_tcp(&target()).await.unwrap();
+        stream.write_all(b"early").await.unwrap();
+        stream.read_to_end(&mut output).await.unwrap();
+    })
+    .await
+    .unwrap();
+    assert_eq!(output, b"early");
+}
+
+fn hysteria_error(error: &io::Error) -> HysteriaError {
+    *error
+        .get_ref()
+        .and_then(|error| error.downcast_ref())
+        .expect("a Hysteria error")
+}
+
 #[tokio::test]
 async fn tcp_half_close_keeps_the_receive_direction_open() {
     let (server, tls) = Mock::start(Mode::HalfClose);
@@ -400,17 +483,36 @@ async fn tcp_half_close_keeps_the_receive_direction_open() {
 
 #[tokio::test]
 async fn tcp_failure_status_and_malformed_headers_fail_without_server_text() {
-    for (mode, expected) in [
-        (Mode::TcpRejected, HysteriaError::TcpRejected),
-        (Mode::TcpMalformed, HysteriaError::TcpResponse),
+    for (mode, expected, kind) in [
+        (
+            Mode::TcpRejected,
+            HysteriaError::TcpRejected,
+            io::ErrorKind::ConnectionRefused,
+        ),
+        (
+            Mode::TcpMalformed,
+            HysteriaError::TcpResponse,
+            io::ErrorKind::InvalidData,
+        ),
     ] {
         let (server, tls) = Mock::start(mode);
         let client = HysteriaClient::connect(server.config(), &tls)
             .await
             .unwrap();
-        let error = client.open_tcp(&target()).await.err().unwrap();
-        assert_eq!(error, expected);
-        assert!(!format!("{error} {error:?}").contains("secret"));
+        let mut stream = client.open_tcp(&target()).await.unwrap();
+        // The failure stays: later reads and writes do not reach the peer.
+        for _ in 0..2 {
+            let error = timeout(DEADLINE, stream.read(&mut [0; 16]))
+                .await
+                .unwrap()
+                .unwrap_err();
+            assert_eq!(error.kind(), kind);
+            assert_eq!(hysteria_error(&error), expected);
+            assert!(!format!("{error} {error:?}").contains("secret"));
+        }
+        let error = stream.write(b"late").await.unwrap_err();
+        assert_eq!(hysteria_error(&error), expected);
+        assert!(client.is_live());
     }
 }
 

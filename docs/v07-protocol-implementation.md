@@ -193,7 +193,9 @@ Live testing uncovered two pinned-Xray behaviors and one compatibility issue:
 - Hysteria destinations in private address space are blocked by Xray's default
   freedom policy. The synthetic test server explicitly permits loopback.
 - Xray writes a successful TCP response before dialing the destination. A refused
-  target therefore fails on the data stream, not necessarily during `open_tcp`.
+  target therefore fails on the data stream. `open_tcp` does not wait
+  for the response of any server, as Xray's client does not: the application's bytes
+  follow the request at once, and a refusal fails the stream's first read.
 - The pinned quic-go fork may accept a datagram up to the discovered MTU and then
   discard it when packet overhead makes it too large. Advertising Quinn's usual
   65,535-byte limit lost full-size reply fragments locally. Hysteria now advertises
