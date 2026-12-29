@@ -174,6 +174,90 @@ async fn a_chained_connection_names_no_destination() {
     assert_eq!(line, tcp4(client, server));
 }
 
+/// A VLESS outbound with `settings` on top, dialing over `network` through
+/// the outbound tagged `hop`.
+fn through_hop(network: &str, settings: Value) -> Value {
+    let mut outbound = json!({"protocol": "vless",
+        "settings": {"address": "10.0.0.2", "port": 443, "id": ID, "encryption": "none"},
+        "streamSettings": {"network": network, "sockopt": {"dialerProxy": "hop"}}});
+    for (key, value) in settings.as_object().unwrap() {
+        outbound["settings"][key] = value.clone();
+    }
+    outbound
+}
+
+/// The proxy another outbound dials through names the flow's client on the
+/// connection it opens, whatever its protocol.
+#[tokio::test]
+async fn a_proxy_in_a_chain_names_the_client() {
+    let first = through_hop("raw", json!({}));
+    for (protocol, network) in [
+        ("vless", "raw"),
+        ("vless", "ws"),
+        ("vless", "httpupgrade"),
+        ("socks", "raw"),
+    ] {
+        let (line, client, _, server) = tcp_flow(|server| {
+            let mut hop = match protocol {
+                "vless" => vless(server, json!({"network": network})),
+                _ => json!({"protocol": protocol,
+                    "settings": {"address": server.ip(), "port": server.port()},
+                    "streamSettings": masked(json!({"network": network}))}),
+            };
+            hop["tag"] = json!("hop");
+            vec![first.clone(), hop]
+        })
+        .await;
+        assert_eq!(line, tcp4(client, server), "{protocol} over {network}");
+    }
+}
+
+/// When the outbound that dials through the hop shares the connection between
+/// its clients, the hop names none of them, but its own address.
+#[tokio::test]
+async fn a_proxy_under_a_shared_connection_names_its_own_address() {
+    let hops = |server: SocketAddr| {
+        let mut vless = vless(server, json!({"network": "raw"}));
+        vless["tag"] = json!("hop");
+        let socks = json!({"tag": "hop", "protocol": "socks",
+            "settings": {"address": server.ip(), "port": server.port()},
+            "streamSettings": masked(json!({"network": "raw"}))});
+        let freedom = json!({"tag": "hop", "protocol": "freedom",
+            "settings": {"redirect": server.to_string()},
+            "streamSettings": masked(json!({}))});
+        [vless, socks, freedom]
+    };
+    for (network, settings) in [
+        ("raw", json!({"multiplex": {"maxInnerConns": 8}})),
+        ("raw", json!({"testpre": 1})),
+        ("grpc", json!({})),
+    ] {
+        for index in 0..3 {
+            let (line, client, local, server) = tcp_flow(|server| {
+                vec![
+                    through_hop(network, settings.clone()),
+                    hops(server)[index].clone(),
+                ]
+            })
+            .await;
+            assert_ne!(client, local);
+            let case = format!("{network} {settings} through hop {index}");
+            assert_eq!(line, tcp4(local, server), "{case}");
+        }
+    }
+    // The hop in the middle shares its connection, the first outbound does not.
+    let (line, client, local, server) = tcp_flow(|server| {
+        let mut middle = through_hop("raw", json!({"multiplex": {"maxInnerConns": 8}}));
+        middle["tag"] = json!("middle");
+        let mut first = through_hop("raw", json!({}));
+        first["streamSettings"]["sockopt"]["dialerProxy"] = json!("middle");
+        vec![first, middle, hops(server)[0].clone()]
+    })
+    .await;
+    assert_ne!(client, local);
+    assert_eq!(line, tcp4(local, server), "a shared hop in the middle");
+}
+
 /// Freedom's own header is the mask's, whose version wins over
 /// `proxyProtocol`'s.
 #[tokio::test]
@@ -194,9 +278,31 @@ async fn freedom_writes_the_masks_header() {
 /// turns into no address at all.
 #[tokio::test]
 async fn a_udp_flows_connection_names_nobody() {
+    let plain = |server| vec![vless(server, json!({"network": "raw"}))];
+    assert_eq!(udp_flow(plain).await.0, UNKNOWN);
+    // Nor does the proxy it goes through, unless the flow shares the
+    // connection with others.
+    let chain = |settings: Value| {
+        move |server| {
+            let mut hop = vless(server, json!({"network": "raw"}));
+            hop["tag"] = json!("hop");
+            vec![through_hop("raw", settings.clone()), hop]
+        }
+    };
+    assert_eq!(udp_flow(chain(json!({}))).await.0, UNKNOWN);
+    let shared = json!({"multiplex": {"xudpMaxInnerConns": 8}});
+    let (line, local, server) = udp_flow(chain(shared)).await;
+    assert_eq!(line, tcp4(local, server));
+}
+
+/// What a UDP flow through `outbounds`, given the server's address, writes
+/// first, with the connection's own address.
+async fn udp_flow(
+    outbounds: impl Fn(SocketAddr) -> Vec<Value>,
+) -> (String, SocketAddr, SocketAddr) {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
     let server = listener.local_addr().unwrap();
-    let mut core = start(vec![vless(server, json!({"network": "raw"}))]).await;
+    let mut core = start(outbounds(server)).await;
     let mut control = TcpStream::connect(core.inbound_addr(Some("socks-in")).unwrap())
         .await
         .unwrap();
@@ -209,6 +315,7 @@ async fn a_udp_flows_connection_names_nobody() {
     );
     let request = encode_socks5_udp_datagram(&target, b"datagram").unwrap();
     client.send_to(&request, relay).await.unwrap();
-    assert_eq!(first_line(&listener).await.0, UNKNOWN);
+    let (line, local) = first_line(&listener).await;
     core.stop().await.unwrap();
+    (line, local, server)
 }

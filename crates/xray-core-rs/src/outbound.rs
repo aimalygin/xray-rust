@@ -503,7 +503,8 @@ impl UdpOutbound {
             let naming = source.and_then(|source| self.naming(target, dialer, source));
             return Ok((self, naming));
         };
-        let chained = prepare_outbound_proxy_dialer(&proxy, bootstrap, dialer, source).await?;
+        let client = outbound.client_for_hops(target, source);
+        let chained = prepare_outbound_proxy_dialer(&proxy, bootstrap, dialer, client).await?;
         let naming = source.and_then(|source| outbound.naming(target, &chained, source));
         let chained = naming.unwrap_or(chained);
         let chained = match hop {
@@ -584,11 +585,27 @@ impl UdpOutbound {
         dialer: &TransportDialer,
         source: InboundSource,
     ) -> Option<TransportDialer> {
-        let carrier = match self {
-            Self::Socks(socks) => socks.carrier(),
-            _ => self.own_stream_carrier(target)?,
-        };
-        carrier.naming(dialer, source)
+        self.own_connection_carrier(target)?.naming(dialer, source)
+    }
+
+    /// The client of the connection a flow of `source` to `target` dials
+    /// through a chain's hops, as [`TcpOutbound::client_for_hops`] has it.
+    fn client_for_hops(
+        &self,
+        target: &Target,
+        source: Option<InboundSource>,
+    ) -> Option<InboundSource> {
+        let carrier = self.own_connection_carrier(target)?;
+        source.filter(|_| !carrier.dials_for_every_stream())
+    }
+
+    /// The carrier of the stream or, for SOCKS, the control connection that a
+    /// flow to `target` opens for itself.
+    fn own_connection_carrier(&self, target: &Target) -> Option<&StreamCarrier> {
+        match self {
+            Self::Socks(socks) => Some(socks.carrier()),
+            _ => self.own_stream_carrier(target),
+        }
     }
 
     /// The outbound a UDP flow from a VLESS reverse proxy meets: under a
@@ -1588,6 +1605,18 @@ impl TcpOutbound {
         carrier.naming(dialer, source)
     }
 
+    /// The client of the connection this outbound dials through a chain's
+    /// hops for a flow of `source`: none when it carries other flows too, one
+    /// of Mux.Cool, `testpre` or gRPC, as Xray-core dials those without an
+    /// inbound. A hop would otherwise name the first client for all of them.
+    fn client_for_hops(&self, source: Option<InboundSource>) -> Option<InboundSource> {
+        let shared = self.pools_tcp_flows()
+            || self
+                .stream_carrier()
+                .is_some_and(StreamCarrier::dials_for_every_stream);
+        source.filter(|_| !shared)
+    }
+
     pub(crate) fn freedom_happy_eyeballs(&self) -> Option<&HappyEyeballsConfig> {
         match self.primary() {
             Self::Freedom(freedom) => freedom.happy_eyeballs.as_ref(),
@@ -1748,7 +1777,7 @@ impl ResolvedTcpConnector for OutboundProxyTcpConnector {
                 original_target,
                 &self.server_candidates,
                 &self.download,
-                &self.transport_dialer,
+                dialer,
             )
             .await
             .map_err(|error| TransportError::ChainedOutbound(error.to_string())),
@@ -1772,7 +1801,8 @@ fn prepare_outbound_proxy_dialer<'a>(
         };
         let transport_dialer = match nested_proxy {
             Some(proxy) => {
-                prepare_outbound_proxy_dialer(proxy, dns_resolver, transport_dialer, source).await?
+                let client = outbound.client_for_hops(source);
+                prepare_outbound_proxy_dialer(proxy, dns_resolver, transport_dialer, client).await?
             }
             None => transport_dialer.clone(),
         };
@@ -5552,7 +5582,7 @@ pub(crate) async fn open_tcp_stream_with_resolvers_and_dialer(
             proxy,
             bootstrap_resolver,
             transport_dialer,
-            source.copied(),
+            outbound.client_for_hops(source.copied()),
         )
         .await?;
         let proxy_dialer = match source.and_then(|source| outbound.naming(&proxy_dialer, *source)) {
@@ -5773,7 +5803,7 @@ async fn open_plain_tcp_stream_with_resolvers_and_dialer(
         }
         TcpOutbound::Freedom(freedom) => {
             if freedom.final_rules.is_some() || freedom.proxy_protocol.is_some() {
-                // Without a known client, a header names none.
+                // Without a known client, a header names its own address.
                 return Box::pin(open_freedom_tcp_stream(
                     outbound,
                     freedom,

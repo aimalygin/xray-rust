@@ -1501,15 +1501,17 @@ for Xray-core; other values are ignored. The header names the inbound's client
 
 - The family is IPv4 only when both ends are; otherwise an IPv4 end is written
   mapped into IPv6. Version 1 has no UDP form and writes `PROXY UNKNOWN`.
-- A connection with no known client, such as the startup probe's, gets the
-  unspecified header: `PROXY UNKNOWN`, or a version 2 `LOCAL`.
+- A TCP connection with no known client, such as the startup probe's, names its
+  own local address, as in Xray-core v26.12.22. Through 0.12.0 it got the
+  unspecified header.
 - The header goes on the raw connection beneath freedom's `fragment`, which
   therefore still sees the TLS hello as its first write and fragments it.
 - A UDP flow sends the header as a datagram of its own before its first
   payload.
 - When freedom carries another outbound through `dialerProxy`, the header goes
   first to that outbound's server and names the client of the connection it
-  carries. When freedom itself dials through `dialerProxy`, there is no direct
+  carries, or freedom's own local address when Mux.Cool, `testpre` or gRPC
+  shares that connection between clients. When freedom itself dials through `dialerProxy`, there is no direct
   peer, and the header names `0.0.0.0:0`, as Xray-core's chained connection
   reports it.
 
@@ -2007,7 +2009,8 @@ sets them:
 - Each value is a Go template. `{{.Target}}` is the destination the tunnel
   goes to, as Xray-core prints it (`tcp:192.0.2.7:443`, `tcp:[2001:db8::1]:443`
   or `tcp:example.com:443`), and `{{.Source}}` the client the connection came
-  from (`tcp:0.0.0.0:0` for one no inbound made, such as a probe). Each has
+  from (`tcp:0.0.0.0:0` for one no inbound made, such as a probe, and on a
+  `dialerProxy` hop for one that Mux.Cool, `testpre` or gRPC shares). Each has
   `.Address`, `.Port`, `.Network` (`TCP`) and `.NetAddr`. Comments and the
   `{{-` and `-}}` trim markers are read as Go reads them. On a `dialerProxy`
   hop, `{{.Target}}` is the next server.
@@ -2912,8 +2915,8 @@ that takes one (Xray-core's `sockopt.acceptProxyProtocol`):
 - The header names the client the connection is opened for (for TUN, the app's
   address) and the server the outbound connected to. A connection that carries
   many clients, one of Mux.Cool, `testpre` or gRPC, names its own local
-  address instead. The connection of a UDP flow carries `PROXY UNKNOWN`, or a
-  version 2 `LOCAL`.
+  address instead, and so does a `dialerProxy` hop's that carries such a one.
+  The connection of a UDP flow carries `PROXY UNKNOWN`, or a version 2 `LOCAL`.
 - An outbound that dials through another one has no direct peer, and its
   header names `0.0.0.0:0`, as Xray-core's chained connection reports it.
 - It runs on the raw, WebSocket, HTTPUpgrade, gRPC and XHTTP transports over
