@@ -186,7 +186,11 @@ impl<S: AsyncRead + Unpin> ClientStream<S> {
             self.eof = true;
             return Poll::Ready(Ok(()));
         }
-        let (mut pos, mut put, mut needed, mut result) = (0, 0, 2 + TAG_LENGTH, Ok(()));
+        let (mut pos, mut put, mut result) = (0, 0, Ok(()));
+        // The sealed size of a payload whose length record is already open.
+        // The size alone does not say so: a payload of one or two bytes is
+        // no larger than a length record.
+        let mut payload = None;
         let reader = self.reader.as_mut().unwrap();
         while result.is_ok() && end - pos >= 2 + TAG_LENGTH {
             let frame = &mut room[pos..pos + 2 + TAG_LENGTH];
@@ -207,8 +211,7 @@ impl<S: AsyncRead + Unpin> ClientStream<S> {
             }
             pos += 2 + TAG_LENGTH;
             if end - pos < length + TAG_LENGTH {
-                // A partial payload whose length record is already open.
-                needed = length + TAG_LENGTH;
+                payload = Some(length + TAG_LENGTH);
                 break;
             }
             if let Err(e) = reader.open(&mut room[pos..pos + length + TAG_LENGTH]) {
@@ -223,7 +226,7 @@ impl<S: AsyncRead + Unpin> ClientStream<S> {
         // carrier's error, the end (an error inside a record, clean at a
         // record boundary, after which the carrier is not read again), or a
         // partial record kept for the next read.
-        let partial = pos < end || needed > 2 + TAG_LENGTH;
+        let partial = pos < end || payload.is_some();
         if result.is_ok() && !self.eof {
             result = match carrier {
                 Err(e) => Err(e),
@@ -234,8 +237,9 @@ impl<S: AsyncRead + Unpin> ClientStream<S> {
                 }
                 Ok(()) => {
                     if partial {
+                        let needed = payload.unwrap_or(2 + TAG_LENGTH);
                         self.body.load(&room[pos..end], needed);
-                        if needed > 2 + TAG_LENGTH {
+                        if payload.is_some() {
                             self.phase = Phase::Payload;
                         }
                     }
@@ -736,6 +740,56 @@ mod tests {
                 assert_eq!((error.kind(), error.to_string()), (kind, message.into()));
                 let after = stream.read(&mut buf).await.unwrap_err();
                 assert_eq!(after.to_string(), "Shadowsocks AEAD stream failed");
+            }
+        }
+    }
+
+    /// A sealed payload of one or two bytes is no longer than a sealed
+    /// length, so its size does not tell which of the two a read stopped in.
+    #[tokio::test]
+    async fn a_short_payload_cut_by_a_read_is_not_taken_for_a_length() {
+        for case in fixtures() {
+            let method = method(&case);
+            let salt = vec![4; method.cipher.key_len()];
+            let (before, after) = ([7; 100], [9; 100]);
+            for short in [&[0x5a][..], &[0, 0], &[0xff, 0xff], &[1, 2, 3]] {
+                let wire = response(&method, &[&before, short, &after]);
+                let payload = salt.len() + 2 * (2 + TAG_LENGTH) + before.len() + TAG_LENGTH;
+                for held in 0..short.len() + TAG_LENGTH {
+                    for truncated in [false, true] {
+                        let context = format!("{short:?}, {held} held, truncated {truncated}");
+                        let (inner, mut peer) = tokio::io::duplex(1 << 16);
+                        let mut stream =
+                            ClientStream::with_salt(inner, method.clone(), &target(), &salt)
+                                .unwrap();
+                        stream.flush().await.unwrap();
+                        let (now, later) = wire.split_at(payload + held);
+                        peer.write_all(now).await.unwrap();
+                        // Room for the largest record keeps every read direct.
+                        let mut room = vec![0; READ_BOUND];
+                        let n = stream.read(&mut room).await.unwrap();
+                        assert_eq!(room[..n], before, "{context}");
+                        if !truncated {
+                            peer.write_all(later).await.unwrap();
+                        }
+                        peer.shutdown().await.unwrap();
+                        let mut out = Vec::new();
+                        let end = loop {
+                            match stream.read(&mut room).await {
+                                Ok(0) => break Ok(()),
+                                Ok(n) => out.extend_from_slice(&room[..n]),
+                                Err(e) => break Err(e.kind()),
+                            }
+                        };
+                        if truncated {
+                            assert_eq!(end, Err(io::ErrorKind::UnexpectedEof), "{context}");
+                            assert!(out.is_empty(), "{context}");
+                        } else {
+                            assert_eq!(end, Ok(()), "{context}");
+                            assert_eq!(out, [short, &after[..]].concat(), "{context}");
+                        }
+                    }
+                }
             }
         }
     }
