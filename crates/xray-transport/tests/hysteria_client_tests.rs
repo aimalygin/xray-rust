@@ -662,6 +662,53 @@ async fn rebind_from_host_thread_preserves_connection_and_protects_each_socket()
     timeout(DEADLINE, connection.closed()).await.unwrap();
 }
 
+/// After an outage as long as the idle timeout the server may have dropped
+/// the connection, which it says nothing of. What the client sent into the
+/// outage keeps its own end alive for longer; no new flow belongs there.
+#[tokio::test]
+async fn a_connection_the_server_may_have_forgotten_takes_no_new_flows() {
+    let (server, tls) = Mock::start(Mode::Hold);
+    let mut config = server.config();
+    let idle = Duration::from_secs(1);
+    config.quic.max_idle_timeout = idle;
+    let remote = config.remote_addr;
+    let path = tokio::net::UdpSocket::bind(support::localhost())
+        .await
+        .unwrap();
+    config.remote_addr = path.local_addr().unwrap();
+    let (relay, mut down) = (Arc::new(path), tokio::sync::watch::channel(false));
+    let relay = tokio::spawn(async move {
+        let mut client = None;
+        let mut buffer = [0; 65536];
+        loop {
+            let (n, source) = tokio::select! {
+                // What the client sends from now on is read by nobody.
+                _ = down.1.changed() => return pending::<()>().await,
+                received = relay.recv_from(&mut buffer) => received.unwrap(),
+            };
+            let to = if source == remote {
+                client.unwrap()
+            } else {
+                client = Some(source);
+                remote
+            };
+            relay.send_to(&buffer[..n], to).await.unwrap();
+        }
+    });
+    let client = HysteriaClient::connect(config, &tls).await.unwrap();
+    assert!(client.takes_new_flows());
+
+    tokio::time::sleep(idle / 2).await;
+    down.0.send_replace(true);
+    let _flow = client.open_tcp(&target()).await.unwrap();
+    assert!(client.takes_new_flows(), "the server's time is not over");
+    tokio::time::sleep(idle * 3 / 4).await;
+    assert!(client.is_live(), "the flow it has may yet be answered");
+    assert!(!client.takes_new_flows());
+    client.close();
+    relay.abort();
+}
+
 #[tokio::test]
 async fn rebind_protection_failure_closes_live_connection() {
     #[derive(Default)]

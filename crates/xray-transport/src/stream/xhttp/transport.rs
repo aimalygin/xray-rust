@@ -2909,11 +2909,10 @@ impl H3Pool {
                         || connection.lifecycle.idle_for(now) < self.idle_timeout)
             });
 
-            if let Some(connection) = state
-                .connections
-                .iter_mut()
-                .find(|connection| connection.lifecycle.active() < H3_REQUESTS_PER_CONNECTION)
-            {
+            if let Some(connection) = state.connections.iter_mut().find(|connection| {
+                connection.lifecycle.active() < H3_REQUESTS_PER_CONNECTION
+                    && connection.client.takes_new_requests()
+            }) {
                 connection.fresh = false;
                 return Ok(H3Checkout {
                     client: connection.client.clone(),

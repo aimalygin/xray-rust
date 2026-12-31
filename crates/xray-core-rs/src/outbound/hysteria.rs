@@ -60,7 +60,9 @@ struct SessionOwner {
     session: Mutex<Option<CachedSession>>,
     connecting: AsyncMutex<()>,
     closed: AtomicBool,
-    network_generation: std::sync::atomic::AtomicU64,
+    /// The changes [`HysteriaOutbound::rebind`] was told of, for a dial they
+    /// meet: the session is told itself.
+    network_changes: xray_transport::NetworkChanges,
     shutdown: tokio::sync::watch::Sender<bool>,
 }
 
@@ -68,11 +70,17 @@ struct SessionOwner {
 struct CachedSession {
     client: HysteriaClient,
     connector: xray_transport::TlsConnector,
+    /// A session another takes the place of while it carries flows: it ends
+    /// with the last of them, or once its own idle timer finds it dead. No
+    /// later rebind moves it.
+    left_to_its_flows: bool,
 }
 
 impl Drop for CachedSession {
     fn drop(&mut self) {
-        self.client.close();
+        if !self.left_to_its_flows {
+            self.client.close();
+        }
     }
 }
 
@@ -230,7 +238,7 @@ impl HysteriaOutbound {
                 session: Mutex::new(None),
                 connecting: AsyncMutex::new(()),
                 closed: AtomicBool::new(false),
-                network_generation: std::sync::atomic::AtomicU64::new(0),
+                network_changes: xray_transport::NetworkChanges::default(),
                 shutdown: tokio::sync::watch::channel(false).0,
             }),
         })
@@ -252,7 +260,7 @@ impl HysteriaOutbound {
 
     pub(super) fn rebind(&self) -> bool {
         let cached = self.inner.session.lock().unwrap_or_else(|e| e.into_inner());
-        self.inner.network_generation.fetch_add(1, Ordering::AcqRel);
+        self.inner.network_changes.notify();
         cached
             .as_ref()
             .is_some_and(|session| session.client.rebind())
@@ -326,7 +334,7 @@ impl HysteriaOutbound {
         }
         {
             let mut cached = self.inner.session.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(session) = cached.as_ref().filter(|s| s.client.is_live()) {
+            if let Some(session) = cached.as_ref().filter(|s| s.client.takes_new_flows()) {
                 if !session
                     .connector
                     .shares_session_context(dialer.tls_connector())
@@ -335,8 +343,9 @@ impl HysteriaOutbound {
                 }
                 return Ok(session.client.clone());
             }
-            if let Some(stale) = cached.take() {
-                drop(stale);
+            if let Some(mut stale) = cached.take() {
+                // Live, but the server may have forgotten it in an outage.
+                stale.left_to_its_flows = stale.client.is_live();
             }
         }
         let resolver = super::domain_strategy::DomainStrategyResolver::new(
@@ -369,37 +378,46 @@ impl HysteriaOutbound {
         let attempts = candidates.len().min(attempts);
         let realm_budget = self.realm_budget();
         for (index, candidate) in candidates.into_iter().take(attempts).enumerate() {
-            let mut config = HysteriaConfig::new(candidate, self.inner.tls.clone(), String::new());
-            config.auth = self.inner.auth.auth.clone();
-            config.limits = self.inner.limits;
-            config.carrier = self.inner.carrier.clone();
-            config.quic = self.inner.quic.clone();
-            config.receive_bytes_per_second = self.inner.receive_bytes_per_second;
-            config.realm = realm.clone();
+            let config = || {
+                let mut config =
+                    HysteriaConfig::new(candidate, self.inner.tls.clone(), String::new());
+                config.auth = self.inner.auth.auth.clone();
+                config.limits = self.inner.limits;
+                config.carrier = self.inner.carrier.clone();
+                config.quic = self.inner.quic.clone();
+                config.receive_bytes_per_second = self.inner.receive_bytes_per_second;
+                config.realm = realm.clone();
+                config
+            };
             // Give later DNS candidates a chance within the total operation
-            // deadline, and the last one what is left of it.
-            let generation = self.inner.network_generation.load(Ordering::Acquire);
+            // deadline, and the last one what is left of it. A change of the
+            // network starts the attempt afresh within the same time.
             let left = deadline.saturating_duration_since(tokio::time::Instant::now());
             let attempt = tokio::time::timeout(
                 attempt_timeout(attempts - index, left.saturating_sub(realm_budget)) + realm_budget,
-                HysteriaClient::connect(config, dialer.tls_connector()),
+                self.inner.network_changes.redial(|| {
+                    let network = self.inner.network_changes.observe();
+                    let client = HysteriaClient::connect(config(), dialer.tls_connector());
+                    async move { Ok((client.await?, network)) }
+                }),
             )
             .await;
             match attempt.unwrap_or(Err(HysteriaError::Timeout)) {
-                Ok(client) => {
+                Ok((client, network)) => {
                     let mut cached = self.inner.session.lock().unwrap_or_else(|e| e.into_inner());
                     if self.inner.closed.load(Ordering::Acquire) {
                         client.close();
                         return Err(HysteriaError::Closed.into());
                     }
-                    // A usable-path update during auth/socket creation must
-                    // also reach a client that was not cached at that instant.
-                    if self.inner.network_generation.load(Ordering::Acquire) != generation {
+                    // A change that met the end of the dial must also reach a
+                    // client that was not cached at that instant.
+                    if network.has_changed().unwrap_or(false) {
                         client.rebind();
                     }
                     *cached = Some(CachedSession {
                         client: client.clone(),
                         connector: dialer.tls_connector().clone(),
+                        left_to_its_flows: false,
                     });
                     return Ok(client);
                 }

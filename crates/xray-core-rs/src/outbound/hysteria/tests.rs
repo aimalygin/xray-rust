@@ -495,6 +495,55 @@ async fn later_server_addresses_get_three_seconds_and_the_last_the_rest() {
     last_silent.abort();
 }
 
+/// A dial that is waiting for its server when the network changes goes on
+/// from a fresh socket at once: the one it has may belong to a network that
+/// is gone, and its next ClientHello from there would be seconds away. Its
+/// time stays the attempt's.
+#[tokio::test]
+async fn a_dial_in_progress_starts_afresh_when_the_network_changes() {
+    let server = tokio::net::UdpSocket::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+        .await
+        .unwrap();
+    let address = server.local_addr().unwrap();
+    let mut config = configured();
+    let OutboundSettings::Hysteria(settings) = &mut config.settings else {
+        panic!()
+    };
+    settings.server = TargetAddr::Ip(address.ip());
+    settings.port = address.port();
+    let outbound = HysteriaOutbound::new(&config).unwrap();
+    let dialer = TransportDialer::system().unwrap();
+    let dns = PendingDns::default();
+    let start = tokio::time::Instant::now();
+    let flow = async {
+        let result = outbound.open_udp(&dns, &dialer).await;
+        (result.is_err(), start.elapsed())
+    };
+    let network = async {
+        let mut datagram = [0; 2048];
+        let (_, first) = server.recv_from(&mut datagram).await.unwrap();
+        for _ in 0..2 {
+            let mut known = vec![first];
+            while let Ok(received) =
+                tokio::time::timeout(Duration::from_millis(200), server.recv_from(&mut datagram))
+                    .await
+            {
+                known.push(received.unwrap().1);
+            }
+            assert!(!outbound.rebind(), "a dial is not a session to move");
+            tokio::time::timeout(Duration::from_secs(5), async {
+                while known.contains(&server.recv_from(&mut datagram).await.unwrap().1) {}
+            })
+            .await
+            .expect("a ClientHello from a fresh socket");
+        }
+    };
+    let ((failed, took), ()) = tokio::join!(flow, network);
+    assert!(failed);
+    assert!(took >= LAST_ATTEMPT_TIMEOUT, "{took:?}");
+    assert!(took < DIAL_DEADLINE, "{took:?}");
+}
+
 #[path = "../../../../xray-transport/tests/hysteria/support.rs"]
 mod rebind_reference;
 

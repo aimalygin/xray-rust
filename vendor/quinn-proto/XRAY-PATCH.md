@@ -9,8 +9,8 @@ and the protocol tests from an isolated copy.
 
 ## Package
 
-The copy is the package `xray-quinn-proto` 0.11.1901: quinn-proto 0.11.19,
-fork release 1 (`docs/vendored-forks.md`). The library is still named
+The copy is the package `xray-quinn-proto` 0.11.1902: quinn-proto 0.11.19,
+fork release 2 (`docs/vendored-forks.md`). The library is still named
 `quinn_proto`. `XRAY-PATCH.diff` carries that in the manifest, the lockfile
 and a README. The manifest changes the name, version, description and
 `repository`, names the README, and excludes `Cargo.toml.orig` and
@@ -183,6 +183,52 @@ spans and blocks together would come to more than 1024 chunks, the bound past
 which a connection closes, it copies into one buffer as upstream does. Tests
 cover the block bound, the bytes and accounting across two gaps, and a stream
 at the chunk bound with a span longer than a block.
+
+## A changed local address starts the probe backoff over
+
+A client calls `Connection::local_address_changed` when its endpoint takes
+another socket, here after the OS network changed. Upstream queues a PING for
+the new path and leaves the loss recovery state alone, and an outage before
+the change made that slow in two ways:
+
+- The PING was the only packet for a long time. The probe timeout doubles with
+  every one that passes unanswered and counts from the last ack-eliciting
+  packet, so after 15 s without an acknowledgement a PING lost on a path that
+  was not quite up put off the next packet by seconds. An open XHTTP H3 flow
+  took 7.6 to 9.8 s to come back that way.
+- A PING is subject to congestion control and pacing. With the window full of
+  packets the old path had lost, it was not sent at all until the backed-off
+  timeout.
+
+`local_address_changed` now sets `pto_count` to zero and asks for one loss
+probe in the highest space, which neither the window nor the pacer holds. The
+probe carries pending or unacknowledged data where there is any and a PING
+otherwise (`maybe_queue_probe`). RFC 9002 (section 6.2.1) backs off per path
+conditions and RFC 9000 (section 9.4) starts congestion control and the RTT
+estimate over on a new path; this change resets neither, so an unchanged path
+behind a new socket keeps its window. quic-go goes further in its
+`MigratedPath`, which Xray's server runs when it hears a client from a new
+address: it declares everything outstanding lost and resets both.
+
+`a_new_local_address_starts_the_probe_backoff_over` loses the first packet
+from the new address after a 15 s outage and wants the data across within
+300 ms of the path's return; before the change it took 14.7 s.
+`a_new_local_address_is_announced_past_a_full_congestion_window` wants a
+packet at once with the window full; before the change none left.
+
+## When the peer's idle timeout is over
+
+`ConnectionStats::peer_idle_deadline` is the time of the last packet received
+plus the negotiated idle timeout: the idle timer as that packet set it. The
+connection's own timer starts over with the first ack-eliciting packet sent
+after it (RFC 9000, section 10.1), which the peer never hears of if it is
+lost, so after an outage a client can hold a connection for up to another
+idle timeout that its server has already dropped. XHTTP H3, XDRIVE and
+Hysteria give such a connection no new requests. Nothing in the protocol
+changes with the field.
+`the_peers_idle_deadline_counts_from_the_last_packet_received` checks it on
+both sides of an outage. The complete 366-test library suite passes in the
+reconstruction.
 
 ## Xray-core's ChromeParrot client handshake
 

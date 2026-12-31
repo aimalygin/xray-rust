@@ -543,7 +543,8 @@ pub struct H3ConnectConfig {
     /// What a `realm` mask's introduction takes from the dial.
     pub realm: Option<crate::realm::RealmEnv>,
     /// The connection takes a fresh socket whenever these report that the
-    /// OS network changed, for the callers that keep it for long.
+    /// OS network changed, for the callers that keep it for long; a dial
+    /// that is not done by then starts afresh.
     pub network_changes: Option<crate::NetworkChanges>,
 }
 
@@ -1134,6 +1135,13 @@ impl H3Client {
         !self.driver.task.is_finished() && self.driver.connection.close_reason().is_none()
     }
 
+    /// Whether a new request belongs on this connection: it is live, and the
+    /// server cannot have forgotten it. The requests it carries stay on it
+    /// either way.
+    pub fn takes_new_requests(&self) -> bool {
+        self.is_live() && !peer_may_have_forgotten(&self.driver.connection)
+    }
+
     pub fn local_addr(&self) -> Result<SocketAddr, io::Error> {
         self.driver.endpoint.local_addr()
     }
@@ -1252,9 +1260,8 @@ pub async fn connect_h3(config: H3ConnectConfig) -> Result<H3Client, H3Error> {
     let receive_window = config.quic.populated().receive_window(class);
     let carrier = config.quic.hop_carrier();
     let protector = config.socket_protector.clone();
-    let network_changes = config.network_changes.clone();
-    let (endpoint, connection, diagnostics, wire_peer) =
-        connect_quic_transport(config, b"h3").await?;
+    let ((endpoint, connection, diagnostics, wire_peer), network) =
+        connect_moving_quic_transport(config, None).await?;
     let send_window = XhttpSendWindow::new(&connection, class);
     let hop = move_udp_carrier(
         &endpoint,
@@ -1263,7 +1270,7 @@ pub async fn connect_h3(config: H3ConnectConfig) -> Result<H3Client, H3Error> {
         protector,
         wire_peer,
         CarrierSocket::Streams,
-        network_changes.as_ref(),
+        network,
     )
     .map(CarrierFollower);
     // quic-go's http3 client, which Xray's XHTTP H3 dial uses, opens its
@@ -1295,6 +1302,21 @@ pub async fn connect_h3(config: H3ConnectConfig) -> Result<H3Client, H3Error> {
     })
 }
 
+/// Whether the server has had an idle timeout's time to drop `connection`
+/// since the client last heard from it.
+///
+/// The client keeps such a connection for up to as long again: its own idle
+/// timer starts over with the first packet it sends into an outage. A server
+/// says nothing of a connection it has dropped, so whoever is given one after
+/// the outage waits for that timer. A server that did not drop it answers the
+/// packets that are under way, and the connection is as good as any then.
+pub(crate) fn peer_may_have_forgotten(connection: &quinn::Connection) -> bool {
+    connection
+        .stats()
+        .peer_idle_deadline
+        .is_some_and(|deadline| deadline <= tokio::time::Instant::now().into_std())
+}
+
 /// What a connection's socket is set up for, at dial and at every rebind.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CarrierSocket {
@@ -1305,9 +1327,10 @@ pub(crate) enum CarrierSocket {
 }
 
 /// Starts the task that moves one connection's carrier to a fresh socket:
-/// at every `udphop` interval, and whenever `network_changes` report that
-/// the OS network changed. `None` when the connection does neither. The
-/// task holds the connection, so its owner aborts it.
+/// at every `udphop` interval, and whenever `network`, from
+/// [`connect_moving_quic_transport`], reports that the OS network changed.
+/// `None` when the connection does neither. The task holds the connection,
+/// so its owner aborts it.
 pub(crate) fn move_udp_carrier(
     endpoint: &Endpoint,
     connection: &quinn::Connection,
@@ -1315,15 +1338,13 @@ pub(crate) fn move_udp_carrier(
     protector: Option<Arc<dyn SocketProtector>>,
     wire_peer: SocketAddr,
     socket: CarrierSocket,
-    network_changes: Option<&crate::NetworkChanges>,
+    network: Option<tokio::sync::watch::Receiver<u64>>,
 ) -> Option<tokio::task::JoinHandle<()>> {
     // A realm socket was introduced to the server and a new one needs a new
     // introduction; xdns and xicmp carry nothing over the UDP socket. The
     // next dial takes the new network.
     let fixed = carrier.realm.is_some() || carrier.xdns.is_some() || carrier.xicmp.is_some();
-    let network = network_changes
-        .filter(|_| !fixed)
-        .map(crate::NetworkChanges::follow);
+    let network = network.filter(|_| !fixed);
     if carrier.next_interval().is_none() && network.is_none() {
         return None;
     }
@@ -1467,12 +1488,45 @@ fn unspecified_bind_addr(remote: SocketAddr) -> SocketAddr {
     }
 }
 
-/// Returns the endpoint, its connection, diagnostics and the carrier's first
-/// wire peer, which differs from the remote address only under UDP hop.
+/// An endpoint, its connection, diagnostics and the carrier's first wire
+/// peer, which differs from the remote address only under UDP hop.
+type QuicTransport = (Endpoint, quinn::Connection, H3Diagnostics, SocketAddr);
+
+/// Connects a transport that is to follow `config.network_changes`, and
+/// returns its follower for [`move_udp_carrier`]. The network can change
+/// before the connection exists too: the dial starts afresh then, and a
+/// change that met the end of the dial is left for the follower to see.
+pub(crate) async fn connect_moving_quic_transport(
+    config: H3ConnectConfig,
+    datagram_buffers: Option<(usize, usize, u16)>,
+) -> Result<(QuicTransport, Option<tokio::sync::watch::Receiver<u64>>), H3Error> {
+    let dial = |config| {
+        connect_quic_transport_with_datagrams(
+            config,
+            b"h3",
+            datagram_buffers,
+            None,
+            Default::default(),
+            None,
+        )
+    };
+    let Some(changes) = config.network_changes.clone() else {
+        return Ok((dial(config).await?, None));
+    };
+    let (transport, generation) = changes
+        .redial(|| {
+            let generation = changes.generation();
+            let attempt = dial(config.clone());
+            async move { (attempt.await, generation) }
+        })
+        .await;
+    Ok((transport?, Some(changes.follow_since(generation))))
+}
+
 pub(crate) async fn connect_quic_transport(
     config: H3ConnectConfig,
     expected_alpn: &'static [u8],
-) -> Result<(Endpoint, quinn::Connection, H3Diagnostics, SocketAddr), H3Error> {
+) -> Result<QuicTransport, H3Error> {
     connect_quic_transport_with_datagrams(
         config,
         expected_alpn,
@@ -1499,7 +1553,7 @@ pub(crate) async fn connect_quic_transport_with_datagrams(
     carrier: Option<&crate::hysteria::HysteriaCarrierConfig>,
     session: crate::hysteria::carrier::CarrierSession,
     switch: Option<&Arc<ControllerSwitch>>,
-) -> Result<(Endpoint, quinn::Connection, H3Diagnostics, SocketAddr), H3Error> {
+) -> Result<QuicTransport, H3Error> {
     drop(crate::tls::parse_tls_server_name(&config.server_name)?);
     let mut config = config;
     if config.quic.chrome_parrot {

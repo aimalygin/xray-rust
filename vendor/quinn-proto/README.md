@@ -8,13 +8,13 @@ or endorsed by the Quinn project: please report its bugs
 The library is still named `quinn_proto`:
 
 ```toml
-quinn-proto = { package = "xray-quinn-proto", version = "0.11.1901" }
+quinn-proto = { package = "xray-quinn-proto", version = "0.11.1902" }
 ```
 
 Its TLS is [shaped-rustls](https://crates.io/crates/shaped-rustls), a fork of
 rustls, where upstream uses rustls.
 
 The patch number of a version is quinn-proto's patch release times 100 plus the
-fork's release: `0.11.1901` is quinn-proto 0.11.19, fork release 1.
+fork's release: `0.11.1902` is quinn-proto 0.11.19, fork release 2.
 `XRAY-PATCH.md` in this package describes every change, and `XRAY-PATCH.diff`
 is the whole difference from the crates.io archive of quinn-proto 0.11.19.

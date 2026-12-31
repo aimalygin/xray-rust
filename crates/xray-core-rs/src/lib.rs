@@ -1119,6 +1119,7 @@ impl Core {
 
     /// Queues fresh protected carrier sockets for live Hysteria connections.
     /// Retains QUIC state and endpoints; count denotes acceptance, not recovery.
+    /// A connection still being dialed is dialed afresh and not counted.
     pub fn rebind_hysteria(&self) -> u64 {
         let accepted = self.outbound_factory().rebind_hysteria();
         self.log_rebind("hysteria", accepted);
@@ -1136,7 +1137,8 @@ impl Core {
     /// is of connections told, these among them, not of paths validated or
     /// of connections that survive. The kept DNS-over-HTTPS and
     /// DNS-over-QUIC connections are not told or counted: they are dropped,
-    /// and the next query dials on the new network.
+    /// and the next query dials on the new network. A connection still being
+    /// dialed cannot move either: it is dialed afresh, and not counted.
     pub fn rebind_quic(&self) -> u64 {
         let accepted = self.transport_dialer.network_changes().notify();
         self.log_rebind("quic", accepted);
@@ -1174,8 +1176,8 @@ impl Core {
     /// it, or at its idle time. One that carries flows keeps them until they
     /// end or fail on the dead network, then closes; no flow is closed here.
     /// A connection being dialed across the call is not kept either: it
-    /// serves the flow that asked for it and no other, and a gRPC dial is
-    /// abandoned for one on the new network.
+    /// serves the flow that asked for it and no other, and a gRPC or QUIC
+    /// dial is abandoned for one on the new network.
     ///
     /// The DNS answers cached for destinations and servers are dropped,
     /// failures and the stale answers of `serveStale` included, and the kept

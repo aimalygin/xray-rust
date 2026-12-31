@@ -24,9 +24,10 @@ pub(crate) use h2::{
     H2ReceiveWindow, H2ResponseBody, H2Upload,
 };
 pub(crate) use h3::{
-    configure_quic_datagram_socket, connect_quic_transport, connect_quic_transport_with_datagrams,
-    move_udp_carrier, CarrierSocket, H3ConnectConfig, H3Error, QuicSendWindow,
-    QUIC_SEND_WINDOW_FLOOR, QUIC_SEND_WINDOW_SAMPLE_BYTES,
+    configure_quic_datagram_socket, connect_moving_quic_transport, connect_quic_transport,
+    connect_quic_transport_with_datagrams, move_udp_carrier, peer_may_have_forgotten,
+    CarrierSocket, H3ConnectConfig, H3Error, QuicSendWindow, QUIC_SEND_WINDOW_FLOOR,
+    QUIC_SEND_WINDOW_SAMPLE_BYTES,
 };
 pub use h3::{H3BbrProfile, H3Congestion, H3QuicConfig, H3QuicVersion, H3UdpHopConfig};
 pub use transport::{XhttpConnectTarget, XhttpHttpVersion, XhttpTransport, XhttpXmuxPolicy};

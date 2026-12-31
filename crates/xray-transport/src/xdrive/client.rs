@@ -432,7 +432,7 @@ impl ServiceClient {
                 .contains(&request.url.authority);
         if let Some(quic) = self.dialer.h3.as_ref().filter(|_| request.url.secure) {
             let mut slot = host.h3.lock().await;
-            let client = match slot.as_ref().filter(|client| client.is_live()) {
+            let client = match slot.as_ref().filter(|client| client.takes_new_requests()) {
                 Some(client) => Arc::clone(client),
                 None => {
                     let client = Arc::new(self.dialer.connect_h3(&request.url, quic).await?);

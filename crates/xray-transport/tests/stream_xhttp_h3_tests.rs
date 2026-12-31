@@ -324,21 +324,24 @@ fn h3_network_dial(
     server_addr: SocketAddr,
     dials: Arc<AtomicUsize>,
 ) -> XhttpH3Dial {
+    h3_configured_dial(
+        H3ConnectConfig {
+            remote_addr: server_addr,
+            server_name: "localhost".to_owned(),
+            tls_config: client_tls,
+            socket_protector: None,
+            quic: H3QuicConfig::default(),
+            realm: None,
+            network_changes: None,
+        },
+        dials,
+    )
+}
+
+fn h3_configured_dial(config: H3ConnectConfig, dials: Arc<AtomicUsize>) -> XhttpH3Dial {
     Arc::new(move || {
         dials.fetch_add(1, Ordering::AcqRel);
-        let client_tls = Arc::clone(&client_tls);
-        Box::pin(async move {
-            connect_h3(H3ConnectConfig {
-                remote_addr: server_addr,
-                server_name: "localhost".to_owned(),
-                tls_config: client_tls,
-                socket_protector: None,
-                quic: H3QuicConfig::default(),
-                realm: None,
-                network_changes: None,
-            })
-            .await
-        })
+        Box::pin(connect_h3(config.clone()))
     })
 }
 
@@ -2354,6 +2357,81 @@ async fn xhttp_h3_idle_connection_is_retired_before_the_next_checkout() {
     assert_eq!(dials.load(Ordering::Acquire), 2);
 }
 
+/// A server drops a connection it has not heard from for the idle timeout and
+/// says nothing of it. The client keeps the connection for longer, by what it
+/// sent and the server did not hear, here the probe after a change of the
+/// network, and gives it to no new flow: that one would wait for the client's
+/// own timer on a network that is back.
+#[tokio::test]
+async fn xhttp_h3_gives_no_new_flow_a_connection_the_server_may_have_forgotten() {
+    timeout(Duration::from_secs(30), async {
+        let (client_tls, server_addr, server) = server_with_options(None).await;
+        let path = HopRelay::start(server_addr).await;
+        let dials = Arc::new(AtomicUsize::new(0));
+        let changes = xray_transport::NetworkChanges::default();
+        let idle = Duration::from_secs(2);
+        let dial = h3_configured_dial(
+            H3ConnectConfig {
+                remote_addr: path.address,
+                server_name: "localhost".to_owned(),
+                tls_config: client_tls,
+                socket_protector: None,
+                quic: H3QuicConfig {
+                    max_idle_timeout: idle,
+                    ..H3QuicConfig::default()
+                },
+                realm: None,
+                network_changes: Some(changes.clone()),
+            },
+            Arc::clone(&dials),
+        );
+        let transport = xhttp_h3_transport(XhttpModeSelection::StreamOne, unlimited_xmux(), 4);
+        let exchange = || async {
+            let handler = tokio::spawn({
+                let server = server.clone();
+                async move { serve_clean_exchange(&server).await }
+            });
+            let mut stream = transport
+                .open_stream_with_h3_dial(Arc::clone(&dial))
+                .await
+                .expect("H3 stream");
+            stream.shutdown().await.expect("upload FIN");
+            let mut response = Vec::new();
+            stream.read_to_end(&mut response).await.expect("response");
+            handler.await.expect("server handler");
+        };
+        exchange().await;
+        exchange().await;
+        assert_eq!(dials.load(Ordering::Acquire), 1, "one connection for both");
+        let heard = Instant::now();
+        // The last acknowledgements come in.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+
+        // The connection's socket and the one the change gives it are cut off
+        // for good: Xray's server is as silent about what it has dropped.
+        path.cut.store(2, Ordering::SeqCst);
+        tokio::time::sleep_until(heard + idle * 3 / 4).await;
+        assert_eq!(changes.notify(), 1);
+
+        // The server's time is over, the client's lasts another second.
+        tokio::time::sleep_until(heard + idle + Duration::from_millis(400)).await;
+        assert_eq!(path.sources.load(Ordering::SeqCst), 2);
+        assert_eq!(changes.notify(), 1, "the client still has the connection");
+        path.cut.store(3, Ordering::SeqCst);
+        timeout(Duration::from_millis(900), async {
+            while path.sources.load(Ordering::SeqCst) < 3 {
+                tokio::task::yield_now().await;
+            }
+            exchange().await;
+        })
+        .await
+        .expect("a new flow does not wait for the old connection's end");
+        assert_eq!(dials.load(Ordering::Acquire), 2);
+    })
+    .await
+    .expect("bounded cut scenario");
+}
+
 #[test]
 fn xhttp_h3_keepalive_respects_xmux_and_explicit_quic_policy() {
     let (config, endpoint) = xhttp_config(XhttpModeSelection::StreamOne, 4);
@@ -2415,6 +2493,9 @@ impl SocketProtector for RecordingProtector {
 struct HopRelay {
     address: SocketAddr,
     sources: Arc<AtomicUsize>,
+    /// How many of the client sockets seen first are cut off: nothing passes
+    /// from them or to them.
+    cut: Arc<AtomicUsize>,
     task: JoinHandle<()>,
 }
 
@@ -2425,19 +2506,25 @@ impl HopRelay {
                 .await
                 .unwrap(),
         );
+        Self::over(front, server)
+    }
+
+    fn over(front: Arc<tokio::net::UdpSocket>, server: SocketAddr) -> Self {
         let address = front.local_addr().unwrap();
         let sources = Arc::new(AtomicUsize::new(0));
         let seen = sources.clone();
+        let cut = Arc::new(AtomicUsize::new(0));
+        let cut_off = cut.clone();
         let task = tokio::spawn(async move {
-            let mut paths: std::collections::HashMap<SocketAddr, Arc<tokio::net::UdpSocket>> =
-                std::collections::HashMap::new();
+            let mut paths =
+                std::collections::HashMap::<SocketAddr, (usize, Arc<tokio::net::UdpSocket>)>::new();
             let mut buffer = [0; 65535];
             loop {
                 let Ok((n, client)) = front.recv_from(&mut buffer).await else {
                     return;
                 };
                 if let std::collections::hash_map::Entry::Vacant(path) = paths.entry(client) {
-                    seen.fetch_add(1, Ordering::SeqCst);
+                    let index = seen.fetch_add(1, Ordering::SeqCst);
                     let upstream = Arc::new(
                         tokio::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))
                             .await
@@ -2445,20 +2532,27 @@ impl HopRelay {
                     );
                     upstream.connect(server).await.unwrap();
                     let (source, output) = (upstream.clone(), front.clone());
+                    let cut_off = cut_off.clone();
                     tokio::spawn(async move {
                         let mut data = [0; 65535];
                         while let Ok(n) = source.recv(&mut data).await {
-                            let _ = output.send_to(&data[..n], client).await;
+                            if index >= cut_off.load(Ordering::SeqCst) {
+                                let _ = output.send_to(&data[..n], client).await;
+                            }
                         }
                     });
-                    path.insert(upstream);
+                    path.insert((index, upstream));
                 }
-                let _ = paths[&client].send(&buffer[..n]).await;
+                let (index, upstream) = &paths[&client];
+                if *index >= cut_off.load(Ordering::SeqCst) {
+                    let _ = upstream.send(&buffer[..n]).await;
+                }
             }
         });
         Self {
             address,
             sources,
+            cut,
             task,
         }
     }
@@ -2734,6 +2828,61 @@ async fn xhttp_h3_takes_a_fresh_socket_when_the_network_changes() {
     })
     .await
     .expect("bounded network change scenario");
+}
+
+/// A dial that an outage caught starts afresh, on a socket of its own, once
+/// the network is reported back. Left to itself it sends its ClientHello
+/// after 0, 1, 3 and 7 seconds, and every flow that waits for the connection
+/// waits for the last of these.
+#[tokio::test]
+async fn xhttp_h3_dials_afresh_when_the_network_changes_before_it_connects() {
+    timeout(Duration::from_secs(30), async {
+        let (client_tls, server_addr, server) = server_with_options(None).await;
+        // The outage: a port that hears the client and leads nowhere yet.
+        let front = std::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        front.set_nonblocking(true).unwrap();
+        let front = Arc::new(tokio::net::UdpSocket::from_std(front).unwrap());
+        let address = front.local_addr().unwrap();
+        let protector = Arc::new(RecordingProtector::default());
+        let protector_dyn: Arc<dyn SocketProtector> = protector.clone();
+        let changes = xray_transport::NetworkChanges::default();
+        let dial = tokio::spawn(connect_h3(H3ConnectConfig {
+            remote_addr: address,
+            server_name: "localhost".to_owned(),
+            tls_config: client_tls,
+            socket_protector: Some(protector_dyn),
+            quic: H3QuicConfig::default(),
+            realm: None,
+            network_changes: Some(changes.clone()),
+        }));
+        let started = Instant::now();
+        let mut lost = Vec::new();
+        let mut datagram = [0; 65535];
+        while let Ok(received) = tokio::time::timeout_at(
+            started + Duration::from_millis(3500),
+            front.recv_from(&mut datagram),
+        )
+        .await
+        {
+            lost.push(received.unwrap().1);
+        }
+        assert!(lost.len() >= 3, "the ClientHello is sent again: {lost:?}");
+        assert!(lost.iter().all(|source| *source == lost[0]));
+        assert!(!dial.is_finished());
+
+        let _front = HopRelay::over(front, server_addr);
+        assert_eq!(changes.notify(), 0, "a dial is not a connection to move");
+        let client = timeout(Duration::from_millis(2500), dial)
+            .await
+            .expect("the dial does not wait for its next ClientHello, due 3.5 s from now")
+            .unwrap()
+            .expect("connect to the server");
+        hop_exchange(&client, &server, 0).await;
+        assert_eq!(protector.calls.load(Ordering::SeqCst), 2);
+        assert_eq!(changes.notify(), 1, "the connection follows the changes");
+    })
+    .await
+    .expect("bounded redial scenario");
 }
 
 /// Xray's `perConnRemote` alone: the connection goes to a random one of the

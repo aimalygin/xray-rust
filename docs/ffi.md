@@ -92,7 +92,7 @@ call also retires everything the core keeps of the old network between flows:
   no new flow, keeps the ones it has until they end or fail on the dead
   network, and then closes. A connection being dialed across the call is not
   kept either: it serves the flow that asked for it and no other, and a gRPC
-  dial is abandoned for one on the new network.
+  or QUIC dial is abandoned for one on the new network.
 - The connections VLESS `testpre` opened ahead close, and none is opened until
   the next flow asks, towards the addresses resolved for that flow.
 - Cached DNS answers for destinations and servers are dropped, name errors and
@@ -187,6 +187,20 @@ told of the change, whether it then survives or fails, and one whose stream
 is closed until it has terminated; a count above zero does not mean that
 anything moved. A carrier that cannot bind or protect its new socket keeps
 the old one.
+
+A QUIC connection cannot change its address before its handshake is done, so
+one that is still being dialed at the call, Hysteria's too, is dialed afresh
+on a new socket and not counted; a dial does so for up to eight changes. The
+flows that wait for it no longer wait for a handshake packet the old dial
+would have sent again after 8 or 16 seconds.
+
+The host may report the change a little before the path carries datagrams, or
+long after the network went away. A moved connection tries the new path again
+after an ordinary probe timeout, a few round trips, rather than after the
+delay it had backed off to in the outage. One whose server has been out of reach for longer than
+the idle timeout, 30 seconds by default, is given no new flow, as the server
+may have dropped it by then: the next flow dials, and the flows the connection
+has end with it unless the server answers after all.
 
 The development 0.8 Kotlin adapter now exposes both `rebindHysteria()` and
 `rebindWireGuard()`, using the same version/capability gates and shared-call

@@ -2209,10 +2209,11 @@ diff --color -ruN a/src/connection/mod.rs b/src/connection/mod.rs
          if path_validated {
              this.on_path_validated();
          }
-@@ -468,14 +479,36 @@
+@@ -467,15 +478,37 @@
+         let max_datagrams = match self.config.enable_segmentation_offload {
              false => 1,
              true => max_datagrams,
-         };
++        };
 +        // A ChromeParrot client sends one packet per datagram until the handshake
 +        // is confirmed, pads each datagram carrying an Initial packet to the
 +        // current MTU, and does not clamp its loss probes below the minimum MTU.
@@ -2225,7 +2226,7 @@ diff --color -ruN a/src/connection/mod.rs b/src/connection/mod.rs
 +        let max_datagrams = match chrome_handshake {
 +            true => 1,
 +            false => max_datagrams,
-+        };
+         };
 +        // The peer's maximum UDP payload size can reduce the path MTU below our configured minimum.
 +        let min_mtu = Ord::min(self.config.min_mtu, self.path.current_mtu());
 +        let initial_padding = match chrome_handshake {
@@ -2432,10 +2433,12 @@ diff --color -ruN a/src/connection/mod.rs b/src/connection/mod.rs
  
              self.config.qlog_sink.emit_recovery_metrics(
                  self.pto_count,
-@@ -1462,6 +1551,16 @@
+@@ -1460,6 +1549,16 @@
+         if self.streams.set_receive_window(receive_window) {
+             self.spaces[SpaceId::Data].pending.max_data = true;
          }
-     }
- 
++    }
++
 +    /// Changes [`TransportConfig::stream_receive_window()`] for open and new
 +    /// streams. The peer learns a larger window from the next
 +    /// MAX_STREAM_DATA, which a read sends once it frees an eighth of the
@@ -2444,11 +2447,9 @@ diff --color -ruN a/src/connection/mod.rs b/src/connection/mod.rs
 +    /// stream starts from the handshake value.
 +    pub fn set_stream_receive_window(&mut self, window: VarInt) {
 +        self.streams.set_stream_receive_window(window.into());
-+    }
-+
+     }
+ 
      fn on_ack_received(
-         &mut self,
-         now: Instant,
 @@ -1500,6 +1599,7 @@
              return Ok(());
          }
@@ -2487,14 +2488,14 @@ diff --color -ruN a/src/connection/mod.rs b/src/connection/mod.rs
                      Some((space, self.spaces[space].next_packet_number));
              }
          }
- 
++
 +        self.path.congestion.on_end_acks(
 +            now,
 +            self.path.in_flight.bytes,
 +            self.app_limited,
 +            self.spaces[space].largest_acked_packet,
 +        );
-+
+ 
          // Must be called before crypto/pto_count are clobbered
          self.detect_lost_packets(now, space, true);
 +        self.path
@@ -2594,7 +2595,36 @@ diff --color -ruN a/src/connection/mod.rs b/src/connection/mod.rs
              self.path.mtud.on_probe_lost();
              self.stats.path.lost_plpmtud_probes += 1;
          }
-@@ -3179,6 +3314,7 @@
+@@ -1937,6 +2072,7 @@
+         self.total_authed_packets += 1;
+         self.reset_keep_alive(now);
+         self.reset_idle_timeout(now, space_id);
++        self.stats.peer_idle_deadline = self.timers.get(Timer::Idle);
+         self.permit_idle_reset = true;
+         self.receiving_ecn |= ecn.is_some();
+         if let Some(x) = ecn {
+@@ -3103,9 +3239,19 @@
+     }
+ 
+     /// Handle a change in the local address, i.e. an active migration
++    ///
++    /// Sends the peer a packet from the new address at once. It goes out as a loss probe: what was
++    /// in flight on the old path may fill the congestion window, and a probe is exempt from it.
++    ///
++    /// Also starts the probe timeout's backoff over. The backoff was earned on the old path, which
++    /// a change of address usually follows an outage of, and it can have reached many seconds. The
++    /// timeout counts from the last ack-eliciting packet, so with the backoff kept, a first packet
++    /// lost on a path that is not up yet would put off the next one by all of it.
+     pub fn local_address_changed(&mut self) {
+         self.update_rem_cid();
+-        self.ping();
++        self.pto_count = 0;
++        let space = &mut self.spaces[self.highest_space];
++        space.loss_probes = space.loss_probes.max(1);
+     }
+ 
+     /// Switch to a previously unused remote connection ID, if possible
+@@ -3179,6 +3325,7 @@
              trace!("PING");
              buf.write(frame::FrameType::PING);
              sent.non_retransmits = true;
@@ -2602,7 +2632,7 @@ diff --color -ruN a/src/connection/mod.rs b/src/connection/mod.rs
              self.stats.frame_tx.ping += 1;
          }
  
-@@ -3192,6 +3328,7 @@
+@@ -3192,6 +3339,7 @@
  
          // ACK
          if space.pending_acks.can_send() {
@@ -2610,7 +2640,7 @@ diff --color -ruN a/src/connection/mod.rs b/src/connection/mod.rs
              Self::try_populate_acks(
                  now,
                  self.receiving_ecn,
-@@ -3201,6 +3338,9 @@
+@@ -3201,6 +3349,9 @@
                  &mut self.stats,
                  max_size,
              );
@@ -2620,7 +2650,7 @@ diff --color -ruN a/src/connection/mod.rs b/src/connection/mod.rs
          }
  
          // ACK_FREQUENCY
-@@ -3261,7 +3401,43 @@
+@@ -3261,7 +3412,43 @@
          }
  
          // CRYPTO
@@ -2665,7 +2695,7 @@ diff --color -ruN a/src/connection/mod.rs b/src/connection/mod.rs
              let mut frame = match space.pending.crypto.pop_front() {
                  Some(x) => x,
                  None => break,
-@@ -3295,6 +3471,11 @@
+@@ -3295,6 +3482,11 @@
              );
              truncated.encode(buf);
              self.stats.frame_tx.crypto += 1;
@@ -2677,7 +2707,7 @@ diff --color -ruN a/src/connection/mod.rs b/src/connection/mod.rs
              sent.retransmits.get_or_create().crypto.push_back(truncated);
              if !frame.data.is_empty() {
                  frame.offset += len as u64;
-@@ -3415,12 +3596,17 @@
+@@ -3415,12 +3607,17 @@
          // We want to reuse encryption and underlying protocol overhead,
          // but sending multiple ACKs for a single incoming packet is a waste of peer's resources,
          // so we have next_bundled_ack_time to control when to send ACKs.
@@ -2695,7 +2725,7 @@ diff --color -ruN a/src/connection/mod.rs b/src/connection/mod.rs
              Self::try_populate_acks(
                  now,
                  self.receiving_ecn,
-@@ -3430,6 +3616,9 @@
+@@ -3430,6 +3627,9 @@
                  &mut self.stats,
                  max_size,
              );
@@ -2705,20 +2735,20 @@ diff --color -ruN a/src/connection/mod.rs b/src/connection/mod.rs
          }
  
          sent
-@@ -3647,6 +3836,12 @@
-         Some(packet.payload.to_vec())
-     }
+@@ -3645,6 +3845,12 @@
+         .ok()?;
  
+         Some(packet.payload.to_vec())
++    }
++
 +    /// The number the next Initial packet will carry
 +    #[cfg(test)]
 +    pub(crate) fn next_initial_packet_number(&self) -> u64 {
 +        self.spaces[SpaceId::Initial].next_packet_number
-+    }
-+
+     }
+ 
      /// The number of bytes of packets containing retransmittable frames that have not been
-     /// acknowledged or declared lost.
-     #[cfg(test)]
-@@ -3761,20 +3956,98 @@
+@@ -3761,20 +3967,98 @@
      /// rare. If `pn` is specified, may additionally change unpredictably due to variations in
      /// latency and packet loss.
      fn predict_1rtt_overhead(&self, pn: Option<u64>) -> usize {
@@ -2820,7 +2850,7 @@ diff --color -ruN a/src/connection/mod.rs b/src/connection/mod.rs
      fn tag_len_1rtt(&self) -> usize {
          let key = match self.spaces[SpaceId::Data].crypto.as_ref() {
              Some(crypto) => Some(&*crypto.packet.local),
-@@ -4082,6 +4355,36 @@
+@@ -4082,8 +4366,38 @@
      /// Whether the packet contains non-retransmittable frames (like datagrams)
      non_retransmits: bool,
      requires_padding: bool,
@@ -2828,8 +2858,8 @@ diff --color -ruN a/src/connection/mod.rs b/src/connection/mod.rs
 +    ack: Option<std::ops::Range<usize>>,
 +    /// Whether the packet carries a PING frame
 +    ping: bool,
-+}
-+
+ }
+ 
 +/// A ChromeParrot client connection's packet-shaping state
 +struct ChromeState {
 +    /// quic-go's packet packer generator: the ClientHello split and chaos
@@ -2854,9 +2884,11 @@ diff --color -ruN a/src/connection/mod.rs b/src/connection/mod.rs
 +            handshake_crypto_sent: 0,
 +        }
 +    }
- }
- 
++}
++
  impl SentFrames {
+     /// Returns whether the packet contains only ACKs
+     fn is_ack_only(&self, streams: &StreamsState) -> bool {
 diff --color -ruN a/src/connection/pacing.rs b/src/connection/pacing.rs
 --- a/src/connection/pacing.rs
 +++ b/src/connection/pacing.rs
@@ -3312,6 +3344,21 @@ diff --color -ruN a/src/connection/spaces.rs b/src/connection/spaces.rs
      /// [`PathData::generation`](super::PathData::generation) of the path on which this packet was sent
      pub(super) path_generation: u64,
      /// The time the packet was sent.
+diff --color -ruN a/src/connection/stats.rs b/src/connection/stats.rs
+--- a/src/connection/stats.rs
++++ b/src/connection/stats.rs
+@@ -173,4 +173,11 @@
+     pub frame_rx: FrameStats,
+     /// Statistics related to the current transmission path
+     pub path: PathStats,
++    /// When a peer that has heard nothing since the last packet received from it lets the
++    /// connection go: that packet's time plus the negotiated idle timeout, if there is one
++    ///
++    /// The connection itself can outlast this. Its own idle timer starts over with the first
++    /// ack-eliciting packet sent after that packet (RFC 9000, section 10.1), and the peer never
++    /// hears of one that is lost.
++    pub peer_idle_deadline: Option<crate::Instant>,
+ }
 diff --color -ruN a/src/connection/streams/mod.rs b/src/connection/streams/mod.rs
 --- a/src/connection/streams/mod.rs
 +++ b/src/connection/streams/mod.rs
@@ -4253,6 +4300,162 @@ diff --color -ruN a/src/tests/congestion_sent.rs b/src/tests/congestion_sent.rs
 +        "the second ack-eliciting packet is the Finished, not the ACK before it"
 +    );
 +}
+diff --color -ruN a/src/tests/local_address.rs b/src/tests/local_address.rs
+--- a/src/tests/local_address.rs
++++ b/src/tests/local_address.rs
+@@ -0,0 +1,152 @@
++//! A client whose path goes away and comes back, or is replaced.
++//!
++//! `Connection::local_address_changed` after an outage: what is unacknowledged
++//! by then was lost with the old path, and the backoff it earned says nothing
++//! about the new one.
++
++use super::util::*;
++use super::*;
++
++const LATENCY: Duration = Duration::from_millis(10);
++
++/// An established pair whose path takes [`LATENCY`] each way.
++fn slow_pair(idle_timeout: Option<Duration>) -> (Pair, ConnectionHandle, ConnectionHandle) {
++    let transport = || {
++        let mut transport = TransportConfig::default();
++        transport.max_idle_timeout(idle_timeout.map(|timeout| timeout.try_into().unwrap()));
++        Arc::new(transport)
++    };
++    let mut pair = Pair::new(
++        Default::default(),
++        ServerConfig {
++            transport: transport(),
++            ..server_config()
++        },
++    );
++    pair.latency = LATENCY;
++    let mut client = client_config();
++    client.transport_config(transport());
++    let (client_ch, server_ch) = pair.connect_with(client);
++    pair.drive();
++    (pair, client_ch, server_ch)
++}
++
++/// Runs the client until `end` while nothing it sends arrives.
++fn lose_everything_until(pair: &mut Pair, end: Instant) {
++    loop {
++        pair.drive_client();
++        pair.server.inbound.clear();
++        match pair.client.next_wakeup() {
++            Some(wakeup) if wakeup < end => pair.time = pair.time.max(wakeup),
++            _ => break,
++        }
++    }
++    pair.time = end;
++}
++
++/// A new address for the client, as a rebind of its endpoint gives it.
++fn move_client(pair: &mut Pair, client_ch: ConnectionHandle) {
++    pair.client.addr = SocketAddr::new(
++        Ipv4Addr::LOCALHOST.into(),
++        CLIENT_PORTS.lock().unwrap().next().unwrap(),
++    );
++    pair.client_conn_mut(client_ch).local_address_changed();
++}
++
++/// The path is often not up yet when the host reports the new network, so the
++/// first packet from the new address is lost too. The next one must follow
++/// after an unbacked-off probe timeout: after 15 s without an ACK the timeout
++/// had grown to seconds, and the connection sat out all of it on a path that
++/// had long been carrying data.
++#[test]
++fn a_new_local_address_starts_the_probe_backoff_over() {
++    let _guard = subscribe();
++    let (mut pair, client_ch, server_ch) = slow_pair(None);
++    let stream = pair.client_streams(client_ch).open(Dir::Uni).unwrap();
++    pair.client_send(client_ch, stream)
++        .write(b"during the outage")
++        .unwrap();
++    let change = pair.time + Duration::from_secs(15);
++    lose_everything_until(&mut pair, change);
++
++    move_client(&mut pair, client_ch);
++    pair.drive_client();
++    assert!(!pair.server.inbound.is_empty(), "a probe leaves at once");
++    let up = change + Duration::from_millis(100);
++    lose_everything_until(&mut pair, up);
++
++    while pair.server_streams(server_ch).accept(Dir::Uni).is_none() {
++        assert!(pair.step(), "the connection went idle with its data lost");
++        assert!(
++            pair.time < up + Duration::from_millis(300),
++            "nothing arrived {:?} after the path was up",
++            pair.time - up
++        );
++    }
++}
++
++/// What was in flight when the old path went away still fills the congestion
++/// window, so only a loss probe can tell the peer of the new address: a plain
++/// PING waited for the window like any other packet, and the peer heard of the
++/// client no sooner than the backed-off probe timeout.
++#[test]
++fn a_new_local_address_is_announced_past_a_full_congestion_window() {
++    let _guard = subscribe();
++    let (mut pair, client_ch, server_ch) = slow_pair(None);
++    let stream = pair.client_streams(client_ch).open(Dir::Uni).unwrap();
++    let data = [42; 4096];
++    while pair.client_send(client_ch, stream).write(&data).is_ok() {
++        pair.drive_client();
++        pair.server.inbound.clear();
++        pair.time += Duration::from_millis(1);
++    }
++    let change = pair.time + Duration::from_secs(15);
++    lose_everything_until(&mut pair, change);
++    pair.drive_client();
++    assert!(pair.server.inbound.is_empty(), "the window is full");
++
++    move_client(&mut pair, client_ch);
++    pair.drive_client();
++    assert!(
++        !pair.server.inbound.is_empty(),
++        "the peer is told of the new address at once"
++    );
++    pair.drive_server();
++    pair.time += LATENCY;
++    pair.drive_server();
++    assert_eq!(
++        pair.server_conn_mut(server_ch).remote_address(),
++        pair.client.addr
++    );
++}
++
++/// What is sent into an outage keeps the client's connection for another idle
++/// timeout, but not the server's, which hears nothing of it. The statistics
++/// tell the two apart.
++#[test]
++fn the_peers_idle_deadline_counts_from_the_last_packet_received() {
++    let _guard = subscribe();
++    let idle = Duration::from_secs(30);
++    let (mut pair, client_ch, server_ch) = slow_pair(Some(idle));
++    let deadline = |pair: &mut Pair| {
++        let stats = pair.client_conn_mut(client_ch).stats();
++        stats.peer_idle_deadline.unwrap()
++    };
++    pair.client_conn_mut(client_ch).ping();
++    pair.drive();
++    let answered = pair.time;
++    assert_eq!(deadline(&mut pair), answered + idle);
++
++    // The outage: a request after twenty seconds, sent again and again.
++    pair.time = answered + Duration::from_secs(20);
++    pair.client_conn_mut(client_ch).ping();
++    lose_everything_until(&mut pair, answered + idle + Duration::from_secs(5));
++    assert_eq!(deadline(&mut pair), answered + idle);
++    assert!(!pair.client_conn_mut(client_ch).is_closed());
++    pair.server.drive(pair.time, pair.client.addr);
++    assert!(pair.server_conn_mut(server_ch).is_closed());
++
++    let (mut pair, client_ch, _) = slow_pair(None);
++    let stats = pair.client_conn_mut(client_ch).stats();
++    assert_eq!(stats.peer_idle_deadline, None);
++}
 diff --color -ruN a/src/tests/mod.rs b/src/tests/mod.rs
 --- a/src/tests/mod.rs
 +++ b/src/tests/mod.rs
@@ -4298,10 +4501,11 @@ diff --color -ruN a/src/tests/mod.rs b/src/tests/mod.rs
      let mut active_cid_num = CidQueue::LEN as u64;
      active_cid_num = active_cid_num.min(LOC_CID_COUNT);
  
-@@ -4386,3 +4386,138 @@
+@@ -4385,4 +4385,140 @@
+ 
      let mut pair = Pair::new(Arc::new(EndpointConfig::default()), server_config);
      pair.connect();
- }
++}
 +
 +/// The datagrams of a ChromeParrot client's handshake, as quic-go's
 +/// ChromeParrot packs them: one packet in each until the handshake is
@@ -4379,7 +4583,7 @@ diff --color -ruN a/src/tests/mod.rs b/src/tests/mod.rs
 +    assert_eq!(frames(&decrypted[0]), ["ACK", "PADDING"], "the Initial ACK");
 +    assert_eq!(frames(&decrypted[1]), ["ACK"], "the Handshake ACK alone");
 +    assert_eq!(frames(&decrypted[2]), ["CRYPTO"], "the Finished alone");
-+}
+ }
 +
 +/// A ChromeParrot client that closes before its handshake is confirmed sends
 +/// the close once. One packet per datagram used to stop the close at the
@@ -4437,6 +4641,7 @@ diff --color -ruN a/src/tests/mod.rs b/src/tests/mod.rs
 +}
 +
 +mod congestion_sent;
++mod local_address;
 diff --color -ruN a/src/tests/util.rs b/src/tests/util.rs
 --- a/src/tests/util.rs
 +++ b/src/tests/util.rs
@@ -4611,7 +4816,7 @@ diff --color -ruN a/src/transport_parameters.rs b/src/transport_parameters.rs
 -name = "quinn-proto"
 -version = "0.11.19"
 +name = "xray-quinn-proto"
-+version = "0.11.1901"
++version = "0.11.1902"
  build = false
 +exclude = [
 +    "Cargo.toml.orig",
@@ -5103,7 +5308,7 @@ diff --color -ruN a/src/transport_parameters.rs b/src/transport_parameters.rs
  
  [[package]]
 +name = "xray-quinn-proto"
-+version = "0.11.1901"
++version = "0.11.1902"
 +dependencies = [
 + "arbitrary",
 + "assert_matches",
@@ -5232,13 +5437,13 @@ diff --color -ruN a/src/transport_parameters.rs b/src/transport_parameters.rs
 +The library is still named `quinn_proto`:
 +
 +```toml
-+quinn-proto = { package = "xray-quinn-proto", version = "0.11.1901" }
++quinn-proto = { package = "xray-quinn-proto", version = "0.11.1902" }
 +```
 +
 +Its TLS is [shaped-rustls](https://crates.io/crates/shaped-rustls), a fork of
 +rustls, where upstream uses rustls.
 +
 +The patch number of a version is quinn-proto's patch release times 100 plus the
-+fork's release: `0.11.1901` is quinn-proto 0.11.19, fork release 1.
++fork's release: `0.11.1902` is quinn-proto 0.11.19, fork release 2.
 +`XRAY-PATCH.md` in this package describes every change, and `XRAY-PATCH.diff`
 +is the whole difference from the crates.io archive of quinn-proto 0.11.19.

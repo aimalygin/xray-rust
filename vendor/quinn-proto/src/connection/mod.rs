@@ -2072,6 +2072,7 @@ impl Connection {
         self.total_authed_packets += 1;
         self.reset_keep_alive(now);
         self.reset_idle_timeout(now, space_id);
+        self.stats.peer_idle_deadline = self.timers.get(Timer::Idle);
         self.permit_idle_reset = true;
         self.receiving_ecn |= ecn.is_some();
         if let Some(x) = ecn {
@@ -3238,9 +3239,19 @@ impl Connection {
     }
 
     /// Handle a change in the local address, i.e. an active migration
+    ///
+    /// Sends the peer a packet from the new address at once. It goes out as a loss probe: what was
+    /// in flight on the old path may fill the congestion window, and a probe is exempt from it.
+    ///
+    /// Also starts the probe timeout's backoff over. The backoff was earned on the old path, which
+    /// a change of address usually follows an outage of, and it can have reached many seconds. The
+    /// timeout counts from the last ack-eliciting packet, so with the backoff kept, a first packet
+    /// lost on a path that is not up yet would put off the next one by all of it.
     pub fn local_address_changed(&mut self) {
         self.update_rem_cid();
-        self.ping();
+        self.pto_count = 0;
+        let space = &mut self.spaces[self.highest_space];
+        space.loss_probes = space.loss_probes.max(1);
     }
 
     /// Switch to a previously unused remote connection ID, if possible

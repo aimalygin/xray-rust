@@ -17,8 +17,8 @@ use zeroize::Zeroizing;
 
 use crate::quic_congestion::ControllerSwitch;
 use crate::stream::{
-    configure_quic_datagram_socket, connect_quic_transport_with_datagrams, H3ConnectConfig,
-    H3Error, H3QuicConfig, QuicSendWindow, QUIC_SEND_WINDOW_FLOOR,
+    configure_quic_datagram_socket, connect_quic_transport_with_datagrams, peer_may_have_forgotten,
+    H3ConnectConfig, H3Error, H3QuicConfig, QuicSendWindow, QUIC_SEND_WINDOW_FLOOR,
 };
 use crate::{TlsClientConfig, TlsConnector, TransportError};
 
@@ -570,6 +570,18 @@ impl HysteriaClient {
     pub fn is_live(&self) -> bool {
         self.shared.is_live()
     }
+
+    /// Whether a new flow belongs on this connection: it is live, and the
+    /// server cannot have forgotten it. The flows it carries stay on it
+    /// either way.
+    pub fn takes_new_flows(&self) -> bool {
+        self.is_live()
+            && self
+                .shared
+                .connection()
+                .is_ok_and(|connection| !peer_may_have_forgotten(&connection))
+    }
+
     /// Queue a fresh protected carrier socket on the connection's runtime.
     /// Preserves QUIC/TCP/UDP state and the remote address. A replacement
     /// failure closes the client; true means accepted, not path validation.
