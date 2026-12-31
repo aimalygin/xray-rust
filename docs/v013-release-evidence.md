@@ -1,8 +1,7 @@
 # v0.13 evidence collection
 
-Status on 2026-12-29: the checker, the workflow, the performance contract and
-the fixtures are ready for a 0.13 candidate. **No v0.13 result exists yet**,
-neither from phones nor from the performance campaign.
+The [0.13.0 campaign](device-results/2026-12-30-v0130-candidate/README.md) passed
+48 gated rows and recorded 95 on the candidate, and both phones ran the device part.
 
 0.13 keeps the [0.12 evidence](v012-release-evidence.md) and its rules. That page
 describes the campaign, how a row is judged, a failing row and the limits of the
@@ -76,8 +75,10 @@ python3 scripts/check-v010-fixture-loopback.py --suite smoke-v010 \
 
 ### Checks the archive does not require
 
-These changes since 0.12.0 have not run on a phone. Record each result in the
-candidate's device report:
+These changes since 0.12.0 are not part of the archive's scenarios. The
+[device report](device-results/2026-12-30-v0130-candidate/README.md#checks-of-what-0130-changes)
+has the results and what was not tried. The list says what each check expected, not
+what the phones showed:
 
 1. **Network change.** Wi-Fi to cellular and back with the app reporting it
    through `networkChanged()` (ABI 1.20): new flows connect at once, on new
@@ -92,4 +93,5 @@ candidate's device report:
 5. **Memory.** Parallel uploads, and WireGuard with many flows, stay within the
    memory limit of the iOS extension.
 
-The SDK needs the `v013` profile and ABI 1.20 before the campaign.
+The SDK has the `v013` profile and ABI 1.20 since
+[#76](https://github.com/aimalygin/xray-rust-mobile/pull/76).

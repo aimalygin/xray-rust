@@ -1,0 +1,5332 @@
+{
+ "scope": "Private Wi-Fi, one iPhone, VLESS TLS XHTTP H2 unless a name says wg. Load trials and the page ran the candidate's application. Bursts and held downloads ran test applications around the same core or 0.12.0's; the recorded 0.13.0 bursts also wrote packet headers to a file. The slow reader is a test server made to read slowly. singleBursts has one burst of 64 uploads per session, all on the 0.13.0 core. The diag-tls-pcap sessions used the packet-recording build and are not among the 15 sessions of the report. androidWifiDrops is the Samsung under the Device Gate application, with several protocols. Times are seconds, sizes are bytes.",
+ "loadTrials": {
+  "trial-tls-1500-6": {
+   "stages": [
+    {
+     "stage": "1500-6-0-up-1",
+     "bytes": 33554432,
+     "seconds": 2.356075083313044,
+     "idle": 0.016341750044375658,
+     "footprint": 4982432,
+     "thermal": 0,
+     "dropped": 0,
+     "lifetimePeakFootprint": 5572256
+    },
+    {
+     "stage": "1500-6-1-up-64",
+     "bytes": 33554432,
+     "seconds": 35.78178724995814,
+     "idle": 0.0793619166361168,
+     "footprint": 5195424,
+     "thermal": 0,
+     "dropped": 0,
+     "lifetimePeakFootprint": 9684640
+    },
+    {
+     "stage": "1500-6-2-down-8",
+     "bytes": 33554432,
+     "seconds": 1.2561259166686796,
+     "idle": 0.012797708332072943,
+     "footprint": 5097120,
+     "thermal": 0,
+     "dropped": 0,
+     "lifetimePeakFootprint": 9684640
+    },
+    {
+     "stage": "1500-6-3-down-8",
+     "bytes": 33554432,
+     "seconds": 1.2702270000008866,
+     "idle": 0.009736000036355108,
+     "footprint": 5080736,
+     "thermal": 0,
+     "dropped": 0,
+     "lifetimePeakFootprint": 9684640
+    },
+    {
+     "stage": "1500-6-4-down-8",
+     "bytes": 33554432,
+     "seconds": 1.2876914583612233,
+     "idle": 0.07134187500923872,
+     "footprint": 5080736,
+     "thermal": 0,
+     "dropped": 0,
+     "lifetimePeakFootprint": 9684640
+    }
+   ],
+   "samples": [
+    {
+     "stage": "1500-6-0-up-1",
+     "at": 0.312436958309263,
+     "latency": 0.05690033332211897,
+     "footprint": 5047968,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-0-up-1",
+     "at": 0.7390135832829401,
+     "latency": 0.2532655416871421,
+     "footprint": 5113504,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-0-up-1",
+     "at": 1.3493096666643396,
+     "latency": 0.05566700000781566,
+     "footprint": 5047968,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-0-up-1",
+     "at": 1.761990666622296,
+     "latency": 0.04259108332917094,
+     "footprint": 5047968,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-0-up-1",
+     "at": 2.175267458311282,
+     "latency": 0.055934291682206094,
+     "footprint": 5047968,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-up-64",
+     "at": 0.3170364999677986,
+     "latency": 0.327726875024382,
+     "footprint": 7784096,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-up-64",
+     "at": 1.0104830416385084,
+     "latency": 0.1666503333253786,
+     "footprint": 7964320,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-up-64",
+     "at": 1.5280318332952447,
+     "latency": 0.06094883335754275,
+     "footprint": 6538912,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-up-64",
+     "at": 1.9436796249938197,
+     "latency": 0.015689166670199484,
+     "footprint": 5260960,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-up-64",
+     "at": 2.3097862499998882,
+     "latency": 0.013485541625414044,
+     "footprint": 5260960,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-up-64",
+     "at": 2.687202166649513,
+     "latency": 0.014496458345092833,
+     "footprint": 5260960,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-up-64",
+     "at": 3.076501124945935,
+     "latency": 0.07760779169620946,
+     "footprint": 5260960,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-up-64",
+     "at": 3.5213365416275337,
+     "latency": 0.015560916683170944,
+     "footprint": 5211808,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-up-64",
+     "at": 3.8924738749628887,
+     "latency": 0.018164874985814095,
+     "footprint": 5211808,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-up-64",
+     "at": 4.28560454165563,
+     "latency": 0.024661750008817762,
+     "footprint": 5211808,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-up-64",
+     "at": 4.682854291633703,
+     "latency": 0.0387576250359416,
+     "footprint": 5211808,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-up-64",
+     "at": 5.078716041636653,
+     "latency": 0.013217250001616776,
+     "footprint": 5211808,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-up-64",
+     "at": 5.4534302083193325,
+     "latency": 0.014173666655551642,
+     "footprint": 5211808,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-up-64",
+     "at": 5.818886749970261,
+     "latency": 0.01905029168119654,
+     "footprint": 5211808,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-up-64",
+     "at": 6.201890874945093,
+     "latency": 0.015468583384063095,
+     "footprint": 5211808,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-up-64",
+     "at": 6.577816416625865,
+     "latency": 0.014980458363424987,
+     "footprint": 5211808,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-up-64",
+     "at": 6.967994083301164,
+     "latency": 0.019401416648179293,
+     "footprint": 5211808,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-up-64",
+     "at": 7.353978749946691,
+     "latency": 0.021706500032451004,
+     "footprint": 5211808,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-up-64",
+     "at": 7.74475783330854,
+     "latency": 0.016753749980125576,
+     "footprint": 5211808,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-up-64",
+     "at": 8.126938708301168,
+     "latency": 0.016991458367556334,
+     "footprint": 5211808,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-up-64",
+     "at": 8.519046041648835,
+     "latency": 0.019635333330370486,
+     "footprint": 5211808,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-up-64",
+     "at": 8.894294041616376,
+     "latency": 0.02316916669951752,
+     "footprint": 5211808,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-up-64",
+     "at": 9.291980916634202,
+     "latency": 0.02330120833357796,
+     "footprint": 5211808,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-up-64",
+     "at": 9.684970249945763,
+     "latency": 0.025452041707467288,
+     "footprint": 5211808,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-up-64",
+     "at": 10.085613624949474,
+     "latency": 0.016887000005226582,
+     "footprint": 5211808,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-up-64",
+     "at": 10.47745804162696,
+     "latency": 0.01949050003895536,
+     "footprint": 5211808,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-up-64",
+     "at": 10.864373249991331,
+     "latency": 0.02109629166079685,
+     "footprint": 5211808,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-up-64",
+     "at": 11.260759749973658,
+     "latency": 0.014787291642278433,
+     "footprint": 5211808,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-up-64",
+     "at": 11.642692624998745,
+     "latency": 0.021149208303540945,
+     "footprint": 5211808,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-up-64",
+     "at": 12.022581666649785,
+     "latency": 0.039327541657257825,
+     "footprint": 5211808,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-up-64",
+     "at": 12.428417499992065,
+     "latency": 0.015643833321519196,
+     "footprint": 5211808,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-up-64",
+     "at": 12.81539154163329,
+     "latency": 0.014883499999996275,
+     "footprint": 5211808,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-up-64",
+     "at": 13.189107333309948,
+     "latency": 0.015132833330426365,
+     "footprint": 5211808,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-up-64",
+     "at": 13.579168666619807,
+     "latency": 0.055448708357289433,
+     "footprint": 5211808,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-up-64",
+     "at": 13.991378749953583,
+     "latency": 0.02102420834125951,
+     "footprint": 5211808,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-up-64",
+     "at": 14.36785766662797,
+     "latency": 0.01485804165713489,
+     "footprint": 5211808,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-up-64",
+     "at": 14.742921083292458,
+     "latency": 0.018610541708767414,
+     "footprint": 5211808,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-up-64",
+     "at": 15.137146874971222,
+     "latency": 0.06723429169505835,
+     "footprint": 5211808,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-up-64",
+     "at": 15.570235749997664,
+     "latency": 0.014328958292026073,
+     "footprint": 5211808,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-up-64",
+     "at": 15.960096291615628,
+     "latency": 0.02205604169284925,
+     "footprint": 5211808,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-up-64",
+     "at": 16.342114708328154,
+     "latency": 0.01396774995373562,
+     "footprint": 5211808,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-up-64",
+     "at": 16.73208387498744,
+     "latency": 0.04746287496527657,
+     "footprint": 5211808,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-up-64",
+     "at": 17.14917170832632,
+     "latency": 0.021882791654206812,
+     "footprint": 5211808,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-up-64",
+     "at": 17.5479267082992,
+     "latency": 0.02395737502956763,
+     "footprint": 5211808,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-up-64",
+     "at": 17.946015583293047,
+     "latency": 0.014254041656386107,
+     "footprint": 5211808,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-up-64",
+     "at": 18.315258874965366,
+     "latency": 0.03888129169354215,
+     "footprint": 5211808,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-up-64",
+     "at": 18.721563374972902,
+     "latency": 0.023484624980483204,
+     "footprint": 5211808,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-up-64",
+     "at": 19.100814583303872,
+     "latency": 0.023054791672620922,
+     "footprint": 5211808,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-up-64",
+     "at": 19.499026208301075,
+     "latency": 0.016419916646555066,
+     "footprint": 5211808,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-up-64",
+     "at": 19.890799291664734,
+     "latency": 0.036724999954458326,
+     "footprint": 5211808,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-up-64",
+     "at": 20.30039629165549,
+     "latency": 0.023800458293408155,
+     "footprint": 5211808,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-up-64",
+     "at": 20.688931208278518,
+     "latency": 0.023070333350915462,
+     "footprint": 5211808,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-up-64",
+     "at": 21.081629999971483,
+     "latency": 0.01981745834928006,
+     "footprint": 5211808,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-up-64",
+     "at": 21.471149083285127,
+     "latency": 0.025687291694339365,
+     "footprint": 5211808,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-up-64",
+     "at": 21.87244774994906,
+     "latency": 0.017396958370227367,
+     "footprint": 5211808,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-up-64",
+     "at": 22.261678958311677,
+     "latency": 0.015269041643477976,
+     "footprint": 5211808,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-up-64",
+     "at": 22.652022624970414,
+     "latency": 0.015502583351917565,
+     "footprint": 5211808,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-up-64",
+     "at": 23.024349166662432,
+     "latency": 0.048008791636675596,
+     "footprint": 5211808,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-up-64",
+     "at": 23.430053333286196,
+     "latency": 0.01278920832555741,
+     "footprint": 5211808,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-up-64",
+     "at": 23.819177499972284,
+     "latency": 0.01386887498665601,
+     "footprint": 5211808,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-up-64",
+     "at": 24.20462262496585,
+     "latency": 0.016754875017795712,
+     "footprint": 5211808,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-up-64",
+     "at": 24.597314666665625,
+     "latency": 0.04487562499707565,
+     "footprint": 5211808,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-up-64",
+     "at": 25.017777291650418,
+     "latency": 0.012503708305303007,
+     "footprint": 5211808,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-up-64",
+     "at": 25.402355916623492,
+     "latency": 0.016699500032700598,
+     "footprint": 5211808,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-up-64",
+     "at": 25.794388749985956,
+     "latency": 0.01768783334409818,
+     "footprint": 5211808,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-up-64",
+     "at": 26.180013499979395,
+     "latency": 0.05060508335009217,
+     "footprint": 5211808,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-up-64",
+     "at": 26.601311791629996,
+     "latency": 0.023805916658602655,
+     "footprint": 5211808,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-up-64",
+     "at": 26.99229949997971,
+     "latency": 0.01832954166457057,
+     "footprint": 5211808,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-up-64",
+     "at": 27.372771249967627,
+     "latency": 0.02510095835896209,
+     "footprint": 5211808,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-up-64",
+     "at": 27.77413758332841,
+     "latency": 0.025230166618712246,
+     "footprint": 5211808,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-up-64",
+     "at": 28.173650333308615,
+     "latency": 0.01648612500866875,
+     "footprint": 5211808,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-up-64",
+     "at": 28.566791374993045,
+     "latency": 0.015153083309996873,
+     "footprint": 5195424,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-up-64",
+     "at": 28.941692166612484,
+     "latency": 0.016649083350785077,
+     "footprint": 5195424,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-up-64",
+     "at": 29.33294995833421,
+     "latency": 0.029086416645441204,
+     "footprint": 5195424,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-up-64",
+     "at": 29.7381862916518,
+     "latency": 0.021935333323199302,
+     "footprint": 5195424,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-up-64",
+     "at": 30.127906416659243,
+     "latency": 0.02317433332791552,
+     "footprint": 5195424,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-up-64",
+     "at": 30.527716249984223,
+     "latency": 0.020993291633203626,
+     "footprint": 5195424,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-up-64",
+     "at": 30.92291616665898,
+     "latency": 0.02376758330501616,
+     "footprint": 5195424,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-up-64",
+     "at": 31.32245212496491,
+     "latency": 0.017523250018712133,
+     "footprint": 5195424,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-up-64",
+     "at": 31.70906954165548,
+     "latency": 0.020457833306863904,
+     "footprint": 5195424,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-up-64",
+     "at": 32.1010367499548,
+     "latency": 0.01588675001403317,
+     "footprint": 5195424,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-up-64",
+     "at": 32.48463070829166,
+     "latency": 0.02290387504035607,
+     "footprint": 5195424,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-up-64",
+     "at": 32.88072708330583,
+     "latency": 0.011918374977540225,
+     "footprint": 5195424,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-up-64",
+     "at": 33.26751537498785,
+     "latency": 0.013129375001881272,
+     "footprint": 5195424,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-up-64",
+     "at": 33.63811579166213,
+     "latency": 0.013238791667390615,
+     "footprint": 5195424,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-up-64",
+     "at": 34.02028141665505,
+     "latency": 0.05758070829324424,
+     "footprint": 5195424,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-up-64",
+     "at": 34.4468607082963,
+     "latency": 0.015052416652906686,
+     "footprint": 5195424,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-up-64",
+     "at": 34.838598083297256,
+     "latency": 0.015888750029262155,
+     "footprint": 5195424,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-up-64",
+     "at": 35.229540291649755,
+     "latency": 0.02358783333329484,
+     "footprint": 5195424,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-up-64",
+     "at": 35.618045541632455,
+     "latency": 0.03366474999347702,
+     "footprint": 5195424,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-2-down-8",
+     "at": 0.30106074997456744,
+     "latency": 0.25769987504463643,
+     "footprint": 5097120,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-2-down-8",
+     "at": 0.9139604166848585,
+     "latency": 0.28691008331952617,
+     "footprint": 5097120,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-3-down-8",
+     "at": 0.3009150416473858,
+     "latency": 0.5211563333286904,
+     "footprint": 5097120,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-3-down-8",
+     "at": 1.182305041642394,
+     "latency": 0.03141545836115256,
+     "footprint": 5097120,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-4-down-8",
+     "at": 0.3093148749903776,
+     "latency": 0.12509345833677799,
+     "footprint": 5080736,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-4-down-8",
+     "at": 0.7917855833657086,
+     "latency": 0.13783037499524653,
+     "footprint": 5080736,
+     "dropped": 0
+    }
+   ],
+   "failedPings": 0,
+   "result": "passed"
+  },
+  "trial-tls-fanout-1500-6": {
+   "stages": [
+    {
+     "stage": "1500-6-0-down-96",
+     "bytes": 100663296,
+     "seconds": 4.543164333328605,
+     "idle": 0.02464070834685117,
+     "footprint": 5031584,
+     "thermal": 0,
+     "dropped": 0,
+     "lifetimePeakFootprint": 16811680
+    },
+    {
+     "stage": "1500-6-1-down-96",
+     "bytes": 100663296,
+     "seconds": 4.611426583316643,
+     "idle": 0.012116416648495942,
+     "footprint": 4966048,
+     "thermal": 0,
+     "dropped": 0,
+     "lifetimePeakFootprint": 16811680
+    },
+    {
+     "stage": "1500-6-2-down-96",
+     "bytes": 100663296,
+     "seconds": 4.8131494167027995,
+     "idle": 0.06855841662036255,
+     "footprint": 4916896,
+     "thermal": 0,
+     "dropped": 0,
+     "lifetimePeakFootprint": 16811680
+    }
+   ],
+   "samples": [
+    {
+     "stage": "1500-6-0-down-96",
+     "at": 0.3080546666169539,
+     "latency": 0.265100208343938,
+     "footprint": 13026976,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-0-down-96",
+     "at": 0.9267782499664463,
+     "latency": 0.12746537500061095,
+     "footprint": 16713376,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-0-down-96",
+     "at": 1.4094291249639355,
+     "latency": 0.2409872916759923,
+     "footprint": 11896480,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-0-down-96",
+     "at": 2.0149032082990743,
+     "latency": 1.1621509167016484,
+     "footprint": 10471072,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-0-down-96",
+     "at": 3.529832666623406,
+     "latency": 0.1815345417126082,
+     "footprint": 7964320,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-0-down-96",
+     "at": 4.071691916673444,
+     "latency": 0.015409916639328003,
+     "footprint": 5539488,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-0-down-96",
+     "at": 4.455673291638959,
+     "latency": 0.033456583332736045,
+     "footprint": 5244576,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-down-96",
+     "at": 0.3009396666311659,
+     "latency": 1.0086635000188835,
+     "footprint": 5015200,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-down-96",
+     "at": 1.657796541636344,
+     "latency": 0.29934820835478604,
+     "footprint": 5015200,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-down-96",
+     "at": 2.3125492916442454,
+     "latency": 1.069458708341699,
+     "footprint": 5015200,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-down-96",
+     "at": 3.7392402082914487,
+     "latency": 0.07853437500307336,
+     "footprint": 4966048,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-down-96",
+     "at": 4.175103749963455,
+     "latency": 0.11794887500582263,
+     "footprint": 4966048,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-2-down-96",
+     "at": 0.3016342917107977,
+     "latency": 0.2609229166409932,
+     "footprint": 4916896,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-2-down-96",
+     "at": 0.9173922500340268,
+     "latency": 0.22795308334752917,
+     "footprint": 4916896,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-2-down-96",
+     "at": 1.5201915416982956,
+     "latency": 0.20773775002453476,
+     "footprint": 4916896,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-2-down-96",
+     "at": 2.097074458375573,
+     "latency": 1.0720875833067112,
+     "footprint": 4949664,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-2-down-96",
+     "at": 3.521487291669473,
+     "latency": 0.2263797916821204,
+     "footprint": 4916896,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-2-down-96",
+     "at": 4.106036958342884,
+     "latency": 0.10623629170004278,
+     "footprint": 4916896,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-2-down-96",
+     "at": 4.574607041722629,
+     "latency": 0.06416937499307096,
+     "footprint": 4916896,
+     "dropped": 0
+    }
+   ],
+   "failedPings": 0,
+   "result": "passed"
+  },
+  "wgtrial-1500-6": {
+   "stages": [
+    {
+     "stage": "1500-6-0-up-1",
+     "bytes": 33554432,
+     "seconds": 2.7778989166836254,
+     "idle": 0.025650166673585773,
+     "footprint": 4310712,
+     "thermal": 0,
+     "dropped": 0,
+     "lifetimePeakFootprint": 5686968
+    },
+    {
+     "stage": "1500-6-1-up-64",
+     "bytes": 33554432,
+     "seconds": 2.5315859999973327,
+     "idle": 0.018165916670113802,
+     "footprint": 4540064,
+     "thermal": 0,
+     "dropped": 0,
+     "lifetimePeakFootprint": 14354104
+    },
+    {
+     "stage": "1500-6-2-down-8",
+     "bytes": 33554432,
+     "seconds": 1.823038375005126,
+     "idle": 0.0729986666701734,
+     "footprint": 4671160,
+     "thermal": 0,
+     "dropped": 0,
+     "lifetimePeakFootprint": 14354104
+    },
+    {
+     "stage": "1500-6-3-down-8",
+     "bytes": 33554432,
+     "seconds": 2.20933037501527,
+     "idle": 0.020446666632778943,
+     "footprint": 4654776,
+     "thermal": 0,
+     "dropped": 0,
+     "lifetimePeakFootprint": 14354104
+    },
+    {
+     "stage": "1500-6-4-down-8",
+     "bytes": 33554432,
+     "seconds": 1.5373680833145045,
+     "idle": 0.029376624966971576,
+     "footprint": 4916920,
+     "thermal": 0,
+     "dropped": 0,
+     "lifetimePeakFootprint": 14354104
+    }
+   ],
+   "samples": [
+    {
+     "stage": "1500-6-0-up-1",
+     "at": 0.3056744583300315,
+     "latency": 0.31456712499493733,
+     "footprint": 5457592,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-0-up-1",
+     "at": 0.9891842083306983,
+     "latency": 0.09564512496581301,
+     "footprint": 5424824,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-0-up-1",
+     "at": 1.4376111250021495,
+     "latency": 0.17191637499490753,
+     "footprint": 5424824,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-0-up-1",
+     "at": 1.9666519582970068,
+     "latency": 0.11826879170257598,
+     "footprint": 5424824,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-0-up-1",
+     "at": 2.44883358333027,
+     "latency": 0.14906912500737235,
+     "footprint": 5424824,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-up-64",
+     "at": 0.31367383332690224,
+     "latency": 0.18181750003714114,
+     "footprint": 13878968,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-up-64",
+     "at": 0.8562344166566618,
+     "latency": 0.18278625002130866,
+     "footprint": 14075576,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-up-64",
+     "at": 1.3977000416489318,
+     "latency": 0.16457937500672415,
+     "footprint": 14272184,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-up-64",
+     "at": 1.9188462916645221,
+     "latency": 0.13380279164994135,
+     "footprint": 14223032,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-up-64",
+     "at": 2.4052546250168234,
+     "latency": 0.07349799998337403,
+     "footprint": 6817512,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-2-down-8",
+     "at": 0.3011102083255537,
+     "latency": 0.07919491664506495,
+     "footprint": 5424824,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-2-down-8",
+     "at": 0.7350032500107773,
+     "latency": 0.08752645831555128,
+     "footprint": 5457592,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-2-down-8",
+     "at": 1.1769107083091512,
+     "latency": 0.07972216670168564,
+     "footprint": 5621432,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-2-down-8",
+     "at": 1.6132875416660681,
+     "latency": 0.033329291676636785,
+     "footprint": 4687544,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-3-down-8",
+     "at": 0.30220554169500247,
+     "latency": 0.05067408335162327,
+     "footprint": 5424824,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-3-down-8",
+     "at": 0.7076139583368786,
+     "latency": 0.06480354169616476,
+     "footprint": 5490360,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-3-down-8",
+     "at": 1.1293998333858326,
+     "latency": 0.06958320830017328,
+     "footprint": 5523128,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-3-down-8",
+     "at": 1.5554256250034086,
+     "latency": 0.11542391666444018,
+     "footprint": 5047992,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-3-down-8",
+     "at": 2.031528666673694,
+     "latency": 0.032018500030972064,
+     "footprint": 4671160,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-4-down-8",
+     "at": 0.31579887500265613,
+     "latency": 0.08206079166848212,
+     "footprint": 5408440,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-4-down-8",
+     "at": 0.7508937499951571,
+     "latency": 0.13728879165137187,
+     "footprint": 5490360,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-4-down-8",
+     "at": 1.2545352500164881,
+     "latency": 0.14137920830398798,
+     "footprint": 5375672,
+     "dropped": 0
+    }
+   ],
+   "failedPings": 0,
+   "result": "passed"
+  },
+  "wgtrial-fanout-1500-6": {
+   "stages": [
+    {
+     "stage": "1500-6-0-down-96",
+     "bytes": 100663296,
+     "seconds": 4.167689541645814,
+     "idle": 0.02102904167259112,
+     "footprint": 4490960,
+     "thermal": 0,
+     "dropped": 0,
+     "lifetimePeakFootprint": 22103784
+    },
+    {
+     "stage": "1500-6-1-down-96",
+     "bytes": 100663296,
+     "seconds": 4.565548500046134,
+     "idle": 0.021669083333108574,
+     "footprint": 4835048,
+     "thermal": 0,
+     "dropped": 0,
+     "lifetimePeakFootprint": 22103784
+    },
+    {
+     "stage": "1500-6-2-down-96",
+     "bytes": 100663296,
+     "seconds": 4.2008774999994785,
+     "idle": 0.02095095836557448,
+     "footprint": 4622032,
+     "thermal": 0,
+     "dropped": 0,
+     "lifetimePeakFootprint": 22103784
+    }
+   ],
+   "samples": [
+    {
+     "stage": "1500-6-0-down-96",
+     "at": 0.3052962083602324,
+     "latency": 0.34606704162433743,
+     "footprint": 18433768,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-0-down-96",
+     "at": 1.0065858750022016,
+     "latency": 0.2831165833049454,
+     "footprint": 21481192,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-0-down-96",
+     "at": 1.6432884583482519,
+     "latency": 0.2815850416664034,
+     "footprint": 21432040,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-0-down-96",
+     "at": 2.292550416663289,
+     "latency": 0.4587183750118129,
+     "footprint": 22005480,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-0-down-96",
+     "at": 3.104038749996107,
+     "latency": 0.15919308335287496,
+     "footprint": 15714024,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-0-down-96",
+     "at": 3.616437999997288,
+     "latency": 0.1046107083093375,
+     "footprint": 10667752,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-0-down-96",
+     "at": 4.07373633334646,
+     "latency": 0.03875850001350045,
+     "footprint": 5277392,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-down-96",
+     "at": 0.3034036667086184,
+     "latency": 0.4583467916236259,
+     "footprint": 10749672,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-down-96",
+     "at": 1.1155759583343752,
+     "latency": 0.4775924166897312,
+     "footprint": 12568296,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-down-96",
+     "at": 1.945594999997411,
+     "latency": 1.2410101250279695,
+     "footprint": 15140584,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-down-96",
+     "at": 3.5418600416742265,
+     "latency": 0.3604089166619815,
+     "footprint": 9127656,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-1-down-96",
+     "at": 4.273586875002366,
+     "latency": 0.022202624997589737,
+     "footprint": 4916968,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-2-down-96",
+     "at": 0.30185616662492976,
+     "latency": 0.27031400002306327,
+     "footprint": 8849128,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-2-down-96",
+     "at": 0.9264526249608025,
+     "latency": 1.187968208338134,
+     "footprint": 13928168,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-2-down-96",
+     "at": 2.4674746666569263,
+     "latency": 0.3935129166347906,
+     "footprint": 14108392,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-2-down-96",
+     "at": 3.2188551249564625,
+     "latency": 0.2041489583789371,
+     "footprint": 10438376,
+     "dropped": 0
+    },
+    {
+     "stage": "1500-6-2-down-96",
+     "at": 3.789105874951929,
+     "latency": 0.1620574583648704,
+     "footprint": 8373992,
+     "dropped": 0
+    }
+   ],
+   "failedPings": 0,
+   "result": "passed"
+  }
+ },
+ "uploadBursts": [
+  {
+   "core": "0.13.0",
+   "server": "fast reader",
+   "launch": 1,
+   "burstSeconds": [
+    4.405,
+    2.174,
+    2.42,
+    2.153,
+    2.636,
+    2.011,
+    4.157,
+    3.047
+   ],
+   "peakFootprint": 14862008,
+   "serverPausesOver2400ms": []
+  },
+  {
+   "core": "0.13.0",
+   "server": "fast reader",
+   "launch": 2,
+   "burstSeconds": [
+    3.881,
+    2.706,
+    2.05,
+    2.853,
+    3.204,
+    4.846,
+    4.486,
+    4.424
+   ],
+   "peakFootprint": 14681784,
+   "serverPausesOver2400ms": []
+  },
+  {
+   "core": "0.13.0",
+   "server": "fast reader",
+   "launch": 3,
+   "burstSeconds": [
+    4.705,
+    1.995,
+    5.302,
+    3.812,
+    1.846,
+    3.065,
+    2.691,
+    2.519
+   ],
+   "peakFootprint": 14796472,
+   "serverPausesOver2400ms": [
+    {
+     "flow": 162,
+     "byte": 48170,
+     "seconds": 4.89
+    },
+    {
+     "flow": 188,
+     "byte": 43790,
+     "seconds": 4.89
+    }
+   ]
+  },
+  {
+   "core": "0.13.0",
+   "server": "fast reader",
+   "launch": 4,
+   "burstSeconds": [
+    4.719,
+    2.449,
+    5.334,
+    2.702,
+    2.196,
+    2.889,
+    5.59,
+    2.045
+   ],
+   "peakFootprint": 14780064,
+   "serverPausesOver2400ms": [
+    {
+     "flow": 207,
+     "byte": 43790,
+     "seconds": 4.78
+    },
+    {
+     "flow": 192,
+     "byte": 43790,
+     "seconds": 4.78
+    },
+    {
+     "flow": 433,
+     "byte": 39410,
+     "seconds": 4.05
+    },
+    {
+     "flow": 437,
+     "byte": 39410,
+     "seconds": 3.9
+    }
+   ]
+  },
+  {
+   "core": "0.12.0",
+   "server": "fast reader",
+   "launch": 1,
+   "burstSeconds": [
+    5.172,
+    4.668,
+    3.064,
+    2.298,
+    5.404,
+    3.086,
+    2.173,
+    2.839
+   ],
+   "peakFootprint": 26019488,
+   "serverPausesOver2400ms": [
+    {
+     "flow": 17,
+     "byte": 286150,
+     "seconds": 2.52
+    },
+    {
+     "flow": 291,
+     "byte": 433610,
+     "seconds": 3.65
+    }
+   ]
+  },
+  {
+   "core": "0.12.0",
+   "server": "fast reader",
+   "launch": 2,
+   "burstSeconds": [
+    4.373,
+    2.553,
+    2.418,
+    1.895,
+    2.157,
+    2.552,
+    2.566,
+    2.323
+   ],
+   "peakFootprint": 22120120,
+   "serverPausesOver2400ms": []
+  },
+  {
+   "core": "0.12.0",
+   "server": "fast reader",
+   "launch": 3,
+   "burstSeconds": [
+    8.361,
+    2.451,
+    2.216,
+    2.281,
+    3.299,
+    4.387,
+    5.315,
+    2.943
+   ],
+   "peakFootprint": 21350048,
+   "serverPausesOver2400ms": [
+    {
+     "flow": 440,
+     "byte": 354770,
+     "seconds": 3.19
+    }
+   ]
+  },
+  {
+   "core": "0.13.0",
+   "server": "slow reader",
+   "launch": 1,
+   "burstSeconds": [
+    5.127,
+    5.131,
+    4.979,
+    5.23,
+    5.13,
+    4.883,
+    4.314,
+    4.835
+   ],
+   "peakFootprint": 14943952,
+   "serverPausesOver2400ms": []
+  },
+  {
+   "core": "0.12.0",
+   "server": "slow reader",
+   "launch": 1,
+   "burstSeconds": [
+    4.237,
+    4.031,
+    4.105,
+    4.685,
+    4.858,
+    5.31,
+    4.19,
+    3.963
+   ],
+   "peakFootprint": 27379384,
+   "serverPausesOver2400ms": []
+  }
+ ],
+ "singleBursts": {
+  "diag-tls-1": [
+   {
+    "seconds": 2.252,
+    "lifetimePeakFootprint": 10061472,
+    "server": "Xray-core v26.12.22"
+   }
+  ],
+  "diag-tls-2": [
+   {
+    "seconds": 6.708,
+    "lifetimePeakFootprint": 9701024,
+    "server": "Xray-core v26.12.22"
+   }
+  ],
+  "diag-tls-3": [
+   {
+    "seconds": 2.062,
+    "lifetimePeakFootprint": 9275040,
+    "server": "Xray-core v26.12.22"
+   }
+  ],
+  "diag-tls-new-1": [
+   {
+    "seconds": 3.675,
+    "lifetimePeakFootprint": 10077856,
+    "server": "Xray-core v26.12.22"
+   }
+  ],
+  "diag-tls-new-2": [
+   {
+    "seconds": 1.933,
+    "lifetimePeakFootprint": 9799328,
+    "server": "Xray-core v26.12.22"
+   }
+  ],
+  "diag-tls-new-3": [
+   {
+    "seconds": 2.199,
+    "lifetimePeakFootprint": 9619104,
+    "server": "Xray-core v26.12.22"
+   }
+  ],
+  "diag-tls-old-1": [
+   {
+    "seconds": 6.004,
+    "lifetimePeakFootprint": 10749600,
+    "server": "Xray-core v26.11.9"
+   }
+  ],
+  "diag-tls-old-2": [
+   {
+    "seconds": 2.306,
+    "lifetimePeakFootprint": 10454688,
+    "server": "Xray-core v26.11.9"
+   }
+  ],
+  "diag-tls-old-3": [
+   {
+    "seconds": 1.907,
+    "lifetimePeakFootprint": 9340552,
+    "server": "Xray-core v26.11.9"
+   }
+  ],
+  "diag-tls-pcap-1": [
+   {
+    "seconds": 2.105,
+    "lifetimePeakFootprint": 13649568,
+    "server": "Xray-core v26.12.22"
+   }
+  ],
+  "diag-tls-pcap-2": [
+   {
+    "seconds": 1.713,
+    "lifetimePeakFootprint": 13846200,
+    "server": "Xray-core v26.12.22"
+   }
+  ],
+  "diag-tls-pcap-3": [
+   {
+    "seconds": 2.449,
+    "lifetimePeakFootprint": 14124728,
+    "server": "Xray-core v26.12.22"
+   }
+  ],
+  "diag-tls-pcap-4": [
+   {
+    "seconds": 2.737,
+    "lifetimePeakFootprint": 12813984,
+    "server": "Xray-core v26.12.22"
+   }
+  ],
+  "repro-tls-1": [
+   {
+    "seconds": 5.759,
+    "lifetimePeakFootprint": 9750176,
+    "server": "Xray-core v26.12.22"
+   }
+  ],
+  "repro-tls-2": [
+   {
+    "seconds": 10.152,
+    "lifetimePeakFootprint": 9586336,
+    "server": "Xray-core v26.12.22"
+   }
+  ],
+  "repro-tls-3": [
+   {
+    "seconds": 3.575,
+    "lifetimePeakFootprint": 10192520,
+    "server": "Xray-core v26.12.22"
+   }
+  ],
+  "repro-tls-4": [
+   {
+    "seconds": 3.371,
+    "lifetimePeakFootprint": 10159752,
+    "server": "Xray-core v26.12.22"
+   }
+  ],
+  "repro-tls-5": [
+   {
+    "seconds": 4.256,
+    "lifetimePeakFootprint": 10258080,
+    "server": "Xray-core v26.12.22"
+   }
+  ],
+  "trial-tls-1500-6": [
+   {
+    "seconds": 35.782,
+    "lifetimePeakFootprint": 9684640,
+    "server": "Xray-core v26.12.22"
+   }
+  ]
+ },
+ "page": {
+  "report": {
+   "play": 12,
+   "pause": 60,
+   "names": 40,
+   "videos": 3,
+   "burst": {
+    "names": 40,
+    "failed": 0,
+    "errors": [],
+    "slowest": 1.983
+   },
+   "playing": [
+    {
+     "t": 11.4,
+     "ahead": -0.8,
+     "ready": 4,
+     "error": null
+    },
+    {
+     "t": 12.57,
+     "ahead": 8.2,
+     "ready": 4,
+     "error": null
+    },
+    {
+     "t": 12.58,
+     "ahead": 10.3,
+     "ready": 4,
+     "error": null
+    }
+   ],
+   "playErrors": [
+    null,
+    null,
+    null
+   ],
+   "paused": [
+    {
+     "t": 11.4,
+     "ahead": -0.8,
+     "ready": 4,
+     "error": null
+    },
+    {
+     "t": 12.57,
+     "ahead": 8.2,
+     "ready": 4,
+     "error": null
+    },
+    {
+     "t": 12.59,
+     "ahead": 10.3,
+     "ready": 4,
+     "error": null
+    }
+   ],
+   "during": {
+    "requests": 115,
+    "failed": 0,
+    "slowest": 0.284,
+    "median": 0.123
+   },
+   "afterPause": [
+    {
+     "t": 11.4,
+     "ahead": 1.9,
+     "ready": 4,
+     "error": null
+    },
+    {
+     "t": 12.57,
+     "ahead": 9.2,
+     "ready": 4,
+     "error": null
+    },
+    {
+     "t": 12.59,
+     "ahead": 10.3,
+     "ready": 4,
+     "error": null
+    }
+   ],
+   "resumed": [
+    {
+     "t": 23.41,
+     "ahead": 1.6,
+     "ready": 4,
+     "error": null
+    },
+    {
+     "t": 24.57,
+     "ahead": 9,
+     "ready": 4,
+     "error": null
+    },
+    {
+     "t": 24.58,
+     "ahead": 10,
+     "ready": 4,
+     "error": null
+    }
+   ],
+   "advanced": [
+    12.01,
+    12,
+    12
+   ],
+   "seek": [
+    {
+     "to": 45,
+     "seconds": 1.95,
+     "reached": true
+    },
+    {
+     "to": 53.6,
+     "seconds": 2.26,
+     "reached": true
+    },
+    {
+     "to": 54.6,
+     "seconds": 1.43,
+     "reached": true
+    }
+   ],
+   "passed": true
+  },
+  "upstreamQueries": 80,
+  "upstreamNames": 40,
+  "mostAtOnce": 16
+ },
+ "heldDownloads": {
+  "hold-1": {
+   "core": "0.13.0",
+   "events": [
+    {
+     "event": "hold-start"
+    },
+    {
+     "event": "hold-ping",
+     "at": 0.042000458342954516,
+     "latency": 0.05951566668227315,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 0.4437152500031516,
+     "latency": 0.14812604169128463,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 0.9445563750341535,
+     "latency": 0.04976579162757844,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 1.3449275000020862,
+     "latency": 0.012842583353631198,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 1.7211105416645296,
+     "latency": 0.11421183333732188,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 2.189560833328869,
+     "latency": 0.021073500043712556,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 2.5728342916700058,
+     "latency": 0.023312416684348136,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 2.956167666707188,
+     "latency": 0.013511625002138317,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 3.34121608332498,
+     "latency": 0.0671937083825469,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 3.7754514166736044,
+     "latency": 0.14992266666376963,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 4.284036500030197,
+     "latency": 0.02431245835032314,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 4.680416458344553,
+     "latency": 0.02310429170029238,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 5.058830166701227,
+     "latency": 0.016013249987736344,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 5.443369000044186,
+     "latency": 0.06858866661787033,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 5.884069458348677,
+     "latency": 0.14711958332918584,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 6.389823791687377,
+     "latency": 0.15955520834540948,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 6.915667875029612,
+     "latency": 0.013928333297371864,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 7.292326375027187,
+     "latency": 0.020970041630789638,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 7.673288916703314,
+     "latency": 0.02035054162843153,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 8.056667375029065,
+     "latency": 0.0671051666722633,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 8.49538166669663,
+     "latency": 0.15327516663819551,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 9.006724291713908,
+     "latency": 0.012965999951120466,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 9.391578625014517,
+     "latency": 0.025937166647054255,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 9.789091333339456,
+     "latency": 0.02403083333047107,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 10.17894395836629,
+     "latency": 0.04936483333585784,
+     "ok": true
+    },
+    {
+     "event": "hold-other",
+     "at": 10.080580791691318,
+     "seconds": 0.3528038333170116,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 10.58016625000164,
+     "latency": 0.17846195836318657,
+     "ok": true
+    },
+    {
+     "event": "hold-other",
+     "at": 10.08066745835822,
+     "seconds": 0.8815572916646488,
+     "ok": true
+    },
+    {
+     "event": "hold-other",
+     "at": 10.080490041698795,
+     "seconds": 0.8839024166809395,
+     "ok": true
+    },
+    {
+     "event": "hold-other",
+     "at": 10.080442625039723,
+     "seconds": 0.8848036249983124,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 11.129985375038814,
+     "latency": 0.1420864166575484,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 11.635786375030875,
+     "latency": 0.15460787498159334,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 12.158984125009738,
+     "latency": 0.17462012503528967,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 12.70558837504359,
+     "latency": 0.2150746249826625,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 13.293580500001553,
+     "latency": 0.0756777916685678,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 13.741645750007592,
+     "latency": 0.23366570833604783,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 14.3486070833751,
+     "latency": 0.06700458331033587,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 14.787768083333503,
+     "latency": 0.21010862500406802,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 15.369979375042021,
+     "latency": 0.09728233329951763,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 15.819494583352935,
+     "latency": 0.014317708322778344,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 16.18792212504195,
+     "latency": 0.015208625001832843,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 16.575722291658167,
+     "latency": 0.013695791712962091,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 16.943687750026584,
+     "latency": 0.1810142916510813,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 17.49712833337253,
+     "latency": 0.06858795828884467,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 17.921622291672975,
+     "latency": 0.017268791678361595,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 18.300120833329856,
+     "latency": 0.02107108337804675,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 18.676858833350707,
+     "latency": 0.015874791657552123,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 19.06493354169652,
+     "latency": 0.06950041663367301,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 19.50711954169674,
+     "latency": 0.2014820000040345,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 20.07286787504563,
+     "latency": 0.14816537499427795,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 20.58839479170274,
+     "latency": 0.13173575000837445,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 21.09188754169736,
+     "latency": 0.14406229165615514,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 21.5894634166616,
+     "latency": 0.02353808336192742,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 21.969130750047043,
+     "latency": 0.01361729163909331,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 22.338425333378837,
+     "latency": 0.024729541619308293,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 22.735056125035044,
+     "latency": 0.07460524997441098,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 23.164079916663468,
+     "latency": 0.1584302083356306,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 23.69500991667155,
+     "latency": 0.15393995837075636,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 24.221625875041354,
+     "latency": 0.15567333332728595,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 24.74988545832457,
+     "latency": 0.15016654168721288,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 25.263848541711923,
+     "latency": 0.16056695830775425,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 25.789114333339967,
+     "latency": 0.020760125014930964,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 26.182059208338615,
+     "latency": 0.02131912502227351,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 26.55773604166461,
+     "latency": 0.015016250021290034,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 26.94377041666303,
+     "latency": 0.058616625028662384,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 27.375590625044424,
+     "latency": 0.23905104165896773,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 27.988062541699037,
+     "latency": 0.06324116664472967,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 28.422808791685384,
+     "latency": 0.16617541667073965,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 28.943697250040714,
+     "latency": 0.155957666633185,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 29.462558125029318,
+     "latency": 0.16508649999741465,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 29.999178583326284,
+     "latency": 0.15053233335493132,
+     "ok": true
+    },
+    {
+     "event": "hold-other",
+     "at": 30.201800708367955,
+     "seconds": 0.5412568749743514,
+     "ok": true
+    },
+    {
+     "event": "hold-other",
+     "at": 30.201856416708324,
+     "seconds": 0.5678849582909606,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 30.510013291670475,
+     "latency": 0.32779516669688746,
+     "ok": true
+    },
+    {
+     "event": "hold-other",
+     "at": 30.20185587502783,
+     "seconds": 0.6719397916458547,
+     "ok": true
+    },
+    {
+     "event": "hold-other",
+     "at": 30.201797500019893,
+     "seconds": 0.6985592916607857,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 31.191838708356954,
+     "latency": 0.015601208317093551,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 31.580116208351683,
+     "latency": 0.13825329166138545,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 32.09061950002797,
+     "latency": 0.17570704163517803,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 32.62299941666424,
+     "latency": 0.19255995837738737,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 33.17105599999195,
+     "latency": 0.11969579168362543,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 33.64528858335689,
+     "latency": 0.02634258335456252,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 34.03911574999802,
+     "latency": 0.023384791682474315,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 34.416655375040136,
+     "latency": 0.017444166645873338,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 34.803063500032295,
+     "latency": 0.06630520831095055,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 35.24214366666274,
+     "latency": 0.14891966670984402,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 35.75946875003865,
+     "latency": 0.21127941663144156,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 36.343293958343565,
+     "latency": 0.11627662501996383,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 36.81315116665792,
+     "latency": 0.19939945836085826,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 37.37606004171539,
+     "latency": 0.11218508332967758,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 37.86139770835871,
+     "latency": 0.2166775416699238,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 38.45100591669325,
+     "latency": 0.08528920833487064,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 38.90811479167314,
+     "latency": 0.21127516665728763,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 39.49285404168768,
+     "latency": 0.0913848333293572,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 39.943709583370946,
+     "latency": 0.022523249965161085,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 40.320366625033785,
+     "latency": 0.026500916632357985,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 40.703535000036936,
+     "latency": 0.016640624962747097,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 41.09144912502961,
+     "latency": 0.06977216666564345,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 41.52294233336579,
+     "latency": 0.15809008333599195,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 42.05404591670958,
+     "latency": 0.18082862498704344,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 42.607982291665394,
+     "latency": 0.14136333332862705,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 43.12278916669311,
+     "latency": 0.13399795832810923,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 43.61206754168961,
+     "latency": 0.025525874982122332,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 43.99180995835923,
+     "latency": 0.016899666632525623,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 44.38103625003714,
+     "latency": 0.020004458317998797,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 44.77406816667644,
+     "latency": 0.0535900000249967,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 45.18333945836639,
+     "latency": 0.173924041679129,
+     "ok": true
+    },
+    {
+     "event": "hold-other",
+     "at": 45.18332191667287,
+     "seconds": 0.579648916667793,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 45.711118916689884,
+     "latency": 0.24335287499707192,
+     "ok": true
+    },
+    {
+     "event": "hold-other",
+     "at": 45.18332166667096,
+     "seconds": 0.7840119166648947,
+     "ok": true
+    },
+    {
+     "event": "hold-other",
+     "at": 45.183341416704934,
+     "seconds": 0.9273901249980554,
+     "ok": true
+    },
+    {
+     "event": "hold-other",
+     "at": 45.18337683333084,
+     "seconds": 0.9276019583339803,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 46.32024541666033,
+     "latency": 0.11420050001470372,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 46.78910904168151,
+     "latency": 0.15656787500483915,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 47.304534708324354,
+     "latency": 0.2557013750192709,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 47.926275875011925,
+     "latency": 0.04726695833960548,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 48.328559166693594,
+     "latency": 0.01544387498870492,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 48.717474666715134,
+     "latency": 0.016111249977257103,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 49.10724295832915,
+     "latency": 0.016821375000290573,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 49.48825891671004,
+     "latency": 0.05606024997541681,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 49.914087541692425,
+     "latency": 0.027089541661553085,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 50.3066939166747,
+     "latency": 0.020599708368536085,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 50.68928200000664,
+     "latency": 0.019764958356972784,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 51.068700291682035,
+     "latency": 0.048686416645068675,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 51.47676266665803,
+     "latency": 0.023756500042509288,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 51.87374412501231,
+     "latency": 0.1333806249895133,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 52.38117845833767,
+     "latency": 0.019860541680827737,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 52.774129833327606,
+     "latency": 0.020954750012606382,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 53.164105333329644,
+     "latency": 0.051181125047151,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 53.588997791695874,
+     "latency": 0.14929537498392165,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 54.114229375030845,
+     "latency": 0.14902729162713513,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 54.62313041667221,
+     "latency": 0.01986391667742282,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 55.01565362501424,
+     "latency": 0.02271824999479577,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 55.41213245835388,
+     "latency": 0.024278708326164633,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 55.80992487503681,
+     "latency": 0.025891583296470344,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 56.19812987500336,
+     "latency": 0.018977291707415134,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 56.59055620833533,
+     "latency": 0.02181637502508238,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 56.98352762503782,
+     "latency": 0.020463499997276813,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 57.37745579169132,
+     "latency": 0.028641791664995253,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 57.7798526250408,
+     "latency": 0.2252041666652076,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 58.37875212501967,
+     "latency": 0.09167437499854714,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 58.83564000000479,
+     "latency": 0.1434401249862276,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 59.35230004170444,
+     "latency": 0.14774491667049006,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 59.8564555416815,
+     "latency": 0.023841499991249293,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 60.242294666706584,
+     "latency": 0.01933554164133966,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 60.62653516669525,
+     "latency": 0.014392999990377575,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 61.00670962501317,
+     "latency": 0.09867983334697783,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 61.46571008337196,
+     "latency": 0.26923562498996034,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 62.1033019166789,
+     "latency": 0.15036120836157352,
+     "ok": true
+    },
+    {
+     "event": "hold-flow",
+     "flow": 0,
+     "at": 62.66302879166324,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 62.62303020834224,
+     "latency": 0.42222716665128246,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 63.39942245837301,
+     "latency": 0.12021683331113309,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 63.87413983338047,
+     "latency": 0.053750499966554344,
+     "ok": true
+    },
+    {
+     "event": "hold-flow",
+     "flow": 2,
+     "at": 63.92740433337167,
+     "ok": true
+    },
+    {
+     "event": "hold-flow",
+     "flow": 1,
+     "at": 64.02921037503984,
+     "ok": true
+    },
+    {
+     "event": "hold-end",
+     "seconds": 64.0769045833731,
+     "footprint": 4949664,
+     "peak": 9864864,
+     "dropped": 0,
+     "sameRuntime": true
+    }
+   ]
+  },
+  "hold-2": {
+   "core": "0.13.0",
+   "events": [
+    {
+     "event": "hold-start"
+    },
+    {
+     "event": "hold-ping",
+     "at": 0.04201304167509079,
+     "latency": 0.13883625000016764,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 0.5437418750370853,
+     "latency": 0.10498991666827351,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 1.0106369166751392,
+     "latency": 0.01704408333171159,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 1.3862343750079162,
+     "latency": 0.016381583351176232,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 1.7726764583494514,
+     "latency": 0.01673116668825969,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 2.155070416687522,
+     "latency": 0.12058574997354299,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 2.645516666700132,
+     "latency": 0.17368283332325518,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 3.184112583345268,
+     "latency": 0.13272658333880827,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 3.679448541661259,
+     "latency": 0.02108833333477378,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 4.067314708372578,
+     "latency": 0.019277499988675117,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 4.4423791249864735,
+     "latency": 0.013285000051837415,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 4.81718770833686,
+     "latency": 0.07587266666814685,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 5.2373244583723135,
+     "latency": 0.01316958328243345,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 5.614257083332632,
+     "latency": 0.016375916660763323,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 5.9827844583196566,
+     "latency": 0.012383458379190415,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 6.366453375027049,
+     "latency": 0.1386262916494161,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 6.876502833329141,
+     "latency": 0.13879962504142895,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 7.386585291649681,
+     "latency": 0.24103295837994665,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 7.999887374986429,
+     "latency": 0.04667979170335457,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 8.417381125036627,
+     "latency": 0.20122649997938424,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 8.990901999990456,
+     "latency": 0.15168904169695452,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 9.51010733336443,
+     "latency": 0.16531833331100643,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 10.038385750027373,
+     "latency": 0.1137817082926631,
+     "ok": true
+    },
+    {
+     "event": "hold-other",
+     "at": 10.204471333359834,
+     "seconds": 0.4676648332970217,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 10.50487058336148,
+     "latency": 0.23701587499817833,
+     "ok": true
+    },
+    {
+     "event": "hold-other",
+     "at": 10.204471375036519,
+     "seconds": 0.577944916614797,
+     "ok": true
+    },
+    {
+     "event": "hold-other",
+     "at": 10.204535124998074,
+     "seconds": 0.5805600000312552,
+     "ok": true
+    },
+    {
+     "event": "hold-other",
+     "at": 10.204551291652024,
+     "seconds": 0.7242579583544284,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 11.103421375039034,
+     "latency": 0.0835036666248925,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 11.546098333317786,
+     "latency": 0.018158208345994353,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 11.936584374983795,
+     "latency": 0.026393666688818485,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 12.334571874991525,
+     "latency": 0.014228708343580365,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 12.701134625007398,
+     "latency": 0.057963583327364177,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 13.114704541687388,
+     "latency": 0.02500616665929556,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 13.50452895835042,
+     "latency": 0.021440916636493057,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 13.886765375034884,
+     "latency": 0.013698291615583003,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 14.254904958361294,
+     "latency": 0.07423804164864123,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 14.700918791699223,
+     "latency": 0.15452458331128582,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 15.221454708371311,
+     "latency": 0.15745466662338004,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 15.750851041695569,
+     "latency": 0.015446166624315083,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 16.120984583336394,
+     "latency": 0.013707624981179833,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 16.490962000039872,
+     "latency": 0.015501916641369462,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 16.878086208365858,
+     "latency": 0.07436312496429309,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 17.32460912503302,
+     "latency": 0.14881395833799616,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 17.838506541680545,
+     "latency": 0.23377954168245196,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 18.444807208317798,
+     "latency": 0.07884795835707337,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 18.887879875022918,
+     "latency": 0.16525783331599087,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 19.425672916695476,
+     "latency": 0.1468675416545011,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 19.93816358334152,
+     "latency": 0.18188012501923367,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 20.49199624999892,
+     "latency": 0.12674666667589918,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 20.97210454166634,
+     "latency": 0.023725708364509046,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 21.367681666684803,
+     "latency": 0.05140075000235811,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 21.78356062498642,
+     "latency": 0.020283708348870277,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 22.17638845834881,
+     "latency": 0.015451083309017122,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 22.564743166672997,
+     "latency": 0.14906050002900884,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 23.07330400001956,
+     "latency": 0.19566658331314102,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 23.641653625003528,
+     "latency": 0.22053429170046002,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 24.234723875008058,
+     "latency": 0.055516916676424444,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 24.6621326666791,
+     "latency": 0.16913754167035222,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 25.184231541701593,
+     "latency": 0.014038249966688454,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 25.55257962498581,
+     "latency": 0.0127597083337605,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 25.926167500030715,
+     "latency": 0.024445499991998076,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 26.30480708333198,
+     "latency": 0.15292320837033913,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 26.821317583322525,
+     "latency": 0.14123270835261792,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 27.33364083332708,
+     "latency": 0.10137795837363228,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 27.807295125036035,
+     "latency": 0.17375554161844775,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 28.35405029170215,
+     "latency": 0.13571558328112587,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 28.86194987501949,
+     "latency": 0.16921291663311422,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 29.400965583336074,
+     "latency": 0.16274679166963324,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 29.925014375010505,
+     "latency": 0.13337170833256096,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 30.417584458366036,
+     "latency": 0.29035391664365306,
+     "ok": true
+    },
+    {
+     "event": "hold-other",
+     "at": 30.111392249993514,
+     "seconds": 0.6016201250022277,
+     "ok": true
+    },
+    {
+     "event": "hold-other",
+     "at": 30.11139570834348,
+     "seconds": 0.6609064166550525,
+     "ok": true
+    },
+    {
+     "event": "hold-other",
+     "at": 30.111445958318654,
+     "seconds": 1.0825809166999534,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 31.055889374983963,
+     "latency": 0.18373387504834682,
+     "ok": true
+    },
+    {
+     "event": "hold-other",
+     "at": 30.1114771667053,
+     "seconds": 1.087448583333753,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 31.601308708370198,
+     "latency": 0.03179187496425584,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 31.98486025002785,
+     "latency": 0.21304937498643994,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 32.57201783335768,
+     "latency": 0.14741491666063666,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 33.09271795832319,
+     "latency": 0.12660616671200842,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 33.59333679167321,
+     "latency": 0.13341529166791588,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 34.1000939583173,
+     "latency": 0.02437412500148639,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 34.488070458348375,
+     "latency": 0.021341375017073005,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 34.87798429169925,
+     "latency": 0.012905249954201281,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 35.2536858333624,
+     "latency": 0.04663112497655675,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 35.66220129170688,
+     "latency": 0.02007879165466875,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 36.047147458360996,
+     "latency": 0.018925208307337016,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 36.42325854167575,
+     "latency": 0.012960124993696809,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 36.80976120836567,
+     "latency": 0.0613809583010152,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 37.244100374984555,
+     "latency": 0.15654979168903083,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 37.75849883334013,
+     "latency": 0.013245125010143965,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 38.138275833334774,
+     "latency": 0.014947624993510544,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 38.5205190833658,
+     "latency": 0.013788749987725168,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 38.906145958346315,
+     "latency": 0.0716392916510813,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 39.3477206666721,
+     "latency": 0.1474770416971296,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 39.85255158331711,
+     "latency": 0.022385666670743376,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 40.23586662503658,
+     "latency": 0.02192770829424262,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 40.62975041667232,
+     "latency": 0.02341316669480875,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 41.019683375023305,
+     "latency": 0.05248583329375833,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 41.428108666674234,
+     "latency": 0.01351820834679529,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 41.814228666655254,
+     "latency": 0.018379916669800878,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 42.187808208342176,
+     "latency": 0.012996666657272726,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 42.55717595835449,
+     "latency": 0.09054858330637217,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 43.012001583352685,
+     "latency": 0.15279629168799147,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 43.533065791707486,
+     "latency": 0.1542845416115597,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 44.04079816665035,
+     "latency": 0.022364666685461998,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 44.433264333347324,
+     "latency": 0.015447999991010875,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 44.80430641665589,
+     "latency": 0.012221083336044103,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 45.16858300002059,
+     "latency": 0.15177912497892976,
+     "ok": true
+    },
+    {
+     "event": "hold-other",
+     "at": 45.1315028333338,
+     "seconds": 0.6775941250380129,
+     "ok": true
+    },
+    {
+     "event": "hold-other",
+     "at": 45.13149162498303,
+     "seconds": 0.6775192500208504,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 45.67419579165289,
+     "latency": 0.22825754171935841,
+     "ok": true
+    },
+    {
+     "event": "hold-other",
+     "at": 45.131371583323926,
+     "seconds": 0.935860333382152,
+     "ok": true
+    },
+    {
+     "event": "hold-other",
+     "at": 45.13143150001997,
+     "seconds": 0.9583746250136755,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 46.26394133333815,
+     "latency": 0.045159125002101064,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 46.67192166665336,
+     "latency": 0.15913712501060218,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 47.20436974999029,
+     "latency": 0.2472717083292082,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 47.82334620837355,
+     "latency": 0.0646751249441877,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 48.25775841670111,
+     "latency": 0.14781691663665697,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 48.763553958327975,
+     "latency": 0.015510375029407442,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 49.13589529169258,
+     "latency": 0.01734916667919606,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 49.52652275003493,
+     "latency": 0.019877583312336355,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 49.91893937502755,
+     "latency": 0.06513812497723848,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 50.35551483335439,
+     "latency": 0.18080420832848176,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 50.90787054167595,
+     "latency": 0.12049187498632818,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 51.39239866670687,
+     "latency": 0.2667582082794979,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 52.02370012499159,
+     "latency": 0.05754304170841351,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 52.442646208335645,
+     "latency": 0.2418549166759476,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 53.05465054168599,
+     "latency": 0.07367220835294574,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 53.501172083371785,
+     "latency": 0.1724430833128281,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 54.04468350001844,
+     "latency": 0.13214983331272379,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 54.550640416680835,
+     "latency": 0.14735724998172373,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 55.05146241665352,
+     "latency": 0.17341179167851806,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 55.599020166671835,
+     "latency": 0.21919658331898972,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 56.18578054168029,
+     "latency": 0.08761362498626113,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 56.646123583370354,
+     "latency": 0.2277468332904391,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 57.246849208371714,
+     "latency": 0.07401158328866586,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 57.68788429169217,
+     "latency": 0.014543999976012856,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 58.071188958361745,
+     "latency": 0.014247999992221594,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 58.45450691669248,
+     "latency": 0.010429124988149852,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 58.818888958368916,
+     "latency": 0.11159441666677594,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 59.283599374990445,
+     "latency": 0.16054875002009794,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 59.80453945836052,
+     "latency": 0.13726687501184642,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 60.30572520836722,
+     "latency": 0.15600170829566196,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 60.81739333336009,
+     "latency": 0.2187758749932982,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 61.38928954169387,
+     "latency": 0.29998708330094814,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 62.04604687500978,
+     "latency": 0.08207041665446013,
+     "ok": true
+    },
+    {
+     "event": "hold-flow",
+     "flow": 1,
+     "at": 62.2090803750325,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 62.49041058332659,
+     "latency": 0.0978963749948889,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 62.94896462501492,
+     "latency": 0.16164883330930024,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 63.47274095832836,
+     "latency": 0.21179904165910557,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 64.03982524998719,
+     "latency": 0.15732637501787394,
+     "ok": true
+    },
+    {
+     "event": "hold-flow",
+     "flow": 0,
+     "at": 64.21794241666794,
+     "ok": true
+    },
+    {
+     "event": "hold-flow",
+     "flow": 2,
+     "at": 64.21708125004079,
+     "ok": true
+    },
+    {
+     "event": "hold-end",
+     "seconds": 64.33887587499339,
+     "footprint": 5031584,
+     "peak": 7374496,
+     "dropped": 0,
+     "sameRuntime": true
+    }
+   ]
+  },
+  "hold012-1": {
+   "core": "0.12.0",
+   "events": [
+    {
+     "event": "hold-start"
+    },
+    {
+     "event": "hold-ping",
+     "at": 0.04194058332359418,
+     "latency": 0.028444208321161568,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 0.4312427916447632,
+     "latency": 0.07091841666260734,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 0.8717208332964219,
+     "latency": 0.15505175001453608,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 1.3845484583289362,
+     "latency": 0.12374954164260998,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 1.8646619583014399,
+     "latency": 0.17610837501706555,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 2.3996318333083764,
+     "latency": 0.17421858332818374,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 2.9389129166374914,
+     "latency": 0.13879629166331142,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 3.4432338749757037,
+     "latency": 4.324326958332676,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 8.138014999974985,
+     "latency": 0.014474499970674515,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 8.515485416632146,
+     "latency": 0.018425874994136393,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 8.89721404161537,
+     "latency": 0.020176416670437902,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 9.289285249949899,
+     "latency": 0.07855950004886836,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 9.730623333307449,
+     "latency": 0.012972541677299887,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 10.096838124969508,
+     "latency": 0.0467333749984391,
+     "ok": true
+    },
+    {
+     "event": "hold-other",
+     "at": 10.045640083320905,
+     "seconds": 0.5851164583000354,
+     "ok": true
+    },
+    {
+     "event": "hold-other",
+     "at": 10.045700249960646,
+     "seconds": 0.5898814583197236,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 10.495220458309632,
+     "latency": 0.23042383330175653,
+     "ok": true
+    },
+    {
+     "event": "hold-other",
+     "at": 10.045636916649528,
+     "seconds": 0.954714999999851,
+     "ok": true
+    },
+    {
+     "event": "hold-other",
+     "at": 10.04569270828506,
+     "seconds": 0.9546182083431631,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 11.095796166628134,
+     "latency": 0.011147666664328426,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 11.468545166659169,
+     "latency": 0.019811833335552365,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 11.860172124987002,
+     "latency": 0.12475554167758673,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 12.341271208308171,
+     "latency": 0.01977008330868557,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 12.731609124981333,
+     "latency": 0.027688458329066634,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 13.130873499962036,
+     "latency": 0.016453583317343146,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 13.518905916658696,
+     "latency": 0.03963737498270348,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 13.930026583315339,
+     "latency": 0.16461491666268557,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 14.461858666618355,
+     "latency": 0.1439920833799988,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 14.978295124950819,
+     "latency": 0.18993108335416764,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 15.528840833285358,
+     "latency": 0.18605670833494514,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 16.07877033331897,
+     "latency": 0.10471804166445509,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 16.55558608332649,
+     "latency": 0.15142329165246338,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 17.064090166648384,
+     "latency": 0.015961166645865887,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 17.452376291621476,
+     "latency": 0.01787999999942258,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 17.839013083314057,
+     "latency": 0.02071183332009241,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 18.231910833332222,
+     "latency": 0.045330416643992066,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 18.6487564999843,
+     "latency": 0.22687074996065348,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 19.246743874973617,
+     "latency": 0.0807422916404903,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 19.69738162495196,
+     "latency": 0.15115320833865553,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 20.217417874955572,
+     "latency": 0.016155208344571292,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 20.600091333326418,
+     "latency": 0.026600249984767288,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 20.99669308331795,
+     "latency": 0.017161666648462415,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 21.386027958302293,
+     "latency": 0.03648770833387971,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 21.794075249985326,
+     "latency": 0.15719175001140684,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 22.323127541632857,
+     "latency": 0.16771891666576266,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 22.863312124973163,
+     "latency": 0.14392916666110978,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 23.379768374958076,
+     "latency": 0.2076340833446011,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 23.956792124954518,
+     "latency": 0.13568250002572313,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 24.456114791624714,
+     "latency": 0.12160916667198762,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 24.949735916627105,
+     "latency": 0.16170933336252347,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 25.47225854161661,
+     "latency": 0.18807191669475287,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 26.032754499989096,
+     "latency": 0.10877758334390819,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 26.513820666645188,
+     "latency": 0.1470919999992475,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 27.02792520832736,
+     "latency": 0.013589124951977283,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 27.412545541650616,
+     "latency": 0.02109574998030439,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 27.803457874979358,
+     "latency": 0.019484249991364777,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 28.18982916662935,
+     "latency": 0.050168875022791326,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 28.60229833330959,
+     "latency": 0.15503854164853692,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 29.130064541648608,
+     "latency": 0.15115841664373875,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 29.65284145832993,
+     "latency": 0.1585886249667965,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 30.163629083312117,
+     "latency": 0.03436537500238046,
+     "ok": true
+    },
+    {
+     "event": "hold-other",
+     "at": 30.151296916650608,
+     "seconds": 0.34662758331978694,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 30.554268541629426,
+     "latency": 0.08370395831298083,
+     "ok": true
+    },
+    {
+     "event": "hold-other",
+     "at": 30.151303916645702,
+     "seconds": 0.7912165416637436,
+     "ok": true
+    },
+    {
+     "event": "hold-other",
+     "at": 30.151314708287828,
+     "seconds": 0.8494919583317824,
+     "ok": true
+    },
+    {
+     "event": "hold-other",
+     "at": 30.151347916631494,
+     "seconds": 0.8491536250221543,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 30.995681374974083,
+     "latency": 0.08913954166928306,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 31.42970633332152,
+     "latency": 0.022785958310123533,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 31.825082416646183,
+     "latency": 0.18867995834443718,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 32.386660916614346,
+     "latency": 0.047542916669044644,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 32.806947333330754,
+     "latency": 0.2310334166395478,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 33.41124449996278,
+     "latency": 0.07223141664871946,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 33.85574079165235,
+     "latency": 0.1917486249585636,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 34.41035816661315,
+     "latency": 0.12134870834415779,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 34.89530408330029,
+     "latency": 0.15962487499928102,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 35.42070333327865,
+     "latency": 0.15308779169572517,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 35.94560908328276,
+     "latency": 0.1510077083366923,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 36.46908345830161,
+     "latency": 0.023008083342574537,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 36.85541304165963,
+     "latency": 0.025647166650742292,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 37.247538666648325,
+     "latency": 0.012862583331298083,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 37.632572541653644,
+     "latency": 0.04145766666624695,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 38.04611891665263,
+     "latency": 0.1885166249703616,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 38.603545166610274,
+     "latency": 0.12154150003334507,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 39.09670349996304,
+     "latency": 0.36338287498801947,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 39.82310899998993,
+     "latency": 0.015062291640788317,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 40.210753624967765,
+     "latency": 0.0996513333520852,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 40.67637716664467,
+     "latency": 0.14700283331330866,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 41.17958599998383,
+     "latency": 0.020780958293471485,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 41.572985333332326,
+     "latency": 0.022750999953132123,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 41.94801899994491,
+     "latency": 0.012312833336181939,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 42.32367162499577,
+     "latency": 0.13549691665684804,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 42.83059524995042,
+     "latency": 0.08894575003068894,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 43.2911716249655,
+     "latency": 0.1630542500060983,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 43.81094333331566,
+     "latency": 0.1530207499745302,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 44.33597912499681,
+     "latency": 0.17143491661408916,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 44.87683695828309,
+     "latency": 0.13969541667029262,
+     "ok": true
+    },
+    {
+     "event": "hold-other",
+     "at": 45.06945062498562,
+     "seconds": 0.4975240833009593,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 45.376798416662496,
+     "latency": 0.278027749969624,
+     "ok": true
+    },
+    {
+     "event": "hold-other",
+     "at": 45.069460749975406,
+     "seconds": 0.6138604583102278,
+     "ok": true
+    },
+    {
+     "event": "hold-other",
+     "at": 45.06940245832084,
+     "seconds": 0.8084054166683927,
+     "ok": true
+    },
+    {
+     "event": "hold-other",
+     "at": 45.06940537499031,
+     "seconds": 0.8106124166515656,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 46.01785399997607,
+     "latency": 0.04495445830980316,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 46.40800516662421,
+     "latency": 0.017644875042606145,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 46.781102916633245,
+     "latency": 0.01771699998062104,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 47.162506499968,
+     "latency": 0.013269791670609266,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 47.54869433329441,
+     "latency": 0.08818087499821559,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 48.01002720830729,
+     "latency": 0.1511583750252612,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 48.51539041666547,
+     "latency": 0.015129958279430866,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 48.903276124969125,
+     "latency": 0.01541887503117323,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 49.28007616661489,
+     "latency": 0.01563775003887713,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 49.65953266661381,
+     "latency": 0.07673883333336562,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 50.09589924995089,
+     "latency": 0.016244458325672895,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 50.47975974995643,
+     "latency": 0.024326666665729135,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 50.8672718332964,
+     "latency": 0.01396033336641267,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 51.24732674995903,
+     "latency": 0.062312166672199965,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 51.672100999974646,
+     "latency": 0.01601804164238274,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 52.041533541632816,
+     "latency": 0.02433262497652322,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 52.43411745829508,
+     "latency": 0.014666125003714114,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 52.823518999968655,
+     "latency": 0.05801454168977216,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 53.249560624943115,
+     "latency": 0.15557833336060867,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 53.765496458276175,
+     "latency": 0.017934125033207238,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 54.13898299995344,
+     "latency": 0.012475875031668693,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 54.524074916611426,
+     "latency": 0.015222625050228089,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 54.91337099997327,
+     "latency": 0.06259462499292567,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 55.34140545828268,
+     "latency": 0.020114458340685815,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 55.7347868749639,
+     "latency": 0.02663941669743508,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 56.128695374995004,
+     "latency": 0.027485875005368143,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 56.529862999974284,
+     "latency": 0.022687208314891905,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 56.908465083281044,
+     "latency": 0.0229771250160411,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 57.297307374945376,
+     "latency": 0.021890000032726675,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 57.678708749997895,
+     "latency": 0.017062374972738326,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 58.06436616665451,
+     "latency": 0.06289883330464363,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 58.496474124956876,
+     "latency": 0.18531416670884937,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 59.048312499944586,
+     "latency": 0.12446025002282113,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 59.53711354162078,
+     "latency": 0.0175207499996759,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 59.90932041662745,
+     "latency": 0.024563541694078594,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 60.303537958301604,
+     "latency": 0.022015583352185786,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 60.69967579166405,
+     "latency": 0.044703708321321756,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 61.118466166662984,
+     "latency": 0.15236041665775701,
+     "ok": true
+    },
+    {
+     "event": "hold-flow",
+     "flow": 0,
+     "at": 61.32636645832099,
+     "ok": false
+    },
+    {
+     "event": "hold-ping",
+     "at": 61.64372520829784,
+     "latency": 0.17473854165291414,
+     "ok": true
+    },
+    {
+     "event": "hold-flow",
+     "flow": 2,
+     "at": 62.18073216662742,
+     "ok": false
+    },
+    {
+     "event": "hold-ping",
+     "at": 62.17285449994961,
+     "latency": 0.14271387504413724,
+     "ok": true
+    },
+    {
+     "event": "hold-ping",
+     "at": 62.662722374952864,
+     "latency": 0.20724104170221835,
+     "ok": true
+    },
+    {
+     "event": "hold-flow",
+     "flow": 1,
+     "at": 62.99661295831902,
+     "ok": true
+    },
+    {
+     "event": "hold-end",
+     "seconds": 63.05694570828928,
+     "footprint": 4900536,
+     "peak": 7964344,
+     "dropped": 0,
+     "sameRuntime": true
+    }
+   ]
+  }
+ },
+ "dnsBurstsWithoutDnsOutbound": [
+  {
+   "names": 40,
+   "burst": {
+    "names": 40,
+    "failed": 0,
+    "errors": [],
+    "slowest": 2.368
+   },
+   "upstreamQueries": 120,
+   "mostAtOnce": 56
+  },
+  {
+   "names": 50,
+   "burst": {
+    "names": 50,
+    "failed": 8,
+    "errors": [
+     "TypeError: Load failed",
+     "TypeError: Load failed",
+     "TypeError: Load failed",
+     "TypeError: Load failed",
+     "TypeError: Load failed"
+    ],
+    "slowest": 2.09
+   },
+   "upstreamQueries": 128,
+   "mostAtOnce": 59
+  },
+  {
+   "names": 60,
+   "burst": {
+    "names": 60,
+    "failed": 18,
+    "errors": [
+     "TypeError: Load failed",
+     "TypeError: Load failed",
+     "TypeError: Load failed",
+     "TypeError: Load failed",
+     "TypeError: Load failed"
+    ],
+    "slowest": 2.422
+   },
+   "upstreamQueries": 128,
+   "mostAtOnce": 59
+  }
+ ],
+ "remoteTestServicesRestored": {
+  "ios/ios-wan-reality": true,
+  "ios/ios-wan-hysteria2": true,
+  "ios/ios-wan-xhttp-h3": true,
+  "ios/ios-wan-wireguard-idle": true,
+  "ios/ios-xicmp": true,
+  "android/android-xicmp": true
+ },
+ "androidWifiDrops": {
+  "0.13.0": [
+   {
+    "case": "vless-reality",
+    "backend": "file-descriptor",
+    "drop": "quiet-5s",
+    "offSeconds": 5,
+    "sameRuntime": true,
+    "rebindRequests": 1,
+    "changeErrors": 0,
+    "fatalTunErrors": 0,
+    "firstHttp": 0.9,
+    "firstUdp": 1.0,
+    "failedAfterNetwork": []
+   },
+   {
+    "case": "vless-reality",
+    "backend": "file-descriptor",
+    "drop": "quiet-30s",
+    "offSeconds": 30,
+    "sameRuntime": true,
+    "rebindRequests": 1,
+    "changeErrors": 0,
+    "fatalTunErrors": 0,
+    "firstHttp": 1.2,
+    "firstUdp": 1.3,
+    "failedAfterNetwork": []
+   },
+   {
+    "case": "vless-reality",
+    "backend": "file-descriptor",
+    "drop": "loaded-15s",
+    "offSeconds": 15,
+    "sameRuntime": true,
+    "rebindRequests": 1,
+    "changeErrors": 0,
+    "fatalTunErrors": 0,
+    "passedWhileOff": {
+     "http-passed": 0,
+     "http-failed": 2,
+     "udp-passed": 0,
+     "udp-failed": 2
+    },
+    "firstHttp": 0.5,
+    "firstUdp": 0.5,
+    "failedAfterNetwork": []
+   },
+   {
+    "case": "vless-reality",
+    "backend": "packet-pump",
+    "drop": "quiet-5s",
+    "offSeconds": 5,
+    "sameRuntime": true,
+    "rebindRequests": 1,
+    "changeErrors": 0,
+    "fatalTunErrors": 0,
+    "firstHttp": 1.4,
+    "firstUdp": 1.6,
+    "failedAfterNetwork": []
+   },
+   {
+    "case": "vless-reality",
+    "backend": "packet-pump",
+    "drop": "quiet-30s",
+    "offSeconds": 30,
+    "sameRuntime": true,
+    "rebindRequests": 1,
+    "changeErrors": 0,
+    "fatalTunErrors": 0,
+    "firstHttp": 1.0,
+    "firstUdp": 1.1,
+    "failedAfterNetwork": []
+   },
+   {
+    "case": "vless-reality",
+    "backend": "packet-pump",
+    "drop": "loaded-15s",
+    "offSeconds": 15,
+    "sameRuntime": true,
+    "rebindRequests": 1,
+    "changeErrors": 0,
+    "fatalTunErrors": 0,
+    "passedWhileOff": {
+     "http-passed": 0,
+     "http-failed": 2,
+     "udp-passed": 0,
+     "udp-failed": 2
+    },
+    "firstHttp": 6.3,
+    "firstUdp": 6.4,
+    "failedAfterNetwork": [
+     0.1,
+     5.1
+    ]
+   },
+   {
+    "case": "xhttp-h2",
+    "backend": "file-descriptor",
+    "drop": "quiet-5s",
+    "offSeconds": 5,
+    "sameRuntime": true,
+    "rebindRequests": 1,
+    "changeErrors": 0,
+    "fatalTunErrors": 0,
+    "firstHttp": 1.4,
+    "firstUdp": 1.5,
+    "failedAfterNetwork": []
+   },
+   {
+    "case": "xhttp-h2",
+    "backend": "file-descriptor",
+    "drop": "quiet-30s",
+    "offSeconds": 30,
+    "sameRuntime": true,
+    "rebindRequests": 1,
+    "changeErrors": 0,
+    "fatalTunErrors": 0,
+    "firstHttp": 1.1,
+    "firstUdp": 1.1,
+    "failedAfterNetwork": []
+   },
+   {
+    "case": "xhttp-h2",
+    "backend": "file-descriptor",
+    "drop": "loaded-15s",
+    "offSeconds": 15,
+    "sameRuntime": true,
+    "rebindRequests": 1,
+    "changeErrors": 0,
+    "fatalTunErrors": 0,
+    "passedWhileOff": {
+     "http-passed": 0,
+     "http-failed": 2,
+     "udp-passed": 0,
+     "udp-failed": 2
+    },
+    "firstHttp": 0.3,
+    "firstUdp": 0.5,
+    "failedAfterNetwork": []
+   },
+   {
+    "case": "xhttp-h2",
+    "backend": "packet-pump",
+    "drop": "quiet-5s",
+    "offSeconds": 5,
+    "sameRuntime": true,
+    "rebindRequests": 1,
+    "changeErrors": 0,
+    "fatalTunErrors": 0,
+    "firstHttp": 0.6,
+    "firstUdp": 0.6,
+    "failedAfterNetwork": []
+   },
+   {
+    "case": "xhttp-h2",
+    "backend": "packet-pump",
+    "drop": "quiet-30s",
+    "offSeconds": 30,
+    "sameRuntime": true,
+    "rebindRequests": 1,
+    "changeErrors": 0,
+    "fatalTunErrors": 0,
+    "firstHttp": 7.4,
+    "firstUdp": 4.1,
+    "failedAfterNetwork": [
+     2.4
+    ]
+   },
+   {
+    "case": "xhttp-h2",
+    "backend": "packet-pump",
+    "drop": "loaded-15s",
+    "offSeconds": 15,
+    "sameRuntime": true,
+    "rebindRequests": 1,
+    "changeErrors": 0,
+    "fatalTunErrors": 0,
+    "passedWhileOff": {
+     "http-passed": 0,
+     "http-failed": 2,
+     "udp-passed": 0,
+     "udp-failed": 2
+    },
+    "firstHttp": 4.5,
+    "firstUdp": 4.6,
+    "failedAfterNetwork": [
+     3.5
+    ]
+   },
+   {
+    "case": "xhttp-h3",
+    "backend": "file-descriptor",
+    "drop": "quiet-5s",
+    "offSeconds": 5,
+    "sameRuntime": true,
+    "rebindRequests": 1,
+    "changeErrors": 0,
+    "fatalTunErrors": 0,
+    "firstHttp": 1.5,
+    "firstUdp": 9.4,
+    "failedAfterNetwork": [
+     6.5
+    ]
+   },
+   {
+    "case": "xhttp-h3",
+    "backend": "file-descriptor",
+    "drop": "quiet-30s",
+    "offSeconds": 30,
+    "sameRuntime": true,
+    "rebindRequests": 1,
+    "changeErrors": 0,
+    "fatalTunErrors": 0,
+    "firstHttp": 1.5,
+    "firstUdp": 1.5,
+    "failedAfterNetwork": []
+   },
+   {
+    "case": "xhttp-h3",
+    "backend": "file-descriptor",
+    "drop": "loaded-15s",
+    "offSeconds": 15,
+    "sameRuntime": true,
+    "rebindRequests": 1,
+    "changeErrors": 0,
+    "fatalTunErrors": 0,
+    "passedWhileOff": {
+     "http-passed": 0,
+     "http-failed": 1,
+     "udp-passed": 0,
+     "udp-failed": 1
+    },
+    "firstHttp": 4.7,
+    "firstUdp": 10.8,
+    "failedAfterNetwork": [
+     3.6,
+     9.7,
+     12.1
+    ]
+   },
+   {
+    "case": "xhttp-h3",
+    "backend": "packet-pump",
+    "drop": "quiet-5s",
+    "offSeconds": 5,
+    "sameRuntime": true,
+    "rebindRequests": 1,
+    "changeErrors": 0,
+    "fatalTunErrors": 0,
+    "firstHttp": 9.1,
+    "firstUdp": 5.6,
+    "failedAfterNetwork": [
+     5.5
+    ]
+   },
+   {
+    "case": "xhttp-h3",
+    "backend": "packet-pump",
+    "drop": "quiet-30s",
+    "offSeconds": 30,
+    "sameRuntime": true,
+    "rebindRequests": 1,
+    "changeErrors": 0,
+    "fatalTunErrors": 0,
+    "firstHttp": 1.4,
+    "firstUdp": 1.4,
+    "failedAfterNetwork": []
+   },
+   {
+    "case": "xhttp-h3",
+    "backend": "packet-pump",
+    "drop": "loaded-15s",
+    "offSeconds": 15,
+    "sameRuntime": true,
+    "rebindRequests": 1,
+    "changeErrors": 0,
+    "fatalTunErrors": 0,
+    "passedWhileOff": {
+     "http-passed": 0,
+     "http-failed": 1,
+     "udp-passed": 0,
+     "udp-failed": 1
+    },
+    "firstHttp": 10.9,
+    "firstUdp": 9.9,
+    "failedAfterNetwork": [
+     3.7,
+     9.7,
+     12.5
+    ]
+   },
+   {
+    "case": "hysteria2",
+    "backend": "file-descriptor",
+    "drop": "quiet-5s",
+    "offSeconds": 5,
+    "sameRuntime": true,
+    "rebindRequests": 1,
+    "changeErrors": 0,
+    "fatalTunErrors": 0,
+    "firstHttp": 12.5,
+    "firstUdp": 9.4,
+    "failedAfterNetwork": [
+     5.5
+    ]
+   },
+   {
+    "case": "hysteria2",
+    "backend": "file-descriptor",
+    "drop": "quiet-30s",
+    "offSeconds": 30,
+    "sameRuntime": true,
+    "rebindRequests": 1,
+    "changeErrors": 0,
+    "fatalTunErrors": 0,
+    "firstHttp": 1.5,
+    "firstUdp": 1.5,
+    "failedAfterNetwork": []
+   },
+   {
+    "case": "hysteria2",
+    "backend": "file-descriptor",
+    "drop": "loaded-15s",
+    "offSeconds": 15,
+    "sameRuntime": true,
+    "rebindRequests": 1,
+    "changeErrors": 0,
+    "fatalTunErrors": 0,
+    "passedWhileOff": {
+     "http-passed": 0,
+     "http-failed": 1,
+     "udp-passed": 0,
+     "udp-failed": 1
+    },
+    "firstHttp": 4.7,
+    "firstUdp": 4.7,
+    "failedAfterNetwork": [
+     3.6
+    ]
+   },
+   {
+    "case": "hysteria2",
+    "backend": "packet-pump",
+    "drop": "quiet-5s",
+    "offSeconds": 5,
+    "sameRuntime": true,
+    "rebindRequests": 1,
+    "changeErrors": 0,
+    "fatalTunErrors": 0,
+    "firstHttp": 0.4,
+    "firstUdp": 0.6,
+    "failedAfterNetwork": []
+   },
+   {
+    "case": "hysteria2",
+    "backend": "packet-pump",
+    "drop": "quiet-30s",
+    "offSeconds": 30,
+    "sameRuntime": true,
+    "rebindRequests": 1,
+    "changeErrors": 0,
+    "fatalTunErrors": 0,
+    "firstHttp": 1.2,
+    "firstUdp": 1.2,
+    "failedAfterNetwork": []
+   },
+   {
+    "case": "hysteria2",
+    "backend": "packet-pump",
+    "drop": "loaded-15s",
+    "offSeconds": 15,
+    "sameRuntime": true,
+    "rebindRequests": 1,
+    "changeErrors": 0,
+    "fatalTunErrors": 0,
+    "passedWhileOff": {
+     "http-passed": 0,
+     "http-failed": 1,
+     "udp-passed": 0,
+     "udp-failed": 1
+    },
+    "firstHttp": 4.2,
+    "firstUdp": 4.2,
+    "failedAfterNetwork": [
+     3.2
+    ]
+   },
+   {
+    "case": "wireguard",
+    "backend": "file-descriptor",
+    "drop": "quiet-5s",
+    "offSeconds": 5,
+    "sameRuntime": true,
+    "rebindRequests": 1,
+    "changeErrors": 0,
+    "fatalTunErrors": 0,
+    "firstHttp": 0.9,
+    "firstUdp": 1.0,
+    "failedAfterNetwork": []
+   },
+   {
+    "case": "wireguard",
+    "backend": "file-descriptor",
+    "drop": "quiet-30s",
+    "offSeconds": 30,
+    "sameRuntime": true,
+    "rebindRequests": 1,
+    "changeErrors": 0,
+    "fatalTunErrors": 0,
+    "firstHttp": 0.6,
+    "firstUdp": 0.7,
+    "failedAfterNetwork": []
+   },
+   {
+    "case": "wireguard",
+    "backend": "file-descriptor",
+    "drop": "loaded-15s",
+    "offSeconds": 15,
+    "sameRuntime": true,
+    "rebindRequests": 1,
+    "changeErrors": 0,
+    "fatalTunErrors": 0,
+    "passedWhileOff": {
+     "http-passed": 0,
+     "http-failed": 1,
+     "udp-passed": 0,
+     "udp-failed": 1
+    },
+    "firstHttp": 4.3,
+    "firstUdp": 4.3,
+    "failedAfterNetwork": [
+     3.2
+    ]
+   },
+   {
+    "case": "wireguard",
+    "backend": "packet-pump",
+    "drop": "quiet-5s",
+    "offSeconds": 5,
+    "sameRuntime": true,
+    "rebindRequests": 1,
+    "changeErrors": 0,
+    "fatalTunErrors": 0,
+    "firstHttp": 0.7,
+    "firstUdp": 0.7,
+    "failedAfterNetwork": []
+   },
+   {
+    "case": "wireguard",
+    "backend": "packet-pump",
+    "drop": "quiet-30s",
+    "offSeconds": 30,
+    "sameRuntime": true,
+    "rebindRequests": 1,
+    "changeErrors": 0,
+    "fatalTunErrors": 0,
+    "firstHttp": 0.6,
+    "firstUdp": 0.6,
+    "failedAfterNetwork": []
+   },
+   {
+    "case": "wireguard",
+    "backend": "packet-pump",
+    "drop": "loaded-15s",
+    "offSeconds": 15,
+    "sameRuntime": true,
+    "rebindRequests": 1,
+    "changeErrors": 0,
+    "fatalTunErrors": 0,
+    "passedWhileOff": {
+     "http-passed": 0,
+     "http-failed": 1,
+     "udp-passed": 0,
+     "udp-failed": 1
+    },
+    "firstHttp": 4.4,
+    "firstUdp": 4.4,
+    "failedAfterNetwork": [
+     3.4
+    ]
+   }
+  ],
+  "0.12.0": [
+   {
+    "case": "vless-reality",
+    "backend": "file-descriptor",
+    "drop": "quiet-5s",
+    "offSeconds": 5,
+    "sameRuntime": true,
+    "rebindRequests": 1,
+    "changeErrors": 0,
+    "fatalTunErrors": 0,
+    "firstHttp": 0.8,
+    "firstUdp": 0.8,
+    "failedAfterNetwork": []
+   },
+   {
+    "case": "vless-reality",
+    "backend": "file-descriptor",
+    "drop": "quiet-30s",
+    "offSeconds": 30,
+    "sameRuntime": true,
+    "rebindRequests": 1,
+    "changeErrors": 0,
+    "fatalTunErrors": 0,
+    "firstHttp": 0.6,
+    "firstUdp": 0.7,
+    "failedAfterNetwork": []
+   },
+   {
+    "case": "vless-reality",
+    "backend": "file-descriptor",
+    "drop": "loaded-15s",
+    "offSeconds": 15,
+    "sameRuntime": true,
+    "rebindRequests": 1,
+    "changeErrors": 0,
+    "fatalTunErrors": 0,
+    "passedWhileOff": {
+     "http-passed": 0,
+     "http-failed": 2,
+     "udp-passed": 0,
+     "udp-failed": 2
+    },
+    "firstHttp": 0.6,
+    "firstUdp": 0.8,
+    "failedAfterNetwork": []
+   },
+   {
+    "case": "vless-reality",
+    "backend": "packet-pump",
+    "drop": "quiet-5s",
+    "offSeconds": 5,
+    "sameRuntime": true,
+    "rebindRequests": 1,
+    "changeErrors": 0,
+    "fatalTunErrors": 0,
+    "firstHttp": 1.0,
+    "firstUdp": 1.1,
+    "failedAfterNetwork": []
+   },
+   {
+    "case": "vless-reality",
+    "backend": "packet-pump",
+    "drop": "quiet-30s",
+    "offSeconds": 30,
+    "sameRuntime": true,
+    "rebindRequests": 1,
+    "changeErrors": 0,
+    "fatalTunErrors": 0,
+    "firstHttp": 0.8,
+    "firstUdp": 1.1,
+    "failedAfterNetwork": []
+   },
+   {
+    "case": "vless-reality",
+    "backend": "packet-pump",
+    "drop": "loaded-15s",
+    "offSeconds": 15,
+    "sameRuntime": true,
+    "rebindRequests": 1,
+    "changeErrors": 0,
+    "fatalTunErrors": 0,
+    "passedWhileOff": {
+     "http-passed": 0,
+     "http-failed": 2,
+     "udp-passed": 0,
+     "udp-failed": 2
+    },
+    "firstHttp": 0.4,
+    "firstUdp": 0.5,
+    "failedAfterNetwork": []
+   },
+   {
+    "case": "xhttp-h2",
+    "backend": "file-descriptor",
+    "drop": "quiet-5s",
+    "offSeconds": 5,
+    "sameRuntime": true,
+    "rebindRequests": 1,
+    "changeErrors": 0,
+    "fatalTunErrors": 0,
+    "firstHttp": 0.6,
+    "firstUdp": 0.6,
+    "failedAfterNetwork": []
+   },
+   {
+    "case": "xhttp-h2",
+    "backend": "file-descriptor",
+    "drop": "quiet-30s",
+    "offSeconds": 30,
+    "sameRuntime": true,
+    "rebindRequests": 1,
+    "changeErrors": 0,
+    "fatalTunErrors": 0,
+    "firstHttp": 1.4,
+    "firstUdp": 1.4,
+    "failedAfterNetwork": []
+   },
+   {
+    "case": "xhttp-h2",
+    "backend": "file-descriptor",
+    "drop": "loaded-15s",
+    "offSeconds": 15,
+    "sameRuntime": true,
+    "rebindRequests": 1,
+    "changeErrors": 0,
+    "fatalTunErrors": 0,
+    "passedWhileOff": {
+     "http-passed": 0,
+     "http-failed": 2,
+     "udp-passed": 0,
+     "udp-failed": 2
+    },
+    "firstHttp": 3.5,
+    "firstUdp": 2.5,
+    "failedAfterNetwork": [
+     2.4
+    ]
+   },
+   {
+    "case": "xhttp-h2",
+    "backend": "packet-pump",
+    "drop": "quiet-5s",
+    "offSeconds": 5,
+    "sameRuntime": true,
+    "rebindRequests": 1,
+    "changeErrors": 0,
+    "fatalTunErrors": 0,
+    "firstHttp": 1.9,
+    "firstUdp": 1.9,
+    "failedAfterNetwork": []
+   },
+   {
+    "case": "xhttp-h2",
+    "backend": "packet-pump",
+    "drop": "quiet-30s",
+    "offSeconds": 30,
+    "sameRuntime": true,
+    "rebindRequests": 1,
+    "changeErrors": 0,
+    "fatalTunErrors": 0,
+    "firstHttp": 1.0,
+    "firstUdp": 1.0,
+    "failedAfterNetwork": []
+   },
+   {
+    "case": "xhttp-h2",
+    "backend": "packet-pump",
+    "drop": "loaded-15s",
+    "offSeconds": 15,
+    "sameRuntime": true,
+    "rebindRequests": 1,
+    "changeErrors": 0,
+    "fatalTunErrors": 0,
+    "passedWhileOff": {
+     "http-passed": 0,
+     "http-failed": 2,
+     "udp-passed": 0,
+     "udp-failed": 2
+    },
+    "firstHttp": 1.0,
+    "firstUdp": 1.1,
+    "failedAfterNetwork": []
+   },
+   {
+    "case": "xhttp-h3",
+    "backend": "file-descriptor",
+    "drop": "quiet-5s",
+    "offSeconds": 5,
+    "sameRuntime": true,
+    "rebindRequests": 1,
+    "changeErrors": 0,
+    "fatalTunErrors": 0,
+    "firstHttp": 0.7,
+    "firstUdp": 0.7,
+    "failedAfterNetwork": []
+   },
+   {
+    "case": "xhttp-h3",
+    "backend": "file-descriptor",
+    "drop": "quiet-30s",
+    "offSeconds": 30,
+    "sameRuntime": true,
+    "rebindRequests": 1,
+    "changeErrors": 0,
+    "fatalTunErrors": 0,
+    "firstHttp": 0.9,
+    "firstUdp": 1.0,
+    "failedAfterNetwork": [
+     7.0,
+     14.3
+    ]
+   },
+   {
+    "case": "xhttp-h3",
+    "backend": "file-descriptor",
+    "drop": "loaded-15s",
+    "offSeconds": 15,
+    "sameRuntime": true,
+    "rebindRequests": 1,
+    "changeErrors": 0,
+    "fatalTunErrors": 0,
+    "passedWhileOff": {
+     "http-passed": 0,
+     "http-failed": 1,
+     "udp-passed": 0,
+     "udp-failed": 1
+    },
+    "firstHttp": 4.5,
+    "firstUdp": 4.5,
+    "failedAfterNetwork": [
+     3.5,
+     11.7
+    ]
+   },
+   {
+    "case": "xhttp-h3",
+    "backend": "packet-pump",
+    "error": "adb command failed: adb: device '<android-serial>' not found\n"
+   }
+  ]
+ }
+}

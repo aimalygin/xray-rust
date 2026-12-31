@@ -1,0 +1,266 @@
+[
+  {
+    "event" : "abi",
+    "major" : 1,
+    "minor" : 20,
+    "protocol" : "setup",
+    "time" : "2026-12-30T16:31:47Z"
+  },
+  {
+    "event" : "import",
+    "protocol" : "sniff:route-only",
+    "result" : "not-applicable",
+    "time" : "2026-12-30T16:31:47Z"
+  },
+  {
+    "cycle" : 1,
+    "event" : "connected",
+    "protocol" : "sniff:route-only",
+    "seconds" : 0.22581696510314941,
+    "time" : "2026-12-30T16:31:47Z"
+  },
+  {
+    "event" : "sniff-start",
+    "expected" : "echo",
+    "protocol" : "sniff:route-only",
+    "time" : "2026-12-30T16:31:47Z",
+    "transition" : "http-host-route"
+  },
+  {
+    "event" : "sniff",
+    "exchangeSeconds" : 0.064067250001244247,
+    "expected" : "echo",
+    "protocol" : "sniff:route-only",
+    "result" : "passed",
+    "time" : "2026-12-30T16:31:47Z",
+    "transition" : "http-host-route"
+  },
+  {
+    "event" : "sniff-start",
+    "expected" : "echo",
+    "protocol" : "sniff:route-only",
+    "time" : "2026-12-30T16:31:47Z",
+    "transition" : "tls-sni-route"
+  },
+  {
+    "event" : "sniff",
+    "exchangeSeconds" : 0.060588749998714775,
+    "expected" : "echo",
+    "protocol" : "sniff:route-only",
+    "result" : "passed",
+    "time" : "2026-12-30T16:31:48Z",
+    "transition" : "tls-sni-route"
+  },
+  {
+    "event" : "sniff-start",
+    "expected" : "refused",
+    "protocol" : "sniff:route-only",
+    "time" : "2026-12-30T16:31:48Z",
+    "transition" : "domain-rule-refusal"
+  },
+  {
+    "code" : 1,
+    "domain" : "XrayProtocolDeviceProbe.Network",
+    "event" : "sniff",
+    "exchangeSeconds" : 0.041886166669428349,
+    "expected" : "refused",
+    "protocol" : "sniff:route-only",
+    "result" : "passed",
+    "time" : "2026-12-30T16:31:48Z",
+    "transition" : "domain-rule-refusal"
+  },
+  {
+    "event" : "sniff-start",
+    "expected" : "echo",
+    "protocol" : "sniff:route-only",
+    "time" : "2026-12-30T16:31:48Z",
+    "transition" : "decoy-sni-address"
+  },
+  {
+    "event" : "sniff",
+    "exchangeSeconds" : 0.13316458329791203,
+    "expected" : "echo",
+    "protocol" : "sniff:route-only",
+    "result" : "passed",
+    "time" : "2026-12-30T16:31:48Z",
+    "transition" : "decoy-sni-address"
+  },
+  {
+    "event" : "network-observer",
+    "events" : [
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "335814.41598650004"
+      }
+    ],
+    "protocol" : "sniff:route-only",
+    "stage" : "after-sniffing",
+    "time" : "2026-12-30T16:31:48Z"
+  },
+  {
+    "cycle" : 1,
+    "droppedPackets" : 0,
+    "event" : "sample",
+    "footprint" : 4015776,
+    "inboundPackets" : 39,
+    "outboundPackets" : 30,
+    "protocol" : "sniff:route-only",
+    "rss" : 29704192,
+    "runtime" : "f292b564-65f2-4ed0-8094-6d91a11fdde8",
+    "stage" : "after-sniffing",
+    "tcp" : 3,
+    "threads" : 10,
+    "time" : "2026-12-30T16:31:48Z",
+    "tunFDReadLoopExits" : 0,
+    "tunFDWriteLoopExits" : 0,
+    "udp" : 0
+  },
+  {
+    "cycle" : 1,
+    "event" : "disconnected",
+    "protocol" : "sniff:route-only",
+    "result" : "passed",
+    "time" : "2026-12-30T16:31:48Z"
+  },
+  {
+    "event" : "import",
+    "protocol" : "sniff:imported",
+    "result" : "not-applicable",
+    "time" : "2026-12-30T16:31:48Z"
+  },
+  {
+    "cycle" : 1,
+    "event" : "connected",
+    "protocol" : "sniff:imported",
+    "seconds" : 0.20410299301147461,
+    "time" : "2026-12-30T16:31:49Z"
+  },
+  {
+    "event" : "sniff-start",
+    "expected" : "echo",
+    "protocol" : "sniff:imported",
+    "time" : "2026-12-30T16:31:49Z",
+    "transition" : "saved-profile-migration"
+  },
+  {
+    "event" : "sniff",
+    "exchangeSeconds" : 0.13023604167392477,
+    "expected" : "echo",
+    "protocol" : "sniff:imported",
+    "result" : "passed",
+    "time" : "2026-12-30T16:31:49Z",
+    "transition" : "saved-profile-migration"
+  },
+  {
+    "event" : "network-observer",
+    "events" : [
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "335815.75606208335"
+      }
+    ],
+    "protocol" : "sniff:imported",
+    "stage" : "after-sniffing",
+    "time" : "2026-12-30T16:31:49Z"
+  },
+  {
+    "cycle" : 1,
+    "droppedPackets" : 0,
+    "event" : "sample",
+    "footprint" : 3933856,
+    "inboundPackets" : 20,
+    "outboundPackets" : 14,
+    "protocol" : "sniff:imported",
+    "rss" : 29753344,
+    "runtime" : "98f9bc2a-eb8b-45fe-96e5-0c68e82c0658",
+    "stage" : "after-sniffing",
+    "tcp" : 1,
+    "threads" : 10,
+    "time" : "2026-12-30T16:31:49Z",
+    "tunFDReadLoopExits" : 0,
+    "tunFDWriteLoopExits" : 0,
+    "udp" : 0
+  },
+  {
+    "cycle" : 1,
+    "event" : "disconnected",
+    "protocol" : "sniff:imported",
+    "result" : "passed",
+    "time" : "2026-12-30T16:31:49Z"
+  },
+  {
+    "event" : "import",
+    "protocol" : "sniff:name-dial",
+    "result" : "not-applicable",
+    "time" : "2026-12-30T16:31:49Z"
+  },
+  {
+    "cycle" : 1,
+    "event" : "connected",
+    "protocol" : "sniff:name-dial",
+    "seconds" : 0.18876099586486816,
+    "time" : "2026-12-30T16:31:50Z"
+  },
+  {
+    "event" : "sniff-start",
+    "expected" : "echo",
+    "protocol" : "sniff:name-dial",
+    "time" : "2026-12-30T16:31:50Z",
+    "transition" : "sniffed-name-dial"
+  },
+  {
+    "event" : "sniff",
+    "exchangeSeconds" : 0.23798379168147221,
+    "expected" : "echo",
+    "protocol" : "sniff:name-dial",
+    "result" : "passed",
+    "time" : "2026-12-30T16:31:50Z",
+    "transition" : "sniffed-name-dial"
+  },
+  {
+    "event" : "network-observer",
+    "events" : [
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "335816.7790906667"
+      }
+    ],
+    "protocol" : "sniff:name-dial",
+    "stage" : "after-sniffing",
+    "time" : "2026-12-30T16:31:50Z"
+  },
+  {
+    "cycle" : 1,
+    "droppedPackets" : 0,
+    "event" : "sample",
+    "footprint" : 3901088,
+    "inboundPackets" : 9,
+    "outboundPackets" : 7,
+    "protocol" : "sniff:name-dial",
+    "rss" : 29376512,
+    "runtime" : "bfbc9c33-7b24-4502-bb52-1aef010b8e75",
+    "stage" : "after-sniffing",
+    "tcp" : 1,
+    "threads" : 10,
+    "time" : "2026-12-30T16:31:50Z",
+    "tunFDReadLoopExits" : 0,
+    "tunFDWriteLoopExits" : 0,
+    "udp" : 0
+  },
+  {
+    "cycle" : 1,
+    "event" : "disconnected",
+    "protocol" : "sniff:name-dial",
+    "result" : "passed",
+    "time" : "2026-12-30T16:31:51Z"
+  },
+  {
+    "event" : "complete",
+    "protocol" : "sniff:name-dial",
+    "result" : "passed",
+    "time" : "2026-12-30T16:31:51Z"
+  }
+]

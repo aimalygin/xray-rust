@@ -1,0 +1,36 @@
+[
+  {
+    "event" : "abi",
+    "major" : 1,
+    "minor" : 20,
+    "protocol" : "setup",
+    "time" : "2026-12-30T16:14:37Z"
+  },
+  {
+    "event" : "import",
+    "protocol" : "wireguard",
+    "result" : "passed",
+    "time" : "2026-12-30T16:14:37Z"
+  },
+  {
+    "cancellationError" : true,
+    "cycle" : 1,
+    "event" : "cancel-missed",
+    "observedConnecting" : false,
+    "protocol" : "wireguard",
+    "time" : "2026-12-30T16:14:46Z"
+  },
+  {
+    "code" : 0,
+    "domain" : "XrayProtocolDeviceProbe",
+    "event" : "failure",
+    "protocol" : "wireguard",
+    "time" : "2026-12-30T16:14:46Z"
+  },
+  {
+    "event" : "complete",
+    "protocol" : "wireguard",
+    "result" : "failed",
+    "time" : "2026-12-30T16:14:46Z"
+  }
+]
