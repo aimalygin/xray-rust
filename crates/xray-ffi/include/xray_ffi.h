@@ -446,8 +446,10 @@ XrayStatus xray_core_rebind_hysteria(
  *   xray_core_rebind_hysteria: wireguard_accepted and quic_accepted, both
  *   required, receive the counts those calls return. Calling them as well is
  *   not needed.
- * Nonblocking and safe to repeat for every path update. XRAY_STATUS_OK with
- * zero counts when no config is loaded, when nothing is live, and after stop.
+ * Nonblocking and safe to repeat, but report a change once it has settled: a
+ * QUIC connection still being dialed starts over at every call. XRAY_STATUS_OK
+ * with zero counts when no config is loaded, when nothing is live, and after
+ * stop.
  * The call does not wait for the new network or start a connection.
  * Concurrent with data-path calls, but not lifecycle/free. */
 XrayStatus xray_core_network_changed(

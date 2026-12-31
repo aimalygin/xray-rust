@@ -1146,6 +1146,12 @@ impl H3Client {
         self.driver.endpoint.local_addr()
     }
 
+    /// The server's address the connection was dialed to. It stays the same
+    /// when the connection takes another socket or hops between ports.
+    pub(crate) fn remote_addr(&self) -> SocketAddr {
+        crate::canonicalize_socket_addr(self.driver.connection.remote_address())
+    }
+
     pub fn diagnostics(&self) -> &H3Diagnostics {
         &self.diagnostics
     }

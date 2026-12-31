@@ -202,13 +202,16 @@ the change made that slow in two ways:
 
 `local_address_changed` now sets `pto_count` to zero and asks for one loss
 probe in the highest space, which neither the window nor the pacer holds. The
-probe carries pending or unacknowledged data where there is any and a PING
-otherwise (`maybe_queue_probe`). RFC 9002 (section 6.2.1) backs off per path
-conditions and RFC 9000 (section 9.4) starts congestion control and the RTT
-estimate over on a new path; this change resets neither, so an unchanged path
-behind a new socket keeps its window. quic-go goes further in its
-`MigratedPath`, which Xray's server runs when it hears a client from a new
-address: it declares everything outstanding lost and resets both.
+probe carries what is pending, usually the RETIRE_CONNECTION_ID of the ID the
+client leaves on the old path, else the control frames of the oldest packet in
+flight, else a PING (`maybe_queue_probe`). Stream data still counted as in
+flight is not in it: that is sent again once the probe is acknowledged, a round
+trip later. RFC 9002 (section 6.2.1) backs off per path conditions and RFC 9000
+(section 9.4) starts congestion control and the RTT estimate over on a new
+path; this change resets neither, so an unchanged path behind a new socket
+keeps its window. quic-go goes further in its `MigratedPath`, which Xray's
+server runs when it hears a client from a new address: it declares everything
+outstanding lost and resets both.
 
 `a_new_local_address_starts_the_probe_backoff_over` loses the first packet
 from the new address after a 15 s outage and wants the data across within

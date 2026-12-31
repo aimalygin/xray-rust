@@ -112,10 +112,13 @@ query goes to the same outbound, on a connection opened after the call. A flow
 on a stream transport that was in progress ends on its own, by its idle
 timeout or when the dead socket reports.
 
-The call is nonblocking, needs no Tokio context, and is cheap to repeat for
-every path update: a second call finds nothing kept and coalesces its rebinds.
-Both outputs are required. A null handle or a null output returns
-`XRAY_STATUS_NULL_ARGUMENT`, with the output that was given set to zero.
+The call is nonblocking and needs no Tokio context. A second call finds nothing
+kept and coalesces its rebinds, but a QUIC connection still being dialed starts
+over at every call, so report a change of the network once it has settled
+rather than every path update: calls that come faster than a handshake takes
+hold up the flows that wait for it. Both outputs are required. A null handle or
+a null output returns `XRAY_STATUS_NULL_ARGUMENT`, with the output that was
+given set to zero.
 Unlike the rebind calls, a handle without a loaded configuration returns
 `XRAY_STATUS_OK` with zero counts rather than `XRAY_STATUS_CORE_NOT_LOADED`,
 and so does a core that is not started or was stopped: a network monitor
@@ -194,13 +197,24 @@ on a new socket and not counted; a dial does so for up to eight changes. The
 flows that wait for it no longer wait for a handshake packet the old dial
 would have sent again after 8 or 16 seconds.
 
+A connection and a dial keep the server address they have, and a new network
+may not lead there, as when IPv6 is gone. An XHTTP flow that opens after the
+change and finds the server at other addresses uses neither: it dials its own,
+and the flows that waited in the same xmux slot for the old dial join it.
+Hysteria, MASQUE and an XDRIVE storage go on with such a connection until it
+times out, and with such a dial until its own time limit; the next dial
+resolves the server again.
+
 The host may report the change a little before the path carries datagrams, or
 long after the network went away. A moved connection tries the new path again
 after an ordinary probe timeout, a few round trips, rather than after the
-delay it had backed off to in the outage. One whose server has been out of reach for longer than
-the idle timeout, 30 seconds by default, is given no new flow, as the server
-may have dropped it by then: the next flow dials, and the flows the connection
-has end with it unless the server answers after all.
+delay it had backed off to in the outage. A connection of Hysteria, XHTTP or an
+XDRIVE storage whose server has been out of reach for longer than the idle
+timeout, 30 seconds by default, is given no new flow, as the server may have
+dropped it by then: the next flow dials, and the flows the connection has end
+with it unless the server answers after all. The time a device sleeps is not
+counted, so a connection from before a long sleep is still used for the rest of
+its timeout. A MASQUE tunnel is used until its own idle timer ends it.
 
 The development 0.8 Kotlin adapter now exposes both `rebindHysteria()` and
 `rebindWireGuard()`, using the same version/capability gates and shared-call
@@ -220,7 +234,9 @@ handle rejects changes, including after stop; create a new core to change them.
 
 These are per-outbound concurrent-flow limits shared by SOCKS, HTTP, TUN, DNS
 and probes using that node, not Xray JSON fields or a device-wide guarantee.
-All flows still share one lazy QUIC connection. Queue sizes, byte budgets,
+All flows still share one lazy QUIC connection. One that its server may have
+dropped in an outage keeps the flows it has, under limits of its own, until
+they end, beside the connection that replaces it. Queue sizes, byte budgets,
 timeouts and wire protocol are unchanged; admitting more simultaneous flows
 can increase memory use. TUN and peer-advertised QUIC limits independently
 apply. A new TCP stream past its limit fails without closing existing flows or

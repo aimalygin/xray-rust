@@ -866,7 +866,8 @@ class XrayCore private constructor(handle: Long) : Closeable {
      * carries their counts.
      *
      * No flow is closed and no connection is started. Thread-safe, does not block, and is safe to
-     * repeat for every callback. Requires ABI 1.20 and [XrayFfiCapability.NetworkChange].
+     * repeat, but a QUIC connection still being dialed starts over at every call: report a change
+     * once it has settled. Requires ABI 1.20 and [XrayFfiCapability.NetworkChange].
      */
     fun networkChanged(): XrayNetworkChangeResult {
         requireFeature(20, XrayFfiCapability.NetworkChange)

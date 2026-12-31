@@ -89,6 +89,11 @@ impl NetworkChanges {
     /// after 1, 2, 4, 8 and 16 seconds, and every flow that waits for this
     /// connection waits as long on a network that has long been back.
     ///
+    /// The server's address stays the one `dial` was made with, and the new
+    /// network may not lead there. A caller whose flows wait for one shared
+    /// dial bounds it with a deadline of its own, or lets a flow with newer
+    /// addresses replace it, as XHTTP's HTTP/3 pool does.
+    ///
     /// Not counted among the connections [`NetworkChanges::notify`] reports.
     pub async fn redial<D, T>(&self, mut dial: impl FnMut() -> D) -> T
     where

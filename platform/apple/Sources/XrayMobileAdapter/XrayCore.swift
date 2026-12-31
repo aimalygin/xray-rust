@@ -1455,7 +1455,9 @@ public final class XrayCore: @unchecked Sendable {
     /// calling as well; the result carries their counts.
     ///
     /// No flow is closed and no connection is started. Thread-safe, does not
-    /// block, and is safe to repeat for every path update. Requires ABI 1.20.
+    /// block, and is safe to repeat, but a QUIC connection still being dialed
+    /// starts over at every call: report a change once it has settled.
+    /// Requires ABI 1.20.
     @discardableResult
     public func networkChanged() throws -> XrayNetworkChangeResult {
         let version = Self.ffiInfo.version

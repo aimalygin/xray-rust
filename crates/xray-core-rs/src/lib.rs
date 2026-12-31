@@ -1190,10 +1190,10 @@ impl Core {
     /// [`Core::rebind_hysteria`] with [`Core::rebind_quic`], whose counts
     /// are returned: a host that calls this needs neither.
     ///
-    /// Nonblocking, without a runtime of its own, and cheap to repeat: a
-    /// second call finds nothing kept and coalesces its rebinds. On a core
-    /// that is not running it finds nothing to do, and once the core has
-    /// stopped it does nothing.
+    /// Nonblocking and without a runtime of its own. A second call finds
+    /// nothing kept and coalesces its rebinds, but starts a QUIC dial in
+    /// progress over again. On a core that is not running it finds nothing
+    /// to do, and once the core has stopped it does nothing.
     pub fn network_changed(&self) -> NetworkChangeReport {
         // The caches and pools first, so that nothing a rebind sets off
         // finds an answer or a connection of the old network.
