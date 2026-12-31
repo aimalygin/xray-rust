@@ -11,12 +11,11 @@ been independently security audited. “Supported” below means implemented in
 this repository and covered by tests; it does not imply complete behavioral
 parity with every Xray-core release.
 
-The latest release is `0.12.0`: the core, the mobile SDK, its Maven Central
-package and the KMP library were published on 2026-12-17, with C ABI 1.19 and
-Xray-core v26.11.9 as the compatibility reference; see the
-[changelog](../CHANGELOG.md) and the [0.12.0 release record](v0120-release.md).
-`main` has since moved to C ABI 1.20 and Xray-core v26.12.22
-([migration record](xray-core-v26.12.22-migration.md)).
+The latest release is `0.13.0`: the core, the mobile SDK, its Maven Central
+package and the KMP library were published on 2026-12-31, with C ABI 1.20 and
+Xray-core v26.12.22 as the compatibility reference
+([migration record](xray-core-v26.12.22-migration.md)); see the
+[changelog](../CHANGELOG.md) and the [0.13.0 release record](v0130-release.md).
 After the `v0.7.0` baseline, which added Hysteria 2 and WireGuard
 ([0.7 performance record](v07-performance.md)), 0.8.0 added Trojan,
 Shadowsocks 2022 and VMess AEAD, bounded shared Mux/XUDP and shared imports
@@ -24,12 +23,13 @@ Shadowsocks 2022 and VMess AEAD, bounded shared Mux/XUDP and shared imports
 AEAD methods; 0.10.0 mKCP, MASQUE, XDRIVE, the VLESS reverse bridge, the
 loopback outbound and the new finalmask masks; 0.11.0 TUN TCP sniffing and
 C ABI 1.18; 0.12.0 XHTTP H2 memory and latency work and five TUN counters
-(C ABI 1.19). Each release record names its candidate, its CI and device
+(C ABI 1.19); 0.13.0 the Xray-core v26.12.22 reference and one call for a
+changed network (C ABI 1.20). Each release record names its candidate, its CI and device
 evidence and the limitations the owner accepted:
 [0.8.0](v08-stable-promotion.md), [0.8.1](v081-release.md),
 [0.9.0](v090-release.md), [0.10.0](v0100-release.md),
-[0.10.1](v0101-release.md), [0.11.0](v0110-release.md) and
-[0.12.0](v0120-release.md).
+[0.10.1](v0101-release.md), [0.11.0](v0110-release.md),
+[0.12.0](v0120-release.md) and [0.13.0](v0130-release.md).
 The 0.8 [three-client protocol comparison](benchmarks/results/2026-09-30-v08-protocols/README.md)
 completes 1050 payload/cleanup-verified trials. Sampled RSS is lower in every
 case, while SS2022/VMess bulk throughput and CPU targets are unmet against both
@@ -190,10 +190,10 @@ accepted. Without VLESS encryption, Vision remains refused because XHTTP returns
 rather than the security connection Vision needs to splice into.
 
 XHTTP/H2 uses a fixed 4 MiB stream window on standard hosts. On constrained
-hosts, including the mobile profiles, 0.12.0 opens each stream at 65,535
-bytes and adapts its window up to 4 MiB as the application reads. The
-release after 0.12.0 makes the windows share the room under the 8 MiB read
-limit, so that paused downloads do not stop the others. An explicit
+hosts, including the mobile profiles, each stream opens at 65,535 bytes and
+adapts its window up to 4 MiB as the application reads. Since 0.13.0 the
+windows share the room under the 8 MiB read limit, so that paused downloads
+do not stop the others. An explicit
 [`xhttpSettings.h2StreamReceiveWindow`](config-compatibility.md#http2-stream-receive-window)
 of 65,535–16,777,216 bytes fixes the window and bypasses the shared 8 MiB
 read limit. Independent downloads have their own setting. With a fixed
