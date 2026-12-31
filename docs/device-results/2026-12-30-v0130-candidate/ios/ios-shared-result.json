@@ -1,0 +1,2902 @@
+[
+  {
+    "event" : "abi",
+    "major" : 1,
+    "minor" : 20,
+    "protocol" : "setup",
+    "time" : "2026-12-30T16:40:41Z"
+  },
+  {
+    "event" : "import",
+    "protocol" : "vless-encryption",
+    "result" : "passed",
+    "time" : "2026-12-30T16:40:41Z"
+  },
+  {
+    "cycle" : 1,
+    "event" : "connected",
+    "protocol" : "vless-encryption",
+    "seconds" : 0.25242090225219727,
+    "time" : "2026-12-30T16:40:42Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "vless-encryption",
+    "time" : "2026-12-30T16:40:42Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.34227991668740287,
+    "host" : "198.51.100.7",
+    "protocol" : "vless-encryption",
+    "result" : "passed",
+    "time" : "2026-12-30T16:40:42Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "vless-encryption",
+    "time" : "2026-12-30T16:40:42Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.096921499993186444,
+    "host" : "2001:db8::7",
+    "protocol" : "vless-encryption",
+    "result" : "passed",
+    "time" : "2026-12-30T16:40:42Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "v07-probe-323bab5a1c37.test",
+    "protocol" : "vless-encryption",
+    "time" : "2026-12-30T16:40:42Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.11441516666673124,
+    "host" : "v07-probe-323bab5a1c37.test",
+    "protocol" : "vless-encryption",
+    "result" : "passed",
+    "time" : "2026-12-30T16:40:42Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "vless-encryption",
+    "time" : "2026-12-30T16:40:42Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp",
+    "exchangeSeconds" : 0.11137866671197116,
+    "host" : "198.51.100.7",
+    "protocol" : "vless-encryption",
+    "result" : "passed",
+    "time" : "2026-12-30T16:40:43Z",
+    "transition" : "ipv4-udp"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "vless-encryption",
+    "time" : "2026-12-30T16:40:43Z"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp",
+    "exchangeSeconds" : 0.059323791647329926,
+    "host" : "2001:db8::7",
+    "protocol" : "vless-encryption",
+    "result" : "passed",
+    "time" : "2026-12-30T16:40:43Z",
+    "transition" : "ipv6-udp"
+  },
+  {
+    "event" : "dns-anchor",
+    "protocol" : "vless-encryption",
+    "result" : "passed",
+    "time" : "2026-12-30T16:40:43Z"
+  },
+  {
+    "event" : "network-observer",
+    "events" : [
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "336348.8104724167"
+      }
+    ],
+    "protocol" : "vless-encryption",
+    "stage" : "after-traffic",
+    "time" : "2026-12-30T16:40:43Z"
+  },
+  {
+    "cycle" : 1,
+    "droppedPackets" : 0,
+    "event" : "sample",
+    "footprint" : 4261536,
+    "inboundPackets" : 222,
+    "outboundPackets" : 190,
+    "protocol" : "vless-encryption",
+    "rss" : 32129024,
+    "runtime" : "31087662-b6bd-4c73-aac8-019df04c57a2",
+    "stage" : "after-traffic",
+    "tcp" : 3,
+    "threads" : 10,
+    "time" : "2026-12-30T16:40:43Z",
+    "tunFDReadLoopExits" : 0,
+    "tunFDWriteLoopExits" : 0,
+    "udp" : 2
+  },
+  {
+    "cycle" : 1,
+    "event" : "connection-close-request",
+    "ids" : [
+      1,
+      3,
+      4,
+      5,
+      6
+    ],
+    "protocol" : "vless-encryption",
+    "time" : "2026-12-30T16:40:43Z"
+  },
+  {
+    "closedIDs" : [
+      1,
+      3,
+      4,
+      5,
+      6
+    ],
+    "cycle" : 1,
+    "event" : "connection-close-verified",
+    "newIDs" : [
+
+    ],
+    "protocol" : "vless-encryption",
+    "seconds" : 2.1368901666719466,
+    "time" : "2026-12-30T16:40:45Z"
+  },
+  {
+    "event" : "network-observer",
+    "events" : [
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "336348.8104724167"
+      }
+    ],
+    "protocol" : "vless-encryption",
+    "stage" : "after-close",
+    "time" : "2026-12-30T16:40:45Z"
+  },
+  {
+    "cycle" : 1,
+    "droppedPackets" : 0,
+    "event" : "sample",
+    "footprint" : 4064928,
+    "inboundPackets" : 224,
+    "outboundPackets" : 193,
+    "protocol" : "vless-encryption",
+    "rss" : 32309248,
+    "runtime" : "31087662-b6bd-4c73-aac8-019df04c57a2",
+    "stage" : "after-close",
+    "tcp" : 0,
+    "threads" : 10,
+    "time" : "2026-12-30T16:40:45Z",
+    "tunFDReadLoopExits" : 0,
+    "tunFDWriteLoopExits" : 0,
+    "udp" : 0
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "vless-encryption",
+    "time" : "2026-12-30T16:40:45Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.10915466665755957,
+    "host" : "198.51.100.7",
+    "protocol" : "vless-encryption",
+    "result" : "passed",
+    "time" : "2026-12-30T16:40:45Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "vless-encryption",
+    "time" : "2026-12-30T16:40:45Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.094773041666485369,
+    "host" : "2001:db8::7",
+    "protocol" : "vless-encryption",
+    "result" : "passed",
+    "time" : "2026-12-30T16:40:45Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "v07-probe-323bab5a1c37.test",
+    "protocol" : "vless-encryption",
+    "time" : "2026-12-30T16:40:45Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.088755541655700654,
+    "host" : "v07-probe-323bab5a1c37.test",
+    "protocol" : "vless-encryption",
+    "result" : "passed",
+    "time" : "2026-12-30T16:40:45Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "vless-encryption",
+    "time" : "2026-12-30T16:40:46Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp",
+    "exchangeSeconds" : 0.063633166661020368,
+    "host" : "198.51.100.7",
+    "protocol" : "vless-encryption",
+    "result" : "passed",
+    "time" : "2026-12-30T16:40:46Z",
+    "transition" : "ipv4-udp"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "vless-encryption",
+    "time" : "2026-12-30T16:40:46Z"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp",
+    "exchangeSeconds" : 0.084717458346858621,
+    "host" : "2001:db8::7",
+    "protocol" : "vless-encryption",
+    "result" : "passed",
+    "time" : "2026-12-30T16:40:46Z",
+    "transition" : "ipv6-udp"
+  },
+  {
+    "event" : "dns-anchor",
+    "protocol" : "vless-encryption",
+    "result" : "passed",
+    "time" : "2026-12-30T16:40:46Z"
+  },
+  {
+    "cycle" : 1,
+    "event" : "traffic-after-close",
+    "protocol" : "vless-encryption",
+    "result" : "passed",
+    "time" : "2026-12-30T16:40:46Z"
+  },
+  {
+    "event" : "network-observer",
+    "events" : [
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "336348.8104724167"
+      }
+    ],
+    "protocol" : "vless-encryption",
+    "stage" : "after-recovery",
+    "time" : "2026-12-30T16:40:46Z"
+  },
+  {
+    "cycle" : 1,
+    "droppedPackets" : 0,
+    "event" : "sample",
+    "footprint" : 4097696,
+    "inboundPackets" : 411,
+    "outboundPackets" : 361,
+    "protocol" : "vless-encryption",
+    "rss" : 32342016,
+    "runtime" : "31087662-b6bd-4c73-aac8-019df04c57a2",
+    "stage" : "after-recovery",
+    "tcp" : 3,
+    "threads" : 10,
+    "time" : "2026-12-30T16:40:46Z",
+    "tunFDReadLoopExits" : 0,
+    "tunFDWriteLoopExits" : 0,
+    "udp" : 2
+  },
+  {
+    "cycle" : 1,
+    "event" : "disconnected",
+    "protocol" : "vless-encryption",
+    "result" : "passed",
+    "time" : "2026-12-30T16:40:46Z"
+  },
+  {
+    "cycle" : 2,
+    "event" : "connected",
+    "protocol" : "vless-encryption",
+    "seconds" : 0.1944890022277832,
+    "time" : "2026-12-30T16:40:47Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "vless-encryption",
+    "time" : "2026-12-30T16:40:47Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.15721512498566881,
+    "host" : "198.51.100.7",
+    "protocol" : "vless-encryption",
+    "result" : "passed",
+    "time" : "2026-12-30T16:40:47Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "vless-encryption",
+    "time" : "2026-12-30T16:40:47Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.08547337498748675,
+    "host" : "2001:db8::7",
+    "protocol" : "vless-encryption",
+    "result" : "passed",
+    "time" : "2026-12-30T16:40:47Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "v07-probe-323bab5a1c37.test",
+    "protocol" : "vless-encryption",
+    "time" : "2026-12-30T16:40:47Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.10853608330944553,
+    "host" : "v07-probe-323bab5a1c37.test",
+    "protocol" : "vless-encryption",
+    "result" : "passed",
+    "time" : "2026-12-30T16:40:47Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "vless-encryption",
+    "time" : "2026-12-30T16:40:47Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp",
+    "exchangeSeconds" : 0.057460833282675594,
+    "host" : "198.51.100.7",
+    "protocol" : "vless-encryption",
+    "result" : "passed",
+    "time" : "2026-12-30T16:40:47Z",
+    "transition" : "ipv4-udp"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "vless-encryption",
+    "time" : "2026-12-30T16:40:47Z"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp",
+    "exchangeSeconds" : 0.066473041661083698,
+    "host" : "2001:db8::7",
+    "protocol" : "vless-encryption",
+    "result" : "passed",
+    "time" : "2026-12-30T16:40:47Z",
+    "transition" : "ipv6-udp"
+  },
+  {
+    "event" : "dns-anchor",
+    "protocol" : "vless-encryption",
+    "result" : "passed",
+    "time" : "2026-12-30T16:40:47Z"
+  },
+  {
+    "event" : "network-observer",
+    "events" : [
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "336353.6813209167"
+      }
+    ],
+    "protocol" : "vless-encryption",
+    "stage" : "after-traffic",
+    "time" : "2026-12-30T16:40:47Z"
+  },
+  {
+    "cycle" : 2,
+    "droppedPackets" : 0,
+    "event" : "sample",
+    "footprint" : 4376224,
+    "inboundPackets" : 214,
+    "outboundPackets" : 187,
+    "protocol" : "vless-encryption",
+    "rss" : 31768576,
+    "runtime" : "5aa58b4e-0c83-4347-971b-c649ed281997",
+    "stage" : "after-traffic",
+    "tcp" : 3,
+    "threads" : 10,
+    "time" : "2026-12-30T16:40:47Z",
+    "tunFDReadLoopExits" : 0,
+    "tunFDWriteLoopExits" : 0,
+    "udp" : 2
+  },
+  {
+    "cycle" : 2,
+    "event" : "connection-close-request",
+    "ids" : [
+      1,
+      2,
+      3,
+      4,
+      5
+    ],
+    "protocol" : "vless-encryption",
+    "time" : "2026-12-30T16:40:47Z"
+  },
+  {
+    "closedIDs" : [
+      1,
+      2,
+      3,
+      4,
+      5
+    ],
+    "cycle" : 2,
+    "event" : "connection-close-verified",
+    "newIDs" : [
+
+    ],
+    "protocol" : "vless-encryption",
+    "seconds" : 2.1108927499735728,
+    "time" : "2026-12-30T16:40:50Z"
+  },
+  {
+    "event" : "network-observer",
+    "events" : [
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "336353.6813209167"
+      }
+    ],
+    "protocol" : "vless-encryption",
+    "stage" : "after-close",
+    "time" : "2026-12-30T16:40:50Z"
+  },
+  {
+    "cycle" : 2,
+    "droppedPackets" : 0,
+    "event" : "sample",
+    "footprint" : 4064928,
+    "inboundPackets" : 222,
+    "outboundPackets" : 197,
+    "protocol" : "vless-encryption",
+    "rss" : 32014336,
+    "runtime" : "5aa58b4e-0c83-4347-971b-c649ed281997",
+    "stage" : "after-close",
+    "tcp" : 0,
+    "threads" : 10,
+    "time" : "2026-12-30T16:40:50Z",
+    "tunFDReadLoopExits" : 0,
+    "tunFDWriteLoopExits" : 0,
+    "udp" : 0
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "vless-encryption",
+    "time" : "2026-12-30T16:40:50Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.089487708348315209,
+    "host" : "198.51.100.7",
+    "protocol" : "vless-encryption",
+    "result" : "passed",
+    "time" : "2026-12-30T16:40:50Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "vless-encryption",
+    "time" : "2026-12-30T16:40:50Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.10694779170444235,
+    "host" : "2001:db8::7",
+    "protocol" : "vless-encryption",
+    "result" : "passed",
+    "time" : "2026-12-30T16:40:50Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "v07-probe-323bab5a1c37.test",
+    "protocol" : "vless-encryption",
+    "time" : "2026-12-30T16:40:50Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.092133041645865887,
+    "host" : "v07-probe-323bab5a1c37.test",
+    "protocol" : "vless-encryption",
+    "result" : "passed",
+    "time" : "2026-12-30T16:40:50Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "vless-encryption",
+    "time" : "2026-12-30T16:40:50Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp",
+    "exchangeSeconds" : 0.062657333328388631,
+    "host" : "198.51.100.7",
+    "protocol" : "vless-encryption",
+    "result" : "passed",
+    "time" : "2026-12-30T16:40:50Z",
+    "transition" : "ipv4-udp"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "vless-encryption",
+    "time" : "2026-12-30T16:40:50Z"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp",
+    "exchangeSeconds" : 0.059905958303716034,
+    "host" : "2001:db8::7",
+    "protocol" : "vless-encryption",
+    "result" : "passed",
+    "time" : "2026-12-30T16:40:50Z",
+    "transition" : "ipv6-udp"
+  },
+  {
+    "event" : "dns-anchor",
+    "protocol" : "vless-encryption",
+    "result" : "passed",
+    "time" : "2026-12-30T16:40:50Z"
+  },
+  {
+    "cycle" : 2,
+    "event" : "traffic-after-close",
+    "protocol" : "vless-encryption",
+    "result" : "passed",
+    "time" : "2026-12-30T16:40:50Z"
+  },
+  {
+    "event" : "network-observer",
+    "events" : [
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "336353.6813209167"
+      }
+    ],
+    "protocol" : "vless-encryption",
+    "stage" : "after-recovery",
+    "time" : "2026-12-30T16:40:50Z"
+  },
+  {
+    "cycle" : 2,
+    "droppedPackets" : 0,
+    "event" : "sample",
+    "footprint" : 4130464,
+    "inboundPackets" : 402,
+    "outboundPackets" : 365,
+    "protocol" : "vless-encryption",
+    "rss" : 32096256,
+    "runtime" : "5aa58b4e-0c83-4347-971b-c649ed281997",
+    "stage" : "after-recovery",
+    "tcp" : 3,
+    "threads" : 10,
+    "time" : "2026-12-30T16:40:50Z",
+    "tunFDReadLoopExits" : 0,
+    "tunFDWriteLoopExits" : 0,
+    "udp" : 2
+  },
+  {
+    "cycle" : 2,
+    "event" : "disconnected",
+    "protocol" : "vless-encryption",
+    "result" : "passed",
+    "time" : "2026-12-30T16:40:51Z"
+  },
+  {
+    "cycle" : 3,
+    "event" : "connected",
+    "protocol" : "vless-encryption",
+    "seconds" : 0.19825708866119385,
+    "time" : "2026-12-30T16:40:51Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "vless-encryption",
+    "time" : "2026-12-30T16:40:51Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.36866216664202511,
+    "host" : "198.51.100.7",
+    "protocol" : "vless-encryption",
+    "result" : "passed",
+    "time" : "2026-12-30T16:40:52Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "vless-encryption",
+    "time" : "2026-12-30T16:40:52Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.10394374997122213,
+    "host" : "2001:db8::7",
+    "protocol" : "vless-encryption",
+    "result" : "passed",
+    "time" : "2026-12-30T16:40:52Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "v07-probe-323bab5a1c37.test",
+    "protocol" : "vless-encryption",
+    "time" : "2026-12-30T16:40:52Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.11283704166999087,
+    "host" : "v07-probe-323bab5a1c37.test",
+    "protocol" : "vless-encryption",
+    "result" : "passed",
+    "time" : "2026-12-30T16:40:52Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "vless-encryption",
+    "time" : "2026-12-30T16:40:52Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp",
+    "exchangeSeconds" : 0.073827666696161032,
+    "host" : "198.51.100.7",
+    "protocol" : "vless-encryption",
+    "result" : "passed",
+    "time" : "2026-12-30T16:40:52Z",
+    "transition" : "ipv4-udp"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "vless-encryption",
+    "time" : "2026-12-30T16:40:52Z"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp",
+    "exchangeSeconds" : 0.056922416668385267,
+    "host" : "2001:db8::7",
+    "protocol" : "vless-encryption",
+    "result" : "passed",
+    "time" : "2026-12-30T16:40:52Z",
+    "transition" : "ipv6-udp"
+  },
+  {
+    "event" : "dns-anchor",
+    "protocol" : "vless-encryption",
+    "result" : "passed",
+    "time" : "2026-12-30T16:40:52Z"
+  },
+  {
+    "event" : "network-observer",
+    "events" : [
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "336358.24582887505"
+      }
+    ],
+    "protocol" : "vless-encryption",
+    "stage" : "after-traffic",
+    "time" : "2026-12-30T16:40:52Z"
+  },
+  {
+    "cycle" : 3,
+    "droppedPackets" : 0,
+    "event" : "sample",
+    "footprint" : 4392608,
+    "inboundPackets" : 195,
+    "outboundPackets" : 180,
+    "protocol" : "vless-encryption",
+    "rss" : 32079872,
+    "runtime" : "af1013b2-dbfe-4ab7-af68-eef4d34f3c17",
+    "stage" : "after-traffic",
+    "tcp" : 3,
+    "threads" : 10,
+    "time" : "2026-12-30T16:40:52Z",
+    "tunFDReadLoopExits" : 0,
+    "tunFDWriteLoopExits" : 0,
+    "udp" : 2
+  },
+  {
+    "cycle" : 3,
+    "event" : "connection-close-request",
+    "ids" : [
+      2,
+      3,
+      4,
+      5,
+      6
+    ],
+    "protocol" : "vless-encryption",
+    "time" : "2026-12-30T16:40:52Z"
+  },
+  {
+    "closedIDs" : [
+      2,
+      3,
+      4,
+      5,
+      6
+    ],
+    "cycle" : 3,
+    "event" : "connection-close-verified",
+    "newIDs" : [
+
+    ],
+    "protocol" : "vless-encryption",
+    "seconds" : 2.062503041641321,
+    "time" : "2026-12-30T16:40:54Z"
+  },
+  {
+    "event" : "network-observer",
+    "events" : [
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "336358.24582887505"
+      }
+    ],
+    "protocol" : "vless-encryption",
+    "stage" : "after-close",
+    "time" : "2026-12-30T16:40:54Z"
+  },
+  {
+    "cycle" : 3,
+    "droppedPackets" : 0,
+    "event" : "sample",
+    "footprint" : 4081312,
+    "inboundPackets" : 202,
+    "outboundPackets" : 190,
+    "protocol" : "vless-encryption",
+    "rss" : 32342016,
+    "runtime" : "af1013b2-dbfe-4ab7-af68-eef4d34f3c17",
+    "stage" : "after-close",
+    "tcp" : 0,
+    "threads" : 10,
+    "time" : "2026-12-30T16:40:54Z",
+    "tunFDReadLoopExits" : 0,
+    "tunFDWriteLoopExits" : 0,
+    "udp" : 0
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "vless-encryption",
+    "time" : "2026-12-30T16:40:54Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.1614969166694209,
+    "host" : "198.51.100.7",
+    "protocol" : "vless-encryption",
+    "result" : "passed",
+    "time" : "2026-12-30T16:40:55Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "vless-encryption",
+    "time" : "2026-12-30T16:40:55Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.090675958315841854,
+    "host" : "2001:db8::7",
+    "protocol" : "vless-encryption",
+    "result" : "passed",
+    "time" : "2026-12-30T16:40:55Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "v07-probe-323bab5a1c37.test",
+    "protocol" : "vless-encryption",
+    "time" : "2026-12-30T16:40:55Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.09312920831143856,
+    "host" : "v07-probe-323bab5a1c37.test",
+    "protocol" : "vless-encryption",
+    "result" : "passed",
+    "time" : "2026-12-30T16:40:55Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "vless-encryption",
+    "time" : "2026-12-30T16:40:55Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp",
+    "exchangeSeconds" : 0.060413458326365799,
+    "host" : "198.51.100.7",
+    "protocol" : "vless-encryption",
+    "result" : "passed",
+    "time" : "2026-12-30T16:40:55Z",
+    "transition" : "ipv4-udp"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "vless-encryption",
+    "time" : "2026-12-30T16:40:55Z"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp",
+    "exchangeSeconds" : 0.10897750000003725,
+    "host" : "2001:db8::7",
+    "protocol" : "vless-encryption",
+    "result" : "passed",
+    "time" : "2026-12-30T16:40:55Z",
+    "transition" : "ipv6-udp"
+  },
+  {
+    "event" : "dns-anchor",
+    "protocol" : "vless-encryption",
+    "result" : "passed",
+    "time" : "2026-12-30T16:40:55Z"
+  },
+  {
+    "cycle" : 3,
+    "event" : "traffic-after-close",
+    "protocol" : "vless-encryption",
+    "result" : "passed",
+    "time" : "2026-12-30T16:40:55Z"
+  },
+  {
+    "event" : "network-observer",
+    "events" : [
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "336358.24582887505"
+      }
+    ],
+    "protocol" : "vless-encryption",
+    "stage" : "after-recovery",
+    "time" : "2026-12-30T16:40:55Z"
+  },
+  {
+    "cycle" : 3,
+    "droppedPackets" : 0,
+    "event" : "sample",
+    "footprint" : 4163232,
+    "inboundPackets" : 389,
+    "outboundPackets" : 358,
+    "protocol" : "vless-encryption",
+    "rss" : 32440320,
+    "runtime" : "af1013b2-dbfe-4ab7-af68-eef4d34f3c17",
+    "stage" : "after-recovery",
+    "tcp" : 3,
+    "threads" : 10,
+    "time" : "2026-12-30T16:40:55Z",
+    "tunFDReadLoopExits" : 0,
+    "tunFDWriteLoopExits" : 0,
+    "udp" : 2
+  },
+  {
+    "cycle" : 3,
+    "event" : "disconnected",
+    "protocol" : "vless-encryption",
+    "result" : "passed",
+    "time" : "2026-12-30T16:40:56Z"
+  },
+  {
+    "event" : "import",
+    "protocol" : "ip-on-demand",
+    "result" : "passed",
+    "time" : "2026-12-30T16:40:56Z"
+  },
+  {
+    "cycle" : 1,
+    "event" : "connected",
+    "protocol" : "ip-on-demand",
+    "seconds" : 0.15865302085876465,
+    "time" : "2026-12-30T16:40:56Z"
+  },
+  {
+    "event" : "dns-fakeip-anchor",
+    "protocol" : "ip-on-demand",
+    "result" : "passed",
+    "time" : "2026-12-30T16:40:56Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "ip-on-demand",
+    "time" : "2026-12-30T16:40:56Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.32705391669878736,
+    "host" : "198.51.100.7",
+    "protocol" : "ip-on-demand",
+    "result" : "passed",
+    "time" : "2026-12-30T16:40:56Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "ip-on-demand",
+    "time" : "2026-12-30T16:40:56Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.091542250011116266,
+    "host" : "2001:db8::7",
+    "protocol" : "ip-on-demand",
+    "result" : "passed",
+    "time" : "2026-12-30T16:40:57Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "v07-probe-323bab5a1c37.test",
+    "protocol" : "ip-on-demand",
+    "time" : "2026-12-30T16:40:57Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.1446638333145529,
+    "host" : "v07-probe-323bab5a1c37.test",
+    "protocol" : "ip-on-demand",
+    "result" : "passed",
+    "time" : "2026-12-30T16:40:57Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "ip-on-demand",
+    "time" : "2026-12-30T16:40:57Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp",
+    "exchangeSeconds" : 0.06048200000077486,
+    "host" : "198.51.100.7",
+    "protocol" : "ip-on-demand",
+    "result" : "passed",
+    "time" : "2026-12-30T16:40:57Z",
+    "transition" : "ipv4-udp"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "ip-on-demand",
+    "time" : "2026-12-30T16:40:57Z"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp",
+    "exchangeSeconds" : 0.059105583350174129,
+    "host" : "2001:db8::7",
+    "protocol" : "ip-on-demand",
+    "result" : "passed",
+    "time" : "2026-12-30T16:40:57Z",
+    "transition" : "ipv6-udp"
+  },
+  {
+    "event" : "dns-fakeip-anchor",
+    "protocol" : "ip-on-demand",
+    "result" : "passed",
+    "time" : "2026-12-30T16:40:57Z"
+  },
+  {
+    "event" : "network-observer",
+    "events" : [
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "336363.1188307084"
+      }
+    ],
+    "protocol" : "ip-on-demand",
+    "stage" : "after-traffic",
+    "time" : "2026-12-30T16:40:57Z"
+  },
+  {
+    "cycle" : 1,
+    "droppedPackets" : 0,
+    "event" : "sample",
+    "footprint" : 4212384,
+    "inboundPackets" : 218,
+    "outboundPackets" : 189,
+    "protocol" : "ip-on-demand",
+    "rss" : 31031296,
+    "runtime" : "8ce12b59-9d8b-45b5-ab4b-4b986dea08f5",
+    "stage" : "after-traffic",
+    "tcp" : 3,
+    "threads" : 10,
+    "time" : "2026-12-30T16:40:57Z",
+    "tunFDReadLoopExits" : 0,
+    "tunFDWriteLoopExits" : 0,
+    "udp" : 4
+  },
+  {
+    "cycle" : 1,
+    "event" : "connection-close-request",
+    "ids" : [
+      1,
+      2,
+      3,
+      6,
+      7,
+      8,
+      9
+    ],
+    "protocol" : "ip-on-demand",
+    "time" : "2026-12-30T16:40:57Z"
+  },
+  {
+    "closedIDs" : [
+      1,
+      2,
+      3,
+      6,
+      7,
+      8,
+      9
+    ],
+    "cycle" : 1,
+    "event" : "connection-close-verified",
+    "newIDs" : [
+      10,
+      18
+    ],
+    "protocol" : "ip-on-demand",
+    "seconds" : 2.0859053750173189,
+    "time" : "2026-12-30T16:40:59Z"
+  },
+  {
+    "event" : "network-observer",
+    "events" : [
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "336363.1188307084"
+      }
+    ],
+    "protocol" : "ip-on-demand",
+    "stage" : "after-close",
+    "time" : "2026-12-30T16:40:59Z"
+  },
+  {
+    "cycle" : 1,
+    "droppedPackets" : 0,
+    "event" : "sample",
+    "footprint" : 4015776,
+    "inboundPackets" : 256,
+    "outboundPackets" : 217,
+    "protocol" : "ip-on-demand",
+    "rss" : 31408128,
+    "runtime" : "8ce12b59-9d8b-45b5-ab4b-4b986dea08f5",
+    "stage" : "after-close",
+    "tcp" : 0,
+    "threads" : 10,
+    "time" : "2026-12-30T16:40:59Z",
+    "tunFDReadLoopExits" : 0,
+    "tunFDWriteLoopExits" : 0,
+    "udp" : 2
+  },
+  {
+    "event" : "dns-fakeip-anchor",
+    "protocol" : "ip-on-demand",
+    "result" : "passed",
+    "time" : "2026-12-30T16:40:59Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "ip-on-demand",
+    "time" : "2026-12-30T16:40:59Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.097643708344548941,
+    "host" : "198.51.100.7",
+    "protocol" : "ip-on-demand",
+    "result" : "passed",
+    "time" : "2026-12-30T16:41:00Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "ip-on-demand",
+    "time" : "2026-12-30T16:41:00Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.095547541684936732,
+    "host" : "2001:db8::7",
+    "protocol" : "ip-on-demand",
+    "result" : "passed",
+    "time" : "2026-12-30T16:41:00Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "v07-probe-323bab5a1c37.test",
+    "protocol" : "ip-on-demand",
+    "time" : "2026-12-30T16:41:00Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.093775624991394579,
+    "host" : "v07-probe-323bab5a1c37.test",
+    "protocol" : "ip-on-demand",
+    "result" : "passed",
+    "time" : "2026-12-30T16:41:00Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "ip-on-demand",
+    "time" : "2026-12-30T16:41:00Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp",
+    "exchangeSeconds" : 0.058675375010352582,
+    "host" : "198.51.100.7",
+    "protocol" : "ip-on-demand",
+    "result" : "passed",
+    "time" : "2026-12-30T16:41:00Z",
+    "transition" : "ipv4-udp"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "ip-on-demand",
+    "time" : "2026-12-30T16:41:00Z"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp",
+    "exchangeSeconds" : 0.061784458346664906,
+    "host" : "2001:db8::7",
+    "protocol" : "ip-on-demand",
+    "result" : "passed",
+    "time" : "2026-12-30T16:41:00Z",
+    "transition" : "ipv6-udp"
+  },
+  {
+    "event" : "dns-fakeip-anchor",
+    "protocol" : "ip-on-demand",
+    "result" : "passed",
+    "time" : "2026-12-30T16:41:00Z"
+  },
+  {
+    "cycle" : 1,
+    "event" : "traffic-after-close",
+    "protocol" : "ip-on-demand",
+    "result" : "passed",
+    "time" : "2026-12-30T16:41:00Z"
+  },
+  {
+    "event" : "network-observer",
+    "events" : [
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "336363.1188307084"
+      }
+    ],
+    "protocol" : "ip-on-demand",
+    "stage" : "after-recovery",
+    "time" : "2026-12-30T16:41:00Z"
+  },
+  {
+    "cycle" : 1,
+    "droppedPackets" : 0,
+    "event" : "sample",
+    "footprint" : 4163232,
+    "inboundPackets" : 443,
+    "outboundPackets" : 386,
+    "protocol" : "ip-on-demand",
+    "rss" : 31571968,
+    "runtime" : "8ce12b59-9d8b-45b5-ab4b-4b986dea08f5",
+    "stage" : "after-recovery",
+    "tcp" : 3,
+    "threads" : 10,
+    "time" : "2026-12-30T16:41:00Z",
+    "tunFDReadLoopExits" : 0,
+    "tunFDWriteLoopExits" : 0,
+    "udp" : 4
+  },
+  {
+    "cycle" : 1,
+    "event" : "disconnected",
+    "protocol" : "ip-on-demand",
+    "result" : "passed",
+    "time" : "2026-12-30T16:41:01Z"
+  },
+  {
+    "cycle" : 2,
+    "event" : "connected",
+    "protocol" : "ip-on-demand",
+    "seconds" : 0.21474099159240723,
+    "time" : "2026-12-30T16:41:01Z"
+  },
+  {
+    "event" : "dns-fakeip-anchor",
+    "protocol" : "ip-on-demand",
+    "result" : "passed",
+    "time" : "2026-12-30T16:41:01Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "ip-on-demand",
+    "time" : "2026-12-30T16:41:01Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.17165112501243129,
+    "host" : "198.51.100.7",
+    "protocol" : "ip-on-demand",
+    "result" : "passed",
+    "time" : "2026-12-30T16:41:01Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "ip-on-demand",
+    "time" : "2026-12-30T16:41:01Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.087377874995581806,
+    "host" : "2001:db8::7",
+    "protocol" : "ip-on-demand",
+    "result" : "passed",
+    "time" : "2026-12-30T16:41:01Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "v07-probe-323bab5a1c37.test",
+    "protocol" : "ip-on-demand",
+    "time" : "2026-12-30T16:41:01Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.16918754170183092,
+    "host" : "v07-probe-323bab5a1c37.test",
+    "protocol" : "ip-on-demand",
+    "result" : "passed",
+    "time" : "2026-12-30T16:41:01Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "ip-on-demand",
+    "time" : "2026-12-30T16:41:02Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp",
+    "exchangeSeconds" : 0.062511166674084961,
+    "host" : "198.51.100.7",
+    "protocol" : "ip-on-demand",
+    "result" : "passed",
+    "time" : "2026-12-30T16:41:02Z",
+    "transition" : "ipv4-udp"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "ip-on-demand",
+    "time" : "2026-12-30T16:41:02Z"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp",
+    "exchangeSeconds" : 0.059854624967556447,
+    "host" : "2001:db8::7",
+    "protocol" : "ip-on-demand",
+    "result" : "passed",
+    "time" : "2026-12-30T16:41:02Z",
+    "transition" : "ipv6-udp"
+  },
+  {
+    "event" : "dns-fakeip-anchor",
+    "protocol" : "ip-on-demand",
+    "result" : "passed",
+    "time" : "2026-12-30T16:41:02Z"
+  },
+  {
+    "event" : "network-observer",
+    "events" : [
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "336367.97224129166"
+      }
+    ],
+    "protocol" : "ip-on-demand",
+    "stage" : "after-traffic",
+    "time" : "2026-12-30T16:41:02Z"
+  },
+  {
+    "cycle" : 2,
+    "droppedPackets" : 0,
+    "event" : "sample",
+    "footprint" : 4130440,
+    "inboundPackets" : 201,
+    "outboundPackets" : 183,
+    "protocol" : "ip-on-demand",
+    "rss" : 30801920,
+    "runtime" : "1d9d4c98-cbc9-49be-b938-a4aabb289fa6",
+    "stage" : "after-traffic",
+    "tcp" : 3,
+    "threads" : 10,
+    "time" : "2026-12-30T16:41:02Z",
+    "tunFDReadLoopExits" : 0,
+    "tunFDWriteLoopExits" : 0,
+    "udp" : 3
+  },
+  {
+    "cycle" : 2,
+    "event" : "connection-close-request",
+    "ids" : [
+      1,
+      2,
+      4,
+      5,
+      6,
+      7
+    ],
+    "protocol" : "ip-on-demand",
+    "time" : "2026-12-30T16:41:02Z"
+  },
+  {
+    "closedIDs" : [
+      1,
+      2,
+      4,
+      5,
+      6,
+      7
+    ],
+    "cycle" : 2,
+    "event" : "connection-close-verified",
+    "newIDs" : [
+      8
+    ],
+    "protocol" : "ip-on-demand",
+    "seconds" : 2.1630547916865908,
+    "time" : "2026-12-30T16:41:04Z"
+  },
+  {
+    "event" : "network-observer",
+    "events" : [
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "336367.97224129166"
+      }
+    ],
+    "protocol" : "ip-on-demand",
+    "stage" : "after-close",
+    "time" : "2026-12-30T16:41:04Z"
+  },
+  {
+    "cycle" : 2,
+    "droppedPackets" : 0,
+    "event" : "sample",
+    "footprint" : 4048520,
+    "inboundPackets" : 237,
+    "outboundPackets" : 211,
+    "protocol" : "ip-on-demand",
+    "rss" : 31358976,
+    "runtime" : "1d9d4c98-cbc9-49be-b938-a4aabb289fa6",
+    "stage" : "after-close",
+    "tcp" : 0,
+    "threads" : 10,
+    "time" : "2026-12-30T16:41:04Z",
+    "tunFDReadLoopExits" : 0,
+    "tunFDWriteLoopExits" : 0,
+    "udp" : 1
+  },
+  {
+    "event" : "dns-fakeip-anchor",
+    "protocol" : "ip-on-demand",
+    "result" : "passed",
+    "time" : "2026-12-30T16:41:04Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "ip-on-demand",
+    "time" : "2026-12-30T16:41:04Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.090135874983388931,
+    "host" : "198.51.100.7",
+    "protocol" : "ip-on-demand",
+    "result" : "passed",
+    "time" : "2026-12-30T16:41:04Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "ip-on-demand",
+    "time" : "2026-12-30T16:41:04Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.090585125028155744,
+    "host" : "2001:db8::7",
+    "protocol" : "ip-on-demand",
+    "result" : "passed",
+    "time" : "2026-12-30T16:41:04Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "v07-probe-323bab5a1c37.test",
+    "protocol" : "ip-on-demand",
+    "time" : "2026-12-30T16:41:04Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.14405179163441062,
+    "host" : "v07-probe-323bab5a1c37.test",
+    "protocol" : "ip-on-demand",
+    "result" : "passed",
+    "time" : "2026-12-30T16:41:05Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "ip-on-demand",
+    "time" : "2026-12-30T16:41:05Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp",
+    "exchangeSeconds" : 0.059295166691299528,
+    "host" : "198.51.100.7",
+    "protocol" : "ip-on-demand",
+    "result" : "passed",
+    "time" : "2026-12-30T16:41:05Z",
+    "transition" : "ipv4-udp"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "ip-on-demand",
+    "time" : "2026-12-30T16:41:05Z"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp",
+    "exchangeSeconds" : 0.061339000007137656,
+    "host" : "2001:db8::7",
+    "protocol" : "ip-on-demand",
+    "result" : "passed",
+    "time" : "2026-12-30T16:41:05Z",
+    "transition" : "ipv6-udp"
+  },
+  {
+    "event" : "dns-fakeip-anchor",
+    "protocol" : "ip-on-demand",
+    "result" : "passed",
+    "time" : "2026-12-30T16:41:05Z"
+  },
+  {
+    "cycle" : 2,
+    "event" : "traffic-after-close",
+    "protocol" : "ip-on-demand",
+    "result" : "passed",
+    "time" : "2026-12-30T16:41:05Z"
+  },
+  {
+    "event" : "network-observer",
+    "events" : [
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "336367.97224129166"
+      }
+    ],
+    "protocol" : "ip-on-demand",
+    "stage" : "after-recovery",
+    "time" : "2026-12-30T16:41:05Z"
+  },
+  {
+    "cycle" : 2,
+    "droppedPackets" : 0,
+    "event" : "sample",
+    "footprint" : 4146824,
+    "inboundPackets" : 419,
+    "outboundPackets" : 380,
+    "protocol" : "ip-on-demand",
+    "rss" : 31490048,
+    "runtime" : "1d9d4c98-cbc9-49be-b938-a4aabb289fa6",
+    "stage" : "after-recovery",
+    "tcp" : 3,
+    "threads" : 10,
+    "time" : "2026-12-30T16:41:05Z",
+    "tunFDReadLoopExits" : 0,
+    "tunFDWriteLoopExits" : 0,
+    "udp" : 3
+  },
+  {
+    "cycle" : 2,
+    "event" : "disconnected",
+    "protocol" : "ip-on-demand",
+    "result" : "passed",
+    "time" : "2026-12-30T16:41:05Z"
+  },
+  {
+    "cycle" : 3,
+    "event" : "connected",
+    "protocol" : "ip-on-demand",
+    "seconds" : 0.20247900485992432,
+    "time" : "2026-12-30T16:41:06Z"
+  },
+  {
+    "event" : "dns-fakeip-anchor",
+    "protocol" : "ip-on-demand",
+    "result" : "passed",
+    "time" : "2026-12-30T16:41:06Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "ip-on-demand",
+    "time" : "2026-12-30T16:41:06Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.21926587499910966,
+    "host" : "198.51.100.7",
+    "protocol" : "ip-on-demand",
+    "result" : "passed",
+    "time" : "2026-12-30T16:41:06Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "ip-on-demand",
+    "time" : "2026-12-30T16:41:06Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.12193916668184102,
+    "host" : "2001:db8::7",
+    "protocol" : "ip-on-demand",
+    "result" : "passed",
+    "time" : "2026-12-30T16:41:06Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "v07-probe-323bab5a1c37.test",
+    "protocol" : "ip-on-demand",
+    "time" : "2026-12-30T16:41:06Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.11111554165836424,
+    "host" : "v07-probe-323bab5a1c37.test",
+    "protocol" : "ip-on-demand",
+    "result" : "passed",
+    "time" : "2026-12-30T16:41:06Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "ip-on-demand",
+    "time" : "2026-12-30T16:41:06Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp",
+    "exchangeSeconds" : 0.061931916687171906,
+    "host" : "198.51.100.7",
+    "protocol" : "ip-on-demand",
+    "result" : "passed",
+    "time" : "2026-12-30T16:41:06Z",
+    "transition" : "ipv4-udp"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "ip-on-demand",
+    "time" : "2026-12-30T16:41:06Z"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp",
+    "exchangeSeconds" : 0.058644291653763503,
+    "host" : "2001:db8::7",
+    "protocol" : "ip-on-demand",
+    "result" : "passed",
+    "time" : "2026-12-30T16:41:07Z",
+    "transition" : "ipv6-udp"
+  },
+  {
+    "event" : "dns-fakeip-anchor",
+    "protocol" : "ip-on-demand",
+    "result" : "passed",
+    "time" : "2026-12-30T16:41:07Z"
+  },
+  {
+    "event" : "network-observer",
+    "events" : [
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "336372.800257"
+      }
+    ],
+    "protocol" : "ip-on-demand",
+    "stage" : "after-traffic",
+    "time" : "2026-12-30T16:41:07Z"
+  },
+  {
+    "cycle" : 3,
+    "droppedPackets" : 0,
+    "event" : "sample",
+    "footprint" : 4130440,
+    "inboundPackets" : 189,
+    "outboundPackets" : 179,
+    "protocol" : "ip-on-demand",
+    "rss" : 30654464,
+    "runtime" : "49afe4df-b781-41a7-a276-7ec40d504c96",
+    "stage" : "after-traffic",
+    "tcp" : 3,
+    "threads" : 10,
+    "time" : "2026-12-30T16:41:07Z",
+    "tunFDReadLoopExits" : 0,
+    "tunFDWriteLoopExits" : 0,
+    "udp" : 2
+  },
+  {
+    "cycle" : 3,
+    "event" : "connection-close-request",
+    "ids" : [
+      1,
+      2,
+      3,
+      4,
+      5
+    ],
+    "protocol" : "ip-on-demand",
+    "time" : "2026-12-30T16:41:07Z"
+  },
+  {
+    "closedIDs" : [
+      1,
+      2,
+      3,
+      4,
+      5
+    ],
+    "cycle" : 3,
+    "event" : "connection-close-verified",
+    "newIDs" : [
+
+    ],
+    "protocol" : "ip-on-demand",
+    "seconds" : 2.1149941667099483,
+    "time" : "2026-12-30T16:41:09Z"
+  },
+  {
+    "event" : "network-observer",
+    "events" : [
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "336372.800257"
+      }
+    ],
+    "protocol" : "ip-on-demand",
+    "stage" : "after-close",
+    "time" : "2026-12-30T16:41:09Z"
+  },
+  {
+    "cycle" : 3,
+    "droppedPackets" : 0,
+    "event" : "sample",
+    "footprint" : 3999368,
+    "inboundPackets" : 222,
+    "outboundPackets" : 207,
+    "protocol" : "ip-on-demand",
+    "rss" : 31277056,
+    "runtime" : "49afe4df-b781-41a7-a276-7ec40d504c96",
+    "stage" : "after-close",
+    "tcp" : 0,
+    "threads" : 10,
+    "time" : "2026-12-30T16:41:09Z",
+    "tunFDReadLoopExits" : 0,
+    "tunFDWriteLoopExits" : 0,
+    "udp" : 0
+  },
+  {
+    "event" : "dns-fakeip-anchor",
+    "protocol" : "ip-on-demand",
+    "result" : "passed",
+    "time" : "2026-12-30T16:41:09Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "ip-on-demand",
+    "time" : "2026-12-30T16:41:09Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.098898708296474069,
+    "host" : "198.51.100.7",
+    "protocol" : "ip-on-demand",
+    "result" : "passed",
+    "time" : "2026-12-30T16:41:09Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "ip-on-demand",
+    "time" : "2026-12-30T16:41:09Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.15536529163364321,
+    "host" : "2001:db8::7",
+    "protocol" : "ip-on-demand",
+    "result" : "passed",
+    "time" : "2026-12-30T16:41:09Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "v07-probe-323bab5a1c37.test",
+    "protocol" : "ip-on-demand",
+    "time" : "2026-12-30T16:41:09Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.091284875001292676,
+    "host" : "v07-probe-323bab5a1c37.test",
+    "protocol" : "ip-on-demand",
+    "result" : "passed",
+    "time" : "2026-12-30T16:41:09Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "ip-on-demand",
+    "time" : "2026-12-30T16:41:09Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp",
+    "exchangeSeconds" : 0.062040999997407198,
+    "host" : "198.51.100.7",
+    "protocol" : "ip-on-demand",
+    "result" : "passed",
+    "time" : "2026-12-30T16:41:10Z",
+    "transition" : "ipv4-udp"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "ip-on-demand",
+    "time" : "2026-12-30T16:41:10Z"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp",
+    "exchangeSeconds" : 0.061788708320818841,
+    "host" : "2001:db8::7",
+    "protocol" : "ip-on-demand",
+    "result" : "passed",
+    "time" : "2026-12-30T16:41:10Z",
+    "transition" : "ipv6-udp"
+  },
+  {
+    "event" : "dns-fakeip-anchor",
+    "protocol" : "ip-on-demand",
+    "result" : "passed",
+    "time" : "2026-12-30T16:41:10Z"
+  },
+  {
+    "cycle" : 3,
+    "event" : "traffic-after-close",
+    "protocol" : "ip-on-demand",
+    "result" : "passed",
+    "time" : "2026-12-30T16:41:10Z"
+  },
+  {
+    "event" : "network-observer",
+    "events" : [
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "336372.800257"
+      }
+    ],
+    "protocol" : "ip-on-demand",
+    "stage" : "after-recovery",
+    "time" : "2026-12-30T16:41:10Z"
+  },
+  {
+    "cycle" : 3,
+    "droppedPackets" : 0,
+    "event" : "sample",
+    "footprint" : 4064904,
+    "inboundPackets" : 398,
+    "outboundPackets" : 376,
+    "protocol" : "ip-on-demand",
+    "rss" : 31358976,
+    "runtime" : "49afe4df-b781-41a7-a276-7ec40d504c96",
+    "stage" : "after-recovery",
+    "tcp" : 3,
+    "threads" : 10,
+    "time" : "2026-12-30T16:41:10Z",
+    "tunFDReadLoopExits" : 0,
+    "tunFDWriteLoopExits" : 0,
+    "udp" : 2
+  },
+  {
+    "cycle" : 3,
+    "event" : "disconnected",
+    "protocol" : "ip-on-demand",
+    "result" : "passed",
+    "time" : "2026-12-30T16:41:10Z"
+  },
+  {
+    "event" : "import",
+    "protocol" : "xhttp-download-session",
+    "result" : "passed",
+    "time" : "2026-12-30T16:41:10Z"
+  },
+  {
+    "cycle" : 1,
+    "event" : "connected",
+    "protocol" : "xhttp-download-session",
+    "seconds" : 0.19410097599029541,
+    "time" : "2026-12-30T16:41:11Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "xhttp-download-session",
+    "time" : "2026-12-30T16:41:11Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.39738758333260193,
+    "host" : "198.51.100.7",
+    "protocol" : "xhttp-download-session",
+    "result" : "passed",
+    "time" : "2026-12-30T16:41:11Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "xhttp-download-session",
+    "time" : "2026-12-30T16:41:11Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.090290250023826957,
+    "host" : "2001:db8::7",
+    "protocol" : "xhttp-download-session",
+    "result" : "passed",
+    "time" : "2026-12-30T16:41:11Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "v07-probe-323bab5a1c37.test",
+    "protocol" : "xhttp-download-session",
+    "time" : "2026-12-30T16:41:11Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.090449999959673733,
+    "host" : "v07-probe-323bab5a1c37.test",
+    "protocol" : "xhttp-download-session",
+    "result" : "passed",
+    "time" : "2026-12-30T16:41:11Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "xhttp-download-session",
+    "time" : "2026-12-30T16:41:11Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp",
+    "exchangeSeconds" : 0.054974916623905301,
+    "host" : "198.51.100.7",
+    "protocol" : "xhttp-download-session",
+    "result" : "passed",
+    "time" : "2026-12-30T16:41:11Z",
+    "transition" : "ipv4-udp"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "xhttp-download-session",
+    "time" : "2026-12-30T16:41:11Z"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp",
+    "exchangeSeconds" : 0.053695125039666891,
+    "host" : "2001:db8::7",
+    "protocol" : "xhttp-download-session",
+    "result" : "passed",
+    "time" : "2026-12-30T16:41:11Z",
+    "transition" : "ipv6-udp"
+  },
+  {
+    "event" : "dns-anchor",
+    "protocol" : "xhttp-download-session",
+    "result" : "passed",
+    "time" : "2026-12-30T16:41:12Z"
+  },
+  {
+    "event" : "network-observer",
+    "events" : [
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "336377.674662875"
+      }
+    ],
+    "protocol" : "xhttp-download-session",
+    "stage" : "after-traffic",
+    "time" : "2026-12-30T16:41:12Z"
+  },
+  {
+    "cycle" : 1,
+    "droppedPackets" : 0,
+    "event" : "sample",
+    "footprint" : 4720288,
+    "inboundPackets" : 188,
+    "outboundPackets" : 175,
+    "protocol" : "xhttp-download-session",
+    "rss" : 36208640,
+    "runtime" : "15e427f7-bcf9-4a70-9831-b82effd862af",
+    "stage" : "after-traffic",
+    "tcp" : 3,
+    "threads" : 11,
+    "time" : "2026-12-30T16:41:12Z",
+    "tunFDReadLoopExits" : 0,
+    "tunFDWriteLoopExits" : 0,
+    "udp" : 2
+  },
+  {
+    "cycle" : 1,
+    "event" : "connection-close-request",
+    "ids" : [
+      1,
+      2,
+      3,
+      4,
+      5
+    ],
+    "protocol" : "xhttp-download-session",
+    "time" : "2026-12-30T16:41:12Z"
+  },
+  {
+    "closedIDs" : [
+      1,
+      2,
+      3,
+      4,
+      5
+    ],
+    "cycle" : 1,
+    "event" : "connection-close-verified",
+    "newIDs" : [
+
+    ],
+    "protocol" : "xhttp-download-session",
+    "seconds" : 2.1197803749819286,
+    "time" : "2026-12-30T16:41:14Z"
+  },
+  {
+    "event" : "network-observer",
+    "events" : [
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "336377.674662875"
+      }
+    ],
+    "protocol" : "xhttp-download-session",
+    "stage" : "after-close",
+    "time" : "2026-12-30T16:41:14Z"
+  },
+  {
+    "cycle" : 1,
+    "droppedPackets" : 0,
+    "event" : "sample",
+    "footprint" : 4507296,
+    "inboundPackets" : 192,
+    "outboundPackets" : 182,
+    "protocol" : "xhttp-download-session",
+    "rss" : 36438016,
+    "runtime" : "15e427f7-bcf9-4a70-9831-b82effd862af",
+    "stage" : "after-close",
+    "tcp" : 0,
+    "threads" : 11,
+    "time" : "2026-12-30T16:41:14Z",
+    "tunFDReadLoopExits" : 0,
+    "tunFDWriteLoopExits" : 0,
+    "udp" : 0
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "xhttp-download-session",
+    "time" : "2026-12-30T16:41:14Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.13021175004541874,
+    "host" : "198.51.100.7",
+    "protocol" : "xhttp-download-session",
+    "result" : "passed",
+    "time" : "2026-12-30T16:41:14Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "xhttp-download-session",
+    "time" : "2026-12-30T16:41:14Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.085428416670765728,
+    "host" : "2001:db8::7",
+    "protocol" : "xhttp-download-session",
+    "result" : "passed",
+    "time" : "2026-12-30T16:41:14Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "v07-probe-323bab5a1c37.test",
+    "protocol" : "xhttp-download-session",
+    "time" : "2026-12-30T16:41:14Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.072161875024903566,
+    "host" : "v07-probe-323bab5a1c37.test",
+    "protocol" : "xhttp-download-session",
+    "result" : "passed",
+    "time" : "2026-12-30T16:41:14Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "xhttp-download-session",
+    "time" : "2026-12-30T16:41:14Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp",
+    "exchangeSeconds" : 0.055039958329871297,
+    "host" : "198.51.100.7",
+    "protocol" : "xhttp-download-session",
+    "result" : "passed",
+    "time" : "2026-12-30T16:41:14Z",
+    "transition" : "ipv4-udp"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "xhttp-download-session",
+    "time" : "2026-12-30T16:41:14Z"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp",
+    "exchangeSeconds" : 0.11054583336226642,
+    "host" : "2001:db8::7",
+    "protocol" : "xhttp-download-session",
+    "result" : "passed",
+    "time" : "2026-12-30T16:41:15Z",
+    "transition" : "ipv6-udp"
+  },
+  {
+    "event" : "dns-anchor",
+    "protocol" : "xhttp-download-session",
+    "result" : "passed",
+    "time" : "2026-12-30T16:41:15Z"
+  },
+  {
+    "cycle" : 1,
+    "event" : "traffic-after-close",
+    "protocol" : "xhttp-download-session",
+    "result" : "passed",
+    "time" : "2026-12-30T16:41:15Z"
+  },
+  {
+    "event" : "network-observer",
+    "events" : [
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "336377.674662875"
+      }
+    ],
+    "protocol" : "xhttp-download-session",
+    "stage" : "after-recovery",
+    "time" : "2026-12-30T16:41:15Z"
+  },
+  {
+    "cycle" : 1,
+    "droppedPackets" : 0,
+    "event" : "sample",
+    "footprint" : 4638368,
+    "inboundPackets" : 365,
+    "outboundPackets" : 347,
+    "protocol" : "xhttp-download-session",
+    "rss" : 36634624,
+    "runtime" : "15e427f7-bcf9-4a70-9831-b82effd862af",
+    "stage" : "after-recovery",
+    "tcp" : 3,
+    "threads" : 11,
+    "time" : "2026-12-30T16:41:15Z",
+    "tunFDReadLoopExits" : 0,
+    "tunFDWriteLoopExits" : 0,
+    "udp" : 2
+  },
+  {
+    "cycle" : 1,
+    "event" : "disconnected",
+    "protocol" : "xhttp-download-session",
+    "result" : "passed",
+    "time" : "2026-12-30T16:41:15Z"
+  },
+  {
+    "cycle" : 2,
+    "event" : "connected",
+    "protocol" : "xhttp-download-session",
+    "seconds" : 0.18536293506622314,
+    "time" : "2026-12-30T16:41:15Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "xhttp-download-session",
+    "time" : "2026-12-30T16:41:15Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.20737112499773502,
+    "host" : "198.51.100.7",
+    "protocol" : "xhttp-download-session",
+    "result" : "passed",
+    "time" : "2026-12-30T16:41:16Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "xhttp-download-session",
+    "time" : "2026-12-30T16:41:16Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.082857166649773717,
+    "host" : "2001:db8::7",
+    "protocol" : "xhttp-download-session",
+    "result" : "passed",
+    "time" : "2026-12-30T16:41:16Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "v07-probe-323bab5a1c37.test",
+    "protocol" : "xhttp-download-session",
+    "time" : "2026-12-30T16:41:16Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.086648958327714354,
+    "host" : "v07-probe-323bab5a1c37.test",
+    "protocol" : "xhttp-download-session",
+    "result" : "passed",
+    "time" : "2026-12-30T16:41:16Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "xhttp-download-session",
+    "time" : "2026-12-30T16:41:16Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp",
+    "exchangeSeconds" : 0.056217375036794692,
+    "host" : "198.51.100.7",
+    "protocol" : "xhttp-download-session",
+    "result" : "passed",
+    "time" : "2026-12-30T16:41:16Z",
+    "transition" : "ipv4-udp"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "xhttp-download-session",
+    "time" : "2026-12-30T16:41:16Z"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp",
+    "exchangeSeconds" : 0.053596291691064835,
+    "host" : "2001:db8::7",
+    "protocol" : "xhttp-download-session",
+    "result" : "passed",
+    "time" : "2026-12-30T16:41:16Z",
+    "transition" : "ipv6-udp"
+  },
+  {
+    "event" : "dns-anchor",
+    "protocol" : "xhttp-download-session",
+    "result" : "passed",
+    "time" : "2026-12-30T16:41:16Z"
+  },
+  {
+    "event" : "network-observer",
+    "events" : [
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "336382.4950091667"
+      }
+    ],
+    "protocol" : "xhttp-download-session",
+    "stage" : "after-traffic",
+    "time" : "2026-12-30T16:41:16Z"
+  },
+  {
+    "cycle" : 2,
+    "droppedPackets" : 0,
+    "event" : "sample",
+    "footprint" : 4458120,
+    "inboundPackets" : 186,
+    "outboundPackets" : 171,
+    "protocol" : "xhttp-download-session",
+    "rss" : 35930112,
+    "runtime" : "21a11354-5197-4ee7-8234-8ff636efa166",
+    "stage" : "after-traffic",
+    "tcp" : 3,
+    "threads" : 10,
+    "time" : "2026-12-30T16:41:16Z",
+    "tunFDReadLoopExits" : 0,
+    "tunFDWriteLoopExits" : 0,
+    "udp" : 2
+  },
+  {
+    "cycle" : 2,
+    "event" : "connection-close-request",
+    "ids" : [
+      1,
+      2,
+      3,
+      4,
+      5
+    ],
+    "protocol" : "xhttp-download-session",
+    "time" : "2026-12-30T16:41:16Z"
+  },
+  {
+    "closedIDs" : [
+      1,
+      2,
+      3,
+      4,
+      5
+    ],
+    "cycle" : 2,
+    "event" : "connection-close-verified",
+    "newIDs" : [
+
+    ],
+    "protocol" : "xhttp-download-session",
+    "seconds" : 2.0495000833179802,
+    "time" : "2026-12-30T16:41:18Z"
+  },
+  {
+    "event" : "network-observer",
+    "events" : [
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "336382.4950091667"
+      }
+    ],
+    "protocol" : "xhttp-download-session",
+    "stage" : "after-close",
+    "time" : "2026-12-30T16:41:18Z"
+  },
+  {
+    "cycle" : 2,
+    "droppedPackets" : 0,
+    "event" : "sample",
+    "footprint" : 4343432,
+    "inboundPackets" : 190,
+    "outboundPackets" : 178,
+    "protocol" : "xhttp-download-session",
+    "rss" : 36159488,
+    "runtime" : "21a11354-5197-4ee7-8234-8ff636efa166",
+    "stage" : "after-close",
+    "tcp" : 0,
+    "threads" : 10,
+    "time" : "2026-12-30T16:41:18Z",
+    "tunFDReadLoopExits" : 0,
+    "tunFDWriteLoopExits" : 0,
+    "udp" : 0
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "xhttp-download-session",
+    "time" : "2026-12-30T16:41:18Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.082538499962538481,
+    "host" : "198.51.100.7",
+    "protocol" : "xhttp-download-session",
+    "result" : "passed",
+    "time" : "2026-12-30T16:41:19Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "xhttp-download-session",
+    "time" : "2026-12-30T16:41:19Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.14786604169057682,
+    "host" : "2001:db8::7",
+    "protocol" : "xhttp-download-session",
+    "result" : "passed",
+    "time" : "2026-12-30T16:41:19Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "v07-probe-323bab5a1c37.test",
+    "protocol" : "xhttp-download-session",
+    "time" : "2026-12-30T16:41:19Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.076415874995291233,
+    "host" : "v07-probe-323bab5a1c37.test",
+    "protocol" : "xhttp-download-session",
+    "result" : "passed",
+    "time" : "2026-12-30T16:41:19Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "xhttp-download-session",
+    "time" : "2026-12-30T16:41:19Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp",
+    "exchangeSeconds" : 0.052505083323922008,
+    "host" : "198.51.100.7",
+    "protocol" : "xhttp-download-session",
+    "result" : "passed",
+    "time" : "2026-12-30T16:41:19Z",
+    "transition" : "ipv4-udp"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "xhttp-download-session",
+    "time" : "2026-12-30T16:41:19Z"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp",
+    "exchangeSeconds" : 0.052755833312403411,
+    "host" : "2001:db8::7",
+    "protocol" : "xhttp-download-session",
+    "result" : "passed",
+    "time" : "2026-12-30T16:41:19Z",
+    "transition" : "ipv6-udp"
+  },
+  {
+    "event" : "dns-anchor",
+    "protocol" : "xhttp-download-session",
+    "result" : "passed",
+    "time" : "2026-12-30T16:41:19Z"
+  },
+  {
+    "cycle" : 2,
+    "event" : "traffic-after-close",
+    "protocol" : "xhttp-download-session",
+    "result" : "passed",
+    "time" : "2026-12-30T16:41:19Z"
+  },
+  {
+    "event" : "network-observer",
+    "events" : [
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "336382.4950091667"
+      }
+    ],
+    "protocol" : "xhttp-download-session",
+    "stage" : "after-recovery",
+    "time" : "2026-12-30T16:41:19Z"
+  },
+  {
+    "cycle" : 2,
+    "droppedPackets" : 0,
+    "event" : "sample",
+    "footprint" : 4474504,
+    "inboundPackets" : 368,
+    "outboundPackets" : 343,
+    "protocol" : "xhttp-download-session",
+    "rss" : 36323328,
+    "runtime" : "21a11354-5197-4ee7-8234-8ff636efa166",
+    "stage" : "after-recovery",
+    "tcp" : 3,
+    "threads" : 10,
+    "time" : "2026-12-30T16:41:19Z",
+    "tunFDReadLoopExits" : 0,
+    "tunFDWriteLoopExits" : 0,
+    "udp" : 2
+  },
+  {
+    "cycle" : 2,
+    "event" : "disconnected",
+    "protocol" : "xhttp-download-session",
+    "result" : "passed",
+    "time" : "2026-12-30T16:41:20Z"
+  },
+  {
+    "cycle" : 3,
+    "event" : "connected",
+    "protocol" : "xhttp-download-session",
+    "seconds" : 0.19584894180297852,
+    "time" : "2026-12-30T16:41:20Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "xhttp-download-session",
+    "time" : "2026-12-30T16:41:20Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.17425033333711326,
+    "host" : "198.51.100.7",
+    "protocol" : "xhttp-download-session",
+    "result" : "passed",
+    "time" : "2026-12-30T16:41:20Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "xhttp-download-session",
+    "time" : "2026-12-30T16:41:20Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.13100429170299321,
+    "host" : "2001:db8::7",
+    "protocol" : "xhttp-download-session",
+    "result" : "passed",
+    "time" : "2026-12-30T16:41:20Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "v07-probe-323bab5a1c37.test",
+    "protocol" : "xhttp-download-session",
+    "time" : "2026-12-30T16:41:20Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.098436374973971397,
+    "host" : "v07-probe-323bab5a1c37.test",
+    "protocol" : "xhttp-download-session",
+    "result" : "passed",
+    "time" : "2026-12-30T16:41:20Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "xhttp-download-session",
+    "time" : "2026-12-30T16:41:21Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp",
+    "exchangeSeconds" : 0.055717458308208734,
+    "host" : "198.51.100.7",
+    "protocol" : "xhttp-download-session",
+    "result" : "passed",
+    "time" : "2026-12-30T16:41:21Z",
+    "transition" : "ipv4-udp"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "xhttp-download-session",
+    "time" : "2026-12-30T16:41:21Z"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp",
+    "exchangeSeconds" : 0.054152083350345492,
+    "host" : "2001:db8::7",
+    "protocol" : "xhttp-download-session",
+    "result" : "passed",
+    "time" : "2026-12-30T16:41:21Z",
+    "transition" : "ipv6-udp"
+  },
+  {
+    "event" : "dns-anchor",
+    "protocol" : "xhttp-download-session",
+    "result" : "passed",
+    "time" : "2026-12-30T16:41:21Z"
+  },
+  {
+    "event" : "network-observer",
+    "events" : [
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "336387.03062845836"
+      }
+    ],
+    "protocol" : "xhttp-download-session",
+    "stage" : "after-traffic",
+    "time" : "2026-12-30T16:41:21Z"
+  },
+  {
+    "cycle" : 3,
+    "droppedPackets" : 0,
+    "event" : "sample",
+    "footprint" : 4572832,
+    "inboundPackets" : 185,
+    "outboundPackets" : 172,
+    "protocol" : "xhttp-download-session",
+    "rss" : 35913728,
+    "runtime" : "4814f965-725d-44e6-a5ca-5c697b83b739",
+    "stage" : "after-traffic",
+    "tcp" : 3,
+    "threads" : 10,
+    "time" : "2026-12-30T16:41:21Z",
+    "tunFDReadLoopExits" : 0,
+    "tunFDWriteLoopExits" : 0,
+    "udp" : 2
+  },
+  {
+    "cycle" : 3,
+    "event" : "connection-close-request",
+    "ids" : [
+      1,
+      2,
+      3,
+      4,
+      5
+    ],
+    "protocol" : "xhttp-download-session",
+    "time" : "2026-12-30T16:41:21Z"
+  },
+  {
+    "closedIDs" : [
+      1,
+      2,
+      3,
+      4,
+      5
+    ],
+    "cycle" : 3,
+    "event" : "connection-close-verified",
+    "newIDs" : [
+
+    ],
+    "protocol" : "xhttp-download-session",
+    "seconds" : 2.0885554583510384,
+    "time" : "2026-12-30T16:41:23Z"
+  },
+  {
+    "event" : "network-observer",
+    "events" : [
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "336387.03062845836"
+      }
+    ],
+    "protocol" : "xhttp-download-session",
+    "stage" : "after-close",
+    "time" : "2026-12-30T16:41:23Z"
+  },
+  {
+    "cycle" : 3,
+    "droppedPackets" : 0,
+    "event" : "sample",
+    "footprint" : 4359840,
+    "inboundPackets" : 195,
+    "outboundPackets" : 185,
+    "protocol" : "xhttp-download-session",
+    "rss" : 36241408,
+    "runtime" : "4814f965-725d-44e6-a5ca-5c697b83b739",
+    "stage" : "after-close",
+    "tcp" : 0,
+    "threads" : 10,
+    "time" : "2026-12-30T16:41:23Z",
+    "tunFDReadLoopExits" : 0,
+    "tunFDWriteLoopExits" : 0,
+    "udp" : 0
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "xhttp-download-session",
+    "time" : "2026-12-30T16:41:23Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.077112166618462652,
+    "host" : "198.51.100.7",
+    "protocol" : "xhttp-download-session",
+    "result" : "passed",
+    "time" : "2026-12-30T16:41:23Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "xhttp-download-session",
+    "time" : "2026-12-30T16:41:23Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.076429875043686479,
+    "host" : "2001:db8::7",
+    "protocol" : "xhttp-download-session",
+    "result" : "passed",
+    "time" : "2026-12-30T16:41:23Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "v07-probe-323bab5a1c37.test",
+    "protocol" : "xhttp-download-session",
+    "time" : "2026-12-30T16:41:23Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.14170133334118873,
+    "host" : "v07-probe-323bab5a1c37.test",
+    "protocol" : "xhttp-download-session",
+    "result" : "passed",
+    "time" : "2026-12-30T16:41:23Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "xhttp-download-session",
+    "time" : "2026-12-30T16:41:23Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp",
+    "exchangeSeconds" : 0.055408749962225556,
+    "host" : "198.51.100.7",
+    "protocol" : "xhttp-download-session",
+    "result" : "passed",
+    "time" : "2026-12-30T16:41:24Z",
+    "transition" : "ipv4-udp"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "xhttp-download-session",
+    "time" : "2026-12-30T16:41:24Z"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp",
+    "exchangeSeconds" : 0.0540162916877307,
+    "host" : "2001:db8::7",
+    "protocol" : "xhttp-download-session",
+    "result" : "passed",
+    "time" : "2026-12-30T16:41:24Z",
+    "transition" : "ipv6-udp"
+  },
+  {
+    "event" : "dns-anchor",
+    "protocol" : "xhttp-download-session",
+    "result" : "passed",
+    "time" : "2026-12-30T16:41:24Z"
+  },
+  {
+    "cycle" : 3,
+    "event" : "traffic-after-close",
+    "protocol" : "xhttp-download-session",
+    "result" : "passed",
+    "time" : "2026-12-30T16:41:24Z"
+  },
+  {
+    "event" : "network-observer",
+    "events" : [
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "336387.03062845836"
+      }
+    ],
+    "protocol" : "xhttp-download-session",
+    "stage" : "after-recovery",
+    "time" : "2026-12-30T16:41:24Z"
+  },
+  {
+    "cycle" : 3,
+    "droppedPackets" : 0,
+    "event" : "sample",
+    "footprint" : 4490912,
+    "inboundPackets" : 366,
+    "outboundPackets" : 349,
+    "protocol" : "xhttp-download-session",
+    "rss" : 36438016,
+    "runtime" : "4814f965-725d-44e6-a5ca-5c697b83b739",
+    "stage" : "after-recovery",
+    "tcp" : 3,
+    "threads" : 10,
+    "time" : "2026-12-30T16:41:24Z",
+    "tunFDReadLoopExits" : 0,
+    "tunFDWriteLoopExits" : 0,
+    "udp" : 2
+  },
+  {
+    "cycle" : 3,
+    "event" : "disconnected",
+    "protocol" : "xhttp-download-session",
+    "result" : "passed",
+    "time" : "2026-12-30T16:41:24Z"
+  },
+  {
+    "event" : "complete",
+    "protocol" : "xhttp-download-session",
+    "result" : "passed",
+    "time" : "2026-12-30T16:41:24Z"
+  }
+]

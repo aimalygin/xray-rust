@@ -1,0 +1,82 @@
+{
+  "release": "0.13.0",
+  "recordedDate": "2026-12-30",
+  "publicationRequested": true,
+  "ownerInstruction": "Делай ты, меня позови только когда нужен будет тест на девайсах",
+  "status": "The owner authorized the publication of the core, the SDK with Maven Central, and KMP, with the Android scope decision below and the Shadowsocks AEAD fix moved to 0.13.1.",
+  "decisions": [
+    {
+      "id": "v0130-autonomy",
+      "recordedDate": "2026-12-29",
+      "ownerWords": "Делай ты, меня позови только когда нужен будет тест на девайсах",
+      "releaseRequirement": "scope",
+      "scope": "The answer to a list of what was left before 0.13.0, which asked the owner to upload the two forks and offered to merge the REALITY test fix. Prepare the release without further questions until the phones are needed: the REALITY test fix, the crates.io uploads of xray-smoltcp 0.14.4 and xray-quinn-proto 0.11.1901, the release commit, the SDK pin, full candidate CI and the performance campaign."
+    },
+    {
+      "id": "v0130-device-campaign",
+      "recordedDate": "2026-12-30",
+      "ownerWords": "Подключил, можно",
+      "releaseRequirement": "device evidence",
+      "scope": "The answer to whether the phones are connected and whether the two test services on port 53053 of the owner's VPS may be stopped during the checks. Run the checks on the connected iPhone and Samsung, stop the two services for the duration of each remote check and restore them afterwards."
+    },
+    {
+      "id": "v0130-android-cellular",
+      "recordedDate": "2026-12-30",
+      "ownerWords": "Да, проверь Wi‑Fi",
+      "releaseRequirement": "device evidence",
+      "scope": "The answer to whether 0.13.0 goes out without a cellular check on the Samsung, with the omission disclosed and Wi-Fi switched off and on under the VPN instead. The Samsung has no cellular service. Android file-descriptor omits wifi-cellular-wifi and xhttp-h3-network-change. Android packet-pump omits wifi-cellular-wifi and xhttp-h3-network-change."
+    },
+    {
+      "id": "v0130-shadowsocks-aead",
+      "recordedDate": "2026-12-30",
+      "ownerWords": "Отложить до 0.13.1",
+      "releaseRequirement": "scope",
+      "scope": "The answer to whether the classic Shadowsocks AEAD fault is fixed before 0.13.0. The candidate stays dba184ba, the fault is disclosed as a known limit, and the fix, #507, waits for 0.13.1."
+    },
+    {
+      "id": "v0130-publication",
+      "recordedDate": "2026-12-30",
+      "ownerWords": "Публикуем",
+      "releaseRequirement": "scope",
+      "scope": "The answer to whether 0.13.0 is published after the limits above were listed: merge the report into main, push the tag v0.13.0 at the candidate, and publish the core release, the SDK including Maven Central, and KMP."
+    }
+  ],
+  "candidateCommit": "dba184baeceabfc6eb9864177e7da8d9d2254423",
+  "candidateTree": "b8030b03fabdffbaf2e9a8723833665baee6daca",
+  "unchangedRequirements": [
+    "Retain attempts, build identities and limitations, including both Android omissions per backend.",
+    "Use the unchanged v0.13 release checker, full candidate CI and the release performance contract.",
+    "Tag the measured source and verify the immutable release assets and SDK pins.",
+    "Check SwiftPM and Maven consumers of the published SDK and verify the KMP pin."
+  ],
+  "evidenceScope": {
+    "measuredSdkCommit": "298ee0482d4fb55b4055529ccedfc159798b6b37",
+    "measuredSdkTree": "31b59e881435cb153aa62e88a99885aedd934f30",
+    "excludedPerformanceCampaigns": [],
+    "gatedRowsBehindXrayCore": [
+      "xhttp-h1-dl-instructions"
+    ],
+    "recordedRowsBehindXrayCore": [
+      "shadowsocks2022-fd-throughput",
+      "socks-dl-throughput",
+      "socks-ul-throughput",
+      "trojan-ul-throughput",
+      "vmess-fd-instructions",
+      "vmess-fd-throughput",
+      "vmess-ul-throughput",
+      "wireguard-ul-throughput",
+      "xhttp-h1-fd-throughput",
+      "xhttp-h1-ul-throughput"
+    ],
+    "retainedLimitations": [
+      "The Samsung has no cellular service. Android file-descriptor omits wifi-cellular-wifi and xhttp-h3-network-change. Android packet-pump omits wifi-cellular-wifi and xhttp-h3-network-change.",
+      "The phones ran test applications built around the candidate core, not the SDK package, which has its own CI and consumer checks. LowMemory, the 32 MiB log limit, a switch between two Wi-Fi networks, and a switch to cellular on pooled TCP transports were not tested on a phone.",
+      "The xmc mask and the template and google-drive services of xdrive do not work with Xray-core v26.12.22 servers. The xmc case ran against v26.11.9.",
+      "Classic Shadowsocks AEAD can break a connection, or rarely end a download early without an error, when a record of one or two bytes is cut by a read. The fault came with 0.12.0.",
+      "With dozens of parallel uploads over XHTTP H2 on iOS, one or two sometimes wait for about five seconds, and 0.12.0 had slow bursts about as often. The cause is not established. Two bursts of the candidate took 35.8 s and 10.2 s. Neither is explained.",
+      "The TUN takes 128 DNS queries at once on the phone profiles and 64 on LowMemory, and answers SERVFAIL past that.",
+      "WireGuard and MASQUE may hold 16 MiB of buffers with 256 receiving flows on Mobile and MobilePlus instead of 4 MiB with 64, and as much again if applications read slowly. The iPhone ran 96 at once over WireGuard. The Samsung ran at most 32, and MASQUE was not loaded on a phone.",
+      "After Wi-Fi returned on the Samsung, exchanges over XHTTP H3 could still fail for 10 to 15 s, on 0.13.0 and 0.12.0. The 0.12.0 comparison has no result for Hysteria2 and WireGuard."
+    ]
+  }
+}

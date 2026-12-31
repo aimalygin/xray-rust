@@ -1,0 +1,71 @@
+{
+  "artifacts": [
+    {
+      "kind": "benchmark-raw",
+      "path": "benchmark-raw.json",
+      "sha256": "4ca43d4e6c7766b33f280fdaf44addfce3628a65452ed816fcfa7d26acc83983"
+    },
+    {
+      "kind": "build-manifest",
+      "path": "build-manifest.json",
+      "sha256": "c57c58f2d839b2f331cb7eb6fd5e38263c677fff82d512157fc774b5976035e0"
+    }
+  ],
+  "clean": true,
+  "measurements": [
+    {
+      "comparison": "at-least",
+      "id": "process-throughput",
+      "samples": [
+        514.9907205302251,
+        545.5804777623968,
+        563.7938569531531,
+        578.8389177493032,
+        540.97535967578
+      ],
+      "threshold": 10,
+      "unit": "MiB/s"
+    },
+    {
+      "comparison": "at-least",
+      "id": "vless-encryption-throughput",
+      "samples": [
+        325.55836479116704,
+        370.59090660923715,
+        368.0981610855349,
+        380.6397132573565,
+        376.28779612177715
+      ],
+      "threshold": 265.3333669095343,
+      "unit": "MiB/s"
+    },
+    {
+      "comparison": "at-most",
+      "id": "ip-on-demand-latency",
+      "samples": [
+        0.16195792704820633,
+        0.17491646576672792,
+        0.16874948050826788,
+        0.16656250227242708,
+        0.1720205182209611
+      ],
+      "threshold": 1.1660831039771438,
+      "unit": "ms"
+    },
+    {
+      "comparison": "at-most",
+      "id": "xhttp-memory",
+      "samples": [
+        12.609375,
+        12.65625,
+        12.734375,
+        12.578125,
+        12.71875
+      ],
+      "threshold": 64,
+      "unit": "MiB"
+    }
+  ],
+  "profile": "release",
+  "result": "pass"
+}

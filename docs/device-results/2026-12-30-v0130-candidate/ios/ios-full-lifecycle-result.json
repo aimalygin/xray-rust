@@ -1,0 +1,2011 @@
+[
+  {
+    "event" : "abi",
+    "major" : 1,
+    "minor" : 20,
+    "protocol" : "setup",
+    "time" : "2026-12-30T16:22:57Z"
+  },
+  {
+    "event" : "import",
+    "protocol" : "wireguard",
+    "result" : "passed",
+    "time" : "2026-12-30T16:22:57Z"
+  },
+  {
+    "cycle" : 1,
+    "event" : "startup-cancelled",
+    "protocol" : "wireguard",
+    "result" : "passed",
+    "seconds" : 1.0235531666548923,
+    "time" : "2026-12-30T16:22:58Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "wireguard",
+    "time" : "2026-12-30T16:22:59Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.28951654169941321,
+    "host" : "198.51.100.7",
+    "protocol" : "wireguard",
+    "result" : "passed",
+    "time" : "2026-12-30T16:22:59Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "wireguard",
+    "time" : "2026-12-30T16:22:59Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.098253499949350953,
+    "host" : "2001:db8::7",
+    "protocol" : "wireguard",
+    "result" : "passed",
+    "time" : "2026-12-30T16:22:59Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "v07-probe-5767a9f9e70e.test",
+    "protocol" : "wireguard",
+    "time" : "2026-12-30T16:22:59Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.11281195830088109,
+    "host" : "v07-probe-5767a9f9e70e.test",
+    "protocol" : "wireguard",
+    "result" : "passed",
+    "time" : "2026-12-30T16:22:59Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "wireguard",
+    "time" : "2026-12-30T16:22:59Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp",
+    "exchangeSeconds" : 0.050015875021927059,
+    "host" : "198.51.100.7",
+    "protocol" : "wireguard",
+    "result" : "passed",
+    "time" : "2026-12-30T16:22:59Z",
+    "transition" : "ipv4-udp"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "wireguard",
+    "time" : "2026-12-30T16:22:59Z"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp",
+    "exchangeSeconds" : 0.054611916712019593,
+    "host" : "2001:db8::7",
+    "protocol" : "wireguard",
+    "result" : "passed",
+    "time" : "2026-12-30T16:22:59Z",
+    "transition" : "ipv6-udp"
+  },
+  {
+    "event" : "dns-anchor",
+    "protocol" : "wireguard",
+    "result" : "passed",
+    "time" : "2026-12-30T16:22:59Z"
+  },
+  {
+    "event" : "network-observer",
+    "events" : [
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "335285.6135785"
+      }
+    ],
+    "protocol" : "wireguard",
+    "stage" : "after-cancel-restart",
+    "time" : "2026-12-30T16:22:59Z"
+  },
+  {
+    "cycle" : 1,
+    "droppedPackets" : 0,
+    "event" : "sample",
+    "footprint" : 4441760,
+    "inboundPackets" : 207,
+    "outboundPackets" : 181,
+    "protocol" : "wireguard",
+    "rss" : 31883264,
+    "runtime" : "39a260e8-da35-4725-8228-db3d7a26eebb",
+    "stage" : "after-cancel-restart",
+    "tcp" : 3,
+    "threads" : 10,
+    "time" : "2026-12-30T16:22:59Z",
+    "tunFDReadLoopExits" : 0,
+    "tunFDWriteLoopExits" : 0,
+    "udp" : 2
+  },
+  {
+    "cycle" : 2,
+    "event" : "startup-cancelled",
+    "protocol" : "wireguard",
+    "result" : "passed",
+    "seconds" : 1.0556273332913406,
+    "time" : "2026-12-30T16:23:01Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "wireguard",
+    "time" : "2026-12-30T16:23:01Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 2.2169376666424796,
+    "host" : "198.51.100.7",
+    "protocol" : "wireguard",
+    "result" : "passed",
+    "time" : "2026-12-30T16:23:03Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "wireguard",
+    "time" : "2026-12-30T16:23:04Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.10295070830034092,
+    "host" : "2001:db8::7",
+    "protocol" : "wireguard",
+    "result" : "passed",
+    "time" : "2026-12-30T16:23:04Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "v07-probe-5767a9f9e70e.test",
+    "protocol" : "wireguard",
+    "time" : "2026-12-30T16:23:04Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.10883779166033491,
+    "host" : "v07-probe-5767a9f9e70e.test",
+    "protocol" : "wireguard",
+    "result" : "passed",
+    "time" : "2026-12-30T16:23:04Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "wireguard",
+    "time" : "2026-12-30T16:23:04Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp",
+    "exchangeSeconds" : 0.049563625012524426,
+    "host" : "198.51.100.7",
+    "protocol" : "wireguard",
+    "result" : "passed",
+    "time" : "2026-12-30T16:23:04Z",
+    "transition" : "ipv4-udp"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "wireguard",
+    "time" : "2026-12-30T16:23:04Z"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp",
+    "exchangeSeconds" : 0.077130833349656314,
+    "host" : "2001:db8::7",
+    "protocol" : "wireguard",
+    "result" : "passed",
+    "time" : "2026-12-30T16:23:04Z",
+    "transition" : "ipv6-udp"
+  },
+  {
+    "event" : "dns-anchor",
+    "protocol" : "wireguard",
+    "result" : "passed",
+    "time" : "2026-12-30T16:23:04Z"
+  },
+  {
+    "event" : "network-observer",
+    "events" : [
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "335288.37528025004"
+      }
+    ],
+    "protocol" : "wireguard",
+    "stage" : "after-cancel-restart",
+    "time" : "2026-12-30T16:23:04Z"
+  },
+  {
+    "cycle" : 2,
+    "droppedPackets" : 0,
+    "event" : "sample",
+    "footprint" : 4523656,
+    "inboundPackets" : 248,
+    "outboundPackets" : 199,
+    "protocol" : "wireguard",
+    "rss" : 31997952,
+    "runtime" : "8fba0539-03d0-461b-a851-523805780322",
+    "stage" : "after-cancel-restart",
+    "tcp" : 3,
+    "threads" : 10,
+    "time" : "2026-12-30T16:23:04Z",
+    "tunFDReadLoopExits" : 0,
+    "tunFDWriteLoopExits" : 0,
+    "udp" : 2
+  },
+  {
+    "cycle" : 3,
+    "event" : "startup-cancelled",
+    "protocol" : "wireguard",
+    "result" : "passed",
+    "seconds" : 1.0104675416951068,
+    "time" : "2026-12-30T16:23:06Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "wireguard",
+    "time" : "2026-12-30T16:23:06Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.33584779169177637,
+    "host" : "198.51.100.7",
+    "protocol" : "wireguard",
+    "result" : "passed",
+    "time" : "2026-12-30T16:23:06Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "wireguard",
+    "time" : "2026-12-30T16:23:06Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.098902541678398848,
+    "host" : "2001:db8::7",
+    "protocol" : "wireguard",
+    "result" : "passed",
+    "time" : "2026-12-30T16:23:06Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "v07-probe-5767a9f9e70e.test",
+    "protocol" : "wireguard",
+    "time" : "2026-12-30T16:23:06Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.17597420833772048,
+    "host" : "v07-probe-5767a9f9e70e.test",
+    "protocol" : "wireguard",
+    "result" : "passed",
+    "time" : "2026-12-30T16:23:07Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "wireguard",
+    "time" : "2026-12-30T16:23:07Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp",
+    "exchangeSeconds" : 0.049052916700020432,
+    "host" : "198.51.100.7",
+    "protocol" : "wireguard",
+    "result" : "passed",
+    "time" : "2026-12-30T16:23:07Z",
+    "transition" : "ipv4-udp"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "wireguard",
+    "time" : "2026-12-30T16:23:07Z"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp",
+    "exchangeSeconds" : 0.049071416666265577,
+    "host" : "2001:db8::7",
+    "protocol" : "wireguard",
+    "result" : "passed",
+    "time" : "2026-12-30T16:23:07Z",
+    "transition" : "ipv6-udp"
+  },
+  {
+    "event" : "dns-anchor",
+    "protocol" : "wireguard",
+    "result" : "passed",
+    "time" : "2026-12-30T16:23:07Z"
+  },
+  {
+    "event" : "network-observer",
+    "events" : [
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "335293.0322086667"
+      }
+    ],
+    "protocol" : "wireguard",
+    "stage" : "after-cancel-restart",
+    "time" : "2026-12-30T16:23:07Z"
+  },
+  {
+    "cycle" : 3,
+    "droppedPackets" : 0,
+    "event" : "sample",
+    "footprint" : 4425376,
+    "inboundPackets" : 218,
+    "outboundPackets" : 177,
+    "protocol" : "wireguard",
+    "rss" : 31801344,
+    "runtime" : "ceeff2af-263b-465a-a9ea-ffc471f70712",
+    "stage" : "after-cancel-restart",
+    "tcp" : 3,
+    "threads" : 11,
+    "time" : "2026-12-30T16:23:07Z",
+    "tunFDReadLoopExits" : 0,
+    "tunFDWriteLoopExits" : 0,
+    "udp" : 2
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "wireguard",
+    "time" : "2026-12-30T16:23:08Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.23158441670238972,
+    "host" : "198.51.100.7",
+    "protocol" : "wireguard",
+    "result" : "passed",
+    "time" : "2026-12-30T16:23:08Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "wireguard",
+    "time" : "2026-12-30T16:23:08Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.095487125043291599,
+    "host" : "2001:db8::7",
+    "protocol" : "wireguard",
+    "result" : "passed",
+    "time" : "2026-12-30T16:23:08Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "v07-probe-5767a9f9e70e.test",
+    "protocol" : "wireguard",
+    "time" : "2026-12-30T16:23:08Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.1624991666758433,
+    "host" : "v07-probe-5767a9f9e70e.test",
+    "protocol" : "wireguard",
+    "result" : "passed",
+    "time" : "2026-12-30T16:23:08Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "wireguard",
+    "time" : "2026-12-30T16:23:08Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp",
+    "exchangeSeconds" : 0.050399208324961364,
+    "host" : "198.51.100.7",
+    "protocol" : "wireguard",
+    "result" : "passed",
+    "time" : "2026-12-30T16:23:08Z",
+    "transition" : "ipv4-udp"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "wireguard",
+    "time" : "2026-12-30T16:23:08Z"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp",
+    "exchangeSeconds" : 0.048560958297457546,
+    "host" : "2001:db8::7",
+    "protocol" : "wireguard",
+    "result" : "passed",
+    "time" : "2026-12-30T16:23:08Z",
+    "transition" : "ipv6-udp"
+  },
+  {
+    "event" : "dns-anchor",
+    "protocol" : "wireguard",
+    "result" : "passed",
+    "time" : "2026-12-30T16:23:08Z"
+  },
+  {
+    "event" : "network-observer",
+    "events" : [
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "335294.77646575"
+      }
+    ],
+    "protocol" : "wireguard",
+    "stage" : "rapid-restart",
+    "time" : "2026-12-30T16:23:09Z"
+  },
+  {
+    "cycle" : 1,
+    "droppedPackets" : 0,
+    "event" : "sample",
+    "footprint" : 4327072,
+    "inboundPackets" : 223,
+    "outboundPackets" : 179,
+    "protocol" : "wireguard",
+    "rss" : 31604736,
+    "runtime" : "0f74f018-549b-4c83-b890-77dada6b3a4a",
+    "stage" : "rapid-restart",
+    "tcp" : 3,
+    "threads" : 11,
+    "time" : "2026-12-30T16:23:09Z",
+    "tunFDReadLoopExits" : 0,
+    "tunFDWriteLoopExits" : 0,
+    "udp" : 2
+  },
+  {
+    "cycle" : 1,
+    "event" : "rapid-restart",
+    "protocol" : "wireguard",
+    "result" : "passed",
+    "seconds" : 1.6028124166768976,
+    "time" : "2026-12-30T16:23:09Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "wireguard",
+    "time" : "2026-12-30T16:23:09Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.22391216666437685,
+    "host" : "198.51.100.7",
+    "protocol" : "wireguard",
+    "result" : "passed",
+    "time" : "2026-12-30T16:23:10Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "wireguard",
+    "time" : "2026-12-30T16:23:10Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.095769166655372828,
+    "host" : "2001:db8::7",
+    "protocol" : "wireguard",
+    "result" : "passed",
+    "time" : "2026-12-30T16:23:10Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "v07-probe-5767a9f9e70e.test",
+    "protocol" : "wireguard",
+    "time" : "2026-12-30T16:23:10Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.10537462501088157,
+    "host" : "v07-probe-5767a9f9e70e.test",
+    "protocol" : "wireguard",
+    "result" : "passed",
+    "time" : "2026-12-30T16:23:10Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "wireguard",
+    "time" : "2026-12-30T16:23:10Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp",
+    "exchangeSeconds" : 0.049912291637156159,
+    "host" : "198.51.100.7",
+    "protocol" : "wireguard",
+    "result" : "passed",
+    "time" : "2026-12-30T16:23:10Z",
+    "transition" : "ipv4-udp"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "wireguard",
+    "time" : "2026-12-30T16:23:10Z"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp",
+    "exchangeSeconds" : 0.048577333334833384,
+    "host" : "2001:db8::7",
+    "protocol" : "wireguard",
+    "result" : "passed",
+    "time" : "2026-12-30T16:23:10Z",
+    "transition" : "ipv6-udp"
+  },
+  {
+    "event" : "dns-anchor",
+    "protocol" : "wireguard",
+    "result" : "passed",
+    "time" : "2026-12-30T16:23:10Z"
+  },
+  {
+    "event" : "network-observer",
+    "events" : [
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "335296.417119875"
+      }
+    ],
+    "protocol" : "wireguard",
+    "stage" : "rapid-restart",
+    "time" : "2026-12-30T16:23:10Z"
+  },
+  {
+    "cycle" : 2,
+    "droppedPackets" : 0,
+    "event" : "sample",
+    "footprint" : 4458144,
+    "inboundPackets" : 223,
+    "outboundPackets" : 178,
+    "protocol" : "wireguard",
+    "rss" : 31670272,
+    "runtime" : "9353e33f-d809-49e1-9507-688a071f3d2e",
+    "stage" : "rapid-restart",
+    "tcp" : 3,
+    "threads" : 10,
+    "time" : "2026-12-30T16:23:10Z",
+    "tunFDReadLoopExits" : 0,
+    "tunFDWriteLoopExits" : 0,
+    "udp" : 2
+  },
+  {
+    "cycle" : 2,
+    "event" : "rapid-restart",
+    "protocol" : "wireguard",
+    "result" : "passed",
+    "seconds" : 1.5312452916405164,
+    "time" : "2026-12-30T16:23:11Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "wireguard",
+    "time" : "2026-12-30T16:23:11Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.31670312501955777,
+    "host" : "198.51.100.7",
+    "protocol" : "wireguard",
+    "result" : "passed",
+    "time" : "2026-12-30T16:23:11Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "wireguard",
+    "time" : "2026-12-30T16:23:11Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.15246912505244836,
+    "host" : "2001:db8::7",
+    "protocol" : "wireguard",
+    "result" : "passed",
+    "time" : "2026-12-30T16:23:11Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "v07-probe-5767a9f9e70e.test",
+    "protocol" : "wireguard",
+    "time" : "2026-12-30T16:23:11Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.10431879170937464,
+    "host" : "v07-probe-5767a9f9e70e.test",
+    "protocol" : "wireguard",
+    "result" : "passed",
+    "time" : "2026-12-30T16:23:12Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "wireguard",
+    "time" : "2026-12-30T16:23:12Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp",
+    "exchangeSeconds" : 0.048677000042516738,
+    "host" : "198.51.100.7",
+    "protocol" : "wireguard",
+    "result" : "passed",
+    "time" : "2026-12-30T16:23:12Z",
+    "transition" : "ipv4-udp"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "wireguard",
+    "time" : "2026-12-30T16:23:12Z"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp",
+    "exchangeSeconds" : 0.04885095835197717,
+    "host" : "2001:db8::7",
+    "protocol" : "wireguard",
+    "result" : "passed",
+    "time" : "2026-12-30T16:23:12Z",
+    "transition" : "ipv6-udp"
+  },
+  {
+    "event" : "dns-anchor",
+    "protocol" : "wireguard",
+    "result" : "passed",
+    "time" : "2026-12-30T16:23:12Z"
+  },
+  {
+    "event" : "network-observer",
+    "events" : [
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "335297.96233120834"
+      }
+    ],
+    "protocol" : "wireguard",
+    "stage" : "rapid-restart",
+    "time" : "2026-12-30T16:23:12Z"
+  },
+  {
+    "cycle" : 3,
+    "droppedPackets" : 0,
+    "event" : "sample",
+    "footprint" : 4261536,
+    "inboundPackets" : 214,
+    "outboundPackets" : 178,
+    "protocol" : "wireguard",
+    "rss" : 31555584,
+    "runtime" : "27f205a8-94b1-4083-826c-f1bf47f9ed58",
+    "stage" : "rapid-restart",
+    "tcp" : 3,
+    "threads" : 10,
+    "time" : "2026-12-30T16:23:12Z",
+    "tunFDReadLoopExits" : 0,
+    "tunFDWriteLoopExits" : 0,
+    "udp" : 2
+  },
+  {
+    "cycle" : 3,
+    "event" : "rapid-restart",
+    "protocol" : "wireguard",
+    "result" : "passed",
+    "seconds" : 1.6559417083626613,
+    "time" : "2026-12-30T16:23:12Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "wireguard",
+    "time" : "2026-12-30T16:23:13Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.16821845836238936,
+    "host" : "198.51.100.7",
+    "protocol" : "wireguard",
+    "result" : "passed",
+    "time" : "2026-12-30T16:23:13Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "wireguard",
+    "time" : "2026-12-30T16:23:13Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.13775079167680815,
+    "host" : "2001:db8::7",
+    "protocol" : "wireguard",
+    "result" : "passed",
+    "time" : "2026-12-30T16:23:13Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "v07-probe-5767a9f9e70e.test",
+    "protocol" : "wireguard",
+    "time" : "2026-12-30T16:23:13Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.10336795833427459,
+    "host" : "v07-probe-5767a9f9e70e.test",
+    "protocol" : "wireguard",
+    "result" : "passed",
+    "time" : "2026-12-30T16:23:13Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "wireguard",
+    "time" : "2026-12-30T16:23:13Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp",
+    "exchangeSeconds" : 0.050022833340335637,
+    "host" : "198.51.100.7",
+    "protocol" : "wireguard",
+    "result" : "passed",
+    "time" : "2026-12-30T16:23:13Z",
+    "transition" : "ipv4-udp"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "wireguard",
+    "time" : "2026-12-30T16:23:13Z"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp",
+    "exchangeSeconds" : 0.050690875039435923,
+    "host" : "2001:db8::7",
+    "protocol" : "wireguard",
+    "result" : "passed",
+    "time" : "2026-12-30T16:23:13Z",
+    "transition" : "ipv6-udp"
+  },
+  {
+    "event" : "dns-anchor",
+    "protocol" : "wireguard",
+    "result" : "passed",
+    "time" : "2026-12-30T16:23:13Z"
+  },
+  {
+    "event" : "network-observer",
+    "events" : [
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "335299.70249670837"
+      }
+    ],
+    "protocol" : "wireguard",
+    "stage" : "rapid-restart",
+    "time" : "2026-12-30T16:23:13Z"
+  },
+  {
+    "cycle" : 4,
+    "droppedPackets" : 0,
+    "event" : "sample",
+    "footprint" : 4408992,
+    "inboundPackets" : 204,
+    "outboundPackets" : 174,
+    "protocol" : "wireguard",
+    "rss" : 31703040,
+    "runtime" : "11eedc49-3a47-4402-8171-ebfe997d156f",
+    "stage" : "rapid-restart",
+    "tcp" : 3,
+    "threads" : 11,
+    "time" : "2026-12-30T16:23:13Z",
+    "tunFDReadLoopExits" : 0,
+    "tunFDWriteLoopExits" : 0,
+    "udp" : 2
+  },
+  {
+    "cycle" : 4,
+    "event" : "rapid-restart",
+    "protocol" : "wireguard",
+    "result" : "passed",
+    "seconds" : 1.5082499166601337,
+    "time" : "2026-12-30T16:23:14Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "wireguard",
+    "time" : "2026-12-30T16:23:14Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.24059050000505522,
+    "host" : "198.51.100.7",
+    "protocol" : "wireguard",
+    "result" : "passed",
+    "time" : "2026-12-30T16:23:14Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "wireguard",
+    "time" : "2026-12-30T16:23:14Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.096088333346415311,
+    "host" : "2001:db8::7",
+    "protocol" : "wireguard",
+    "result" : "passed",
+    "time" : "2026-12-30T16:23:15Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "v07-probe-5767a9f9e70e.test",
+    "protocol" : "wireguard",
+    "time" : "2026-12-30T16:23:15Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.10312699998030439,
+    "host" : "v07-probe-5767a9f9e70e.test",
+    "protocol" : "wireguard",
+    "result" : "passed",
+    "time" : "2026-12-30T16:23:15Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "wireguard",
+    "time" : "2026-12-30T16:23:15Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp",
+    "exchangeSeconds" : 0.049537374987266958,
+    "host" : "198.51.100.7",
+    "protocol" : "wireguard",
+    "result" : "passed",
+    "time" : "2026-12-30T16:23:15Z",
+    "transition" : "ipv4-udp"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "wireguard",
+    "time" : "2026-12-30T16:23:15Z"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp",
+    "exchangeSeconds" : 0.050713500007987022,
+    "host" : "2001:db8::7",
+    "protocol" : "wireguard",
+    "result" : "passed",
+    "time" : "2026-12-30T16:23:15Z",
+    "transition" : "ipv6-udp"
+  },
+  {
+    "event" : "dns-anchor",
+    "protocol" : "wireguard",
+    "result" : "passed",
+    "time" : "2026-12-30T16:23:15Z"
+  },
+  {
+    "event" : "network-observer",
+    "events" : [
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "335301.26894179167"
+      }
+    ],
+    "protocol" : "wireguard",
+    "stage" : "rapid-restart",
+    "time" : "2026-12-30T16:23:15Z"
+  },
+  {
+    "cycle" : 5,
+    "droppedPackets" : 0,
+    "event" : "sample",
+    "footprint" : 4490912,
+    "inboundPackets" : 207,
+    "outboundPackets" : 178,
+    "protocol" : "wireguard",
+    "rss" : 31735808,
+    "runtime" : "2646f27b-1ec2-48f0-bcac-d3634b4d4fdd",
+    "stage" : "rapid-restart",
+    "tcp" : 3,
+    "threads" : 10,
+    "time" : "2026-12-30T16:23:15Z",
+    "tunFDReadLoopExits" : 0,
+    "tunFDWriteLoopExits" : 0,
+    "udp" : 2
+  },
+  {
+    "cycle" : 5,
+    "event" : "rapid-restart",
+    "protocol" : "wireguard",
+    "result" : "passed",
+    "seconds" : 1.5503758750273846,
+    "time" : "2026-12-30T16:23:15Z"
+  },
+  {
+    "event" : "import",
+    "protocol" : "hysteria2",
+    "result" : "passed",
+    "time" : "2026-12-30T16:23:16Z"
+  },
+  {
+    "cycle" : 1,
+    "event" : "startup-cancelled",
+    "protocol" : "hysteria2",
+    "result" : "passed",
+    "seconds" : 1.0161800000350922,
+    "time" : "2026-12-30T16:23:17Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "hysteria2",
+    "time" : "2026-12-30T16:23:17Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.38276991667225957,
+    "host" : "198.51.100.7",
+    "protocol" : "hysteria2",
+    "result" : "passed",
+    "time" : "2026-12-30T16:23:17Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "hysteria2",
+    "time" : "2026-12-30T16:23:17Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.068029916670639068,
+    "host" : "2001:db8::7",
+    "protocol" : "hysteria2",
+    "result" : "passed",
+    "time" : "2026-12-30T16:23:17Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "v07-probe-5767a9f9e70e.test",
+    "protocol" : "hysteria2",
+    "time" : "2026-12-30T16:23:17Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.078059624996967614,
+    "host" : "v07-probe-5767a9f9e70e.test",
+    "protocol" : "hysteria2",
+    "result" : "passed",
+    "time" : "2026-12-30T16:23:18Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "hysteria2",
+    "time" : "2026-12-30T16:23:18Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp",
+    "exchangeSeconds" : 0.060405500000342727,
+    "host" : "198.51.100.7",
+    "protocol" : "hysteria2",
+    "result" : "passed",
+    "time" : "2026-12-30T16:23:18Z",
+    "transition" : "ipv4-udp"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "hysteria2",
+    "time" : "2026-12-30T16:23:18Z"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp",
+    "exchangeSeconds" : 0.052368249977007508,
+    "host" : "2001:db8::7",
+    "protocol" : "hysteria2",
+    "result" : "passed",
+    "time" : "2026-12-30T16:23:18Z",
+    "transition" : "ipv6-udp"
+  },
+  {
+    "event" : "dns-anchor",
+    "protocol" : "hysteria2",
+    "result" : "passed",
+    "time" : "2026-12-30T16:23:18Z"
+  },
+  {
+    "event" : "network-observer",
+    "events" : [
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "335304.0107521667"
+      }
+    ],
+    "protocol" : "hysteria2",
+    "stage" : "after-cancel-restart",
+    "time" : "2026-12-30T16:23:18Z"
+  },
+  {
+    "cycle" : 1,
+    "droppedPackets" : 0,
+    "event" : "sample",
+    "footprint" : 4245152,
+    "inboundPackets" : 208,
+    "outboundPackets" : 177,
+    "protocol" : "hysteria2",
+    "rss" : 35078144,
+    "runtime" : "cde95c20-0ce8-4ab9-a5a2-34035779975b",
+    "stage" : "after-cancel-restart",
+    "tcp" : 3,
+    "threads" : 11,
+    "time" : "2026-12-30T16:23:18Z",
+    "tunFDReadLoopExits" : 0,
+    "tunFDWriteLoopExits" : 0,
+    "udp" : 2
+  },
+  {
+    "cycle" : 2,
+    "event" : "startup-cancelled",
+    "protocol" : "hysteria2",
+    "result" : "passed",
+    "seconds" : 1.0126983333611861,
+    "time" : "2026-12-30T16:23:19Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "hysteria2",
+    "time" : "2026-12-30T16:23:20Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.28838674997678027,
+    "host" : "198.51.100.7",
+    "protocol" : "hysteria2",
+    "result" : "passed",
+    "time" : "2026-12-30T16:23:20Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "hysteria2",
+    "time" : "2026-12-30T16:23:20Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.067446124972775578,
+    "host" : "2001:db8::7",
+    "protocol" : "hysteria2",
+    "result" : "passed",
+    "time" : "2026-12-30T16:23:20Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "v07-probe-5767a9f9e70e.test",
+    "protocol" : "hysteria2",
+    "time" : "2026-12-30T16:23:20Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.14433420833665878,
+    "host" : "v07-probe-5767a9f9e70e.test",
+    "protocol" : "hysteria2",
+    "result" : "passed",
+    "time" : "2026-12-30T16:23:20Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "hysteria2",
+    "time" : "2026-12-30T16:23:20Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp",
+    "exchangeSeconds" : 0.055373999988660216,
+    "host" : "198.51.100.7",
+    "protocol" : "hysteria2",
+    "result" : "passed",
+    "time" : "2026-12-30T16:23:20Z",
+    "transition" : "ipv4-udp"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "hysteria2",
+    "time" : "2026-12-30T16:23:20Z"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp",
+    "exchangeSeconds" : 0.050429916649591178,
+    "host" : "2001:db8::7",
+    "protocol" : "hysteria2",
+    "result" : "passed",
+    "time" : "2026-12-30T16:23:20Z",
+    "transition" : "ipv6-udp"
+  },
+  {
+    "event" : "dns-anchor",
+    "protocol" : "hysteria2",
+    "result" : "passed",
+    "time" : "2026-12-30T16:23:21Z"
+  },
+  {
+    "event" : "network-observer",
+    "events" : [
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "335306.7623257917"
+      }
+    ],
+    "protocol" : "hysteria2",
+    "stage" : "after-cancel-restart",
+    "time" : "2026-12-30T16:23:21Z"
+  },
+  {
+    "cycle" : 2,
+    "droppedPackets" : 0,
+    "event" : "sample",
+    "footprint" : 4277920,
+    "inboundPackets" : 208,
+    "outboundPackets" : 178,
+    "protocol" : "hysteria2",
+    "rss" : 34914304,
+    "runtime" : "71972972-21a3-40ae-95a9-4b08dda87a66",
+    "stage" : "after-cancel-restart",
+    "tcp" : 3,
+    "threads" : 11,
+    "time" : "2026-12-30T16:23:21Z",
+    "tunFDReadLoopExits" : 0,
+    "tunFDWriteLoopExits" : 0,
+    "udp" : 2
+  },
+  {
+    "cycle" : 3,
+    "event" : "startup-cancelled",
+    "protocol" : "hysteria2",
+    "result" : "passed",
+    "seconds" : 1.0310978333000094,
+    "time" : "2026-12-30T16:23:22Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "hysteria2",
+    "time" : "2026-12-30T16:23:22Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.18399824999505654,
+    "host" : "198.51.100.7",
+    "protocol" : "hysteria2",
+    "result" : "passed",
+    "time" : "2026-12-30T16:23:23Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "hysteria2",
+    "time" : "2026-12-30T16:23:23Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.068222125002648681,
+    "host" : "2001:db8::7",
+    "protocol" : "hysteria2",
+    "result" : "passed",
+    "time" : "2026-12-30T16:23:23Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "v07-probe-5767a9f9e70e.test",
+    "protocol" : "hysteria2",
+    "time" : "2026-12-30T16:23:23Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.14661020832136273,
+    "host" : "v07-probe-5767a9f9e70e.test",
+    "protocol" : "hysteria2",
+    "result" : "passed",
+    "time" : "2026-12-30T16:23:23Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "hysteria2",
+    "time" : "2026-12-30T16:23:23Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp",
+    "exchangeSeconds" : 0.050761333317495883,
+    "host" : "198.51.100.7",
+    "protocol" : "hysteria2",
+    "result" : "passed",
+    "time" : "2026-12-30T16:23:23Z",
+    "transition" : "ipv4-udp"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "hysteria2",
+    "time" : "2026-12-30T16:23:23Z"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp",
+    "exchangeSeconds" : 0.0504281249595806,
+    "host" : "2001:db8::7",
+    "protocol" : "hysteria2",
+    "result" : "passed",
+    "time" : "2026-12-30T16:23:23Z",
+    "transition" : "ipv6-udp"
+  },
+  {
+    "event" : "dns-anchor",
+    "protocol" : "hysteria2",
+    "result" : "passed",
+    "time" : "2026-12-30T16:23:23Z"
+  },
+  {
+    "event" : "network-observer",
+    "events" : [
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "335309.51745258336"
+      }
+    ],
+    "protocol" : "hysteria2",
+    "stage" : "after-cancel-restart",
+    "time" : "2026-12-30T16:23:23Z"
+  },
+  {
+    "cycle" : 3,
+    "droppedPackets" : 0,
+    "event" : "sample",
+    "footprint" : 4392584,
+    "inboundPackets" : 221,
+    "outboundPackets" : 178,
+    "protocol" : "hysteria2",
+    "rss" : 34881536,
+    "runtime" : "679f201c-1acd-4eff-9df7-d94cd22432a9",
+    "stage" : "after-cancel-restart",
+    "tcp" : 3,
+    "threads" : 10,
+    "time" : "2026-12-30T16:23:23Z",
+    "tunFDReadLoopExits" : 0,
+    "tunFDWriteLoopExits" : 0,
+    "udp" : 2
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "hysteria2",
+    "time" : "2026-12-30T16:23:24Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.25813254166860133,
+    "host" : "198.51.100.7",
+    "protocol" : "hysteria2",
+    "result" : "passed",
+    "time" : "2026-12-30T16:23:24Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "hysteria2",
+    "time" : "2026-12-30T16:23:24Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.06693933333735913,
+    "host" : "2001:db8::7",
+    "protocol" : "hysteria2",
+    "result" : "passed",
+    "time" : "2026-12-30T16:23:24Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "v07-probe-5767a9f9e70e.test",
+    "protocol" : "hysteria2",
+    "time" : "2026-12-30T16:23:24Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.081503916648216546,
+    "host" : "v07-probe-5767a9f9e70e.test",
+    "protocol" : "hysteria2",
+    "result" : "passed",
+    "time" : "2026-12-30T16:23:24Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "hysteria2",
+    "time" : "2026-12-30T16:23:25Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp",
+    "exchangeSeconds" : 0.052962916612159461,
+    "host" : "198.51.100.7",
+    "protocol" : "hysteria2",
+    "result" : "passed",
+    "time" : "2026-12-30T16:23:25Z",
+    "transition" : "ipv4-udp"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "hysteria2",
+    "time" : "2026-12-30T16:23:25Z"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp",
+    "exchangeSeconds" : 0.050321541668381542,
+    "host" : "2001:db8::7",
+    "protocol" : "hysteria2",
+    "result" : "passed",
+    "time" : "2026-12-30T16:23:25Z",
+    "transition" : "ipv6-udp"
+  },
+  {
+    "event" : "dns-anchor",
+    "protocol" : "hysteria2",
+    "result" : "passed",
+    "time" : "2026-12-30T16:23:25Z"
+  },
+  {
+    "event" : "network-observer",
+    "events" : [
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "335311.07995908335"
+      }
+    ],
+    "protocol" : "hysteria2",
+    "stage" : "rapid-restart",
+    "time" : "2026-12-30T16:23:25Z"
+  },
+  {
+    "cycle" : 1,
+    "droppedPackets" : 0,
+    "event" : "sample",
+    "footprint" : 4310664,
+    "inboundPackets" : 205,
+    "outboundPackets" : 178,
+    "protocol" : "hysteria2",
+    "rss" : 34914304,
+    "runtime" : "704ca046-161b-491c-83d6-1b4bf3527472",
+    "stage" : "rapid-restart",
+    "tcp" : 3,
+    "threads" : 10,
+    "time" : "2026-12-30T16:23:25Z",
+    "tunFDReadLoopExits" : 0,
+    "tunFDWriteLoopExits" : 0,
+    "udp" : 2
+  },
+  {
+    "cycle" : 1,
+    "event" : "rapid-restart",
+    "protocol" : "hysteria2",
+    "result" : "passed",
+    "seconds" : 1.5773000416811556,
+    "time" : "2026-12-30T16:23:25Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "hysteria2",
+    "time" : "2026-12-30T16:23:26Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.35410512500675395,
+    "host" : "198.51.100.7",
+    "protocol" : "hysteria2",
+    "result" : "passed",
+    "time" : "2026-12-30T16:23:26Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "hysteria2",
+    "time" : "2026-12-30T16:23:26Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.10879004164598882,
+    "host" : "2001:db8::7",
+    "protocol" : "hysteria2",
+    "result" : "passed",
+    "time" : "2026-12-30T16:23:26Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "v07-probe-5767a9f9e70e.test",
+    "protocol" : "hysteria2",
+    "time" : "2026-12-30T16:23:26Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.08482008334249258,
+    "host" : "v07-probe-5767a9f9e70e.test",
+    "protocol" : "hysteria2",
+    "result" : "passed",
+    "time" : "2026-12-30T16:23:26Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "hysteria2",
+    "time" : "2026-12-30T16:23:26Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp",
+    "exchangeSeconds" : 0.052387958334293216,
+    "host" : "198.51.100.7",
+    "protocol" : "hysteria2",
+    "result" : "passed",
+    "time" : "2026-12-30T16:23:26Z",
+    "transition" : "ipv4-udp"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "hysteria2",
+    "time" : "2026-12-30T16:23:26Z"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp",
+    "exchangeSeconds" : 0.050071666657458991,
+    "host" : "2001:db8::7",
+    "protocol" : "hysteria2",
+    "result" : "passed",
+    "time" : "2026-12-30T16:23:26Z",
+    "transition" : "ipv6-udp"
+  },
+  {
+    "event" : "dns-anchor",
+    "protocol" : "hysteria2",
+    "result" : "passed",
+    "time" : "2026-12-30T16:23:26Z"
+  },
+  {
+    "event" : "network-observer",
+    "events" : [
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "335312.62503962504"
+      }
+    ],
+    "protocol" : "hysteria2",
+    "stage" : "rapid-restart",
+    "time" : "2026-12-30T16:23:26Z"
+  },
+  {
+    "cycle" : 2,
+    "droppedPackets" : 0,
+    "event" : "sample",
+    "footprint" : 4228768,
+    "inboundPackets" : 210,
+    "outboundPackets" : 176,
+    "protocol" : "hysteria2",
+    "rss" : 34897920,
+    "runtime" : "6dc1e75a-9db6-42c4-94e1-d21139046ce8",
+    "stage" : "rapid-restart",
+    "tcp" : 3,
+    "threads" : 10,
+    "time" : "2026-12-30T16:23:26Z",
+    "tunFDReadLoopExits" : 0,
+    "tunFDWriteLoopExits" : 0,
+    "udp" : 2
+  },
+  {
+    "cycle" : 2,
+    "event" : "rapid-restart",
+    "protocol" : "hysteria2",
+    "result" : "passed",
+    "seconds" : 1.6254764582845382,
+    "time" : "2026-12-30T16:23:27Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "hysteria2",
+    "time" : "2026-12-30T16:23:27Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.1257807916845195,
+    "host" : "198.51.100.7",
+    "protocol" : "hysteria2",
+    "result" : "passed",
+    "time" : "2026-12-30T16:23:27Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "hysteria2",
+    "time" : "2026-12-30T16:23:27Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.065886833297554404,
+    "host" : "2001:db8::7",
+    "protocol" : "hysteria2",
+    "result" : "passed",
+    "time" : "2026-12-30T16:23:27Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "v07-probe-5767a9f9e70e.test",
+    "protocol" : "hysteria2",
+    "time" : "2026-12-30T16:23:27Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.12414829171029851,
+    "host" : "v07-probe-5767a9f9e70e.test",
+    "protocol" : "hysteria2",
+    "result" : "passed",
+    "time" : "2026-12-30T16:23:28Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "hysteria2",
+    "time" : "2026-12-30T16:23:28Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp",
+    "exchangeSeconds" : 0.051686958351638168,
+    "host" : "198.51.100.7",
+    "protocol" : "hysteria2",
+    "result" : "passed",
+    "time" : "2026-12-30T16:23:28Z",
+    "transition" : "ipv4-udp"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "hysteria2",
+    "time" : "2026-12-30T16:23:28Z"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp",
+    "exchangeSeconds" : 0.053885916713625193,
+    "host" : "2001:db8::7",
+    "protocol" : "hysteria2",
+    "result" : "passed",
+    "time" : "2026-12-30T16:23:28Z",
+    "transition" : "ipv6-udp"
+  },
+  {
+    "event" : "dns-anchor",
+    "protocol" : "hysteria2",
+    "result" : "passed",
+    "time" : "2026-12-30T16:23:28Z"
+  },
+  {
+    "event" : "network-observer",
+    "events" : [
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "335314.3164266667"
+      }
+    ],
+    "protocol" : "hysteria2",
+    "stage" : "rapid-restart",
+    "time" : "2026-12-30T16:23:28Z"
+  },
+  {
+    "cycle" : 3,
+    "droppedPackets" : 0,
+    "event" : "sample",
+    "footprint" : 4310664,
+    "inboundPackets" : 205,
+    "outboundPackets" : 178,
+    "protocol" : "hysteria2",
+    "rss" : 34897920,
+    "runtime" : "7196d7f4-8e7b-40d8-b49b-a191638dbedd",
+    "stage" : "rapid-restart",
+    "tcp" : 3,
+    "threads" : 10,
+    "time" : "2026-12-30T16:23:28Z",
+    "tunFDReadLoopExits" : 0,
+    "tunFDWriteLoopExits" : 0,
+    "udp" : 2
+  },
+  {
+    "cycle" : 3,
+    "event" : "rapid-restart",
+    "protocol" : "hysteria2",
+    "result" : "passed",
+    "seconds" : 1.3975593750365078,
+    "time" : "2026-12-30T16:23:28Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "hysteria2",
+    "time" : "2026-12-30T16:23:29Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.29794704169034958,
+    "host" : "198.51.100.7",
+    "protocol" : "hysteria2",
+    "result" : "passed",
+    "time" : "2026-12-30T16:23:29Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "hysteria2",
+    "time" : "2026-12-30T16:23:29Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.069732874981127679,
+    "host" : "2001:db8::7",
+    "protocol" : "hysteria2",
+    "result" : "passed",
+    "time" : "2026-12-30T16:23:29Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "v07-probe-5767a9f9e70e.test",
+    "protocol" : "hysteria2",
+    "time" : "2026-12-30T16:23:29Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.078511625004466623,
+    "host" : "v07-probe-5767a9f9e70e.test",
+    "protocol" : "hysteria2",
+    "result" : "passed",
+    "time" : "2026-12-30T16:23:29Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "hysteria2",
+    "time" : "2026-12-30T16:23:29Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp",
+    "exchangeSeconds" : 0.051708208338823169,
+    "host" : "198.51.100.7",
+    "protocol" : "hysteria2",
+    "result" : "passed",
+    "time" : "2026-12-30T16:23:29Z",
+    "transition" : "ipv4-udp"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "hysteria2",
+    "time" : "2026-12-30T16:23:29Z"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp",
+    "exchangeSeconds" : 0.050142166670411825,
+    "host" : "2001:db8::7",
+    "protocol" : "hysteria2",
+    "result" : "passed",
+    "time" : "2026-12-30T16:23:29Z",
+    "transition" : "ipv6-udp"
+  },
+  {
+    "event" : "dns-anchor",
+    "protocol" : "hysteria2",
+    "result" : "passed",
+    "time" : "2026-12-30T16:23:29Z"
+  },
+  {
+    "event" : "network-observer",
+    "events" : [
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "335315.757096625"
+      }
+    ],
+    "protocol" : "hysteria2",
+    "stage" : "rapid-restart",
+    "time" : "2026-12-30T16:23:29Z"
+  },
+  {
+    "cycle" : 4,
+    "droppedPackets" : 0,
+    "event" : "sample",
+    "footprint" : 4228744,
+    "inboundPackets" : 213,
+    "outboundPackets" : 177,
+    "protocol" : "hysteria2",
+    "rss" : 34881536,
+    "runtime" : "2b34051c-3555-4643-b2b7-0850200fcbaa",
+    "stage" : "rapid-restart",
+    "tcp" : 3,
+    "threads" : 11,
+    "time" : "2026-12-30T16:23:30Z",
+    "tunFDReadLoopExits" : 0,
+    "tunFDWriteLoopExits" : 0,
+    "udp" : 2
+  },
+  {
+    "cycle" : 4,
+    "event" : "rapid-restart",
+    "protocol" : "hysteria2",
+    "result" : "passed",
+    "seconds" : 1.5190120000042953,
+    "time" : "2026-12-30T16:23:30Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "hysteria2",
+    "time" : "2026-12-30T16:23:30Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.15491908334661275,
+    "host" : "198.51.100.7",
+    "protocol" : "hysteria2",
+    "result" : "passed",
+    "time" : "2026-12-30T16:23:30Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "hysteria2",
+    "time" : "2026-12-30T16:23:30Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.066748083336278796,
+    "host" : "2001:db8::7",
+    "protocol" : "hysteria2",
+    "result" : "passed",
+    "time" : "2026-12-30T16:23:30Z"
+  },
+  {
+    "event" : "tcp-start",
+    "host" : "v07-probe-5767a9f9e70e.test",
+    "protocol" : "hysteria2",
+    "time" : "2026-12-30T16:23:31Z"
+  },
+  {
+    "bytes" : 65536,
+    "event" : "tcp",
+    "exchangeSeconds" : 0.073299041658174247,
+    "host" : "v07-probe-5767a9f9e70e.test",
+    "protocol" : "hysteria2",
+    "result" : "passed",
+    "time" : "2026-12-30T16:23:31Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp-start",
+    "host" : "198.51.100.7",
+    "protocol" : "hysteria2",
+    "time" : "2026-12-30T16:23:31Z"
+  },
+  {
+    "bytes" : 1392,
+    "event" : "udp",
+    "exchangeSeconds" : 0.091915625031106174,
+    "host" : "198.51.100.7",
+    "protocol" : "hysteria2",
+    "result" : "passed",
+    "time" : "2026-12-30T16:23:31Z",
+    "transition" : "ipv4-udp"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp-start",
+    "host" : "2001:db8::7",
+    "protocol" : "hysteria2",
+    "time" : "2026-12-30T16:23:31Z"
+  },
+  {
+    "bytes" : 1372,
+    "event" : "udp",
+    "exchangeSeconds" : 0.05192237498704344,
+    "host" : "2001:db8::7",
+    "protocol" : "hysteria2",
+    "result" : "passed",
+    "time" : "2026-12-30T16:23:31Z",
+    "transition" : "ipv6-udp"
+  },
+  {
+    "event" : "dns-anchor",
+    "protocol" : "hysteria2",
+    "result" : "passed",
+    "time" : "2026-12-30T16:23:31Z"
+  },
+  {
+    "event" : "network-observer",
+    "events" : [
+      {
+        "interface" : "en0",
+        "kind" : "unchanged",
+        "uptime" : "335317.3260805417"
+      }
+    ],
+    "protocol" : "hysteria2",
+    "stage" : "rapid-restart",
+    "time" : "2026-12-30T16:23:31Z"
+  },
+  {
+    "cycle" : 5,
+    "droppedPackets" : 0,
+    "event" : "sample",
+    "footprint" : 4277920,
+    "inboundPackets" : 216,
+    "outboundPackets" : 177,
+    "protocol" : "hysteria2",
+    "rss" : 34996224,
+    "runtime" : "6d1a138b-fc80-45fb-8423-a59b888622bb",
+    "stage" : "rapid-restart",
+    "tcp" : 3,
+    "threads" : 11,
+    "time" : "2026-12-30T16:23:31Z",
+    "tunFDReadLoopExits" : 0,
+    "tunFDWriteLoopExits" : 0,
+    "udp" : 2
+  },
+  {
+    "cycle" : 5,
+    "event" : "rapid-restart",
+    "protocol" : "hysteria2",
+    "result" : "passed",
+    "seconds" : 1.4221501666470431,
+    "time" : "2026-12-30T16:23:31Z"
+  },
+  {
+    "event" : "complete",
+    "protocol" : "hysteria2",
+    "result" : "passed",
+    "time" : "2026-12-30T16:23:32Z"
+  }
+]

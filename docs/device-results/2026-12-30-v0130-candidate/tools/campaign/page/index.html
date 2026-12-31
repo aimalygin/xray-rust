@@ -1,0 +1,20 @@
+<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Проверка Xray 0.13</title>
+<style>body{font:17px -apple-system,sans-serif;margin:16px;background:#fff;color:#111}video{width:32%;background:#000}pre{white-space:pre-wrap;font-size:13px}</style>
+<h1 id="s">Идёт проверка, не закрывайте страницу</h1><div id="v"></div><pre id="log"></pre>
+<script>
+const Q=new URLSearchParams(location.search), PLAY=+(Q.get('play')||12), PAUSE=+(Q.get('pause')||60), NAMES=+(Q.get('names')||40), VIDEOS=+(Q.get('videos')||3);
+const out={agent:navigator.userAgent,play:PLAY,pause:PAUSE,names:NAMES,videos:VIDEOS}, log=t=>{document.getElementById('log').textContent+=t+'\n'}, sleep=s=>new Promise(r=>setTimeout(r,s*1000)), now=()=>performance.now()/1000;
+async function small(host,limit){const t=now(),c=new AbortController(),k=setTimeout(()=>c.abort(),limit*1000);try{const r=await fetch('http://'+host+':'+location.port+'/small?'+Math.random(),{cache:'no-store',signal:c.signal});const b=await r.arrayBuffer();return{ok:b.byteLength===2048,s:+(now()-t).toFixed(3)}}catch(e){return{ok:false,s:+(now()-t).toFixed(3),error:String(e)}}finally{clearTimeout(k)}}
+async function burst(){const tag=Math.random().toString(36).slice(2,8);const r=await Promise.all(Array.from({length:NAMES},(_,i)=>small('n'+i+'-'+tag+'.burst.test',20)));out.burst={names:NAMES,failed:r.filter(x=>!x.ok).length,errors:r.filter(x=>!x.ok).map(x=>x.error).slice(0,5),slowest:Math.max(...r.map(x=>x.s))};log('DNS: '+JSON.stringify(out.burst))}
+async function videos(){const vs=[];for(let i=0;i<VIDEOS;i++){const v=document.createElement('video');v.muted=true;v.playsInline=true;v.setAttribute('playsinline','');v.preload='auto';v.src='/video.mp4?'+i+'-'+Math.random();v.onerror=()=>{v.failed=String(v.error&&v.error.message||v.error&&v.error.code)};document.getElementById('v').append(v);vs.push(v)}
+ const buffered=v=>v.buffered.length?+(v.buffered.end(v.buffered.length-1)-v.currentTime).toFixed(1):0, state=()=>vs.map(v=>({t:+v.currentTime.toFixed(2),ahead:buffered(v),ready:v.readyState,error:v.failed||null}));
+ const started=await Promise.all(vs.map(v=>v.play().then(()=>null,e=>String(e))));await sleep(PLAY);out.playing=state();out.playErrors=started;log('Видео идут: '+JSON.stringify(out.playing));
+ vs.forEach(v=>v.pause());out.paused=state();const small0=[];const end=now()+PAUSE;while(now()<end){small0.push(await small(location.hostname,10));await sleep(0.4)}
+ out.during={requests:small0.length,failed:small0.filter(x=>!x.ok).length,slowest:Math.max(...small0.map(x=>x.s)),median:small0.map(x=>x.s).sort((a,b)=>a-b)[small0.length>>1]};out.afterPause=state();log('Пауза: '+JSON.stringify(out.during));
+ await Promise.all(vs.map(v=>v.play().catch(e=>{v.failed=String(e)})));await sleep(PLAY);out.resumed=state();out.advanced=vs.map((v,i)=>+(v.currentTime-out.paused[i].t).toFixed(2));
+ /* past what was buffered before the pause: the paused connections, or new ones, must deliver */
+ out.seek=await Promise.all(vs.map(async v=>{const at=Math.min(v.duration-20,v.currentTime+buffered(v)+20);const t=now();v.currentTime=at;while(now()-t<15&&!(v.readyState>=3&&!v.seeking&&v.currentTime>at+1))await sleep(0.1);return{to:+at.toFixed(1),seconds:+(now()-t).toFixed(2),reached:v.currentTime>at+1}}));vs.forEach(v=>v.pause());log('После паузы: '+JSON.stringify([out.advanced,out.seek]))}
+(async()=>{try{await burst();await videos()}catch(e){out.exception=String(e)}
+ out.passed=!out.exception&&out.burst.failed===0&&out.during.failed===0&&out.advanced.every(x=>x>PLAY*0.7)&&out.seek.every(x=>x.reached);
+ await fetch('/report',{method:'POST',body:JSON.stringify(out)});document.getElementById('s').textContent=out.passed?'Готово: всё прошло':'Готово: есть ошибка, результат отправлен'})();
+</script></html>
