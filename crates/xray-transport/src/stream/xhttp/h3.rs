@@ -1702,14 +1702,7 @@ pub async fn connect_h3_candidates(
         .first()
         .copied()
         .ok_or(H3Error::NoResolvedCandidate)?;
-    // A realm socket goes to the punched peer whatever the address: racing
-    // candidates would introduce several sockets for one connection.
-    let Some(happy_eyeballs) = happy_eyeballs.filter(|policy| {
-        !policy.try_delay.is_zero()
-            && candidates.len() >= 2
-            && config.quic.udp_realm.is_none()
-            && config.quic.udp_xicmp.is_none()
-    }) else {
+    let Some(happy_eyeballs) = h3_race_policy(&config.quic, candidates, happy_eyeballs) else {
         let mut config = config;
         config.remote_addr = first;
         return connect_h3(config).await;
@@ -1721,6 +1714,38 @@ pub async fn connect_h3_candidates(
         async move { connect_h3(config).await }
     })
     .await
+}
+
+/// The policy to race the candidates by, if they are raced at all.
+fn h3_race_policy<'a>(
+    quic: &H3QuicConfig,
+    candidates: &[SocketAddr],
+    happy_eyeballs: Option<&'a HappyEyeballsConfig>,
+) -> Option<&'a HappyEyeballsConfig> {
+    // A realm socket goes to the punched peer whatever the address: racing
+    // candidates would introduce several sockets for one connection.
+    happy_eyeballs.filter(|policy| {
+        !policy.try_delay.is_zero()
+            && candidates.len() >= 2
+            && quic.udp_realm.is_none()
+            && quic.udp_xicmp.is_none()
+    })
+}
+
+/// The candidates in the order [`connect_h3_candidates`] prefers them.
+pub(crate) fn h3_candidate_order(
+    quic: &H3QuicConfig,
+    candidates: &[SocketAddr],
+    happy_eyeballs: Option<&HappyEyeballsConfig>,
+) -> Vec<SocketAddr> {
+    match h3_race_policy(quic, candidates, happy_eyeballs) {
+        Some(policy) => policy.order_candidates(candidates),
+        None => candidates
+            .iter()
+            .copied()
+            .map(crate::canonicalize_socket_addr)
+            .collect(),
+    }
 }
 
 async fn race_h3_candidates<T, Connect, ConnectFuture>(

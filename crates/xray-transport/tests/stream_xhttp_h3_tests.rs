@@ -2893,6 +2893,14 @@ struct SlotFlows {
 
 impl SlotFlows {
     fn new(client_tls: Arc<rustls::ClientConfig>, protector: Arc<dyn SocketProtector>) -> Self {
+        Self::over(client_tls, protector, |transport| transport)
+    }
+
+    fn over(
+        client_tls: Arc<rustls::ClientConfig>,
+        protector: Arc<dyn SocketProtector>,
+        configure: impl FnOnce(XhttpTransport) -> XhttpTransport,
+    ) -> Self {
         let mut xmux = unlimited_xmux();
         xmux.max_connections = XhttpRange { from: 1, to: 1 };
         Self {
@@ -2900,11 +2908,11 @@ impl SlotFlows {
                 TlsConnector::with_pinned_client_config(client_tls)
                     .with_socket_protector(protector),
             ),
-            layer: Arc::new(TransportLayer::Xhttp(xhttp_h3_transport(
+            layer: Arc::new(TransportLayer::Xhttp(configure(xhttp_h3_transport(
                 XhttpModeSelection::StreamOne,
                 xmux,
                 4,
-            ))),
+            )))),
         }
     }
 
@@ -3036,6 +3044,97 @@ async fn xhttp_h3_leaves_a_connection_to_an_address_of_the_old_network() {
     })
     .await
     .expect("bounded address change scenario");
+}
+
+/// A flow that opened on a network the host soon left waits for a dial that
+/// leads nowhere now. It is let go by a flow of the present network, also when
+/// a connection from before serves that one.
+#[tokio::test]
+async fn xhttp_h3_leaves_the_dial_of_a_network_in_between() {
+    timeout(Duration::from_secs(30), async {
+        let (client_tls, server_addr, server) = server_with_options(None).await;
+        // The address in between: it hears the client and never answers.
+        let between = tokio::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))
+            .await
+            .unwrap();
+        let flows = SlotFlows::new(client_tls, Arc::new(RecordingProtector::default()));
+        let changes = flows.dialer.network_changes().clone();
+        let served = tokio::spawn({
+            let server = server.clone();
+            async move {
+                for _ in 0..3 {
+                    serve_clean_exchange(&server).await;
+                }
+            }
+        });
+        flows.exchange(&[server_addr]).await.expect("a flow before");
+
+        changes.notify();
+        let caught = flows.exchange(&[between.local_addr().unwrap()]);
+        between.recv_from(&mut [0; 65535]).await.unwrap();
+        changes.notify();
+        assert!(!caught.is_finished());
+        timeout(Duration::from_secs(15), async {
+            flows.exchange(&[server_addr]).await.expect("a flow after");
+            caught.await.expect("the flow in between");
+            served.await.expect("server handler");
+        })
+        .await
+        .expect("no flow waits for the dial of the network in between");
+    })
+    .await
+    .expect("bounded address change scenario");
+}
+
+/// A connection that no flow took, because the network changed first and the
+/// server is elsewhere on the new one, goes when its idle time is over.
+#[tokio::test]
+async fn xhttp_h3_drops_a_connection_that_no_flow_can_take() {
+    timeout(Duration::from_secs(30), async {
+        let (client_tls, server_addr, server) = server_with_options(None).await;
+        let old = HopRelay::start(server_addr).await;
+        let elapsed = Arc::new(AtomicU64::new(0));
+        let anchor = Instant::now();
+        let clock: XhttpClock = {
+            let elapsed = Arc::clone(&elapsed);
+            Arc::new(move || anchor + Duration::from_secs(elapsed.load(Ordering::Acquire)))
+        };
+        let protector = Arc::new(RecordingProtector::default());
+        let flows = SlotFlows::over(client_tls, protector.clone(), |transport| {
+            transport
+                .with_clock(clock)
+                .expect("inject clock")
+                .with_h3_idle_timeout(Duration::from_secs(3))
+                .expect("inject H3 idle timeout")
+        });
+        let changes = flows.dialer.network_changes().clone();
+        let exchange = || {
+            let flow = flows.exchange(&[server_addr]);
+            let server = server.clone();
+            async move {
+                serve_clean_exchange(&server).await;
+                flow.await.expect("the flow");
+            }
+        };
+
+        let early = flows.exchange(&[old.address]);
+        while protector.calls.load(Ordering::SeqCst) == 0 {
+            tokio::task::yield_now().await;
+        }
+        early.abort();
+        // The dial goes on by itself, and its connection follows the network
+        // once it is open.
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        changes.notify();
+        exchange().await;
+        elapsed.store(4, Ordering::Release);
+        exchange().await;
+        while changes.notify() > 1 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("only the last connection stays");
 }
 
 /// Xray's `perConnRemote` alone: the connection goes to a random one of the
