@@ -1686,8 +1686,9 @@ pub unsafe extern "C" fn xray_core_rebind_hysteria(
 ///   `quic_accepted` receive the counts those two calls return, with their
 ///   meaning. A host that makes this call needs neither of them.
 ///
-/// Nonblocking, and safe to repeat for every path update the OS delivers: a
-/// repeat finds nothing kept and coalesces its rebind requests. Both counts
+/// Nonblocking, and safe to repeat: a repeat finds nothing kept and coalesces
+/// its rebind requests. A QUIC connection still being dialed starts over at
+/// every call, so report a change once it has settled. Both counts
 /// are zero, with `XRAY_STATUS_OK`, when no config is loaded, when nothing
 /// is live and once the core has stopped. The call makes no guess at when
 /// the new network is usable and starts no connection itself.

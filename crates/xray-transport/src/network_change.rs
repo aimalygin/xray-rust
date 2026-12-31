@@ -2,9 +2,14 @@
 //! own, QUIC carriers and mKCP, and under what a core keeps between flows:
 //! pooled stream connections and cached DNS answers.
 
-use std::sync::Arc;
+use std::{future::Future, pin::pin, sync::Arc};
 
 use tokio::sync::watch;
+
+/// How many changes of the network one dial starts afresh on. A host that
+/// reports them faster than a handshake takes would otherwise keep a dial
+/// from ever finishing; the last attempt goes on however many follow.
+const MAX_REDIALS: usize = 8;
 
 /// One core's signal that the OS network changed. A QUIC connection dialed
 /// with it takes a fresh protected socket on every change and keeps its
@@ -62,6 +67,48 @@ impl NetworkChanges {
 
     pub(crate) fn follow(&self) -> watch::Receiver<u64> {
         self.0.connections.subscribe()
+    }
+
+    /// [`NetworkChanges::follow`] for a connection whose dial began at
+    /// `generation`: a change since then is still to be seen.
+    pub(crate) fn follow_since(&self, generation: u64) -> watch::Receiver<u64> {
+        let mut network = self.follow();
+        if *network.borrow() != generation {
+            network.mark_changed();
+        }
+        network
+    }
+
+    /// Runs a QUIC `dial`, and drops it and starts it afresh, on a socket of
+    /// its own again, whenever the network changes before it is done.
+    ///
+    /// Unlike a connection, a dial cannot move: an address changes only once
+    /// the handshake is confirmed (RFC 9000, section 9). Left on its socket
+    /// it stays on the network that is gone. Even where that socket still
+    /// reaches the server, a ClientHello lost in an outage is sent again
+    /// after 1, 2, 4, 8 and 16 seconds, and every flow that waits for this
+    /// connection waits as long on a network that has long been back.
+    ///
+    /// The server's address stays the one `dial` was made with, and the new
+    /// network may not lead there. A caller whose flows wait for one shared
+    /// dial bounds it with a deadline of its own, or lets a flow with newer
+    /// addresses replace it, as XHTTP's HTTP/3 pool does.
+    ///
+    /// Not counted among the connections [`NetworkChanges::notify`] reports.
+    pub async fn redial<D, T>(&self, mut dial: impl FnMut() -> D) -> T
+    where
+        D: Future<Output = T>,
+    {
+        let mut network = self.observe();
+        let mut redials = 0;
+        loop {
+            let mut attempt = pin!(dial());
+            tokio::select! {
+                biased;
+                done = &mut attempt => return done,
+                _ = network.changed(), if redials < MAX_REDIALS => redials += 1,
+            }
+        }
     }
 
     /// Sees every later change without being counted among the connections
@@ -186,6 +233,75 @@ mod tests {
         let mut orphan = changes.follow_pooled();
         drop((base, derived, changes));
         assert!(!pooled_generation_ended(&mut orphan, 1).await);
+    }
+
+    /// A dial that never ends by itself starts afresh on every change up to
+    /// the bound, with the attempt before it gone by then; after that it is
+    /// left alone, so a host that reports changes without end does not keep
+    /// it from finishing.
+    #[tokio::test]
+    async fn a_dial_starts_afresh_on_a_change_a_bounded_number_of_times() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let changes = NetworkChanges::default();
+        let (dials, live) = (AtomicUsize::new(0), AtomicUsize::new(0));
+        struct Live<'a>(&'a AtomicUsize);
+        impl Drop for Live<'_> {
+            fn drop(&mut self) {
+                self.0.fetch_sub(1, Ordering::SeqCst);
+            }
+        }
+        let (finish, finished) = tokio::sync::watch::channel(false);
+        let dial = changes.redial(|| {
+            let dial = dials.fetch_add(1, Ordering::SeqCst) + 1;
+            assert_eq!(live.fetch_add(1, Ordering::SeqCst), 0);
+            let live = Live(&live);
+            let mut finished = finished.clone();
+            async move {
+                let _live = live;
+                finished.wait_for(|finished| *finished).await.unwrap();
+                dial
+            }
+        });
+        // Long enough for the dial to be polled, in whichever order.
+        let settle = || async {
+            for _ in 0..4 {
+                tokio::task::yield_now().await;
+            }
+        };
+        let report = async {
+            settle().await;
+            assert_eq!(dials.load(Ordering::SeqCst), 1, "nothing changed yet");
+            for change in 1..=3 * MAX_REDIALS {
+                assert_eq!(changes.notify(), 0, "a dial is not counted");
+                settle().await;
+                assert_eq!(
+                    dials.load(Ordering::SeqCst),
+                    1 + change.min(MAX_REDIALS),
+                    "after change {change}"
+                );
+            }
+            finish.send_replace(true);
+        };
+        let (last, ()) = tokio::join!(dial, report);
+        assert_eq!(last, 1 + MAX_REDIALS);
+        assert_eq!(live.load(Ordering::SeqCst), 0);
+    }
+
+    /// A change after the dial's last look at the network is the new
+    /// connection's to follow, and no other is.
+    #[test]
+    fn a_connection_follows_the_changes_since_its_dial_began() {
+        let changes = NetworkChanges::default();
+        changes.notify();
+        let generation = changes.generation();
+        assert!(!changes.follow_since(generation).has_changed().unwrap());
+        changes.notify();
+        let mut follower = changes.follow_since(generation);
+        assert!(follower.has_changed().unwrap());
+        follower.mark_unchanged();
+        assert!(!follower.has_changed().unwrap());
+        changes.notify();
+        assert!(follower.has_changed().unwrap());
     }
 
     /// The two networks of [`TwoPathRelay`]: how long a datagram takes to

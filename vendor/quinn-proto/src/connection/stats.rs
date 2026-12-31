@@ -173,4 +173,11 @@ pub struct ConnectionStats {
     pub frame_rx: FrameStats,
     /// Statistics related to the current transmission path
     pub path: PathStats,
+    /// When a peer that has heard nothing since the last packet received from it lets the
+    /// connection go: that packet's time plus the negotiated idle timeout, if there is one
+    ///
+    /// The connection itself can outlast this. Its own idle timer starts over with the first
+    /// ack-eliciting packet sent after that packet (RFC 9000, section 10.1), and the peer never
+    /// hears of one that is lost.
+    pub peer_idle_deadline: Option<crate::Instant>,
 }

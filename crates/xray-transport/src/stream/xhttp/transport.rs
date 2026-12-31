@@ -38,7 +38,8 @@ use super::config::{XhttpConfig, XhttpEndpoint, XhttpMode, XhttpRange};
 use super::h1::{start_chunked_request, start_fixed_request, H1Error, H1Request, H1ResponseBody};
 use super::h2::{connect_h2_with_window, H2Client, H2Error, H2ReceiveWindow, H2ResponseBody};
 use super::h3::{
-    connect_h3_candidates, H3Client, H3ConnectConfig, H3Error, H3QuicConfig, H3ResponseBody,
+    connect_h3_candidates, h3_candidate_order, H3Client, H3ConnectConfig, H3Error, H3QuicConfig,
+    H3ResponseBody,
 };
 use super::padding::draw_range;
 use super::request::{
@@ -72,6 +73,74 @@ pub type XhttpDial = Arc<dyn Fn() -> XhttpDialFuture + Send + Sync + 'static>;
 pub type XhttpH3DialFuture =
     Pin<Box<dyn Future<Output = Result<H3Client, H3Error>> + Send + 'static>>;
 pub type XhttpH3Dial = Arc<dyn Fn() -> XhttpH3DialFuture + Send + Sync + 'static>;
+
+/// One flow's HTTP/3 dial, with the server's addresses the flow resolved and
+/// the network it opened on. An address of one network may lead nowhere on
+/// the next, as an IPv6 one does where there is only IPv4.
+///
+/// One pointer: the task that opens a TCP flow has room for it whatever the
+/// outbound, and its size is budgeted.
+#[derive(Clone)]
+pub struct XhttpH3FlowDial(Arc<H3FlowDial>);
+
+struct H3FlowDial {
+    connect: XhttpH3Dial,
+    /// In the order the dial prefers them. Empty where the connection does
+    /// not go to the server's address.
+    resolved: Arc<[SocketAddr]>,
+    /// How many changes of the network were reported when the flow opened,
+    /// which is after it resolved the server: a lookup that a change met
+    /// passes for one of the new network.
+    generation: u64,
+    network_changes: Option<crate::NetworkChanges>,
+}
+
+impl XhttpH3FlowDial {
+    /// Whether the network the flow opened on is still the host's.
+    fn is_current(&self) -> bool {
+        self.0
+            .network_changes
+            .as_ref()
+            .is_some_and(|changes| changes.generation() == self.0.generation)
+    }
+
+    /// Where the dial goes: alone, or first with Happy Eyeballs.
+    fn target(&self) -> Option<SocketAddr> {
+        self.0.resolved.first().copied()
+    }
+
+    /// Whether the flow can use a connection to `peer`, or wait for one,
+    /// that a flow opened at `generation` dialed. Not if the network has
+    /// changed since and does not lead there by what this flow resolved: the
+    /// address is not among the server's any more, or those of the other
+    /// family come first now. An address that is still good is no reason to
+    /// dial again, in whatever order a name server gives them: connections
+    /// move to the new network, and dials start afresh on it.
+    ///
+    /// What a flow of a later network dialed is taken as it is, though the
+    /// host may have left that network again: until a flow has opened on the
+    /// present one, nothing tells which addresses are good there.
+    fn can_use(&self, peer: Option<SocketAddr>, generation: u64) -> bool {
+        let (Some(peer), Some(first)) = (peer, self.target()) else {
+            return true;
+        };
+        self.0.generation <= generation
+            || (first.is_ipv4() == peer.is_ipv4() && self.0.resolved.contains(&peer))
+    }
+}
+
+/// A test's own dial, which belongs to no network.
+impl From<XhttpH3Dial> for XhttpH3FlowDial {
+    fn from(connect: XhttpH3Dial) -> Self {
+        Self(Arc::new(H3FlowDial {
+            connect,
+            resolved: Arc::from([]),
+            generation: 0,
+            network_changes: None,
+        }))
+    }
+}
+
 #[doc(hidden)]
 pub type XhttpClock = Arc<dyn Fn() -> Instant + Send + Sync + 'static>;
 
@@ -102,7 +171,7 @@ struct PacketWorkerContext {
 #[derive(Clone)]
 pub enum XhttpModeDial {
     Stream(XhttpDial),
-    Http3(XhttpH3Dial),
+    Http3(XhttpH3FlowDial),
 }
 
 impl XhttpModeDial {
@@ -113,9 +182,9 @@ impl XhttpModeDial {
         }
     }
 
-    fn http3(&self) -> Result<XhttpH3Dial, XhttpTransportError> {
+    fn http3(&self) -> Result<XhttpH3FlowDial, XhttpTransportError> {
         match self {
-            Self::Http3(dial) => Ok(Arc::clone(dial)),
+            Self::Http3(dial) => Ok(dial.clone()),
             Self::Stream(_) => Err(XhttpTransportError::MissingProtocolDial("UDP")),
         }
     }
@@ -513,15 +582,24 @@ impl XhttpTransport {
         happy_eyeballs: Option<&HappyEyeballsConfig>,
     ) -> Result<XhttpModeDial, XhttpTransportError> {
         if self.http_version == XhttpHttpVersion::Http3 {
+            let network_changes = dialer.network_changes().clone();
+            let generation = network_changes.generation();
             let material = dialer
                 .h3_dial_material(connector, self.h3_quic.chrome_parrot)
                 .map_err(XhttpTransportError::Dial)?;
-            let candidates = candidates.to_vec();
+            // Behind these masks the datagrams go to a punched peer or to
+            // resolvers, wherever the server is.
+            let resolved = if self.h3_quic.udp_realm.is_some() || self.h3_quic.udp_xdns.is_some() {
+                Arc::from([])
+            } else {
+                h3_candidate_order(&self.h3_quic, candidates, happy_eyeballs).into()
+            };
+            let candidates: Arc<[SocketAddr]> = Arc::from(candidates);
             let happy_eyeballs = happy_eyeballs.copied();
             let quic = self.h3_quic.clone();
             let realm = quic.udp_realm.as_ref().map(|_| dialer.realm_env());
-            let dial: XhttpH3Dial = Arc::new(move || {
-                let candidates = candidates.clone();
+            let connect: XhttpH3Dial = Arc::new(move || {
+                let candidates = Arc::clone(&candidates);
                 let material = material.clone();
                 let quic = H3QuicConfig::clone(&quic);
                 let realm = realm.clone();
@@ -546,7 +624,14 @@ impl XhttpTransport {
                     .await
                 })
             });
-            return Ok(XhttpModeDial::Http3(dial));
+            return Ok(XhttpModeDial::Http3(XhttpH3FlowDial(Arc::new(
+                H3FlowDial {
+                    connect,
+                    resolved,
+                    generation,
+                    network_changes: Some(network_changes),
+                },
+            ))));
         }
 
         // Over HTTP/1.1 and HTTP/2 a connection stays on the network it was
@@ -596,7 +681,7 @@ impl XhttpTransport {
         &self,
         dial: XhttpH3Dial,
     ) -> Result<BoxedTransportStream, XhttpTransportError> {
-        self.open_stream_with_mode_dial(XhttpModeDial::Http3(dial))
+        self.open_stream_with_mode_dial(XhttpModeDial::Http3(dial.into()))
             .await
     }
 
@@ -1288,7 +1373,7 @@ impl XhttpTransport {
     async fn send_h3_packet(
         &self,
         client: Arc<XmuxClient>,
-        dial: XhttpH3Dial,
+        dial: XhttpH3FlowDial,
         request: PreparedRequest,
         uploaded: oneshot::Sender<Result<(), StoredFailure>>,
     ) -> Result<(), StoredFailure> {
@@ -1307,7 +1392,7 @@ impl XhttpTransport {
     async fn send_h3_packet_inner(
         &self,
         client: Arc<XmuxClient>,
-        dial: XhttpH3Dial,
+        dial: XhttpH3FlowDial,
         mut prepared: PreparedRequest,
         uploaded: oneshot::Sender<Result<(), StoredFailure>>,
     ) -> Result<(), XhttpTransportError> {
@@ -2523,7 +2608,7 @@ impl XmuxClient {
         self.h2_pool.fresh_client(dial).await
     }
 
-    async fn h3_client(&self, dial: XhttpH3Dial) -> Result<H3Checkout, XhttpTransportError> {
+    async fn h3_client(&self, dial: XhttpH3FlowDial) -> Result<H3Checkout, XhttpTransportError> {
         self.h3_pool.client(dial).await
     }
 }
@@ -2876,10 +2961,39 @@ struct H3Pool {
 struct H3PoolState {
     connections: Vec<H3PoolConnection>,
     dialing: Option<Arc<H3DialAttempt>>,
+    /// The dial of the latest network a flow has brought.
+    latest: Option<XhttpH3FlowDial>,
+}
+
+impl H3PoolState {
+    /// Keeps `dial` if it is of a later network than any before it.
+    fn learn(&mut self, dial: &XhttpH3FlowDial) {
+        if self
+            .latest
+            .as_ref()
+            .is_none_or(|latest| latest.0.generation < dial.0.generation)
+        {
+            self.latest = Some(dial.clone());
+        }
+    }
+
+    /// The dial to use for a flow that brings `dial`: its own, unless the
+    /// network has changed since and another flow has brought one of the
+    /// network the host is on now. A flow keeps the addresses it began with,
+    /// and dials with them for as long as it has requests to send.
+    fn dial_for(&self, dial: &XhttpH3FlowDial) -> XhttpH3FlowDial {
+        self.latest
+            .as_ref()
+            .filter(|latest| latest.0.generation > dial.0.generation && latest.is_current())
+            .unwrap_or(dial)
+            .clone()
+    }
 }
 
 struct H3PoolConnection {
     client: H3Client,
+    /// The network generation of the dial that made it.
+    generation: u64,
     lifecycle: Arc<ConnectionLifecycle>,
     fresh: bool,
 }
@@ -2898,22 +3012,39 @@ impl H3Pool {
         }
     }
 
-    async fn client(&self, dial: XhttpH3Dial) -> Result<H3Checkout, XhttpTransportError> {
+    async fn client(&self, dial: XhttpH3FlowDial) -> Result<H3Checkout, XhttpTransportError> {
         loop {
             let mut state = self.state.lock().await;
+            state.learn(&dial);
+            let dial = state.dial_for(&dial);
             let now = (self.clock)();
-            state.connections.retain(|connection| {
+            let suits = |connection: &H3PoolConnection| {
+                dial.can_use(Some(connection.client.remote_addr()), connection.generation)
+            };
+            state.connections.retain_mut(|connection| {
+                // The flows it was dialed for may have gone the same way as
+                // this one, so its idle time counts though none has taken it.
+                connection.fresh &= suits(connection);
                 connection.client.is_live()
                     && (connection.fresh
                         || connection.lifecycle.is_active()
                         || connection.lifecycle.idle_for(now) < self.idle_timeout)
             });
 
-            if let Some(connection) = state
-                .connections
-                .iter_mut()
-                .find(|connection| connection.lifecycle.active() < H3_REQUESTS_PER_CONNECTION)
-            {
+            // A dial to an address the flow of the present network does not
+            // have ends here, though a connection may serve that flow: those
+            // that wait for it look at the pool again.
+            if let Some(outdated) = state.dialing.take_if(|attempt| {
+                dial.is_current() && !dial.can_use(attempt.dial.target(), attempt.dial.0.generation)
+            }) {
+                outdated.complete(H3DialOutcome::Superseded);
+            }
+
+            if let Some(connection) = state.connections.iter_mut().find(|connection| {
+                connection.lifecycle.active() < H3_REQUESTS_PER_CONNECTION
+                    && suits(connection)
+                    && connection.client.takes_new_requests()
+            }) {
                 connection.fresh = false;
                 return Ok(H3Checkout {
                     client: connection.client.clone(),
@@ -2924,9 +3055,9 @@ impl H3Pool {
             let attempt = match &state.dialing {
                 Some(attempt) => Arc::clone(attempt),
                 None => {
-                    let attempt = Arc::new(H3DialAttempt::new());
+                    let attempt = Arc::new(H3DialAttempt::new(dial));
                     state.dialing = Some(Arc::clone(&attempt));
-                    self.spawn_dial(Arc::clone(&dial), Arc::clone(&attempt));
+                    self.spawn_dial(Arc::clone(&attempt));
                     attempt
                 }
             };
@@ -2935,11 +3066,14 @@ impl H3Pool {
         }
     }
 
-    fn spawn_dial(&self, dial: XhttpH3Dial, attempt: Arc<H3DialAttempt>) {
+    fn spawn_dial(&self, attempt: Arc<H3DialAttempt>) {
         let state = Arc::clone(&self.state);
         let clock = Arc::clone(&self.clock);
         tokio::spawn(async move {
-            let result = dial().await.map_err(XhttpTransportError::Http3);
+            let result = tokio::select! {
+                result = (attempt.dial.0.connect)() => result.map_err(XhttpTransportError::Http3),
+                () = attempt.superseded() => return,
+            };
             let mut pool_state = state.lock().await;
             let still_current = pool_state
                 .dialing
@@ -2953,6 +3087,7 @@ impl H3Pool {
                 Ok(client) => {
                     pool_state.connections.push(H3PoolConnection {
                         client,
+                        generation: attempt.dial.0.generation,
                         lifecycle: Arc::new(ConnectionLifecycle::new(clock)),
                         fresh: true,
                     });
@@ -2971,28 +3106,41 @@ enum H3DialOutcome {
     Pending,
     Ready,
     Failed(Arc<str>),
+    /// A flow of a later network found the server elsewhere.
+    Superseded,
 }
 
 struct H3DialAttempt {
+    dial: XhttpH3FlowDial,
     outcome: watch::Sender<H3DialOutcome>,
 }
 
 impl H3DialAttempt {
-    fn new() -> Self {
+    fn new(dial: XhttpH3FlowDial) -> Self {
         let (outcome, _) = watch::channel(H3DialOutcome::Pending);
-        Self { outcome }
+        Self { dial, outcome }
     }
 
     fn complete(&self, outcome: H3DialOutcome) {
         self.outcome.send_replace(outcome);
     }
 
+    async fn superseded(&self) {
+        // `self` holds the sender, so the wait ends with the outcome alone.
+        let _ = self
+            .outcome
+            .subscribe()
+            .wait_for(|outcome| matches!(outcome, H3DialOutcome::Superseded))
+            .await;
+    }
+
+    /// Waits until the pool is worth another look, or the attempt has failed.
     async fn wait(&self) -> Result<(), XhttpTransportError> {
         let mut outcome = self.outcome.subscribe();
         loop {
             match outcome.borrow().clone() {
                 H3DialOutcome::Pending => {}
-                H3DialOutcome::Ready => return Ok(()),
+                H3DialOutcome::Ready | H3DialOutcome::Superseded => return Ok(()),
                 H3DialOutcome::Failed(reason) => {
                     return Err(XhttpTransportError::SharedHttp3Dial(reason));
                 }
@@ -3066,6 +3214,210 @@ mod packet_buffer_tests {
         assert_eq!(taken.as_ptr(), ptr);
         assert_eq!(taken.len(), 256);
         assert!(matches!(request.body, XhttpRequestBody::None));
+    }
+}
+
+#[cfg(test)]
+mod h3_pool_tests {
+    use std::sync::atomic::AtomicUsize;
+
+    use super::*;
+
+    /// A slot's pool on a host whose network changes.
+    struct Host {
+        pool: Arc<H3Pool>,
+        changes: crate::NetworkChanges,
+    }
+
+    /// The dial of a flow, which counts its attempts.
+    struct CountedDial {
+        started: Arc<AtomicUsize>,
+        live: Arc<AtomicUsize>,
+        dial: XhttpH3FlowDial,
+    }
+
+    impl CountedDial {
+        fn counts(&self) -> (usize, usize) {
+            (
+                self.started.load(Ordering::SeqCst),
+                self.live.load(Ordering::SeqCst),
+            )
+        }
+    }
+
+    type Flow = JoinHandle<Result<H3Checkout, XhttpTransportError>>;
+
+    impl Host {
+        fn new() -> Self {
+            Self {
+                pool: Arc::new(H3Pool::new(
+                    Arc::new(Instant::now),
+                    Duration::from_secs(300),
+                )),
+                changes: crate::NetworkChanges::default(),
+            }
+        }
+
+        /// The dial of a flow that opens now and resolved the server to
+        /// `addresses`. One that `hangs` ends only when it is dropped, and
+        /// any other fails at once.
+        fn dial(&self, addresses: &[&str], hangs: bool) -> CountedDial {
+            struct Live(Arc<AtomicUsize>);
+            impl Drop for Live {
+                fn drop(&mut self) {
+                    self.0.fetch_sub(1, Ordering::SeqCst);
+                }
+            }
+            let started = Arc::new(AtomicUsize::new(0));
+            let live = Arc::new(AtomicUsize::new(0));
+            let (starts, lives) = (Arc::clone(&started), Arc::clone(&live));
+            let connect: XhttpH3Dial = Arc::new(move || {
+                starts.fetch_add(1, Ordering::SeqCst);
+                lives.fetch_add(1, Ordering::SeqCst);
+                let live = Live(Arc::clone(&lives));
+                Box::pin(async move {
+                    let _live = live;
+                    if hangs {
+                        std::future::pending::<()>().await;
+                    }
+                    Err(H3Error::NoResolvedCandidate)
+                })
+            });
+            CountedDial {
+                started,
+                live,
+                dial: XhttpH3FlowDial(Arc::new(H3FlowDial {
+                    connect,
+                    resolved: addresses.iter().map(|a| a.parse().unwrap()).collect(),
+                    generation: self.changes.generation(),
+                    network_changes: Some(self.changes.clone()),
+                })),
+            }
+        }
+
+        /// Starts a flow and lets it, and the dial it may start, reach a
+        /// wait: on this one thread, both have by then.
+        async fn flow(&self, dial: &CountedDial) -> Flow {
+            let (pool, dial) = (Arc::clone(&self.pool), dial.dial.clone());
+            let flow = tokio::spawn(async move { pool.client(dial).await });
+            for _ in 0..8 {
+                tokio::task::yield_now().await;
+            }
+            flow
+        }
+    }
+
+    /// Whether a flow whose dial fails has been told so.
+    async fn failed(flow: Flow) -> bool {
+        tokio::time::timeout(Duration::from_secs(5), flow)
+            .await
+            .expect("the flow waits for a dial that does not end")
+            .unwrap()
+            .is_err()
+    }
+
+    const V6: &str = "[2001:db8::1]:443";
+    const V4: &str = "192.0.2.1:443";
+    const OTHER_V4: &str = "192.0.2.2:443";
+
+    #[tokio::test]
+    async fn newer_addresses_take_the_place_of_a_dial_and_its_flows_along() {
+        let host = Host::new();
+        let old = host.dial(&[V6], true);
+        let early = host.flow(&old).await;
+        assert_eq!(old.counts(), (1, 1));
+
+        host.changes.notify();
+        let new = host.dial(&[V4], true);
+        let late = host.flow(&new).await;
+        assert_eq!(old.counts(), (1, 0), "the old attempt is dropped");
+        assert_eq!(new.counts(), (1, 1));
+        assert!(!early.is_finished() && !late.is_finished());
+
+        host.changes.notify();
+        let last = host.dial(&[V6], false);
+        assert!(failed(host.flow(&last).await).await);
+        assert!(failed(early).await);
+        assert!(failed(late).await);
+        assert_eq!((new.counts(), last.counts()), ((1, 0), (1, 0)));
+
+        // What the earlier flows still send dials with the newest addresses.
+        for stale in [&old, &new] {
+            assert!(failed(host.flow(stale).await).await);
+        }
+        assert_eq!((old.counts(), new.counts()), ((1, 0), (1, 0)));
+        assert_eq!(last.counts(), (3, 0));
+    }
+
+    /// The attempt starts afresh on a new network by itself, so a flow that
+    /// knows its address gains nothing from another. Nor does one of the same
+    /// network, whose name server may give the addresses in turn.
+    #[tokio::test]
+    async fn a_dial_is_shared_while_its_address_is_good() {
+        for (changed, first, second, shared) in [
+            (false, &[V6][..], &[V4][..], true),
+            (true, &[V6], &[V6], true),
+            (true, &[V4, OTHER_V4], &[OTHER_V4, V4], true),
+            // Behind a mask that does not send to the server's address.
+            (true, &[], &[], true),
+            (true, &[V4], &[OTHER_V4], false),
+            // The name still has the IPv6 address, and it comes last where
+            // nothing routes there.
+            (true, &[V6, V4], &[V4, V6], false),
+        ] {
+            let host = Host::new();
+            let attempt = host.dial(first, true);
+            let _early = host.flow(&attempt).await;
+            if changed {
+                host.changes.notify();
+            }
+            let other = host.dial(second, true);
+            let _late = host.flow(&other).await;
+            let live = |dial: &CountedDial| dial.counts().1 == 1;
+            assert_eq!(live(&attempt), shared, "{changed} {first:?} {second:?}");
+            assert_eq!(live(&other), !shared, "{changed} {first:?} {second:?}");
+        }
+    }
+
+    /// An attempt is judged by the address it goes to first, which Happy
+    /// Eyeballs may choose against the resolver's order.
+    #[test]
+    fn addresses_are_kept_in_the_order_they_are_dialed() {
+        let addresses = [V6.parse().unwrap(), V4.parse().unwrap()];
+        let race = HappyEyeballsConfig {
+            try_delay: Duration::from_millis(250),
+            ..HappyEyeballsConfig::default()
+        };
+        for (policy, first) in [
+            (None, V6),
+            (Some(HappyEyeballsConfig::default()), V6),
+            (Some(race), V4),
+        ] {
+            let order = h3_candidate_order(&H3QuicConfig::default(), &addresses, policy.as_ref());
+            assert_eq!(order[0].to_string(), first, "{policy:?}");
+            assert_eq!(order.len(), 2);
+        }
+    }
+
+    /// Back on the network it began on, a flow does not dial with what
+    /// another resolved on the one in between, and that other one does not
+    /// take its dial away.
+    #[tokio::test]
+    async fn addresses_of_a_network_that_is_gone_replace_no_others() {
+        let host = Host::new();
+        let first = host.dial(&[V4], true);
+        host.flow(&first).await.abort();
+        host.changes.notify();
+        let between = host.dial(&[V6], false);
+        assert!(failed(host.flow(&between).await).await);
+        assert_eq!((first.counts(), between.counts()), ((1, 0), (1, 0)));
+        let latest = host.pool.state.lock().await.dial_for(&first.dial);
+        assert!(Arc::ptr_eq(&latest.0, &between.dial.0));
+
+        host.changes.notify();
+        let _first = host.flow(&first).await;
+        let _between = host.flow(&between).await;
+        assert_eq!((first.counts(), between.counts()), ((2, 1), (1, 0)));
     }
 }
 

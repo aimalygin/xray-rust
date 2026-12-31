@@ -4117,6 +4117,9 @@ mod chrome_parrot_wire;
 #[path = "local_xray_interop_tests/xdrive.rs"]
 mod xdrive;
 
+#[path = "local_xray_interop_tests/network_outage.rs"]
+mod network_outage;
+
 /// Record-level observer: it forwards the finalized ClientHello unchanged and
 /// then becomes a byte relay, including Vision's later direct-mode payload.
 async fn fragment_observer(

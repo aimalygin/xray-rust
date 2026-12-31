@@ -15,7 +15,7 @@ a crates.io package itself. All seven are, and the root manifest has no
 | `vendor/h2` | `xray-h2` | 0.4.2001 | h2 0.4.20 | 0.4.2000 on 2026-11-23, from `06ad5e23`; 0.4.2001 on 2026-12-16, from `72c1f857` |
 | `vendor/h3` | `xray-h3` | 0.0.800 | h3 0.0.8 | 2026-11-23, from `06ad5e23` |
 | `vendor/h3-quinn` | `xray-h3-quinn` | 0.0.1000 | h3-quinn 0.0.10 | 2026-11-23, from `06ad5e23` |
-| `vendor/quinn-proto` | `xray-quinn-proto` | 0.11.1901 | quinn-proto 0.11.19 | 0.11.1900 on 2026-11-23, from `06ad5e23`; 0.11.1901 on 2026-12-29, from `a587341d` |
+| `vendor/quinn-proto` | `xray-quinn-proto` | 0.11.1902 | quinn-proto 0.11.19 | 0.11.1900 on 2026-11-23, from `06ad5e23`; 0.11.1901 on 2026-12-29, from `a587341d`; 0.11.1902 not yet |
 | `vendor/quinn` | `xray-quinn` | 0.11.1200 | quinn 0.11.12 | 2026-11-23, from `06ad5e23` |
 | `vendor/smoltcp` | `xray-smoltcp` | 0.14.4 | smoltcp 0.14.0 | 0.14.0 on 2026-11-23, from `06ad5e23`; 0.14.1 on 2026-11-25, from `36f6ebcd`; 0.14.2 on 2026-12-04, from `2ba55ef2`; 0.14.3 on 2026-12-16, from `72c1f857`; 0.14.4 on 2026-12-29, from `a587341d` |
 | `vendor/gotatun` | `xray-gotatun` | 0.9.101 | GotaTun 0.9.1, commit `dab390cd` | 0.9.100 on 2026-11-23, from `06ad5e23`; 0.9.101 on 2026-12-16, from `72c1f857` |
@@ -36,7 +36,10 @@ window (`vendor/h2/XRAY-PATCH.md`).
 `xray-quinn-proto` 0.11.1901 differs from 0.11.1900 in how a stream merges the
 chunks it holds behind a gap: into blocks of 64 KiB while those fit its chunk
 limit, not always into one buffer
-(`vendor/quinn-proto/XRAY-PATCH.md`).
+(`vendor/quinn-proto/XRAY-PATCH.md`). 0.11.1902 starts the probe timeout's
+backoff over when the client's local address changes and announces the new
+address with a loss probe, and adds the field
+`ConnectionStats::peer_idle_deadline`.
 
 `xray-smoltcp` 0.14.4 differs from 0.14.3 in one added method,
 `Socket::has_out_of_order_data`, which says whether a receive buffer holds data

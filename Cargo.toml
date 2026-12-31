@@ -72,7 +72,7 @@ rcgen = { version = "0.14", default-features = false, features = ["ring"] }
 regex = "1"
 quinn = { package = "xray-quinn", path = "vendor/quinn", version = "=0.11.1200", default-features = false, features = ["runtime-tokio", "rustls-ring"] }
 # Named only for congestion-controller callback types; quinn selects the features.
-quinn-proto = { package = "xray-quinn-proto", path = "vendor/quinn-proto", version = "=0.11.1901", default-features = false }
+quinn-proto = { package = "xray-quinn-proto", path = "vendor/quinn-proto", version = "=0.11.1902", default-features = false }
 # The ClientHello-shaping fork of rustls, from crates.io under its own package
 # name; its library is still named `rustls`. A version is 0.23.PPRR: rustls
 # patch release PP, fork release RR, so 0.23.4600 is rustls 0.23.46 with the
