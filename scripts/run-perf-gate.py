@@ -6,7 +6,7 @@
 
 Five engines run every case on one SOCKS flow, in an order that rotates every
 round: cand (the candidate), copy (a clone of the candidate's binary, the A/A
-control), anchor (a build of v0.9.0), prev (a build of v0.12.0) and xray (the
+control), anchor (a build of v0.9.0), prev (a build of v0.13.0) and xray (the
 pinned Xray-core client). The campaign directory holds bin/NAME and
 build/NAME.json from build-isolated-release.py for cand, anchor, prev and
 harness (the candidate's xray-bench); --build makes the missing ones, one

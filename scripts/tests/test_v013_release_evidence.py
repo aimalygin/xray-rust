@@ -19,10 +19,10 @@ class V013ReleaseEvidenceTests(v012_tests.V012ReleaseEvidenceTests):
     CHECKER = V013
 
     def test_the_contract_names_this_release_and_its_predecessor(self):
-        self.assertEqual(self.contract["release"], "0.13.0")
-        record = json.loads((legacy.ROOT / "docs/releases/v0.12.0-owner-decisions.json").read_text())
+        self.assertEqual(self.contract["release"], "0.13.1")
+        record = json.loads((legacy.ROOT / "docs/releases/v0.13.0-owner-decisions.json").read_text())
         self.assertEqual(self.contract["builds"]["prev"], {
-            "version": "0.12.0", "revision": record["candidateCommit"], "tree": record["candidateTree"]})
+            "version": "0.13.0", "revision": record["candidateCommit"], "tree": record["candidateTree"]})
         old = json.loads(V013.V012.CONTRACT.read_text())
         self.assertEqual(self.contract["builds"]["anchor"], old["builds"]["anchor"])
         # What 0.12's A/A campaign set stays: classes, rows, ceilings.

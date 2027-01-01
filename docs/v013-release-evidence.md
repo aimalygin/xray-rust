@@ -14,7 +14,7 @@ gate. This page lists only what changed.
 | Checker | `check-v012-release-evidence.py` | `check-v013-release-evidence.py`, the same checks |
 | Dispatch workflow | `v012-release-evidence.yml` | `v013-release-evidence.yml` |
 | Contract | `perf-gate-contract-v012.json`, frozen | `perf-gate-contract.json` |
-| `prev` engine | v0.11.0 | v0.12.0 |
+| `prev` engine | v0.11.0 | v0.12.0 for 0.13.0, v0.13.0 for 0.13.1 |
 | `xray` engine and server | Xray-core v26.11.9 | Xray-core v26.12.22 |
 | `anchor` engine | v0.9.0 | v0.9.0 |
 
@@ -22,6 +22,10 @@ The rows, their classes, the floors, the caps and the ceilings are those of
 0.12. The collector judges only by the current contract, so to collect a 0.12
 archive again, run it from the `v0.12.0` tag. The published 0.12.0 archive still
 passes its own checker, against the frozen contract.
+
+0.13.1 keeps this profile. Its contract differs from 0.13.0's only in the release it
+names and in `prev`. The contract's file changed with it, so the published 0.13.0
+archive passes the checker of the `v0.13.0` tag and not the one on `main`.
 
 The numbers of the `xray` engine are not comparable with 0.12's: both its client
 and the server every engine talks to are a newer release. The gate compares the

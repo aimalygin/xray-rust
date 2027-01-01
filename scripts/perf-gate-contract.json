@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
-  "release": "0.13.0",
+  "release": "0.13.1",
   "comment": "The v013 performance contract. check-perf-gate.py expands the families into rows. A class in mode gate needs floorPercent and capPercent; the first A/A campaign, before 0.12.0, set the numbers of the classes in gate; the others stay in record (docs/v012-release-evidence.md). What changed since 0.12.0 is prev and the reference (docs/v013-release-evidence.md).",
   "engines": {
     "cand": "the candidate",
     "copy": "a byte-identical copy of the candidate (A/A)",
     "anchor": "a build of the published v0.9.0 tag",
-    "prev": "a build of the published v0.12.0 tag",
+    "prev": "a build of the published v0.13.0 tag",
     "xray": "the pinned Xray-core client"
   },
   "builds": {
@@ -16,9 +16,9 @@
       "tree": "e55a6c3f021643bd507a611c247f2781aaabbb83"
     },
     "prev": {
-      "version": "0.12.0",
-      "revision": "166e1537fc4fe1bd0e7a54f09a10cb5963c751bc",
-      "tree": "c348a499edbc6058271967f00408971d0c04ebda"
+      "version": "0.13.0",
+      "revision": "dba184baeceabfc6eb9864177e7da8d9d2254423",
+      "tree": "b8030b03fabdffbaf2e9a8723833665baee6daca"
     }
   },
   "reference": {

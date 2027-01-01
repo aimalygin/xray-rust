@@ -2,8 +2,8 @@
 """Validate v0.13 evidence; prior release exceptions never satisfy this gate.
 
 v0.12's checks (check-v012-release-evidence.py) against 0.13's contract,
-scripts/perf-gate-contract.json: the previous release is the published v0.12.0
-and the reference client is Xray-core v26.12.22. The device part is still
+scripts/perf-gate-contract.json: the previous release is the published v0.13.0
+(for 0.13.0 it was v0.12.0) and the reference client is Xray-core v26.12.22. The device part is still
 v0.11's (docs/v013-release-evidence.md).
 """
 import importlib.util
