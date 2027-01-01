@@ -132,8 +132,12 @@ require minor >=20 and the capability. The Apple packet-tunnel runtime and
 Android's `XrayNetworkChangeCoordinator` make this one call when the loaded
 library has it, and the two rebind calls otherwise; their observation,
 coalescing and teardown are unchanged. Each pool, the DNS cache, a running
-core and both wrappers are tested on hosts; Wi-Fi/cellular transitions on a
-device are not yet recorded.
+core and both wrappers are tested on hosts. The
+[0.13.0 device report](device-results/2026-12-30-v0130-candidate/README.md#checks-of-what-0130-changes)
+has Wi-Fi to cellular and back on an iPhone with VLESS + REALITY, Hysteria2,
+XHTTP H3 and WireGuard, and Wi-Fi off and on on a Samsung. No phone has made the
+move to cellular with a pooled gRPC, XHTTP HTTP/1.1 or HTTP/2, or Mux.Cool
+connection.
 
 ### WireGuard network changes
 

@@ -15,6 +15,35 @@ are folded into this file when a release is prepared. This command prints
 this section as it will read at release, those files first, newest first,
 then the entries below: `python3 scripts/changelog.py unreleased`.
 
+## 0.13.1 - 2027-01-01
+
+- Flows over Hysteria and XHTTP over HTTP/3 usually work again within a second
+  or two of the network's return, once the host reports the change. On a phone
+  whose Wi-Fi was off for 5 to 45 seconds that could take up to 19. XDRIVE over
+  HTTP/3 and MASQUE take the same changes. There were three reasons:
+  - an open connection announced its new address with a single packet, and if
+    that was lost sent the next one only after the delay it had backed off to
+    in the outage. It now starts that delay over;
+  - a connection being dialed when the network went away kept its socket and
+    its delay, up to 16 seconds, and new flows waited for it. Every reported
+    change now starts such a dial afresh, so a host should report a change once
+    it has settled;
+  - after an outage longer than the idle timeout, 30 seconds by default, new
+    flows were given a connection the server had already dropped. They now get
+    a new one, except on MASQUE over HTTP/3, where they still wait for the old
+    tunnel to time out.
+- An XHTTP flow over HTTP/3 that finds the server at another address after a
+  change of the network, as on leaving an IPv6 network for one with IPv4 only,
+  dials that address. It no longer takes a connection to the old one, or waits
+  for a dial towards it, until that times out. Hysteria still does, and so do
+  MASQUE and XDRIVE over HTTP/3.
+- Fix classic Shadowsocks AEAD connections failing in the middle of a download.
+  When a read stopped inside a record of one or two bytes, the core took that
+  record's data for the length of the next one: the connection broke, or the
+  stream ended early without an error. The fault has been there since 0.12.0;
+  Shadowsocks 2022 is not affected. Thanks to Hiyajomaho-num9 for finding it
+  (#506).
+
 ## 0.13.0 - 2026-12-29
 
 - XDRIVE closes a retired storage connection when its last request ends at the
